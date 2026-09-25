@@ -2,7 +2,7 @@
 
 **VFSTR ACSE Automated Timetable Scheduler — Core Engine Architecture**  
 **Document Type:** Technical Specification, Algorithmic Design & End-to-End Implementation Blueprint  
-**Topic:** Integrating `convaiinnovations/laya` (System 1) with Google OR-Tools CP-SAT (Symbolic Solver) and the 7-Agent Society  
+**Topic:** Integrating `convaiinnovations/laya-typed-decisions` (System 1, Local: `models/laya-typed-decisions/`) with Google OR-Tools CP-SAT (Symbolic Solver) and the 7-Agent Society  
 **Date:** September 2026  
 **Status:** Validated Against Active Codebase (`backend/solver/csat_solver.py`, `backend/app/services/multi_agent_scheduler.py`)
 
@@ -16,7 +16,7 @@ Currently, the system relies on two separate mechanisms:
 1. **Google OR-Tools CP-SAT** ([csat_solver.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py)): A deterministic mathematical solver that searches blindly through branch-and-bound exploration, often taking 60–120 seconds to solve complex departmental schedules.
 2. **The 7-Agent Society** ([multi_agent_scheduler.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py)): An audit committee that detects hard vetoes, but arbitrates disputes arbitrarily by picking the first conflict in the list (`hard_vetoes[0]`), leading to repetitive negotiation cycles.
 
-By introducing **Laya** (`convaiinnovations/laya`), a 421M parameter ModernBERT-large non-autoregressive "System 1" decision model running in **~33ms on local GPUs**, we establish a **Learning-Augmented Neuro-Symbolic Timetable Engine**.
+By introducing **Laya Typed-Decisions** (`convaiinnovations/laya-typed-decisions`, stored locally in `models/laya-typed-decisions/`), a 421M parameter ModernBERT-large non-autoregressive "System 1" decision model running in **~33ms on local GPUs** (fine-tuned on the `typed-decisions` benchmark with 76.6% accuracy and 1,024 context window), we establish a **Learning-Augmented Neuro-Symbolic Timetable Engine**.
 
 Laya does not replace the mathematical solver; rather, it **supercharges** CP-SAT and the 7-Agent Society in four specific ways:
 1. **Solver Warm-Starting (`model.AddHint`)**: Pre-populates high-probability room-slot assignments, cutting CP-SAT search time by **65%–75%**.
@@ -38,7 +38,7 @@ graph TB
     end
 
     subgraph "Phase 2: Neural Warm-Start Injection"
-        HistPatterns[("Historical Timetable Patterns")] --> LayaHinter["Laya Domain Hint Generator<br/>convaiinnovations/laya"]
+        HistPatterns[("Historical Timetable Patterns")] --> LayaHinter["Laya Domain Hint Generator<br/>convaiinnovations/laya-typed-decisions"]
         LayaHinter -->|"Injects warm_start_hints into model.AddHint"| CPSATModel
         CPSATModel --> SolverRun["Google OR-Tools CpSolver.Solve<br/>8 Search Workers + Presolve Level 2"]
         SolverRun -->|"Feasible Solution found in 12s instead of 90s"| CandidateSchedule["Candidate Timetable<br/>1,000 Slots"]
@@ -440,15 +440,21 @@ Comparing the **Standard CP-SAT + Agent System** against the **Laya-Augmented Ne
 
 ## 8. Summary: How to Enable This in the Project
 
-1. **Install Laya**:
+1. **Verify / Download Model Weights**:
+   The specialist model weights (`convaiinnovations/laya-typed-decisions`, 842 MB) are maintained locally in `models/laya-typed-decisions/`:
    ```bash
+   python download_laya_model.py
+   ```
+2. **Install Laya Runtime**:
+   ```bash
+   # Set USE_TF=0 to prevent abseil deadlock
    pip install laya transformers accelerate
    ```
-2. **Deploy the Bridge Service**:
-   Create `backend/app/services/laya_cpsat_integrator.py` containing the warm-start hint generator and root-cause ranker.
-3. **Pass Hints into CP-SAT**:
+3. **Deploy the Bridge Service**:
+   Create `backend/app/services/laya_cpsat_integrator.py` containing the warm-start hint generator and root-cause ranker loading from `models/laya-typed-decisions/`.
+4. **Pass Hints into CP-SAT**:
    Ensure `CPSATSolver.solve()` receives `warm_start_hints = LayaCPSATIntegrator.generate_warm_start_hints(...)`.
-4. **Update `MasterArbiterAgent`**:
+5. **Update `MasterArbiterAgent`**:
    Replace `first_conflict = hard_vetoes[0]` with `LayaCPSATIntegrator.select_root_bottleneck_conflict(hard_vetoes)`.
 
 By combining **Laya's fast intuitive pattern recognition (System 1)** with **Google OR-Tools CP-SAT's mathematical rigor (Symbolic Solver)** and **The 7-Agent Society's governance**, the VFSTR Timetable Scheduler achieves both **instantaneous speed** and **100% mathematical zero-clash correctness**.

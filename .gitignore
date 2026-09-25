@@ -60,3 +60,10 @@ next-env.d.ts
 *.log
 *.sqlite3
 postgres_data/
+
+# Machine Learning Model Weights
+models/
+*.safetensors
+*.bin
+*.onnx
+

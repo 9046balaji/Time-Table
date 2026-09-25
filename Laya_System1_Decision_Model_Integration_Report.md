@@ -2,9 +2,9 @@
 
 **VFSTR ACSE Automated Timetable Scheduler — Autonomous Agent Subsystem**  
 **Document Type:** Technology Deep-Dive, Open-Source Audit & End-to-End Implementation Blueprint  
-**Target Focus:** `convaiinnovations/laya` vs. TypeSafe AI `Jev` for High-Speed Academic Scheduling Decisions  
+**Target Focus:** `convaiinnovations/laya-typed-decisions` (Local: `models/laya-typed-decisions/`) vs. TypeSafe AI `Jev` for High-Speed Academic Scheduling Decisions  
 **Date:** September 2026  
-**Status:** Validated Against Active Codebase & Upstream Open-Source Repositories
+**Status:** Validated Against Active Codebase, Downloaded Local Weights & Upstream Hugging Face Checkpoints
 
 ---
 
@@ -14,8 +14,10 @@ In mid-September 2026, a new paradigm of artificial intelligence emerged: **Non-
 
 Unlike traditional Generative LLMs (GPT-4o, Claude 3.5, Gemini 1.5) that burn hundreds of tokens and 1,000–3,000ms of latency just to format a JSON action, **Laya evaluates state and outputs typed decisions (choices, scores, and probabilities) in ~33ms on a commodity GPU with zero syntax hallucinations**.
 
+This repository adopts **`convaiinnovations/laya-typed-decisions`**, the specialized checkpoint fine-tuned on the `typed-decisions` benchmark. It achieves **76.6% accuracy** (beating both TypeSafe Jev at 72.7% and base un-tuned Laya at 36.2%) and provides an expanded **1,024-token context window**. Model weights are downloaded and maintained locally on-premise in `models/laya-typed-decisions/` (`model.safetensors`, 842 MB).
+
 This comprehensive report details:
-1. **The Architecture of Laya & Jev**: ModernBERT-large backbone (421M parameters), Reinforcement Learning for Calibrated Decisions (RLCD), and decision primitives (`choice`, `score`, `noul`).
+1. **The Architecture of Laya Typed-Decisions**: ModernBERT-large backbone (421M parameters, 1,024 context window), Reinforcement Learning for Calibrated Decisions (RLCD), and decision primitives (`choice`, `score`, `noul`).
 2. **Why Laya Solves Our Codebase's Biggest Bottlenecks**: Replaces brittle regex matching in [agent_service.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/agent_service.py), eliminates heuristic guesswork in [substitute_dispatcher.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/substitute_dispatcher.py), and automates risk gating in [write_tools.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py).
 3. **The 3-Tier Production Triad**: How Laya integrates cleanly with our Google OR-Tools CP-SAT solver ([CPSATSolver](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py)) and Generative LLMs.
 4. **End-to-End Implementation Blueprint**: Complete Python service code (`LayaService`), FastAPI route integration, Docker deployment specifications, and hardware profiling.
@@ -41,20 +43,24 @@ Latency: ~33ms (Single) / 7.2ms (Batched) | Failure Mode: Zero formatting halluc
 
 ---
 
-### 1.2 Model Specifications: Jev vs. Laya
+### 1.2 Model Specifications: Jev vs. Laya Checkpoints
 
-| Dimension | **TypeSafe AI — Jev** | **Convai Innovations — Laya** |
-|---|---|---|
-| **Origin & Creators** | Founded by former OpenAI researchers | Created by Nandakishor M (Convai Innovations) |
-| **Release Date** | Mid-September 2026 | Mid-September 2026 |
-| **License** | Proprietary Cloud API | **Open Source (Apache 2.0)** |
-| **Model Weights** | Closed / Hosted | **Open Weights on Hugging Face (`convaiinnovations/laya`)** |
-| **Base Architecture** | Undisclosed non-autoregressive encoder | **ModernBERT-large (395M) + Decision Head = 421M Parameters** |
-| **Inference Latency** | ~70ms – 500ms (Network API call) | **~33ms single / 7.2ms batched (Local NVIDIA T4 / RTX GPU)** |
-| **Inference Frameworks** | REST API only | PyTorch, Hugging Face `transformers`, ONNX Runtime, TileLang |
-| **Training Methodology** | Proprietary | **Reinforcement Learning for Calibrated Decisions (RLCD)** |
-| **Data Privacy** | Payloads sent to third-party cloud | **100% On-Premise / University Local Server Safe** |
-| **Per-Call Pricing** | Metered SaaS API subscription | **$0.00 (Self-hosted indefinitely)** |
+| Dimension | **TypeSafe AI — Jev 1.13** | **Laya (Base)** | **Laya Typed-Decisions (`models/laya-typed-decisions/`)** |
+|---|---|---|---|
+| **Origin / Creators** | Former OpenAI researchers | Nandakishor M (Convai) | Convai Innovations (`convaiinnovations/laya-typed-decisions`) |
+| **Model License** | Proprietary Cloud API | Apache 2.0 | **Apache 2.0 (Open Weights)** |
+| **Local Disk Storage** | None (Cloud Only) | Not Installed | **`models/laya-typed-decisions/` (`model.safetensors`, 842 MB)** |
+| **Base Architecture** | Non-autoregressive encoder | ModernBERT-large (421M) | **ModernBERT-large (421M Parameters) + Calibrated Decision Head** |
+| **Context Window** | 512 tokens | 512 tokens | **1,024 tokens (2× larger state capacity)** |
+| **Decision Accuracy** | 72.7% (0.727) | 36.2% (0.362) | **76.6% (0.766) — Exceeds Jev (+3.9%) & Teacher Ceiling (73.5%)** |
+| **Brier Score (Calibration)**| 0.148 | 0.316 | **0.062 (2.4× to 5× better probability calibration)** |
+| **Score MAE (Error)** | 0.391 | 0.694 | **0.242 (1.6× to 2.9× lower score error)** |
+| **Inference Latency** | ~70ms – 500ms (Network API) | ~33ms (GPU) | **~33ms single / 7.2ms batched (Local NVIDIA GPU / ONNX)** |
+| **Data Privacy** | Payloads egress to cloud | Local On-Premise | **100% On-Premise / Campus Data Sovereign** |
+
+#### Benchmark Accuracy Breakdown by Workflow & Primitive
+* **By Workflow**: Invoice Processing: `80.4%` · Security Incidents: `76.6%` · Customer Service: `76.4%` · Agent-Trace Observability: `73.0%`.
+* **By Primitive**: `noul` (Boolean / Yes-No): **85.7%** (ECE 0.192) · `choice` (Categorical): **73.3%** · `score` (Continuous / Ordinal): **72.3%**.
 
 ---
 
@@ -205,17 +211,27 @@ class LayaDecisionEngine:
         return cls._instance
 
     def _initialize_model(self):
-        """Loads the convaiinnovations/laya ModernBERT-large checkpoint onto available hardware."""
+        """Loads the convaiinnovations/laya-typed-decisions ModernBERT-large checkpoint from local models/ directory."""
         start_time = time.time()
         try:
-            from laya import Router
-            logger.info("Initializing Laya System 1 Decision Router (convaiinnovations/laya)...")
-            # Router loads ModernBERT-large backbone (421M) into GPU VRAM if available
-            self._router = Router()
+            import os
+            # Set USE_TF=0 to avoid TensorFlow abseil runtime deadlock during import
+            os.environ["USE_TF"] = "0"
+            import laya
+
+            local_weights_dir = os.path.abspath("models/laya-typed-decisions")
+            logger.info(f"Initializing Laya System 1 Decision Model from {local_weights_dir}...")
+
+            # Fast resident model loading (10x faster construction, zero random init)
+            if os.path.exists(os.path.join(local_weights_dir, "model.safetensors")):
+                self._router = laya.load(local_weights_dir)
+            else:
+                self._router = laya.load("convaiinnovations/laya-typed-decisions")
+
             load_time = round(time.time() - start_time, 2)
-            logger.info(f"Laya Decision Router initialized successfully in {load_time}s.")
+            logger.info(f"Laya Decision Model initialized successfully in {load_time}s.")
         except Exception as e:
-            logger.warning(f"Failed to load Laya native router: {e}. Falling back to heuristic mode.")
+            logger.warning(f"Failed to load Laya native model: {e}. Falling back to heuristic mode.")
             self._router = None
 
     @property
@@ -517,7 +533,7 @@ Because Laya uses a 421M parameter ModernBERT-large backbone, its resource requi
 ## 7. Strategic Recommendation for VFSTR Timetable System
 
 1. **Adopt Laya immediately for Tier 2 Decision Operations**:
-   Deploying `convaiinnovations/laya` directly into our backend gives our agent system instantaneous sub-50ms reflexes for intent parsing, substitute selection, and risk gating without spending a dollar on API tokens.
+   Deploying `convaiinnovations/laya-typed-decisions` directly from `models/laya-typed-decisions/` into our backend gives our agent system instantaneous sub-50ms reflexes for intent parsing, substitute selection, and risk gating without spending a dollar on API tokens.
 2. **Do Not Abandon OR-Tools**:
    Never attempt to make Laya or an LLM schedule the classes directly. Keep Google OR-Tools CP-SAT as the Tier 1 combinatorial solver.
 3. **Pair Laya with Gemini / Claude for Tier 3 Chat**:

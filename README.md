@@ -7,6 +7,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Next.js](https://img.shields.io/badge/Next.js-14.2-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org)
 [![OR-Tools](https://img.shields.io/badge/Google%20OR--Tools-CP--SAT-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://developers.google.com/optimization)
+[![Laya Decision Model](https://img.shields.io/badge/Laya%20AI-Typed--Decisions%20421M-FF6F00?style=for-the-badge&logo=huggingface&logoColor=white)](https://huggingface.co/convaiinnovations/laya-typed-decisions)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io)
 [![Celery](https://img.shields.io/badge/Celery-5.4-37814A?style=for-the-badge&logo=celery&logoColor=white)](https://docs.celeryq.dev)
@@ -20,6 +21,7 @@
 [The Problem in Depth](#-the-problem-in-depth) •
 [Mathematical & Algorithmic Methods](#-mathematical--algorithmic-methods) •
 [Autonomous Multi-Agent Architecture](#-autonomous-multi-agent-architecture) •
+[Laya System 1 Decision Engine](#-system-1-decision-engine-laya-typed-decisions-421m) •
 [Full Feature Index & Pages](#-full-feature-index--pages-in-depth) •
 [Institutional Rules & Constraints](#-institutional-rules--constraints-specification) •
 [System Architecture](#-system-architecture) •
@@ -240,6 +242,29 @@ Located in `backend/app/services/exam_scheduler_agent.py`, this engine automates
 
 ---
 
+### ⚡ System 1 Decision Engine: Laya Typed-Decisions (421M ModernBERT)
+
+To eliminate latency bottlenecks and token-waste from traditional generative LLMs, the platform integrates **Convai Innovations' Laya Typed-Decisions** ([`convaiinnovations/laya-typed-decisions`](https://huggingface.co/convaiinnovations/laya-typed-decisions)), stored locally in `models/laya-typed-decisions/`.
+
+* **Architecture**: ModernBERT-large backbone (421M parameters) with an instruction-calibrated decision head, operating on a 1,024-token context window.
+* **Inference Speed**: **~33 ms** single-forward-pass latency on commodity GPU (vs. 1,500–3,000 ms for autoregressive LLMs).
+* **Benchmark Performance**: **76.6% decision accuracy** (beating TypeSafe Jev 1.13 at 72.7% and base un-tuned Laya at 36.2%), with 5× better Brier calibration (0.062) and low score MAE (0.242).
+* **Three Decision Primitives**:
+  - **`choice`**: Instant classification of administrative intent (`REPAIR_ROOM_FAILURE`, `DISPATCH_SUBSTITUTE`, `AUDIT_SCHEDULE`, `GENERATE_EXAM`) and candidate substitute ranking.
+  - **`score`**: Continuous schedule disruption and faculty fatigue ordinal scoring.
+  - **`noul`**: Calibrated boolean probability gating (`requires_dean_signature`, `is_viable_substitute`).
+* **Local Weights & Offline Privacy**: Pre-downloaded on-premise in `models/laya-typed-decisions/` (`model.safetensors`, 842 MB) with zero third-party cloud data egress and a zero-downtime deterministic rule fallback.
+
+#### The 3-Tier Neuro-Symbolic Triad
+
+| Tier | Technology | Primary Role in Timetable Scheduler | Latency |
+|---|---|---|:---:|
+| **Tier 1: Symbolic Muscle & Hard Invariants** | **Google OR-Tools CP-SAT + PostgreSQL Locks** | Enforces zero room clashes (HC-01), zero faculty double-booking (HC-02), and transactional row locks. | 50ms – 5,000ms |
+| **Tier 2: System 1 Reflexes & Decision Engine** | **Laya Typed-Decisions (`models/laya-typed-decisions`)** | Intent classification, repair risk scoring, substitute triage, and Dean sign-off gating. | **~33ms** |
+| **Tier 3: System 2 Cognitive Reasoning** | **Generative LLMs (Gemini / Claude)** | Natural conversation with the Academic Dean, policy interpretation, and accreditation audit report generation. | 1,200ms – 3,000ms |
+
+---
+
 ## 🖥️ Full Feature Index & Pages (In Depth)
 
 ```
@@ -386,6 +411,7 @@ The application implements a strict zero-trust, decoupled layered architecture:
   └── Service Layer (23 decoupled business logic modules)
         │
         ├──► [ Google OR-Tools CP-SAT Solver ]
+        ├──► [ Laya Typed-Decisions System 1 Engine (models/laya-typed-decisions) ]
         ├──► [ Evolutionary Genetic Algorithm ]
         ├──► [ Multi-Agent Consensus & Simulator ]
         │
@@ -407,6 +433,7 @@ The application implements a strict zero-trust, decoupled layered architecture:
   - Node.js $\ge 20$ LTS & npm $\ge 10$
   - PostgreSQL $\ge 16$
   - Redis $\ge 7$
+* **AI Model Weights**: `convaiinnovations/laya-typed-decisions` (421M, ~800MB) stored in `models/laya-typed-decisions/`. Run `python download_laya_model.py` to fetch or verify local weights.
 
 ---
 
