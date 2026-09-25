@@ -223,7 +223,6 @@ $$
 $$
 
 Bounded on the interval $[0.0, 100.0]$.
-Bounded on the interval $[0.0, 100.0]$.
 
 ---
 
@@ -233,15 +232,15 @@ Bounded on the interval $[0.0, 100.0]$.
 
 | Component | Active Data Structure | Implementation | Big-O Access | Big-O Space | Critical Limiting Factor |
 |---|---|---|:---:|:---:|---|
-| `csat_solver.py` | `x: Dict[Tuple, cp_model.IntVar]` | Python hash table with 4-element tuple keys `(s, c, r, t)` | $O(1)$ avg, $O(K)$ hash overhead | $O(|\mathcal{S}| \cdot |\mathcal{C}| \cdot |\mathcal{R}| \cdot |\mathcal{T}|)$ | Allocates ~50,000 tuple objects in Python heap; heavy hash-table overhead and CPU cache thrashing. |
-| `csat_solver.py` | `vars_by_room_slot: Dict[Tuple, List]` | Python dictionary mapping `(room_id, slot_id)` to list of `IntVar` | $O(1)$ avg | $O(|\mathcal{R}| \cdot |\mathcal{T}|)$ | Separate heap allocation for each list; lacks contiguous array memory locality. |
+| `csat_solver.py` | `x: Dict[Tuple, cp_model.IntVar]` | Python hash table with 4-element tuple keys `(s, c, r, t)` | $O(1)$ avg, $O(K)$ hash overhead | $O(\vert\mathcal{S}\vert \cdot \vert\mathcal{C}\vert \cdot \vert\mathcal{R}\vert \cdot \vert\mathcal{T}\vert)$ | Allocates ~50,000 tuple objects in Python heap; heavy hash-table overhead and CPU cache thrashing. |
+| `csat_solver.py` | `vars_by_room_slot: Dict[Tuple, List]` | Python dictionary mapping `(room_id, slot_id)` to list of `IntVar` | $O(1)$ avg | $O(\vert\mathcal{R}\vert \cdot \vert\mathcal{T}\vert)$ | Separate heap allocation for each list; lacks contiguous array memory locality. |
 | `conflict_checker.py` | `room_map`, `faculty_map`, `section_map` | `Dict[Tuple[str, int, str], List[Any]]` | $O(1)$ avg | $O(N)$ where $N \approx 1000$ slots | Generates $3 \times N$ string/int tuples per run; string allocations dominate CPU profile during GA loop. |
 | `conflict_checker.py` | Pairwise comparison in `room_map` | Nested Python `for i in range(len)` loop | $O(K^2)$ per cell | $O(K)$ temporary list | Degrades quadratically if multiple sections share a virtual or erroneous room code. |
 | `genetic_algorithm.py`| Population representation | `List[List[Dict[str, Any]]]` | $O(1)$ item | $O(P \cdot N)$ where $P=50, N=1000$ | Each individual consists of 1,000 independent Python `dict` instances. Creating children copies 50,000 dicts per generation ($5 \times 10^6$ dicts per run). Causes massive GC pauses. |
-| `fitness.py` | Intermediate aggregation | `Dict[Tuple[str, str], int]` | $O(1)$ avg | $O(|\mathcal{F}| \cdot 6)$ | Recomputed from scratch for every individual in every generation with zero memoization or incremental delta-updates. |
+| `fitness.py` | Intermediate aggregation | `Dict[Tuple[str, str], int]` | $O(1)$ avg | $O(\vert\mathcal{F}\vert \cdot 6)$ | Recomputed from scratch for every individual in every generation with zero memoization or incremental delta-updates. |
 | `hierarchical_decomposer.py` | Year partition buckets | Python list comprehensions `[e for e in flexible_entries if ...]` | $O(N)$ linear scans | $O(N)$ | Redundant linear scans; lacks index-based hash bucketing. |
 | `substitute_dispatcher.py` | Candidate list | `List[Dict[str, Any]]` sorted via `sort(key=...)` | $O(F \log F)$ | $O(F)$ where $F \approx 80$ | Sorts entire list of faculty instead of using a top-$k$ Min-Heap (`heapq.nlargest`) with $O(F \log k)$. |
-| `room_telemetry_agent.py`| Sensor cache | `_in_memory_telemetry: Dict[str, Dict[str, Any]]` | $O(1)$ | $O(|\mathcal{R}|)$ | Plain dictionary; no sliding window, no circular ring-buffer, no time-series indexing. |
+| `room_telemetry_agent.py`| Sensor cache | `_in_memory_telemetry: Dict[str, Dict[str, Any]]` | $O(1)$ | $O(\vert\mathcal{R}\vert)$ | Plain dictionary; no sliding window, no circular ring-buffer, no time-series indexing. |
 
 ---
 
@@ -259,7 +258,11 @@ individual: List[Dict[str, Any]] = [
 - A standard Python 3.11 dictionary object incurs **144 to 232 bytes** of overhead, plus string key references and value pointers.
 - One individual consumes $\approx 350\text{ KB}$ of fragmented heap memory.
 - A population of 200 over 1,000 generations allocates and destroys:
-  $$\text{Allocations} = 200 \times 1,000 \times 1,000 \text{ dicts} = 200,000,000 \text{ heap allocations!}$$
+
+  $$
+  \text{Allocations} = 200 \times 1,000 \times 1,000 \text{ dicts} = 200,000,000 \text{ heap allocations}
+  $$
+
 - This destroys CPU L1/L2 cache locality: CPU cores spend up to **75% of clock cycles stalled on RAM pointer dereferences** (cache misses) rather than executing arithmetic instructions.
 
 #### Bottleneck 2: Naive String Concatenation and Regex in Conflict Detection Loops
