@@ -28,18 +28,18 @@ Drawing upon cutting-edge research in **Distributed Constraint Optimization (DCO
 
 ```mermaid
 graph TB
-    subgraph "Current Architecture (Unidirectional & Blind)"
-        Solver1[CP-SAT Solver] -->|Candidate Slots| Agents1[Sequential Agent Audits]
-        Agents1 -->|hard_vetoes 0| Arbiter1[Blind Dispute Triage]
-        Arbiter1 -->|Greedy Room Swap| Solver1
+    subgraph "Current Architecture (Unidirectional and Blind)"
+        Solver1["CP-SAT Solver"] -->|"Candidate Slots"| Agents1["Sequential Agent Audits"]
+        Agents1 -->|"hard_vetoes[0]"| Arbiter1["Blind Dispute Triage"]
+        Arbiter1 -->|"Greedy Room Swap"| Solver1
         note1["5 Negotiation Rounds<br/>Frequent Ripple Cascades"]
     end
 
-    subgraph "Target 2026 Architecture (Bi-Directional & Intelligent)"
-        Solver2[CP-SAT Solver Engine] <-->|Conflict Cores & Dual Slacks| Adapter[Agent-Solver Cognitive Bridge]
-        Adapter <-->|Parallel Audit Triggers| ParallelAgents[Concurrent 7-Agent Society<br/>asyncio.gather]
-        ParallelAgents -->|Bottleneck Weighted Votes| RootRanker[Root-Cause Triage Engine]
-        RootRanker -->|Agent-Negotiated Destroy Radius| LNS2[Learned LNS Repair Solver<br/>Bounded Displacement]
+    subgraph "Target 2026 Architecture (Bi-Directional and Intelligent)"
+        Solver2["CP-SAT Solver Engine"] <-->|"Conflict Cores and Dual Slacks"| Adapter["Agent-Solver Cognitive Bridge"]
+        Adapter <-->|"Parallel Audit Triggers"| ParallelAgents["Concurrent 7-Agent Society<br/>asyncio.gather"]
+        ParallelAgents -->|"Bottleneck Weighted Votes"| RootRanker["Root-Cause Triage Engine"]
+        RootRanker -->|"Agent-Negotiated Destroy Radius"| LNS2["Learned LNS Repair Solver<br/>Bounded Displacement"]
         LNS2 --> Solver2
         note2["1-2 Negotiation Rounds<br/>Zero Change Cascades"]
     end

@@ -36,55 +36,67 @@ This report specifies the architecture and complete code implementation for the 
 
 ```mermaid
 graph TB
-    subgraph "Trigger Sources & Mutation Events"
-        UI[Next.js 14 Timetable Workbench<br/>Drag-and-Drop Slot Move confirmed]
-        AgentRepair[MasterArbiterAgent / SubstituteDispatcher<br/>Emergency substitution or local repair]
-        SolverPublish[solve_service.py<br/>New optimized version published]
+    subgraph "Trigger Sources and Mutation Events"
+        UI["Next.js 14 Timetable Workbench<br/>Drag-and-Drop Slot Move confirmed"]
+        AgentRepair["MasterArbiterAgent / SubstituteDispatcher<br/>Emergency substitution or local repair"]
+        SolverPublish["solve_service.py<br/>New optimized version published"]
     end
 
     subgraph "Event-Driven Awakening Gateway"
-        Hook[SQLAlchemy after_commit Hook<br/>PostgreSQL LISTEN/NOTIFY or Redis Pub/Sub]
-        CeleryQueue[Celery Task: dispatch_targeted_notifications<br/>Asynchronous background execution]
+        Hook["SQLAlchemy after_commit Hook<br/>PostgreSQL LISTEN/NOTIFY or Redis Pub/Sub"]
+        CeleryQueue["Celery Task: dispatch_targeted_notifications<br/>Asynchronous background execution"]
     end
 
     subgraph "TargetedNotificationAgent Core Engine"
-        DiffEngine[1. $O(N)$ State Differential Diffing Engine<br/>Compares State_before vs State_after]
-        BlastRadius[2. Blast-Radius Resolution Matrix<br/>Filters strictly to affected sections]
-        Digest[3. Anti-Fatigue Batch Aggregator<br/>Combines multiple slot moves into 1 message]
-        TemplateEngine[4. Multi-Channel Formatter & Template Engine]
-        ICSGen[5. RFC 5545 iCalendar Generator<br/>Same UID + Incremented SEQUENCE]
+        DiffEngine["1. O(N) State Differential Diffing Engine<br/>Compares State_before vs State_after"]
+        BlastRadius["2. Blast-Radius Resolution Matrix<br/>Filters strictly to affected sections"]
+        Digest["3. Anti-Fatigue Batch Aggregator<br/>Combines multiple slot moves into 1 message"]
+        TemplateEngine["4. Multi-Channel Formatter and Template Engine"]
+        ICSGen["5. RFC 5545 iCalendar Generator<br/>Same UID + Incremented SEQUENCE"]
     end
 
     subgraph "Blast-Radius Stakeholder Resolution"
-        SecStudents[Section Students & Class Reps]
-        SecFaculty[Assigned Teachers & Substitutes]
-        LabTechs[Lab Assistants & IT Workstation Staff]
-        FloorCare[Floor Supervisors / Venue In-Charge]
+        SecStudents["Section Students and Class Reps"]
+        SecFaculty["Assigned Teachers and Substitutes"]
+        LabTechs["Lab Assistants and IT Workstation Staff"]
+        FloorCare["Floor Supervisors / Venue In-Charge"]
     end
 
     subgraph "Omnichannel Multi-Transport Gateways"
-        WA[WhatsApp Business API<br/>Twilio / Gupshup / Meta Cloud API]
-        SMS[Transactional SMS Gateway<br/>MSG91 / AWS SNS]
-        Email[Institutional SMTP / SendGrid<br/>HTML Email + .ics Attachment]
-        InApp[WebSocket Real-Time Broadcast<br/>Next.js In-App Bell & Toast]
+        WA["WhatsApp Business API<br/>Twilio / Gupshup / Meta Cloud API"]
+        SMS["Transactional SMS Gateway<br/>MSG91 / AWS SNS"]
+        Email["Institutional SMTP / SendGrid<br/>HTML Email + .ics Attachment"]
+        InApp["WebSocket Real-Time Broadcast<br/>Next.js In-App Bell and Toast"]
     end
 
-    subgraph "Audit & Verification Persistence"
-        DB[(PostgreSQL 16 Database<br/>notification_dispatches, notification_recipients)]
+    subgraph "Audit and Verification Persistence"
+        DB[("PostgreSQL 16 Database<br/>notification_dispatches, notification_recipients")]
     end
 
     UI --> Hook
     AgentRepair --> Hook
     SolverPublish --> Hook
-    Hook --> CeleryQueue --> DiffEngine
+    Hook --> CeleryQueue
+    CeleryQueue --> DiffEngine
 
     DiffEngine --> BlastRadius
-    BlastRadius --> SecStudents & SecFaculty & LabTechs & FloorCare
-    BlastRadius --> Digest --> TemplateEngine
+    BlastRadius --> SecStudents
+    BlastRadius --> SecFaculty
+    BlastRadius --> LabTechs
+    BlastRadius --> FloorCare
+    BlastRadius --> Digest
+    Digest --> TemplateEngine
     TemplateEngine --> ICSGen
 
-    TemplateEngine --> WA & SMS & Email & InApp
-    WA & SMS & Email & InApp --> DB
+    TemplateEngine --> WA
+    TemplateEngine --> SMS
+    TemplateEngine --> Email
+    TemplateEngine --> InApp
+
+    WA --> DB
+    SMS --> DB
+    Email --> DB
+    InApp --> DB
 ```
 
 ---
@@ -95,24 +107,38 @@ graph TB
 
 Let $\mathcal{T}_{\text{before}}$ and $\mathcal{T}_{\text{after}}$ be the set of scheduled slot tuples for timetable version $V$.
 Each slot entry is represented as:
-$$e = (\text{id}, s, c, r, f, d, p)$$
+
+$$
+e = (\text{id}, s, c, r, f, d, p)
+$$
+
 where $s \in \mathcal{S}$ is Section, $c \in \mathcal{C}$ is Subject, $r \in \mathcal{R}$ is Room, $f \in \mathcal{F}$ is Faculty, $d \in \text{Days}$ is Day, and $p \in \{1 \dots 8\}$ is Period.
 
 #### 1. Hash Projection Map
 Construct canonical slot coordinate projections:
-$$K(e) = (\pi_s(e), \pi_d(e), \pi_p(e))$$
+
+$$
+K(e) = (\pi_s(e), \pi_d(e), \pi_p(e))
+$$
+
 Mapping $(s, d, p) \mapsto (c, r, f)$.
 
 #### 2. Symmetric Difference & Mutation Classification
-$$\Delta = \{ (s, d, p) \mid \mathcal{T}_{\text{before}}(s, d, p) \ne \mathcal{T}_{\text{after}}(s, d, p) \}$$
+
+$$
+\Delta = \{ (s, d, p) \mid \mathcal{T}_{\text{before}}(s, d, p) \ne \mathcal{T}_{\text{after}}(s, d, p) \}
+$$
 
 For each changed slot $(s, d, p) \in \Delta$:
-$$\text{MutationType} = \begin{cases}
-\text{VENUE\_CHANGE} & \text{if } r_{\text{before}} \ne r_{\text{after}} \land (c, f, d, p) \text{ unchanged} \\
-\text{FACULTY\_SUBSTITUTION} & \text{if } f_{\text{before}} \ne f_{\text{after}} \land (c, r, d, p) \text{ unchanged} \\
-\text{TIME\_RESCHEDULE} & \text{if } (d, p)_{\text{before}} \ne (d, p)_{\text{after}} \\
-\text{COMPOSITE\_REALLOCATION} & \text{if multiple attributes changed}
-\end{cases}$$
+
+$$
+\text{MutationType} = \begin{cases}
+\text{VENUE-CHANGE} & \text{if } r_{\text{before}} \ne r_{\text{after}} \land (c, f, d, p) \text{ unchanged} \\
+\text{FACULTY-SUBSTITUTION} & \text{if } f_{\text{before}} \ne f_{\text{after}} \land (c, r, d, p) \text{ unchanged} \\
+\text{TIME-RESCHEDULE} & \text{if } (d, p)_{\text{before}} \ne (d, p)_{\text{after}} \\
+\text{COMPOSITE-REALLOCATION} & \text{if multiple attributes changed}
+\end{cases}
+$$
 
 **Computational Complexity**: Using hash index lookups, computing $\Delta$ across 1,000 slots requires **$O(N)$ time** and **$O(N)$ space** (completing in $< 2\text{ ms}$).
 
@@ -121,16 +147,35 @@ $$\text{MutationType} = \begin{cases}
 ### 2.2 Blast-Radius Resolution Matrix
 
 The agent constructs the impact graph $G_{\text{impact}} = (\Delta, \mathcal{U}, E)$ where $\mathcal{U}$ is the set of all human recipients:
-$$\mathcal{S}_{\text{affected}} = \bigcup_{e \in \Delta} \{ \pi_s(e) \}$$
-$$\mathcal{U}_{\text{recipients}} = \mathcal{U}_{\text{students}}(\mathcal{S}_{\text{affected}}) \cup \mathcal{U}_{\text{faculty}}(\Delta) \cup \mathcal{U}_{\text{lab\_staff}}(\Delta) \cup \mathcal{U}_{\text{floor}}(\Delta)$$
+
+$$
+\mathcal{S}_{\text{affected}} = \bigcup_{e \in \Delta} \{ \pi_s(e) \}
+$$
+
+$$
+\mathcal{U}_{\text{recipients}} = \mathcal{U}_{\text{students}}(\mathcal{S}_{\text{affected}}) \cup \mathcal{U}_{\text{faculty}}(\Delta) \cup \mathcal{U}_{\text{lab\_staff}}(\Delta) \cup \mathcal{U}_{\text{floor}}(\Delta)
+$$
 
 1. **Student Resolution**:
-   $$\mathcal{U}_{\text{students}} = \{ u \in \text{Students} \mid \text{Section}(u) \in \mathcal{S}_{\text{affected}} \}$$
+
+   $$
+   \mathcal{U}_{\text{students}} = \{ u \in \text{Students} \mid \text{Section}(u) \in \mathcal{S}_{\text{affected}} \}
+   $$
+
 2. **Faculty Resolution**:
-   $$\mathcal{U}_{\text{faculty}} = \bigcup_{e \in \Delta} \left( \pi_f(e_{\text{before}}) \cup \pi_f(e_{\text{after}}) \right)$$
+
+   $$
+   \mathcal{U}_{\text{faculty}} = \bigcup_{e \in \Delta} \left( \pi_f(e_{\text{before}}) \cup \pi_f(e_{\text{after}}) \right)
+   $$
+
    *(Both previous and newly assigned instructors are notified).*
+
 3. **Lab Technician Resolution**:
-   $$\mathcal{U}_{\text{lab\_staff}} = \{ u \in \text{LabTechs} \mid \text{SupervisesRoom}(u, r_{\text{before}}) \lor \text{SupervisesRoom}(u, r_{\text{after}}) \}$$
+
+   $$
+   \mathcal{U}_{\text{lab\_staff}} = \{ u \in \text{LabTechs} \mid \text{SupervisesRoom}(u, r_{\text{before}}) \lor \text{SupervisesRoom}(u, r_{\text{after}}) \}
+   $$
+
    Triggered if $\text{IsLab}(c) \lor r \in \mathcal{R}_{\text{labs}}$.
 
 ---
@@ -140,12 +185,26 @@ $$\mathcal{U}_{\text{recipients}} = \mathcal{U}_{\text{students}}(\mathcal{S}_{\
 When a student or teacher receives a rescheduled class notification via email, their calendar client (Google Calendar, Apple Calendar, Microsoft Outlook) must automatically update the existing event rather than creating a duplicate:
 
 1. **Stable Global Identifier (`UID`)**:
-   $$\text{UID}(s, c, \text{semester}) = \text{SHA256}(s \mathbin{\Vert} c \mathbin{\Vert} \text{SemesterID}) \mathbin{\Vert} \text{"@timetable.vignan.ac.in"}$$
+
+   $$
+   \text{UID}(s, c, \text{semester}) = \text{SHA256}(s \parallel c \parallel \text{SemesterID}) \parallel \text{@timetable.vignan.ac.in}
+   $$
+
 2. **Sequence Monotonic Increment**:
-   $$\text{SEQUENCE}_{V_{\text{new}}} = \text{SEQUENCE}_{V_{\text{old}}} + 1$$
+
+   $$
+   \text{SEQUENCE}_{V_{\text{new}}} = \text{SEQUENCE}_{V_{\text{old}}} + 1
+   $$
+
 3. **Recurrence & Status**:
-   $$\text{STATUS:CONFIRMED}$$
-   $$\text{METHOD:REQUEST}$$
+
+   $$
+   \text{STATUS:CONFIRMED}
+   $$
+
+   $$
+   \text{METHOD:REQUEST}
+   $$
 
 ---
 

@@ -127,28 +127,28 @@ To elevate the system from a promising prototype to an institutional-grade sched
 
 ```mermaid
 graph TD
-    subgraph Phase 0: Fatal Showstoppers (P0)
-        B1["Fix Section Daily Cap (≤5 bug) -> Dynamic Year Cap"]
+    subgraph P0 ["Phase 0: Fatal Showstoppers (P0)"]
+        B1["Fix Section Daily Cap (<=5 bug) -> Dynamic Year Cap"]
         B2["Enable Combined Cohorts in Solver -> Bundling Vars"]
-        B3["Add Excel Datetime & Monday Column Parsers"]
+        B3["Add Excel Datetime and Monday Column Parsers"]
     end
 
-    subgraph Phase 1: Institutional Core Invariants (P1)
-        C1["Implement Executive / Dean Morning Exclusion (≥P3)"]
-        C2["Enforce Strict Lab Start Invariants {1,3,4,6,7} & 3h Lunch Guard"]
-        C3["Decouple Tutorials: Allow Labs for Code Tutorials & Add P1/P6 Bookends"]
-        C4["Integrate 11 Cadres & Admin Relief in Data Models"]
+    subgraph P1 ["Phase 1: Institutional Core Invariants (P1)"]
+        C1["Implement Executive / Dean Morning Exclusion (>=P3)"]
+        C2["Enforce Strict Lab Start Invariants {1,3,4,6,7} and 3h Lunch Guard"]
+        C3["Decouple Tutorials: Allow Labs for Code Tutorials and Add P1/P6 Bookends"]
+        C4["Integrate 11 Cadres and Admin Relief in Data Models"]
     end
 
-    subgraph Phase 2: Pedagogical & Operational Polish (P2)
+    subgraph P2 ["Phase 2: Pedagogical and Operational Polish (P2)"]
         D1["Invert Diurnal Solver Objective (P3-P5 Theory, P6-P8 Active)"]
-        D2["Add Campus Block Transition Penalty (Zero-Transit & Lunch)"]
-        D3["Lock Wednesday P5 for Student Counselling & Mentoring"]
+        D2["Add Campus Block Transition Penalty (Zero-Transit and Lunch)"]
+        D3["Lock Wednesday P5 for Student Counselling and Mentoring"]
         D4["Ingest 59 Teaching Assistants for Lab Co-Teaching"]
     end
 
-    Phase 0 --> Phase 1
-    Phase 1 --> Phase 2
+    P0 --> P1
+    P1 --> P2
 ```
 
 ### Phase 0: P0 Fatal Showstoppers (Immediate Execution)

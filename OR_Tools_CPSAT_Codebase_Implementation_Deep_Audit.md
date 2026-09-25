@@ -37,17 +37,17 @@ sequenceDiagram
     Admin->>Service: Trigger Solve (Scope: "ALL", Timeout: 120s)
     
     rect rgb(240, 248, 255)
-        note over Service, DB: Step 1: Database Ingestion & Relationship Hydration
+        note over Service, DB: Step 1: Database Ingestion and Relationship Hydration
         Service->>DB: Query Section (is_active=True)
         Service->>DB: Query Room (is_available=True)
         Service->>DB: Query SectionSubject (selectinload: section, subject, faculty)
         Service->>DB: Query TimeSlot (non-blocked slots)
-        DB-->>Service: Hydrated Entities & Workload Requirements
+        DB-->>Service: Hydrated Entities and Workload Requirements
     end
 
     rect rgb(255, 245, 238)
-        note over Service, Prep: Step 2: Domain Pruning & Decision Variable Matrix
-        Service->>Prep: Filter usable slots (09:55 break & 12:40 lunch removed)
+        note over Service, Prep: Step 2: Domain Pruning and Decision Variable Matrix
+        Service->>Prep: Filter usable slots (09:55 break and 12:40 lunch removed)
         Prep->>Prep: Room compatibility pruning (Lab vs Classroom vs GPU)
         Prep->>Prep: Special anchor pruning (Minors/Honors WED/THU, 4th Yr SL/EL)
         Prep->>Solver: Initialize model = cp_model.CpModel()
@@ -56,8 +56,8 @@ sequenceDiagram
 
     rect rgb(245, 255, 245)
         note over Solver: Step 3: Constraint Encoding (HC-01 to HC-13)
-        Solver->>Solver: AddAtMostOne (Room clashes & Faculty double-booking)
-        Solver->>Solver: Add exact frequency (HC-04) & consecutive lab implications
+        Solver->>Solver: AddAtMostOne (Room clashes and Faculty double-booking)
+        Solver->>Solver: Add exact frequency (HC-04) and consecutive lab implications
         Solver->>Solver: Add anti-homogenization objective cost terms
     end
 
@@ -224,7 +224,7 @@ classDiagram
         +int subject_id
         +int room_id
         +int time_slot_id
-        +int[] faculty_ids
+        +List~int~ faculty_ids
     }
     class TimetableEntryFaculty {
         +int id

@@ -14,7 +14,7 @@ The **SmartClass Attendance Platform** decouples edge-based real-time video capt
 
 ```mermaid
 graph TD
-    subgraph Edge Classroom Deployment Tier
+    subgraph "Edge Classroom Deployment Tier"
         E1["RTSP Camera 01 (Door)"] -->|H.264 Video Stream| MC["MultiCameraCapture Pool"]
         E2["RTSP Camera 02 (Hall)"] -->|H.264 Video Stream| MC
         MC --> SG["Stream Governor: Temp & FPS Scaling"]
@@ -31,7 +31,7 @@ graph TD
         SQL -->|Reconnected| RDS
     end
 
-    subgraph API Gateway & Administrative Control Tier
+    subgraph "API Gateway and Administrative Control Tier"
         RDS --> FAPI["FastAPI Central Backend Gateway"]
         WEB["React 18 Dashboard (Web/Admin)"] -->|REST / WebSockets| FAPI
         ANDR["Android Student App (Kotlin/Compose)"] -->|mTLS REST API| FAPI
@@ -40,7 +40,7 @@ graph TD
         CACHE -->|Cache Miss| SV["Master Supervisor Orchestrator Agent"]
     end
 
-    subgraph LangGraph Multi-Agent Execution Engine
+    subgraph "LangGraph Multi-Agent Execution Engine"
         SV -->|Route Intent| A1["Agent 1: VLM Judge Graph"]
         SV -->|Route Intent| A2["Agent 2: OD Verifier Graph"]
         SV -->|Route Intent| A3["Agent 3: Substitute Dispatcher"]
@@ -49,15 +49,15 @@ graph TD
         SV -->|Route Intent| A7["Agent 7: Student RAG Graph"]
     end
 
-    subgraph Model Serving & Multi-Store Persistence
+    subgraph "Model Serving and Multi-Store Persistence"
         A1 -->|Inference Call| TRITON["NVIDIA Triton Inference Pool"]
         A4 -->|Inference Call| TRITON
-        A1 <--->|State Persist| DB[("PostgreSQL DB (checkpoints & events)")]
-        A2 <--->|State Persist| DB
-        A4 <--->|State Persist| DB
-        A5 <--->|Purge Embeddings| VDB[("FAISS / Milvus Vector Store")]
-        A5 <--->|Purge Cache Keys| CACHE
-        A5 <--->|Purge DB Records| DB
+        A1 <-->|State Persist| DB[("PostgreSQL DB (checkpoints & events)")]
+        A2 <-->|State Persist| DB
+        A4 <-->|State Persist| DB
+        A5 <-->|Purge Embeddings| VDB[("FAISS / Milvus Vector Store")]
+        A5 <-->|Purge Cache Keys| CACHE
+        A5 <-->|Purge DB Records| DB
     end
 ```
 
@@ -71,24 +71,24 @@ The Edge Vision Engine operates within a **33.33ms execution budget** per frame 
 graph TD
     A[Raw RTSP Ingestion] --> B[GStreamer CUDA Frame Decoder]
     B --> C{Stream Governor Status}
-    C -->|Normal Temp < 70C| D[Process Full 1080p Stream]
-    C -->|Warning Temp 70-80C| E[Scale to 720p & Skip Alternate Frames]
-    C -->|Critical Temp >= 80C| F[Drop to 10 FPS & Run Light MFN Model]
+    C -->|"Normal Temp < 70C"| D[Process Full 1080p Stream]
+    C -->|"Warning Temp 70-80C"| E["Scale to 720p and Skip Alternate Frames"]
+    C -->|"Critical Temp >= 80C"| F["Drop to 10 FPS and Run Light MFN Model"]
     
-    D --> G[SCRFD Face Detection (TensorRT FP16)]
+    D --> G["SCRFD Face Detection (TensorRT FP16)"]
     E --> G
     F --> G
     
-    G -->|BBox & Keypoints| H[ByteTrack Kalman-Filtered Tracker]
-    H -->|Confirmed Track ID| I[ArcFace 5-Point Affine Alignment (112x112)]
-    I --> J[Laplacian Blur Quality & Motion Liveness Check]
+    G -->|"BBox and Keypoints"| H["ByteTrack Kalman-Filtered Tracker"]
+    H -->|"Confirmed Track ID"| I["ArcFace 5-Point Affine Alignment (112x112)"]
+    I --> J["Laplacian Blur Quality and Motion Liveness Check"]
     
-    J -->|Pass Q >= 0.25| K[AdaFace + MobileFaceNet Feature Extraction]
-    J -->|Fail Q < 0.25| L[Drop Frame Crop]
+    J -->|"Pass Q >= 0.25"| K["AdaFace + MobileFaceNet Feature Extraction"]
+    J -->|"Fail Q < 0.25"| L[Drop Frame Crop]
     
-    K -->|512-D L2 Vector| M[FAISS Vector Index Similarity Search]
-    M --> N[9-Feature Identity Evidence Engine]
-    N -->|Aggregate Score >= 0.85| O[Ed25519 TPM Attestation Signature]
+    K -->|"512-D L2 Vector"| M["FAISS Vector Index Similarity Search"]
+    M --> N["9-Feature Identity Evidence Engine"]
+    N -->|"Aggregate Score >= 0.85"| O["Ed25519 TPM Attestation Signature"]
     O --> P{Check Connection Health}
     P -->|Online| Q[Push to Redis Stream]
     P -->|Offline| R[Buffer in SQLite WAL Offline Queue]
@@ -107,7 +107,7 @@ Low-confidence inferences ($P < 0.85$) or high-risk DB actions automatically tri
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING : API POST Trigger Request
-    PENDING --> RUNNING : Initialize checkpointer & thread_id
+    PENDING --> RUNNING : "Initialize checkpointer and thread_id"
     
     state RUNNING {
         [*] --> InspectGuardrails
@@ -116,8 +116,8 @@ stateDiagram-v2
         ExecuteNodeStep --> EvaluateConfidence : Step Execution Completed
     }
     
-    EvaluateConfidence --> COMPLETED : Confidence >= 0.85 & Low Risk
-    EvaluateConfidence --> INTERRUPTED_HITL : Confidence < 0.85 or HIGH_MUTATE Action
+    EvaluateConfidence --> COMPLETED : "Confidence >= 0.85 and Low Risk"
+    EvaluateConfidence --> INTERRUPTED_HITL : "Confidence < 0.85 or HIGH_MUTATE Action"
     
     state INTERRUPTED_HITL {
         [*] --> NativeInterruptGate : Call interrupt()
@@ -125,8 +125,8 @@ stateDiagram-v2
         PostgresSnapshot --> AwaitingHumanReview : Thread Awaiting Resume
     }
     
-    AwaitingHumanReview --> RESUMED : POST /api/v1/agents/resume/{thread_id}
-    RESUMED --> RUNNING : Load Snapshot & Pass Command(resume=True)
+    AwaitingHumanReview --> RESUMED : "POST /api/v1/agents/resume/{thread_id}"
+    RESUMED --> RUNNING : "Load Snapshot and Pass Command(resume=True)"
     
     RUNNING --> FAILED : Timeout / Max Steps Exceeded
     COMPLETED --> [*] : Commit Attendance Update
@@ -140,12 +140,12 @@ Visually compares borderline crops ($0.50 \le P < 0.85$) against enrolled photos
 
 ```mermaid
 graph TD
-    A[Start: Ingest Review Item] --> B[Retrieve Reference Enrollment Crops]
-    B --> C[Invoke Qwen2.5-VL Visual Comparison]
+    A["Start: Ingest Review Item"] --> B["Retrieve Reference Enrollment Crops"]
+    B --> C["Invoke Qwen2.5-VL Visual Comparison"]
     C --> D{Evaluate Similarity Score}
-    D -->|Score >= 0.85| E[Commit Attendance Event Override]
-    D -->|0.50 <= Score < 0.85| F[Call interrupt() Awaiting Admin Review]
-    D -->|Score < 0.50| G[Reject Match Event]
+    D -->|"Score >= 0.85"| E["Commit Attendance Event Override"]
+    D -->|"0.50 <= Score < 0.85"| F["Call interrupt() Awaiting Admin Review"]
+    D -->|"Score < 0.50"| G["Reject Match Event"]
     F -->|Admin Approves| E
     F -->|Admin Rejects| G
 ```
@@ -158,7 +158,7 @@ sequenceDiagram
     autonumber
     actor Student as Student (Web/Mobile App)
     participant API as FastAPI Backend (/api/v1/agents/trigger)
-    participant Agent as Agent 4: Dispute Resolver Graph
+    participant Agent as "Agent 4: Dispute Resolver Graph"
     participant FrameTool as RTSP Frame Retriever
     participant Model as AdaFace Model Server
     participant SHAP as SHAP Heatmap Visualizer
@@ -177,7 +177,7 @@ sequenceDiagram
         Agent->>DB: Override Attendance Record (Set status=PRESENT)
         DB-->>Agent: Transaction Committed
         Agent-->>API: Resolution: UPDATED_PRESENT
-        API-->>Student: Display Present Status & SHAP Proof
+        API-->>Student: Display Present Status and SHAP Proof
     else Score < 0.80
         Agent->>DB: Record Dispute Rejection (Set status=ABSENT)
         Agent-->>API: Resolution: REJECTED_ABSENT
@@ -190,7 +190,7 @@ Transactionally erases student biometric data across all persistence layers with
 
 ```mermaid
 graph TD
-    subgraph Deletion Pipeline
+    subgraph "Deletion Pipeline"
         REQ[Erasure Request] --> VAL[Validate Superadmin Role]
         VAL --> LOCK[Lock Student Record in PostgreSQL]
         LOCK --> P1[Execute SQL Database Purge]
@@ -199,7 +199,7 @@ graph TD
         P3 --> P4[Execute Redis Cache Eviction]
     end
 
-    subgraph Verification & Rollback Coordinator
+    subgraph "Verification and Rollback Coordinator"
         P4 --> VERIFY{Zero Residual Data Check?}
         VERIFY -->|Pass: Count == 0| COMMIT[Write Cryptographic Compliance Log]
         VERIFY -->|Fail: Count > 0| ROLLBACK[Execute Compensating Transaction Rollback]
@@ -220,16 +220,16 @@ stateDiagram-v2
     
     state CAPTURE_PREVIEW {
         [*] --> CHECK_FACE_COUNT
-        CHECK_FACE_COUNT -->|Exactly 1 Face| CHECK_POSE_LIGHTING
-        CHECK_FACE_COUNT -->|0 or >1 Faces| SHOW_WARNING_FACE_COUNT
-        CHECK_POSE_LIGHTING -->|Pitch/Yaw < 15 Deg & Exposure OK| QUALITY_PASS
-        CHECK_POSE_LIGHTING -->|Quality Check Failed| SHOW_WARNING_ALIGNMENT
+        CHECK_FACE_COUNT --> CHECK_POSE_LIGHTING : Exactly 1 Face
+        CHECK_FACE_COUNT --> SHOW_WARNING_FACE_COUNT : 0 or >1 Faces
+        CHECK_POSE_LIGHTING --> QUALITY_PASS : "Pitch/Yaw < 15 Deg and Exposure OK"
+        CHECK_POSE_LIGHTING --> SHOW_WARNING_ALIGNMENT : Quality Check Failed
     }
     
-    CAPTURE_PREVIEW --> HIGH_RES_JPEG : Capture Pressed & Quality Passed
+    CAPTURE_PREVIEW --> HIGH_RES_JPEG : "Capture Pressed and Quality Passed"
     HIGH_RES_JPEG --> GEOFENCE_CHECK : Verify WGS-84 Coordinates
-    GEOFENCE_CHECK -->|Inside Campus Bounds| UPLOAD_API : POST /api/v1/enrollment
-    GEOFENCE_CHECK -->|Outside Campus Bounds| REJECT_OUTSIDE : Alert User Outside Campus
+    GEOFENCE_CHECK --> UPLOAD_API : "Inside Campus Bounds: POST /api/v1/enrollment"
+    GEOFENCE_CHECK --> REJECT_OUTSIDE : "Outside Campus Bounds: Alert User"
     UPLOAD_API --> [*] : Enrollment Succeeded
 ```
 
@@ -239,8 +239,8 @@ Ensures students cannot mark attendance unless they are physically located insid
 ```mermaid
 sequenceDiagram
     autonumber
-    participant App as Mobile App (smartclass/)
-    participant GPS as LocationManager (WGS-84)
+    participant App as "Mobile App (smartclass/)"
+    participant GPS as "LocationManager (WGS-84)"
     participant BLE as BluetoothLeScanner
     participant API as Central FastAPI Server
     participant DB as PostgreSQL Database
@@ -251,7 +251,7 @@ sequenceDiagram
     App->>BLE: Scan for Classroom BLE Beacon (UUID: 0xFD12)
     BLE-->>App: Beacon Discovered (EDGE-A101, RSSI >= -75dBm)
     App->>API: POST /api/v1/attendance/mobile-mark (Student_ID, Beacon_ID)
-    API->>API: Validate HMAC Signature & Timetable Slot
+    API->>API: Validate HMAC Signature and Timetable Slot
     API->>DB: Insert Event Record (status='PRESENT_MOBILE_VERIFIED')
     DB-->>API: Transaction Committed
     API-->>App: HTTP 200 OK

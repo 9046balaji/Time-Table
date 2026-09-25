@@ -58,15 +58,15 @@ where:
 ```mermaid
 graph LR
     subgraph "Current Pure Boolean Approach (~443,520 Variables)"
-        V1[Slot P3 Bool] -->|model.Add.OnlyEnforceIf| V2[Slot P4 Bool]
-        V2 -->|model.Add.OnlyEnforceIf| V3[Slot P5 Bool]
-        note1["Relies on SAT clauses & indicators.<br/>Presolve takes 35s."]
+        V1["Slot P3 Bool"] -->|"model.Add.OnlyEnforceIf"| V2["Slot P4 Bool"]
+        V2 -->|"model.Add.OnlyEnforceIf"| V3["Slot P5 Bool"]
+        note1["Relies on SAT clauses and indicators.<br/>Presolve takes 35s."]
     end
 
     subgraph "Target Hybrid Interval Approach (~35,000 Variables)"
         Interval["Single Optional Interval Variable<br/>start: [0..45], duration: 3, is_present: b"]
         Interval --> NoOverlap["Global AddNoOverlap(Room_Intervals)<br/>Global AddNoOverlap(Teacher_Intervals)"]
-        note2["Uses energetic reasoning & edge-finding.<br/>Presolve takes 2.8s."]
+        note2["Uses energetic reasoning and edge-finding.<br/>Presolve takes 2.8s."]
     end
 ```
 

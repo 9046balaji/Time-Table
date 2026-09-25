@@ -24,33 +24,39 @@ The agent-solver ecosystem operates across four interconnected tiers:
 
 ```mermaid
 graph TB
-    subgraph "Tier 1: High-Level Orchestration & Commands"
-        Operator[Academic Dean / Coordinator] --> AgentService[AgentService<br/>backend/app/services/agent_service.py]
-        AgentService --> Arbiter[MasterArbiterAgent<br/>backend/app/services/multi_agent_scheduler.py]
+    subgraph "Tier 1: High-Level Orchestration and Commands"
+        Operator["Academic Dean / Coordinator"] --> AgentService["AgentService<br/>backend/app/services/agent_service.py"]
+        AgentService --> Arbiter["MasterArbiterAgent<br/>backend/app/services/multi_agent_scheduler.py"]
     end
 
     subgraph "Tier 2: Combinatorial Computation Engine"
-        Arbiter <-->|Triggers solve_local_repair| Solver[CPSATSolver<br/>backend/solver/csat_solver.py]
-        ExamAgent[ExamSchedulerAgent<br/>backend/app/services/exam_scheduler_agent.py] -->|Native cp_model.CpModel| ORTools[Google OR-Tools Engine]
-        Decomposer[HierarchicalDecomposer<br/>backend/app/solver/hierarchical_decomposer.py] -->|Intra-Year Micro-Solves| Solver
+        Arbiter <-->|"Triggers solve_local_repair"| Solver["CPSATSolver<br/>backend/solver/csat_solver.py"]
+        ExamAgent["ExamSchedulerAgent<br/>backend/app/services/exam_scheduler_agent.py"] -->|"Native cp_model.CpModel"| ORTools["Google OR-Tools Engine"]
+        Decomposer["HierarchicalDecomposer<br/>backend/app/solver/hierarchical_decomposer.py"] -->|"Intra-Year Micro-Solves"| Solver
     end
 
     subgraph "Tier 3: The 7-Agent Supervisory Audit Board"
-        Solver -->|Outputs Candidate Timetable| SCA[SectionCurriculumAgent<br/>HC-09, HC-10, Quotas]
-        Solver -->|Outputs Candidate Timetable| FWA[FacultyWorkloadAgent<br/>HC-02, HC-11 AICTE, Fatigue]
-        Solver -->|Outputs Candidate Timetable| VBA[VenueBlockAgent<br/>HC-01, HC-05, HC-06 Labs]
-        Solver -->|Outputs Candidate Timetable| TFA[TemporalFlowAgent<br/>HC-07 Breaks, HC-08 Labs]
-        Solver -->|Outputs Candidate Timetable| SWA[StudentWelfareAgent<br/>SC-03 Gaps, SC-04 Fatigue]
-        Solver -->|Outputs Candidate Timetable| LTIA[LabTechInfraAgent<br/>GPU Lab Maintenance]
-        Solver -->|Outputs Candidate Timetable| VA[ValidatorAgent<br/>ConflictChecker Ground Truth]
+        Solver -->|"Outputs Candidate Timetable"| SCA["SectionCurriculumAgent<br/>HC-09, HC-10, Quotas"]
+        Solver -->|"Outputs Candidate Timetable"| FWA["FacultyWorkloadAgent<br/>HC-02, HC-11 AICTE, Fatigue"]
+        Solver -->|"Outputs Candidate Timetable"| VBA["VenueBlockAgent<br/>HC-01, HC-05, HC-06 Labs"]
+        Solver -->|"Outputs Candidate Timetable"| TFA["TemporalFlowAgent<br/>HC-07 Breaks, HC-08 Labs"]
+        Solver -->|"Outputs Candidate Timetable"| SWA["StudentWelfareAgent<br/>SC-03 Gaps, SC-04 Fatigue"]
+        Solver -->|"Outputs Candidate Timetable"| LTIA["LabTechInfraAgent<br/>GPU Lab Maintenance"]
+        Solver -->|"Outputs Candidate Timetable"| VA["ValidatorAgent<br/>ConflictChecker Ground Truth"]
     end
 
-    subgraph "Tier 4: Transactional Persistence & Guard"
-        VA -->|7/7 Unanimous Approval Required| WriteTools[write_tools.py<br/>Row-Locking with_for_update]
-        WriteTools --> DB[(PostgreSQL Database<br/>timetable_entries)]
+    subgraph "Tier 4: Transactional Persistence and Guard"
+        VA -->|"7/7 Unanimous Approval Required"| WriteTools["write_tools.py<br/>Row-Locking with_for_update"]
+        WriteTools --> DB[("PostgreSQL Database<br/>timetable_entries")]
     end
 
-    SCA & FWA & VBA & TFA & SWA & LTIA & VA -->|Critiques & Veto Ballots| Arbiter
+    SCA -->|"Critiques and Veto Ballots"| Arbiter
+    FWA -->|"Critiques and Veto Ballots"| Arbiter
+    VBA -->|"Critiques and Veto Ballots"| Arbiter
+    TFA -->|"Critiques and Veto Ballots"| Arbiter
+    SWA -->|"Critiques and Veto Ballots"| Arbiter
+    LTIA -->|"Critiques and Veto Ballots"| Arbiter
+    VA -->|"Critiques and Veto Ballots"| Arbiter
 ```
 
 ---

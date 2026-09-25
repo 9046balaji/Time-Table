@@ -31,50 +31,58 @@ The diagram below illustrates how every agent, solver, tool, and client communic
 
 ```mermaid
 graph TB
-    subgraph "External Actors & Interfaces"
-        UI[Next.js 14 Frontend<br/>Interactive Drag-and-Drop & Polling]
-        WS[FastAPI WebSocket Hub<br/>Real-Time Progress & Telemetry]
-        LLM[Laya / Gemini LLM Engine<br/>Cognitive Tool Calling & OODA Loop]
+    subgraph "External Actors and Interfaces"
+        UI["Next.js 14 Frontend<br/>Interactive Drag-and-Drop & Polling"]
+        WS["FastAPI WebSocket Hub<br/>Real-Time Progress & Telemetry"]
+        LLM["Laya / Gemini LLM Engine<br/>Cognitive Tool Calling & OODA Loop"]
     end
 
-    subgraph "Execution & Worker Runtime"
-        API[FastAPI Async Endpoints<br/>REST Services & Session Handlers]
-        Celery[Celery Distributed Workers<br/>8 Concurrent Solver Tasks]
-        AgentSociety[15-Agent Autonomous Society<br/>Peer Audits & Consensus Voting]
+    subgraph "Execution and Worker Runtime"
+        API["FastAPI Async Endpoints<br/>REST Services & Session Handlers"]
+        Celery["Celery Distributed Workers<br/>8 Concurrent Solver Tasks"]
+        AgentSociety["15-Agent Autonomous Society<br/>Peer Audits & Consensus Voting"]
     end
 
-    subgraph "Locking & Coordination Layer"
-        AdvLock[PostgreSQL Advisory Locks<br/>pg_advisory_xact_lock: Section & Room Scopes]
-        RowLock[Pessimistic Row Locks<br/>SELECT ... FOR UPDATE (Deadlock Risk)]
-        OCC[Optimistic Concurrency Control<br/>Version Tokens & ETags]
+    subgraph "Locking and Coordination Layer"
+        AdvLock["PostgreSQL Advisory Locks<br/>pg_advisory_xact_lock: Section & Room Scopes"]
+        RowLock["Pessimistic Row Locks<br/>SELECT ... FOR UPDATE (Deadlock Risk)"]
+        OCC["Optimistic Concurrency Control<br/>Version Tokens & ETags"]
     end
 
-    subgraph "Data Access & Persistence Engine"
-        TTS[TimetableService<br/>Eager Joins & Seed Cache Fallback]
-        WT[write_tools.py<br/>Atomic Mutations & Publish Engine]
-        TR[ToolRegistry<br/>19 SQL Query Tools & Snapshot Store]
-        SolverDB[solve_service.py<br/>Solver Ingestion & Result Publishing]
+    subgraph "Data Access and Persistence Engine"
+        TTS["TimetableService<br/>Eager Joins & Seed Cache Fallback"]
+        WT["write_tools.py<br/>Atomic Mutations & Publish Engine"]
+        TR["ToolRegistry<br/>19 SQL Query Tools & Snapshot Store"]
+        SolverDB["solve_service.py<br/>Solver Ingestion & Result Publishing"]
     end
 
-    subgraph "Database & Storage Subsystem"
-        Pool[SQLAlchemy Async Engine<br/>Pool Size: 20, Max Overflow: 10]
-        PgBouncer[PgBouncer / Supavisor<br/>Transaction Pooling (Recommended)]
-        PG[(PostgreSQL 16 Database<br/>timetable_entries, versions, agents)]
-        Redis[(Redis 7 Cluster<br/>Working Memory & Cache-Aside L1)]
+    subgraph "Database and Storage Subsystem"
+        Pool["SQLAlchemy Async Engine<br/>Pool Size: 20, Max Overflow: 10"]
+        PgBouncer["PgBouncer / Supavisor<br/>Transaction Pooling (Recommended)"]
+        PG[("PostgreSQL 16 Database<br/>timetable_entries, versions, agents")]
+        Redis[("Redis 7 Cluster<br/>Working Memory & Cache-Aside L1")]
     end
 
     UI --> API
     WS <--> API
     LLM --> API
-    API --> TTS & WT & TR
+    API --> TTS
+    API --> WT
+    API --> TR
     Celery --> SolverDB
-    AgentSociety --> TR & WT
+    AgentSociety --> TR
+    AgentSociety --> WT
     SolverDB --> WT
     
-    WT --> AdvLock & RowLock & OCC
-    TTS & WT & TR --> Pool
+    WT --> AdvLock
+    WT --> RowLock
+    WT --> OCC
+    TTS --> Pool
+    WT --> Pool
+    TR --> Pool
     SolverDB --> Pool
-    Pool --> PgBouncer --> PG
+    Pool --> PgBouncer
+    PgBouncer --> PG
     TTS <--> Redis
 ```
 

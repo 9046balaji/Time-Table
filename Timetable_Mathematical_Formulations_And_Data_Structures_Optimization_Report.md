@@ -35,51 +35,108 @@ Let:
 - $\mathcal{F}$ be the set of faculty members ($|\mathcal{F}| \approx 80$).
 
 The primary decision variable is binary:
-$$x_{s, c, r, t} \in \{0, 1\} \quad \forall s \in \mathcal{S}, c \in \mathcal{C}_s, r \in \mathcal{R}_{\text{pool}}(c), t \in \mathcal{T}$$
+
+$$
+x_{s, c, r, t} \in \{0, 1\} \quad \forall s \in \mathcal{S}, c \in \mathcal{C}_s, r \in \mathcal{R}_{\text{pool}}(c), t \in \mathcal{T}
+$$
+
 where $x_{s, c, r, t} = 1$ if section $s$ is scheduled for course $c$ in room $r$ at time slot $t$, and $0$ otherwise.
 
 #### Hard Constraints Formulated in Solver
 1. **HC-01: Room Conflict Free (At most one session per room per slot)**:
-   $$\sum_{s \in \mathcal{S}} \sum_{c \in \mathcal{C}_s} x_{s, c, r, t} \le 1 \quad \forall r \in \mathcal{R} \setminus \{\text{VIRTUAL\_LIB}\}, \forall t \in \mathcal{T}$$
+
+   $$
+   \sum_{s \in \mathcal{S}} \sum_{c \in \mathcal{C}_s} x_{s, c, r, t} \le 1 \quad \forall r \in \mathcal{R} \setminus \{\text{VIRTUAL-LIB}\}, \forall t \in \mathcal{T}
+   $$
+
    Implemented via `model.AddAtMostOne(vars_by_room_slot[(r, t)])`.
 
 2. **HC-02: Faculty Double-Booking Guard**:
-   $$\sum_{s \in \mathcal{S}} \sum_{c \in \mathcal{C}_s \cap \text{Teaches}(f)} \sum_{r \in \mathcal{R}} x_{s, c, r, t} \le 1 \quad \forall f \in \mathcal{F}, \forall t \in \mathcal{T}$$
+
+   $$
+   \sum_{s \in \mathcal{S}} \sum_{c \in \mathcal{C}_s \cap \text{Teaches}(f)} \sum_{r \in \mathcal{R}} x_{s, c, r, t} \le 1 \quad \forall f \in \mathcal{F}, \forall t \in \mathcal{T}
+   $$
+
    Implemented via `model.AddAtMostOne(vars_by_fac_slot[(f, t)])`.
 
 3. **HC-03: Section Conflict Free (At most one course per student cohort per slot)**:
-   $$\sum_{c \in \mathcal{C}_s} \sum_{r \in \mathcal{R}} x_{s, c, r, t} \le 1 \quad \forall s \in \mathcal{S}, \forall t \in \mathcal{T}$$
+
+   $$
+   \sum_{c \in \mathcal{C}_s} \sum_{r \in \mathcal{R}} x_{s, c, r, t} \le 1 \quad \forall s \in \mathcal{S}, \forall t \in \mathcal{T}
+   $$
+
    Implemented via `model.AddAtMostOne(vars_by_sec_slot[(s, t)])`.
 
 4. **HC-04: Subject Frequency Equality (Demand Satisfaction)**:
-   $$\sum_{r \in \mathcal{R}} \sum_{t \in \mathcal{T}} x_{s, c, r, t} = D_{s, c} \quad \forall s \in \mathcal{S}, c \in \mathcal{C}_s$$
+
+   $$
+   \sum_{r \in \mathcal{R}} \sum_{t \in \mathcal{T}} x_{s, c, r, t} = D_{s, c} \quad \forall s \in \mathcal{S}, c \in \mathcal{C}_s
+   $$
+
    where $D_{s, c} = \text{total\_slots\_needed}$ (typically 3 for theory, 2–3 for labs, 1 for library). Implemented via `model.Add(sum(vars) == D)`.
 
-5. **HC-08: Lab Consecutiveness & Same-Room Spatial Continuity**:
+5. **HC-08: Lab Consecutiveness and Same-Room Spatial Continuity**:
    For lab courses requiring $L \in \{2, 3\}$ continuous periods:
    Let $t_1 = (d, p)$ be a valid lab start period ($p \in \{1, 3, 4, 6, 7\}$) and $t_2 = (d, p+1)$.
-   $$x_{s, c, r, t_1} \implies x_{s, c, r, t_2} = 1 \quad \forall r \in \mathcal{R}_{\text{lab}}$$
-   Formulated in CP-SAT via indicator implication constraints:
-   $$\text{model.Add}(x_{s, c, r, t_2} == 1)\text{.OnlyEnforceIf}(x_{s, c, r, t_1})$$
-   $$\sum_{r \in \mathcal{R}} \sum_{t_1 \in \mathcal{T}_{\text{start}}} x_{s, c, r, t_1} = \left\lfloor \frac{D_{s, c}}{L} \right\rfloor$$
-   $$\sum_{t_1 \in \mathcal{T}_{\text{start}}(d)} \sum_{r \in \mathcal{R}} x_{s, c, r, t_1} \le 1 \quad \forall d \in \text{Days} \quad \text{(At most one lab session per day)}$$
 
-6. **HC-09 & HC-10: Faculty and Section Daily Teaching Caps**:
-   $$\sum_{t \in \mathcal{T}(d)} \sum_{s, c \in \text{Teaches}(f)} \sum_{r} x_{s, c, r, t} \le K_{\text{fac\_daily}} \quad (K_{\text{fac\_daily}} = 5)$$
-   $$\sum_{t \in \mathcal{T}_{\text{teach}}(d)} \sum_{c \in \mathcal{C}_s^{\text{teaching}}} \sum_{r} x_{s, c, r, t} \le K_{\text{sec\_daily}} \quad (K_{\text{sec\_daily}} = 5)$$
+   $$
+   x_{s, c, r, t_1} \implies x_{s, c, r, t_2} = 1 \quad \forall r \in \mathcal{R}_{\text{lab}}
+   $$
+
+   Formulated in CP-SAT via indicator implication constraints:
+
+   $$
+   \text{model.Add}(x_{s, c, r, t_2} == 1)\text{.OnlyEnforceIf}(x_{s, c, r, t_1})
+   $$
+
+   $$
+   \sum_{r \in \mathcal{R}} \sum_{t_1 \in \mathcal{T}_{\text{start}}} x_{s, c, r, t_1} = \left\lfloor \frac{D_{s, c}}{L} \right\rfloor
+   $$
+
+   $$
+   \sum_{t_1 \in \mathcal{T}_{\text{start}}(d)} \sum_{r \in \mathcal{R}} x_{s, c, r, t_1} \le 1 \quad \forall d \in \text{Days} \quad \text{(At most one lab session per day)}
+   $$
+
+6. **HC-09 and HC-10: Faculty and Section Daily Teaching Caps**:
+
+   $$
+   \sum_{t \in \mathcal{T}(d)} \sum_{s, c \in \text{Teaches}(f)} \sum_{r} x_{s, c, r, t} \le K_{\text{fac-daily}} \quad (K_{\text{fac-daily}} = 5)
+   $$
+
+   $$
+   \sum_{t \in \mathcal{T}_{\text{teach}}(d)} \sum_{c \in \mathcal{C}_s^{\text{teaching}}} \sum_{r} x_{s, c, r, t} \le K_{\text{sec-daily}} \quad (K_{\text{sec-daily}} = 5)
+   $$
 
 #### Multi-Objective Function Formulation
 The solver optimizes a scalarized linear objective function minimizing penalties and maximizing structural preferences:
-$$\min \mathcal{Z} = \sum_{s, c, r, t} \text{Cost}(s, c, r, t) \cdot x_{s, c, r, t}$$
+
+$$
+\min \mathcal{Z} = \sum_{s, c, r, t} \text{Cost}(s, c, r, t) \cdot x_{s, c, r, t}
+$$
+
 where the composite cost function decomposes into:
-$$\text{Cost}(s, c, r, t) = \text{Cost}_{\text{base}}(s, c, t) + \text{Cost}_{\text{GPU}}(c, r) + \text{Cost}_{\text{building}}(s, r) - \text{Bonus}_{\text{preferred\_lab}}(s, c, t)$$
+
+$$
+\text{Cost}(s, c, r, t) = \text{Cost}_{\text{base}}(s, c, t) + \text{Cost}_{\text{GPU}}(c, r) + \text{Cost}_{\text{building}}(s, r) - \text{Bonus}_{\text{preferred-lab}}(s, c, t)
+$$
 
 1. **Anti-Homogenization Temporal Spread**:
-   $$\text{Cost}_{\text{base}}(s, c, t) = p \cdot 8 + | \text{DayIndex}(t) - (2 \cdot \text{SecIndex}(s) \pmod 6) | \cdot 3$$
+
+   $$
+   \text{Cost}_{\text{base}}(s, c, t) = p \cdot 8 + | \text{DayIndex}(t) - (2 \cdot \text{SecIndex}(s) \pmod 6) | \cdot 3
+   $$
+
 2. **GPU Suitability (SC-06)**:
-   $$\text{Cost}_{\text{GPU}}(c, r) = \begin{cases} -15 & \text{if } c \in \text{GPU\_Courses} \land r \in \text{GPU\_Rooms} \\ +40 & \text{if } c \in \text{GPU\_Courses} \land r \notin \text{GPU\_Rooms} \\ 0 & \text{otherwise} \end{cases}$$
+
+   $$
+   \text{Cost}_{\text{GPU}}(c, r) = \begin{cases} -15 & \text{if } c \in \text{GPU-Courses} \land r \in \text{GPU-Rooms} \\ +40 & \text{if } c \in \text{GPU-Courses} \land r \notin \text{GPU-Rooms} \\ 0 & \text{otherwise} \end{cases}
+   $$
+
 3. **Lab Start Slot Rotation**:
-   $$\text{Cost}_{\text{lab\_start}}(s, p) = \begin{cases} 5 & \text{if } p = P_{\text{preferred}}(s) \\ 6 & \text{if } p = P_{\text{preferred}}(s) + 1 \\ 20 + 8 \cdot |p - P_{\text{preferred}}(s)| & \text{if } p \in \{1, 3, 4, 6, 7\} \\ 80 & \text{otherwise} \end{cases}$$
+
+   $$
+   \text{Cost}_{\text{lab-start}}(s, p) = \begin{cases} 5 & \text{if } p = P_{\text{preferred}}(s) \\ 6 & \text{if } p = P_{\text{preferred}}(s) + 1 \\ 20 + 8 \cdot |p - P_{\text{preferred}}(s)| & \text{if } p \in \{1, 3, 4, 6, 7\} \\ 80 & \text{otherwise} \end{cases}
+   $$
 
 ---
 
@@ -89,22 +146,44 @@ The genetic optimizer searches the candidate timetable manifold $(\mathcal{T})^{
 
 #### 1. Fitness Function Mathematical Form
 The scalar fitness function $F(\mathbf{X})$ is defined as:
-$$F(\mathbf{X}) = - \left( W_{\text{hard}} \cdot H(\mathbf{X}) + S(\mathbf{X}) \right)$$
+
+$$
+F(\mathbf{X}) = - \left( W_{\text{hard}} \cdot H(\mathbf{X}) + S(\mathbf{X}) \right)
+$$
+
 where:
 - $W_{\text{hard}} = 10,000$ is the heavy penalty weight ensuring strict separation between feasible and infeasible hyperplanes.
 - $H(\mathbf{X}) = \sum_{i=1}^{10} \mathbb{I}(\text{HC}_i \text{ violated})$ is the integer count of hard constraint collisions computed by `ConflictChecker`.
 - $S(\mathbf{X})$ is the cumulative soft constraint penalty:
-  $$S(\mathbf{X}) = 30 \sum_{f, d} \max(0, \text{Hours}(f, d) - 4) + 50 \sum_{f} \max(0, \text{WeeklyHours}(f) - \text{Cap}(f)) + 20 \sum_{s, d} \text{Gaps}(s, d)$$
+
+  $$
+  S(\mathbf{X}) = 30 \sum_{f, d} \max(0, \text{Hours}(f, d) - 4) + 50 \sum_{f} \max(0, \text{WeeklyHours}(f) - \text{Cap}(f)) + 20 \sum_{s, d} \text{Gaps}(s, d)
+  $$
+
   where student idle gap is calculated as:
-  $$\text{Gaps}(s, d) = \left( \max_{t \in \mathcal{T}(s, d)} p(t) - \min_{t \in \mathcal{T}(s, d)} p(t) + 1 \right) - |\mathcal{T}(s, d)|$$
+
+  $$
+  \text{Gaps}(s, d) = \left( \max_{t \in \mathcal{T}(s, d)} p(t) - \min_{t \in \mathcal{T}(s, d)} p(t) + 1 \right) - |\mathcal{T}(s, d)|
+  $$
 
 #### 2. Selection, Crossover & Mutation Operators
 - **Tournament Selection**: Given population $\mathcal{P}$ of size $N_p = 50$, sample $k=3$ individuals uniformly at random:
-  $$\mathbf{X}^* = \arg\max_{\mathbf{X} \in \{I_1, I_2, I_3\}} F(\mathbf{X})$$
+
+  $$
+  \mathbf{X}^* = \arg\max_{\mathbf{X} \in \{I_1, I_2, I_3\}} F(\mathbf{X})
+  $$
+
 - **Single-Point Crossover**: For parents $\mathbf{P}_1, \mathbf{P}_2 \in \mathbb{R}^{M}$ ($M \approx 1000$ slot assignments), choose cut point $k \sim \mathcal{U}(1, M-1)$:
-  $$\mathbf{Child} = \mathbf{P}_1[1 \dots k] \mathbin{\Vert} \mathbf{P}_2[k+1 \dots M]$$
+
+  $$
+  \mathbf{Child} = \mathbf{P}_1[1 \dots k] \parallel \mathbf{P}_2[k+1 \dots M]
+  $$
+
 - **Stochastic Mutation**: For each gene $g_i$ in an individual, mutate period assignment with probability $p_m = 0.05$:
-  $$p(g_i) \leftarrow \mathcal{U}(1, 8) \quad \text{if } r \sim \mathcal{U}(0, 1) < p_m$$
+
+  $$
+  p(g_i) \leftarrow \mathcal{U}(1, 8) \quad \text{if } r \sim \mathcal{U}(0, 1) < p_m
+  $$
 
 ---
 
@@ -116,18 +195,34 @@ Conflict checking reduces to partitioning the set of all assigned 5-tuples $(s, 
 - **Section Equivalence Class**: $[t, s]_{\text{sec}} = \{ a \in \mathcal{A} \mid \pi_t(a) = t \land \pi_s(a) = s \}$
 
 A conflict exists if and only if the cardinality of any projection class exceeds 1:
-$$\text{RoomClash}(t, r) \iff \big| [t, r]_{\text{room}} \big| > 1 \land r \notin \mathcal{R}_{\text{ignored}}$$
+
+$$
+\text{RoomClash}(t, r) \iff \big| [t, r]_{\text{room}} \big| > 1 \land r \notin \mathcal{R}_{\text{ignored}}
+$$
+
 The pairwise conflict count reported is:
-$$\text{TotalClashes}(t, r) = \frac{\big| [t, r]_{\text{room}} \big| \cdot (\big| [t, r]_{\text{room}} \big| - 1)}{2}$$
+
+$$
+\text{TotalClashes}(t, r) = \frac{\big| [t, r]_{\text{room}} \big| \cdot (\big| [t, r]_{\text{room}} \big| - 1)}{2}
+$$
 
 ---
 
 ### 1.4 Substitute Dispatcher Ranking Mathematics (`substitute_dispatcher.py`)
 
 The substitute candidate scoring formula computes a linear multi-attribute utility:
-$$\text{Score}(c) = \text{Base} + \Delta_{\text{eligibility}} + \Delta_{\text{subject}} + \Delta_{\text{fairness}} - \sum \text{Penalties}$$
+
+$$
+\text{Score}(c) = \text{Base} + \Delta_{\text{eligibility}} + \Delta_{\text{subject}} + \Delta_{\text{fairness}} - \sum \text{Penalties}
+$$
+
 Specifically:
-$$\text{Score}(c) = 50.0 + 20 \cdot \mathbb{I}_{\text{eligible}} + 25 \cdot \mathbb{I}_{\text{subject\_match}} + 15 \cdot \left(1.0 - \frac{\text{CurrentWeeklyHours}(c)}{\text{MaxRankHours}(c)}\right) - 60 \cdot \mathbb{I}_{\text{busy}} - 30 \cdot \mathbb{I}_{\text{over\_week}} - 20 \cdot \mathbb{I}_{\text{over\_day}}$$
+
+$$
+\text{Score}(c) = 50.0 + 20 \cdot \mathbb{I}_{\text{eligible}} + 25 \cdot \mathbb{I}_{\text{subject-match}} + 15 \cdot \left(1.0 - \frac{\text{CurrentWeeklyHours}(c)}{\text{MaxRankHours}(c)}\right) - 60 \cdot \mathbb{I}_{\text{busy}} - 30 \cdot \mathbb{I}_{\text{over-week}} - 20 \cdot \mathbb{I}_{\text{over-day}}
+$$
+
+Bounded on the interval $[0.0, 100.0]$.
 Bounded on the interval $[0.0, 100.0]$.
 
 ---
@@ -196,13 +291,28 @@ Synthesizing recent literature from the **International Conference on the Practi
 
 ### 3.1 64-Bit SIMD Bitset Timetable Matrix
 - In university timetabling, the temporal universe is discrete and bounded:
-  $$\text{Days} = 6 \quad (\text{MON}\dots\text{SAT}), \quad \text{Periods} = 8 \implies 6 \times 8 = 48 \text{ slots}$$
+
+  $$
+  \text{Days} = 6 \quad (\text{MON}\dots\text{SAT}), \quad \text{Periods} = 8 \implies 6 \times 8 = 48 \text{ slots}
+  $$
+
 - **Key Insight**: 48 discrete slots fit completely within a **single 64-bit integer (`uint64`)**!
-  $$\text{BitIndex}(\text{day}, \text{period}) = \text{DayOffset}(\text{day}) \times 8 + (\text{period} - 1)$$
-  $$\text{Bitmask} = 1 \ll \text{BitIndex}(\text{day}, \text{period})$$
+
+  $$
+  \text{BitIndex}(\text{day}, \text{period}) = \text{DayOffset}(\text{day}) \times 8 + (\text{period} - 1)
+  $$
+
+  $$
+  \text{Bitmask} = 1 \ll \text{BitIndex}(\text{day}, \text{period})
+  $$
+
 - **Zero-Allocation Conflict Detection**:
   Checking whether a faculty member $f$ is already occupied at any slot in a candidate schedule $S_{\text{cand}}$ requires **one single CPU instruction**:
-  $$\text{Conflict} \iff \left( \text{Mask}_{\text{faculty}} \mathbin{\&} \text{Mask}_{\text{cand}} \right) \ne 0$$
+
+  $$
+  \text{Conflict} \iff \left( \text{Mask}_{\text{faculty}} \land \text{Mask}_{\text{cand}} \right) \ne 0
+  $$
+
   This operates in **0.3 nanoseconds (1 clock cycle)** on x86-64 / ARM processors, completely eliminating dictionary hash lookups!
 
 ### 3.2 Logic-Based Benders Decomposition (LBBD) for Large-Scale Solves
@@ -214,7 +324,11 @@ Standard monolithic CP-SAT scales exponentially when room assignment variables a
   This is modeled as a **Maximum Bipartite Matching Problem** and solved in polynomial time $O(E\sqrt{V})$ using the **Hopcroft-Karp algorithm**.
 - **Benders Cut Generation**:
   If the maximum matching size $|\mathcal{M}_t| < |\mathcal{A}_t|$, a valid Benders combinatorial cut is returned to the Master Problem:
-  $$\sum_{c \in \mathcal{A}_t^{\text{infeasible}}} y_{c, t} \le |\mathcal{R}_{\text{compatible}}|$$
+
+  $$
+  \sum_{c \in \mathcal{A}_t^{\text{infeasible}}} y_{c, t} \le |\mathcal{R}_{\text{compatible}}|
+  $$
+
   This cuts off entire hyperplanes of infeasible search spaces without exploring room combinations.
 
 ### 3.3 Graph Coloring Bounds & Chromatic Number Feasibility Pre-Check
@@ -233,7 +347,11 @@ Before invoking CP-SAT:
 Identical computer labs (e.g., Room 611 and Room 612 with identical capacity 60 and computer equipment) introduce $2^{48}$ symmetric permutations into the branch-and-bound tree.
 **Mathematical Formulation**:
 For any two identical venues $r_1, r_2 \in \mathcal{R}_{\text{identical}}$:
-$$\sum_{t=1}^{k} \sum_{s, c} x_{s, c, r_1, t} \ge \sum_{t=1}^{k} \sum_{s, c} x_{s, c, r_2, t} \quad \forall k \in \{1, \dots, 48\}$$
+
+$$
+\sum_{t=1}^{k} \sum_{s, c} x_{s, c, r_1, t} \ge \sum_{t=1}^{k} \sum_{s, c} x_{s, c, r_2, t} \quad \forall k \in \{1, \dots, 48\}
+$$
+
 This forces the CP-SAT engine to allocate $r_1$ prior to $r_2$, collapsing symmetric subtrees and speeding up convergence by **$4\times$ to $10\times$**.
 
 ---
@@ -242,14 +360,22 @@ This forces the CP-SAT engine to allocate $r_1$ prior to $r_2$, collapsing symme
 Currently, soft constraints are lumped into a single linear sum, allowing high penalties in one dimension to hide behind small bonuses in another.
 **Mathematical Formulation**:
 Let $f_1(\mathbf{x}) = \text{FacultyDailyLoadExcess}$, $f_2(\mathbf{x}) = \text{StudentIdleGaps}$, $f_3(\mathbf{x}) = \text{TransitPenalty}$, with utopia points $z_i^*$ and weights $w_i > 0$:
-$$\min \left[ \max_{i=1 \dots 3} \left\{ w_i (f_i(\mathbf{x}) - z_i^*) \right\} + \rho \sum_{i=1}^{3} w_i (f_i(\mathbf{x}) - z_i^*) \right]$$
+
+$$
+\min \left[ \max_{i=1 \dots 3} \left\{ w_i (f_i(\mathbf{x}) - z_i^*) \right\} + \rho \sum_{i=1}^{3} w_i (f_i(\mathbf{x}) - z_i^*) \right]
+$$
+
 where $\rho > 0$ is a small scalar ($10^{-4}$) ensuring Pareto-optimality (non-dominated solutions).
 
 ---
 
 ### 4.3 Shannon Entropy Schedule Dispersion Metric
 To measure how evenly course sessions are distributed across the week:
-$$H(s) = - \sum_{d \in \text{Days}} p(s, d) \cdot \log_2 p(s, d)$$
+
+$$
+H(s) = - \sum_{d \in \text{Days}} p(s, d) \cdot \log_2 p(s, d)
+$$
+
 where $p(s, d) = \frac{\text{Sessions}(s, d)}{\sum_{d'} \text{Sessions}(s, d')}$.
 Maximal entropy $H_{\max} = \log_2(6) \approx 2.585$ bits corresponds to a perfectly balanced 6-day academic schedule.
 
@@ -294,7 +420,11 @@ For tracking connected components of sections that share elective cohorts or joi
 
 ### 5.6 All-Pairs Shortest Path Distance Matrix for Campus Venues
 Replaces hardcoded floor comparisons with a precomputed static 2D distance matrix:
-$$D[r_1, r_2] = \text{WalkingMeters}(r_1, r_2) + 30 \cdot |\text{Floor}(r_1) - \text{Floor}(r_2)|$$
+
+$$
+D[r_1, r_2] = \text{WalkingMeters}(r_1, r_2) + 30 \cdot |\text{Floor}(r_1) - \text{Floor}(r_2)|
+$$
+
 Stored as a contiguous 2D NumPy array `np.ndarray[uint16]` of size $35 \times 35$ (only 2.4 KB, fits completely in CPU L1 data cache).
 
 ---
@@ -641,20 +771,20 @@ class CampusSpatialMatrix:
 
 ```mermaid
 gantt
-    title Mathematics & Data Structures Refactoring Roadmap
+    title "Mathematics and Data Structures Refactoring Roadmap"
     dateFormat  YYYY-MM-DD
-    section Phase 1: High-Speed Bitset & Conflict Engine
-    Deploy BitsetTimetable & FastScheduleRegistry     :crit, 2026-10-01, 10d
-    Refactor ConflictChecker to use Bitset Operations  :2026-10-10, 10d
-    section Phase 2: Combinatorial & Graph Algorithms
-    Implement Hopcroft-Karp Bipartite Room Assigner    :2026-10-20, 12d
-    Deploy Bron-Kerbosch Clique Feasibility Pre-Check  :2026-11-01, 8d
+    section Phase 1: High-Speed Bitset and Conflict Engine
+    Deploy BitsetTimetable and FastScheduleRegistry     :crit, p1_1, 2026-10-01, 10d
+    Refactor ConflictChecker to use Bitset Operations  :p1_2, 2026-10-10, 10d
+    section Phase 2: Combinatorial and Graph Algorithms
+    Implement Hopcroft-Karp Bipartite Room Assigner    :p2_1, 2026-10-20, 12d
+    Deploy Bron-Kerbosch Clique Feasibility Pre-Check  :p2_2, 2026-11-01, 8d
     section Phase 3: Solver Mathematical Upgrades
-    Inject Room Symmetry-Breaking Constraints into CP-SAT :2026-11-10, 10d
-    Augmented Chebyshev Multi-Objective Pareto Scalarization :2026-11-20, 12d
-    section Phase 4: NumPy & Cache Architecture
-    Deploy CampusSpatialMatrix (2D uint16 L1 Cache)    :2026-12-05, 7d
-    Refactor Genetic Algorithm Chromosomes to NumPy uint16 :2026-12-12, 14d
+    Inject Room Symmetry-Breaking Constraints into CP-SAT :p3_1, 2026-11-10, 10d
+    Augmented Chebyshev Multi-Objective Pareto Scalarization :p3_2, 2026-11-20, 12d
+    section Phase 4: NumPy and Cache Architecture
+    Deploy CampusSpatialMatrix (2D uint16 L1 Cache)    :p4_1, 2026-12-05, 7d
+    Refactor Genetic Algorithm Chromosomes to NumPy uint16 :p4_2, 2026-12-12, 14d
 ```
 
 ---

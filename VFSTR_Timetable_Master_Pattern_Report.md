@@ -498,14 +498,14 @@ In `ROOMS TIME TABLE.xlsx`, **30 section double-bookings** were discovered where
 
 ```mermaid
 graph TD
-    subgraph Data Ingestion Tier
-        XLS1["Faculty Allotment XLSX"] --> P1["Excel Parser: Normalize Dates & Formulas"]
+    subgraph "Data Ingestion Tier"
+        XLS1["Faculty Allotment XLSX"] --> P1["Excel Parser: Normalize Dates and Formulas"]
         XLS2["Rooms Timetable XLSX"] --> P2["Room Matrix Parser: Fix Mon Offset"]
         P1 --> DB[("PostgreSQL 16: Canonical State")]
         P2 --> DB
     end
 
-    subgraph Optimization Engine Tier
+    subgraph "Optimization Engine Tier"
         DB --> PRE["Pre-Flight Conflict Checker (O(N) Hash)"]
         PRE --> CP["Google OR-Tools CP-SAT Solver"]
         CP --> HC["Hard Constraint Engine (HC-01..HC-10)"]
@@ -513,9 +513,9 @@ graph TD
         CP --> CEL["Celery Async Worker Pool"]
     end
 
-    subgraph Real-Time Delivery Tier
+    subgraph "Real-Time Delivery Tier"
         CEL --> WS["WebSocket Progress Stream (/solve/stream)"]
-        CEL --> OUT["Conflict-Free Export (Merged Excel & PDF)"]
+        CEL --> OUT["Conflict-Free Export (Merged Excel and PDF)"]
         WS --> UI["Next.js 14 Interactive Timetable Workbench"]
     end
 ```

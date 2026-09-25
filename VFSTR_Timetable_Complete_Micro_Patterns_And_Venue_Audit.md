@@ -83,13 +83,15 @@ The user specifically cautioned: *"lab class rooms mean 2 rours combined but do 
 
 ```mermaid
 graph TD
-    subgraph Practical Laboratory Block
+    subgraph "Practical Laboratory Block"
         L1["Period X (Lab Start)"] --- L2["Period X+1 (Lab End)"]
-        L1 & L2 --> LAB_ROOM["Physical Lab Room ('L': 604, 605, 606, AFTF-12..14)"]
-        L1 & L2 --> FAC_PAIR["Staffing: 2 to 3 Co-Instructors (Faculty + TAs)"]
+        L1 --> LAB_ROOM["Physical Lab Room ('L': 604, 605, 606, AFTF-12..14)"]
+        L2 --> LAB_ROOM
+        L1 --> FAC_PAIR["Staffing: 2 to 3 Co-Instructors (Faculty + TAs)"]
+        L2 --> FAC_PAIR
     end
 
-    subgraph Tutorial Problem Session
+    subgraph "Tutorial Problem Session"
         T1["Period Y (Single 1h Hour)"] --> TUT_ROOM["Dual-Personality Venue: Regular Classroom ('R': 607, 614) OR Lab ('L': 601, 611)"]
         T1 --> FAC_SINGLE["Staffing: 1 Primary Instructor + Optional TA"]
     end

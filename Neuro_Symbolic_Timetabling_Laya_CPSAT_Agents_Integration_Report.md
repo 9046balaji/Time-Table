@@ -32,16 +32,16 @@ The diagram below illustrates the end-to-end integration lifecycle across Laya, 
 
 ```mermaid
 graph TB
-    subgraph "Phase 1: Cognitive Directive & Dynamic Weighting"
-        UserDirective[Operator Directive / Scope] --> LayaTuner[Laya Objective Tuner<br/>33ms inference]
-        LayaTuner -->|Outputs exact SC-01..SC-10 weights| CPSATModel[CP-SAT Model Builder<br/>Variables, Hard Constraints HC-01..HC-13]
+    subgraph "Phase 1: Cognitive Directive and Dynamic Weighting"
+        UserDirective["Operator Directive / Scope"] --> LayaTuner["Laya Objective Tuner<br/>33ms inference"]
+        LayaTuner -->|"Outputs exact SC-01..SC-10 weights"| CPSATModel["CP-SAT Model Builder<br/>Variables, Hard Constraints HC-01..HC-13"]
     end
 
     subgraph "Phase 2: Neural Warm-Start Injection"
-        HistPatterns[(Historical Timetable Patterns)] --> LayaHinter[Laya Domain Hint Generator<br/>convaiinnovations/laya]
-        LayaHinter -->|Injects warm_start_hints into model.AddHint| CPSATModel
-        CPSATModel --> SolverRun[Google OR-Tools CpSolver.Solve<br/>8 Search Workers + Presolve Level 2]
-        SolverRun -->|Feasible Solution found in 12s instead of 90s| CandidateSchedule[Candidate Timetable<br/>1,000 Slots]
+        HistPatterns[("Historical Timetable Patterns")] --> LayaHinter["Laya Domain Hint Generator<br/>convaiinnovations/laya"]
+        LayaHinter -->|"Injects warm_start_hints into model.AddHint"| CPSATModel
+        CPSATModel --> SolverRun["Google OR-Tools CpSolver.Solve<br/>8 Search Workers + Presolve Level 2"]
+        SolverRun -->|"Feasible Solution found in 12s instead of 90s"| CandidateSchedule["Candidate Timetable<br/>1,000 Slots"]
     end
 
     subgraph "Phase 3: Multi-Agent Audit"
@@ -52,20 +52,25 @@ graph TB
         CandidateSchedule --> SWA[StudentWelfareAgent]
         CandidateSchedule --> LTIA[LabTechInfraAgent]
         
-        SCA & FWA & VBA & TFA & SWA & LTIA --> CritiquesPool[Pool of 15-20 Peer Critiques]
+        SCA --> CritiquesPool["Pool of 15-20 Peer Critiques"]
+        FWA --> CritiquesPool
+        VBA --> CritiquesPool
+        TFA --> CritiquesPool
+        SWA --> CritiquesPool
+        LTIA --> CritiquesPool
     end
 
-    subgraph "Phase 4: Laya Root-Cause Triage & Learned LNS"
-        CritiquesPool --> LayaRanker[Laya Root-Cause Bottleneck Ranker<br/>7.2ms Batched Forward Pass]
-        LayaRanker -->|Identifies #1 Primary Bottleneck| TargetConflict[Primary Root Conflict]
-        TargetConflict --> LayaLNS[Laya Neighborhood Selector<br/>Determines minimal slots to unfreeze]
-        LayaLNS --> LocalCPSAT[CP-SAT Local Repair Solver<br/>solve_local_repair with Displacement Bounds]
-        LocalCPSAT -->|Minimal-Displacement Fix| CandidateSchedule
+    subgraph "Phase 4: Laya Root-Cause Triage and Learned LNS"
+        CritiquesPool --> LayaRanker["Laya Root-Cause Bottleneck Ranker<br/>7.2ms Batched Forward Pass"]
+        LayaRanker -->|"Identifies #1 Primary Bottleneck"| TargetConflict["Primary Root Conflict"]
+        TargetConflict --> LayaLNS["Laya Neighborhood Selector<br/>Determines minimal slots to unfreeze"]
+        LayaLNS --> LocalCPSAT["CP-SAT Local Repair Solver<br/>solve_local_repair with Displacement Bounds"]
+        LocalCPSAT -->|"Minimal-Displacement Fix"| CandidateSchedule
     end
 
-    subgraph "Phase 5: Ground-Truth Verification & Atomic Commit"
-        CandidateSchedule --> GroundTruth[ConflictChecker.detect<br/>Mathematical Invariant Gate]
-        GroundTruth -->|0 Hard Clashes + 7/7 Unanimous Ballot| DB[(PostgreSQL Database<br/>with_for_update Row Locks)]
+    subgraph "Phase 5: Ground-Truth Verification and Atomic Commit"
+        CandidateSchedule --> GroundTruth["ConflictChecker.detect<br/>Mathematical Invariant Gate"]
+        GroundTruth -->|"0 Hard Clashes + 7/7 Unanimous Ballot"| DB[("PostgreSQL Database<br/>with_for_update Row Locks")]
     end
 ```
 

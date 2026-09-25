@@ -25,78 +25,93 @@ Building upon the solid mathematical foundation established in the repository ([
 
 ```mermaid
 graph TB
-    subgraph "Clients & External Signals"
+    subgraph "Clients and External Signals"
         WebUI[Next.js 14 Command Center]
         IoT[SmartClass IoT Vision & BLE Sensors]
         CLI[Admin CLI / Webhook Integrations]
     end
 
-    subgraph "Enterprise API Gateway & Security"
+    subgraph "Enterprise API Gateway and Security"
         APIGW[FastAPI Gateway + JWT/OIDC Auth]
         Guard[NeMo Input Sanitizer & Prompt Guard]
         RBAC[Fine-Grained RBAC Middleware]
     end
 
-    subgraph "Cognitive Router & Orchestration"
-        Router[Neuro-Symbolic Cognitive Router<br/>LLM + Pydantic Schema Tool Calling]
-        GraphEngine[LangGraph Cyclic State Machine<br/>Postgres Checkpointer & Resumption]
+    subgraph "Cognitive Router and Orchestration"
+        Router["Neuro-Symbolic Cognitive Router<br/>LLM + Pydantic Schema Tool Calling"]
+        GraphEngine["LangGraph Cyclic State Machine<br/>Postgres Checkpointer & Resumption"]
     end
 
     subgraph "15-Agent Autonomous Society"
-        subgraph "Curriculum & Faculty Layer"
+        subgraph "Curriculum and Faculty Layer"
             SCA[1. SectionCurriculumAgent]
             FWA[2. FacultyWorkloadAgent]
             SWA[5. StudentWelfareAgent]
         end
-        subgraph "Spatial & Physical Infrastructure"
+        subgraph "Spatial and Physical Infrastructure"
             VBA[3. VenueBlockAgent]
             LTIA[6. LabTechInfraAgent]
             RTA[12. RoomTelemetryAgent]
         end
-        subgraph "Temporal & Operations Layer"
+        subgraph "Temporal and Operations Layer"
             TFA[4. TemporalFlowAgent]
             SD[10. SubstituteDispatcher]
             ESA[11. ExamSchedulerAgent]
         end
-        subgraph "Governance & Synthesis Layer"
+        subgraph "Governance and Synthesis Layer"
             VA[7. ValidatorAgent]
             MAA[8. MasterArbiterAgent]
             MACE[9. MultiAgentConsensusEngine]
         end
-        subgraph "Core Orchestration & Tool Runtime"
+        subgraph "Core Orchestration and Tool Runtime"
             AS[13. AgentService]
             TR[14. ToolRegistry / MCP Server]
             WT[15. write_tools.py Engine]
         end
     end
 
-    subgraph "Optimization & Execution Engine"
-        CPSAT[Google OR-Tools CP-SAT Solver<br/>Local Repair & Minimal Perturbation]
+    subgraph "Optimization and Execution Engine"
+        CPSAT["Google OR-Tools CP-SAT Solver<br/>Local Repair & Minimal Perturbation"]
         SMT[Z3 SMT Proof Certificate Generator]
     end
 
-    subgraph "4-Tier Persistence & Memory"
-        L1[Redis 7 Cluster: Working Cache & Telemetry]
-        L2[pgvector Store: Episodic Precedents]
-        L3[RAG Knowledge Base: AICTE Statutes]
-        L4[TimescaleDB: 90-Day Sensor Timeseries]
-        PG[(PostgreSQL Relational DB: Timetables & Branches)]
+    subgraph "4-Tier Persistence and Memory"
+        L1["Redis 7 Cluster: Working Cache & Telemetry"]
+        L2["pgvector Store: Episodic Precedents"]
+        L3["RAG Knowledge Base: AICTE Statutes"]
+        L4["TimescaleDB: 90-Day Sensor Timeseries"]
+        PG[("PostgreSQL Relational DB: Timetables & Branches")]
     end
 
     WebUI --> APIGW
     IoT --> APIGW
     CLI --> APIGW
-    APIGW --> Guard --> RBAC --> Router
+    APIGW --> Guard
+    Guard --> RBAC
+    RBAC --> Router
     Router --> GraphEngine
     GraphEngine <--> AS
-    AS --> SCA & FWA & VBA & TFA & SWA & LTIA & VA & MAA & MACE & SD & ESA & RTA
+    AS --> SCA
+    AS --> FWA
+    AS --> VBA
+    AS --> TFA
+    AS --> SWA
+    AS --> LTIA
+    AS --> VA
+    AS --> MAA
+    AS --> MACE
+    AS --> SD
+    AS --> ESA
+    AS --> RTA
     AS <--> TR
     TR <--> WT
     WT --> PG
     MAA <--> CPSAT
     VA <--> SMT
-    RTA --> L4 --> L1
-    Router <--> L2 & L3
+    RTA --> L4
+    L4 --> L1
+    Router <--> L2
+    Router <--> L3
 ```
 
 ---
@@ -950,21 +965,21 @@ When multiple agents dispute a venue (e.g. `SectionCurriculumAgent` needs AFTF-1
 
 ```mermaid
 gantt
-    title VFSTR Autonomous 15-Agent Production Rollout
+    title "VFSTR Autonomous 15-Agent Production Rollout"
     dateFormat  YYYY-MM-DD
     section Phase 1: Core Agent Logic
-    Agent 1 & 2 CBCS & ALI Load Models             :p1_1, 2026-10-01, 14d
+    Agent 1 and 2 CBCS and ALI Load Models             :p1_1, 2026-10-01, 14d
     Agent 3 3D Spatial Campus Transit Graph        :p1_2, 2026-10-15, 14d
-    section Phase 2: Orchestration & Protocol
-    Agent 8 & 13 LangGraph State Resumption       :p2_1, 2026-11-01, 21d
+    section Phase 2: Orchestration and Protocol
+    Agent 8 and 13 LangGraph State Resumption       :p2_1, 2026-11-01, 21d
     Agent 14 Model Context Protocol (MCP) Server   :p2_2, 2026-11-15, 14d
-    section Phase 3: Telemetry & Safety
+    section Phase 3: Telemetry and Safety
     Agent 12 TimescaleDB + Kalman Filter           :p3_1, 2026-12-01, 14d
     Agent 15 Ephemeral Sandboxed Branching Engine  :p3_2, 2026-12-15, 14d
     Agent 7 SMT/Z3 Dual Proof Certificates         :p3_3, 2027-01-01, 14d
     section Phase 4: Full Enterprise Hardening
     Contract Net Protocol Peer Auction Loop        :p4_1, 2027-01-15, 14d
-    OpenTelemetry Tracing & Chaos Benchmark Harness:p4_2, 2027-02-01, 14d
+    OpenTelemetry Tracing and Chaos Benchmark Harness:p4_2, 2027-02-01, 14d
 ```
 
 ---

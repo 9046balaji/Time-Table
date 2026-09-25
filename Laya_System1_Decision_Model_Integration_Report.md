@@ -88,14 +88,14 @@ To build an enterprise university scheduling platform, we must not replace our e
 
 ```mermaid
 graph TD
-    Dean([Academic Dean / Administrator]) <-->|Natural Conversational Chat & Policy Queries| Tier3[Tier 3: Generative LLM<br/>Gemini 1.5 Pro / Claude 3.5 Sonnet<br/>System 2: Deep Explanations & Report Drafting]
+    Dean(["Academic Dean / Administrator"]) <-->|"Natural Conversational Chat and Policy Queries"| Tier3["Tier 3: Generative LLM<br/>Gemini 1.5 Pro / Claude 3.5 Sonnet<br/>System 2: Deep Explanations and Report Drafting"]
 
-    Dean -->|Direct UI Actions & Quick Commands| Tier2[Tier 2: Laya Decision Engine<br/>convaiinnovations/laya 421M<br/>System 1: ~33ms Local GPU Inference]
-    Tier3 <-->|Sub-Tasks: High-Speed Triage & Schema Classification| Tier2
+    Dean -->|"Direct UI Actions and Quick Commands"| Tier2["Tier 2: Laya Decision Engine<br/>convaiinnovations/laya 421M<br/>System 1: ~33ms Local GPU Inference"]
+    Tier3 <-->|"Sub-Tasks: High-Speed Triage and Schema Classification"| Tier2
 
-    Tier2 <-->|Dispatches Validated Action Parameters| Tier1[Tier 1: Symbolic Constraint Engine<br/>Google OR-Tools CP-SAT + ConflictChecker<br/>Deterministic Combinatorial Math & DB Locks]
+    Tier2 <-->|"Dispatches Validated Action Parameters"| Tier1["Tier 1: Symbolic Constraint Engine<br/>Google OR-Tools CP-SAT + ConflictChecker<br/>Deterministic Combinatorial Math and DB Locks"]
 
-    Tier1 --> DB[(PostgreSQL Database<br/>timetable_entries with Row Locking)]
+    Tier1 --> DB[("PostgreSQL Database<br/>timetable_entries with Row Locking")]
 ```
 
 ---
@@ -455,10 +455,10 @@ sequenceDiagram
     autonumber
     actor Admin as Academic Coordinator
     participant API as FastAPI Gateway
-    participant Laya as Laya Decision Engine (33ms)
+    participant Laya as "Laya Decision Engine (33ms)"
     participant Solver as OR-Tools CP-SAT Solver
-    participant Validator as ConflictChecker (Ground Truth)
-    participant WriteGuard as write_tools.py (DB Lock)
+    participant Validator as "ConflictChecker (Ground Truth)"
+    participant WriteGuard as "write_tools.py (DB Lock)"
     participant DB as PostgreSQL DB
     participant WS as WebSocket Hub
 
@@ -489,7 +489,7 @@ sequenceDiagram
     rect rgb(240, 255, 240)
         note over API, WriteGuard: Atomic Commit to PostgreSQL
         API->>WriteGuard: apply_timetable_change(candidate_entries)
-        WriteGuard->>DB: Acquire row lock (.with_for_update) & persist
+        WriteGuard->>DB: Acquire row lock (.with_for_update) and persist
         WriteGuard-->>API: Transaction Committed
     end
 
