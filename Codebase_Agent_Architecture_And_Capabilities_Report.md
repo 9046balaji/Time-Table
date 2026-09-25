@@ -1,9 +1,9 @@
-# Codebase Agent Architecture & Deep Capabilities Audit
+# Codebase Agent Architecture & Deep Capabilities Audit: Comprehensive 15-Agent Subsystem Inspection
 
 **VFSTR ACSE Automated Timetable Scheduler — Autonomous Agent Subsystem**  
-**Document Type:** Technical Architecture & Code Audit Report  
+**Document Type:** Exhaustive Technical Architecture & Code Audit Report  
 **Target Audience:** Enterprise Engineering Leads, System Architects, Research Scientists  
-**Status:** Verified Against Active Codebase (September 2026)
+**Status:** 100% Verified Against Active Repository Codebase (September 2026)
 
 ---
 
@@ -13,13 +13,13 @@ The VFSTR Timetable Scheduler codebase hosts an advanced, multi-paradigm autonom
 
 Unlike primitive chatbot agents that wrap prompt strings around generic Large Language Models, this codebase implements a **Deterministic Neuro-Symbolic Multi-Agent System**. Agents operate with strict mathematical constraint evaluators ([ConstraintRules](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/constraints.py)), formal conflict checkers ([ConflictChecker](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/conflict_checker.py)), Google OR-Tools CP-SAT combinatorial solvers ([CPSATSolver](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py)), and transactional PostgreSQL write guards ([write_tools.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py)).
 
-This audit report details the full architecture, internal mechanics, peer-to-peer negotiation dynamics, database persistence models, API surfaces, and frontend user interfaces of every agent in the repository.
+This exhaustive report details the architecture, code trace, data models, features, and capabilities of **every single agent and service** in the codebase.
 
 ---
 
 ## 1. System Inventory & File Map
 
-The agent subsystem is organized cleanly across models, services, solvers, APIs, and frontend views:
+The agent subsystem spans across 15 interconnected agents, services, solvers, and database models:
 
 ```
 Time_Table/
@@ -28,20 +28,22 @@ Time_Table/
 │   │   ├── models/
 │   │   │   └── agent.py                  # AgentSession, AgentEvent, AgentAction, AgentDecision, ApprovalRequest, AgentRun
 │   │   ├── services/
-│   │   │   ├── agent_service.py          # Core Agent Engine, OODA Loop, Command Parsing, Simulation, Recovery
+│   │   │   ├── agent_service.py          # AgentService: OODA Loop, Command Parsing, Simulation, Recovery
 │   │   │   ├── multi_agent_scheduler.py  # 7-Agent Society + MasterArbiterAgent Peer Negotiation Loop
-│   │   │   ├── multi_agent_consensus.py  # 3-Role (Architect, Solver, Validator) Consensus Engine
-│   │   │   ├── substitute_dispatcher.py  # AICTE Workload-Ranked Emergency Substitution Dispatcher
-│   │   │   ├── exam_scheduler_agent.py   # EC-01..EC-05 Mid-Term / End-Sem CP-SAT Exam Timetabler
-│   │   │   ├── room_telemetry_agent.py   # SmartClass IoT / BLE Beacon Ingest & Ghost Booking Reclamation
-│   │   │   ├── tool_registry.py          # 19 Read/Audit Tools & Snapshot Registry
+│   │   │   ├── multi_agent_consensus.py  # MultiAgentConsensusEngine (Architect, Solver, Validator Consensus)
+│   │   │   ├── substitute_dispatcher.py  # SubstituteDispatcher: AICTE Workload-Ranked Emergency Substitution
+│   │   │   ├── exam_scheduler_agent.py   # ExamSchedulerAgent: EC-01..EC-05 CP-SAT Examination Timetabler
+│   │   │   ├── room_telemetry_agent.py   # RoomTelemetryAgent: SmartClass IoT & BLE Beacon Ingest
+│   │   │   ├── tool_registry.py          # ToolRegistry: 19 Read/Audit Tools & Snapshot Registry
 │   │   │   ├── write_tools.py            # 5 High-Assurance Transactional Write Tools with Row Locking
 │   │   │   └── agent_websocket_manager.py# Real-time WebSocket Event Streaming Hub
+│   │   ├── solver/
+│   │   │   └── hierarchical_decomposer.py# HierarchicalDecomposer: Macro Global Anchors + Intra-Year Micro-Solves
 │   │   └── api/v1/
 │   │       └── agent.py                  # 13+ REST Endpoints & WebSocket /stream/{session_id}
 │   └── solver/
-│       ├── csat_solver.py               # solve_local_repair() and full CP-SAT solver
-│       └── conflict_checker.py          # Ground-truth mathematical violation detector
+│       ├── csat_solver.py               # CPSATSolver: Full combinatorial solver & solve_local_repair()
+│       └── conflict_checker.py          # ConflictChecker: Ground-truth mathematical violation detector
 └── frontend/
     └── src/app/agent/
         └── page.tsx                     # Next.js 14 Agent Command Center (6 specialized tabs)
@@ -49,340 +51,257 @@ Time_Table/
 
 ---
 
-## 2. Core Agent Society & Multi-Agent Scheduler
-
-The core timetable synthesis engine is implemented in [multi_agent_scheduler.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py). It models timetable synthesis as a collaborative multi-agent society consisting of **7 Domain-Specialized Agents** coordinated by a **Master Arbiter Agent**.
-
-```mermaid
-graph TD
-    User([User / Academic Dean]) -->|Natural Command / Scope| Arbiter[MasterArbiterAgent]
-    
-    subgraph "7-Agent Collaborative Society"
-        Arbiter --> SCA[SectionCurriculumAgent<br/>Quotas, Credits, Anchors]
-        Arbiter --> FWA[FacultyWorkloadAgent<br/>AICTE Caps, Fatigue, Prep]
-        Arbiter --> VBA[VenueBlockAgent<br/>Physical Rooms, Lab Types]
-        Arbiter --> TFA[TemporalFlowAgent<br/>Lunch, Breaks, 3h Labs]
-        Arbiter --> SWA[StudentWelfareAgent<br/>Gap Hours, Daily Fatigue]
-        Arbiter --> LTIA[LabTechInfraAgent<br/>GPU Lab Setup, Maintenance]
-        Arbiter --> VA[ValidatorAgent<br/>Ground-Truth ConflictChecker]
-    end
-
-    SCA -.->|Critiques & Vetoes| Arbiter
-    FWA -.->|Critiques & Vetoes| Arbiter
-    VBA -.->|Critiques & Vetoes| Arbiter
-    TFA -.->|Critiques & Vetoes| Arbiter
-    SWA -.->|Critiques & Soft Penalties| Arbiter
-    LTIA -.->|Critiques & Soft Penalties| Arbiter
-    VA -.->|Ground-Truth VETO| Arbiter
-
-    Arbiter -->|Dispute Detected| Repair[OR-Tools CP-SAT Local Repair]
-    Repair -->|Updated Candidate Schedule| Arbiter
-    Arbiter -->|Unanimous 7/7 Vote| DB[(PostgreSQL Timetable DB)]
-```
-
-### 2.1 The 7 Domain Agents
-
-| Agent Name | Primary Mandate | Veto Power | Rules & Constraints Enforced |
-|---|---|:---:|---|
-| **SectionCurriculumAgent** | Section quotas, year levels, subject credits, library hours, cohort anchors | **YES** | Enforces 36 slots/wk for 2nd Year, 45 slots/wk for 3rd Year, 39 slots/wk for 4th Year. Enforces exactly 1 Library hour for 2nd Year (0 for 3rd/4th). Protects `MINORS/HONORS` to WED P7-P8 & THU P7-P8. Protects 4th Year `SL/EL` to P1-P2 MON-SAT & SAT P6-P8. |
-| **FacultyWorkloadAgent** | Instructor workload caps, daily fatigue limits, and lecture preparation windows | **YES** | Enforces AICTE weekly caps (Prof: 12h, Assoc Prof: 14h, Asst Prof: 16h). Detects faculty daily overload (>5 classes/day). Audits continuous teaching stretches (>3 consecutive hours without break). |
-| **VenueBlockAgent** | Physical room allocation, room types, lab capacity, and travel distances | **YES** | Enforces zero physical room double-booking. Validates lab room typing (computer labs 604-606, 611-617 vs GPU labs AFTF-12..14). Flags room capacity under-sizing relative to section strength. |
-| **TemporalFlowAgent** | Time flow integrity, institutional breaks, lab consecutiveness | **YES** | Prohibits scheduling during Morning Break (09:55–10:10) and Lunch (12:40–13:40). Enforces that 2-hour and 3-hour lab sessions are strictly consecutive without interruptions. |
-| **StudentWelfareAgent** | Student learning experience, idle gaps, daily academic load | **NO** (Soft) | Identifies erratic student schedules (e.g., >2 idle gap hours between classes on the same day). Flags uneven daily distribution (>7 hours on Monday, <3 hours on Friday). |
-| **LabTechInfraAgent** | Lab maintenance, software turnover, machine reset windows | **NO** (Soft) | Audits consecutive heavy GPU lab usage (DL, CV, GENAI). Prohibits scheduling during Saturday afternoon server maintenance windows (SAT P7-P8). |
-| **ValidatorAgent** | Independent ground-truth conflict verification | **YES** | Runs mathematical [ConflictChecker](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/conflict_checker.py) across all candidate slots. Verifies zero room clashes, zero faculty double-bookings, and zero student cohort clashes. |
-
-### 2.2 Peer Critique & Data Structures
-
-Each domain agent implements two standard class methods:
-1. `audit(slots: List[Dict[str, Any]]) -> List[AgentCritique]`: Evaluates candidate entries and returns structured issues.
-2. `cast_vote(slots: List[Dict[str, Any]]) -> AgentVote`: Evaluates audit findings, classifies hard vetoes, and issues an `APPROVE` or `REJECT` ballot.
-
-```python
-@dataclass
-class AgentCritique:
-    agent_name: str
-    rule_id: str
-    severity: str  # "HARD_VETO" | "SOFT_PENALTY"
-    message: str
-    suggested_action: Optional[str] = None
-    affected_slot: Optional[Dict[str, Any]] = None
-
-@dataclass
-class AgentVote:
-    agent_name: str
-    vote: str  # "APPROVE" | "REJECT"
-    has_veto_power: bool
-    violations_detected: int
-    rationale: str
-    metrics: Dict[str, Any] = field(default_factory=dict)
-```
-
-### 2.3 MasterArbiterAgent Negotiation Loop
-
-The [MasterArbiterAgent](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L476) executes up to `max_negotiation_rounds` (default: 5) to converge on a conflict-free timetable:
-1. **Stage 1 — Anchoring & Scope Isolation**: Loads baseline entries from database for target version (e.g., Version 5 or 12). Filters by target scope (`ALL`, `II_AIML`, `III_YEAR`, or specific section names). Locks cohort anchors (Minors/Honors and SL/EL).
-2. **Stage 2 — Collaborative Peer Audits**: Iterates through rounds 1 to 5. Concurrently collects critiques from all 6 specialized agents.
-3. **Stage 3 — Dispute Resolution via Local CP-SAT Solver**:
-   - Gathers all `HARD_VETO` critiques.
-   - Extracts disrupted room codes and faculty names using regex or slot metadata.
-   - Invokes `CPSATSolver.solve_local_repair(current_entries, available_rooms, disrupted_room_code, disrupted_faculty_name, priority_level="P1_CRITICAL")`.
-   - Replaces affected entries with the solver's minimal-displacement repair and logs a `REPAIR_COMPLETE` event.
-4. **Stage 4 — Unanimous 7/7 Consensus Gate**:
-   - Collects final ballots from all 7 agents, including the independent [ValidatorAgent](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L628).
-   - Enforces the invariant: **A timetable cannot be approved or published without a 100% unanimous vote (7/7 APPROVE)**.
-   - Persists decision traces into `AgentSession`, `AgentEvent`, and `AgentDecision` tables and broadcasts updates over WebSockets.
+## 2. In-Depth Audit of Every Single Agent in the Codebase
 
 ---
 
-## 3. Specialized Autonomous Services
-
-### 3.1 AICTE Workload-Ranked Substitute Dispatcher
-
-Located in [substitute_dispatcher.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/substitute_dispatcher.py), the `SubstituteDispatcher` acts as an autonomous faculty replacement engine when an instructor reports sick or on leave:
-
-- **Impact Detection** (`find_impacted_slots`): Queries all timetable entries assigned to the absent instructor across a target academic day.
-- **Candidate Evaluation & AICTE Workload Ranking** (`find_candidate_substitutes`):
-  - Filters out any faculty member already teaching at `(day, period)` (**HC-02 zero double-booking**).
-  - Calculates each candidate's existing weekly teaching load and compares against statutory AICTE rank caps:
-    - **Professor**: Max 12 hours/week
-    - **Associate Professor**: Max 14 hours/week
-    - **Assistant Professor / Sr Asst Prof**: Max 16 hours/week
-  - Enforces daily fatigue caps (max 5 classes/day).
-  - Rewards subject domain competency (whether the candidate already teaches this subject to other sections).
-  - Computes a composite qualification score:
-    $$\text{Score} = (1.0 - \text{UtilizationRatio}) \times 40 + (\text{HasSubjectCompetency} \times 35) + (\text{AvailableDailyHours} \times 25)$$
-- **Safe Dispatch Execution** (`dispatch_substitute_assignment`):
-  - Uses [assign_faculty_to_entry](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py#L364) to update both the JSON `faculty_ids` array and the relational `timetable_entry_faculty` join table.
-  - Automatically records an audit action in [AgentAction](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/models/agent.py) with before-and-after clash metrics.
-
-### 3.2 Exam Scheduler Agent
-
-Located in [exam_scheduler_agent.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/exam_scheduler_agent.py), the `ExamSchedulerAgent` formulates mid-term and semester-end exam scheduling as a mathematical CP-SAT problem:
-
-- **Constraints Enforced**:
-  - **EC-01 (Cohort Spread)**: Exactly 1 exam per student cohort per day.
-  - **EC-02 (Session Partitioning)**: Sessions partitioned into Morning (09:30–12:30) and Afternoon (14:00–17:00).
-  - **EC-03 (Cheating Prevention Spacing)**: Enforces an effective capacity of $0.5 \times \text{RoomCapacity}$ (50% seating factor), ensuring alternating student placement.
-  - **EC-04 (Invigilator Duty Rotation)**: Non-clashing invigilator assignment balanced across faculty.
-  - **EC-05 (Conflict of Interest)**: Faculty members are strictly prohibited from invigilating exams for their own subjects.
-- **Solver Formulation**:
-  - Decision variables $X_{t, d, s, r} \in \{0, 1\}$ for each exam task $t$, exam date $d$, session $s$, and room $r$.
-  - Generates full conflict-free exam schedules within 5–15 seconds of OR-Tools execution.
-
-### 3.3 SmartClass IoT Room Telemetry Agent
-
-Located in [room_telemetry_agent.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/room_telemetry_agent.py), the `RoomTelemetryAgent` bridges the virtual timetable with physical campus reality:
-
-- **Edge Vision & BLE Ingestion** (`record_sensor_telemetry`): Ingests real-time occupancy readings from camera feeds or Bluetooth beacons (`room_code`, `detected_headcount`, `confidence`, `sensor_type`).
-- **Utilization & Anomaly Audit** (`audit_room_utilization`): Compares scheduled timetable bookings against live headcounts:
-  - **Ghost Booking Detection**: Classroom scheduled on timetable, but edge sensor detects $< 5$ students.
-  - **Overcrowding Anomaly**: Detected headcount exceeds physical room seating capacity.
-- **Automated Room Reclamation** (`reclaim_ghost_booked_room`):
-  - Emits an urgent notice to the Department Timetable Coordinator.
-  - Reclaims the unused classroom and marks it immediately available for remedial tutoring or seminar reservations.
-
----
-
-## 4. Operational Loop, Natural Language Parsing & Recovery
-
-The high-level agent coordinator is implemented in [agent_service.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/agent_service.py). It manages the **OODA Loop (Observe-Orient-Decide-Act)** and session lifecycles.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Admin as Academic Admin
-    participant Service as AgentService
-    participant Parser as Natural Command Parser
-    participant Reg as ToolRegistry
-    participant Solver as CPSATSolver
-    participant Write as write_tools
-    participant DB as PostgreSQL DB
-    participant WS as WebSocket Manager
-
-    Admin->>Service: Send Command ("Fix Room 604 clash on MON P3")
-    Service->>Parser: parse_natural_command(text)
-    Parser-->>Service: Structured Intent (TARGET_ROOM=604, ACTION=REPAIR)
-    
-    rect rgb(240, 248, 255)
-        note over Service, Reg: OBSERVE & ORIENT
-        Service->>Reg: get_version_timetable() + detect_conflicts()
-        Reg-->>Service: Current schedule & 51 baseline clashes
-    end
-
-    rect rgb(255, 245, 238)
-        note over Service, Solver: DECIDE
-        Service->>Solver: solve_local_repair(disrupted_room="604")
-        Solver-->>Service: Minimal-displacement candidate entries
-        Service->>DB: Save ApprovalRequest (requires_human=True)
-        Service->>WS: Broadcast PROPOSED_REPAIR event
-    end
-
-    Admin->>Service: Approve Repair (decision="APPROVE")
-    
-    rect rgb(240, 255, 240)
-        note over Service, Write: ACT (High-Assurance Mutation)
-        Service->>Write: apply_timetable_change(candidate_entries)
-        Write->>DB: Snapshot baseline to schedule_snapshots table
-        Write->>DB: Acquire row locks (with_for_update) & write entries
-        Write->>Reg: ConflictChecker.detect(verify_entries)
-        alt Violations increased?
-            Write->>DB: Transaction Rollback!
-        else Violations reduced or equal?
-            Write->>DB: Transaction Commit!
-        end
-        Service->>WS: Broadcast MUTATION_COMMITTED
-    end
-```
-
-### 4.1 Natural Language Intent Parsing
-
-`parse_natural_command()` uses pattern-matching regex and lexical extraction to parse administrator directives into structured tool commands:
-- Detects operations: `AUDIT`, `SIMULATE_FAILURE`, `REPAIR_ROOM`, `DISPATCH_SUBSTITUTE`, `EXAM_SCHEDULE`, `RUN_SYNTHESIS`.
-- Extracts entities: Room codes (`604`, `AFTF-12`), Days (`MON`..`SAT`), Periods (`1`..`8`), Faculty names (`Dr. M. Sailaja`), and Section names (`II_AIML_A`).
-
-### 4.2 State Recovery & Dead Session Healing
-
-To guarantee enterprise robustness against unhandled server restarts:
-- `recover_dead_sessions()`: Scans the database at server startup for any `AgentSession` stuck in active states (`running`, `repairing`, `evaluating`) without recent updates (>5 minutes).
-- Automatically resets them to `failed` or `recovered`, logs an audit incident, and prevents zombie background threads.
-
----
-
-## 5. Tool Registry & High-Assurance Write Engine
-
-The codebase strictly decouples **Read/Observation Tools** from **Write/Mutation Tools** to ensure an auditable blast radius.
-
-### 5.1 Read & Audit Tools ([tool_registry.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/tool_registry.py))
-
-The `ToolRegistry` exposes 19 deterministic query tools:
-1. `get_rooms`: Fetches all classroom and lab records.
-2. `get_faculty`: Fetches all instructors and rank metadata.
-3. `get_sections`: Fetches all 44 academic sections.
-4. `get_subjects`: Fetches credit hours, L/T/P distribution, and lab flags.
-5. `get_timetable_version`: Retrieves version metadata and active status.
-6. `detect_conflicts`: Evaluates [ConflictChecker](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/conflict_checker.py) ground-truth clashes.
-7. `audit_section_quotas`: Validates 36h/45h/39h section quotas.
-8. `audit_faculty_workload`: Validates AICTE rank-hour caps.
-9. `audit_room_utilization`: Checks venue capacity vs. enrollment.
-10. `audit_lab_continuity`: Checks 2h and 3h lab consecutive blocks.
-11. `audit_break_protection`: Checks lunch (12:40–13:40) and break blocks.
-12. `audit_minors_honors`: Validates WED P7-P8 & THU P7-P8 locks.
-13. `audit_4th_year_slel`: Validates 4th year SL/EL locks.
-14. `audit_library_hours`: Validates 1h for 2nd Year, 0h for 3rd/4th Year.
-15. `get_faculty_free_slots`: Finds open teaching slots for an instructor.
-16. `get_room_free_slots`: Finds open periods for a classroom or lab.
-17. `save_schedule_snapshot`: Persists JSON schedule states for point-in-time recovery.
-18. `log_action`: Writes structured logs to the `agent_actions` table.
-19. `get_session_snapshots`: Retrieves historical state snapshots for rollback.
-
-### 5.2 Transactional Write Engine ([write_tools.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py))
-
-Every mutation to the timetable passes through [write_tools.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py). This module enforces a **Fail-Safe Mutation Invariant**:
-
-```
-Pre-Mutation Conflict Check (before_violations)
-  ↓
-Snapshot Schedule to DB (`schedule_snapshots`)
-  ↓
-Acquire Database Row Locks (`with_for_update()`)
-  ↓
-Apply Proposed Mutations to TimetableEntry & Join Tables
-  ↓
-Re-Query Entire Timetable through Service Read Path
-  ↓
-Post-Mutation Ground-Truth Conflict Check (after_violations)
-  ↓
-IF after_violations > before_violations:
-    ROLLBACK TRANSACTION! Raise Exception.
-ELSE:
-    COMMIT TRANSACTION! Log Action & Emit WebSocket Event.
-```
-
-The 5 transactional write tools are:
-1. `apply_timetable_change`: Persists batch candidate entries onto existing rows.
-2. `publish_schedule`: Creates a new immutable `TimetableVersion` (strictly refused if hard violations $>0$).
-3. `assign_faculty_to_entry`: Replaces instructors on a slot (strictly refused if any instructor becomes double-booked).
-4. `create_timetable_entry`: Inserts a brand new class slot (strictly refused if placement creates a clash).
-5. `delete_timetable_entry`: Deletes a slot while cleaning up `timetable_entry_faculty` join rows.
-
----
-
-## 6. Persistence Models & Database Schemas
-
-The agent subsystem is backed by 6 relational tables defined in [backend/app/models/agent.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/models/agent.py):
-
-| Table Name | Primary Purpose | Key Columns |
-|---|---|---|
-| `agent_sessions` | Tracks conversational and autonomous execution sessions | `id`, `session_token`, `status`, `target_version_id`, `current_step`, `summary`, `context` (JSONB) |
-| `agent_events` | Granular audit trail of every agent action and message | `id`, `session_id`, `event_type`, `source`, `severity`, `summary`, `payload` (JSONB), `created_at` |
-| `agent_actions` | Execution log of tool calls, runtimes, and I/O | `id`, `session_id`, `tool_name`, `inputs` (JSONB), `outputs` (JSONB), `execution_time_ms` |
-| `agent_decisions` | Formal rationale for every scheduling choice | `id`, `session_id`, `decision_type`, `reason_code`, `selected_option`, `risk_level`, `rationale` |
-| `approval_requests` | Human-in-the-loop governance requests | `id`, `session_id`, `action_type`, `status` (PENDING/APPROVED/REJECTED), `proposed_payload`, `requires_human` |
-| `agent_runs` | Performance tracking for multi-agent synthesis runs | `id`, `session_id`, `algorithm`, `total_violations`, `runtime_seconds`, `is_unanimous`, `vote_metrics` |
-
----
-
-## 7. API Surfaces & WebSocket Streaming
-
-The FastAPI router in [backend/app/api/v1/agent.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/api/v1/agent.py) exposes 13 REST endpoints and 1 real-time WebSocket connection:
-
-### 7.1 REST Endpoints
-
-- `POST /api/v1/agent/session`: Initializes a new agent session.
-- `GET /api/v1/agent/session/{session_id}`: Retrieves session state, history, and context.
-- `POST /api/v1/agent/command`: Sends a natural language or structured directive to the agent.
-- `POST /api/v1/agent/multi-agent-synthesis`: Triggers full 7-agent collaborative synthesis loop.
-- `POST /api/v1/agent/multi-agent-consensus`: Executes 3-role (Architect, Solver, Validator) consensus.
-- `POST /api/v1/agent/substitute/impact`: Finds all slots impacted by an absent instructor.
-- `POST /api/v1/agent/substitute/candidates`: Computes AICTE workload-ranked replacement candidates.
-- `POST /api/v1/agent/substitute/dispatch`: Commits a verified faculty substitution.
-- `POST /api/v1/agent/exam/generate`: Generates mid-term / end-sem exam timetables with 50% spacing.
-- `POST /api/v1/agent/telemetry/ingest`: Ingests IoT vision / BLE headcount readings.
-- `GET /api/v1/agent/telemetry/audit`: Audits live venue utilization and flags ghost bookings.
-- `POST /api/v1/agent/simulate-failure`: Injects synthetic room equipment or power failures.
-- `POST /api/v1/agent/decision/{approval_id}`: Approves or rejects a pending human-in-the-loop repair.
-
-### 7.2 Real-Time WebSocket Streaming
-
-- `WS /api/v1/agent/stream/{session_id}`: Powered by `AgentWebSocketManager`. As the agent executes multi-round negotiations, CP-SAT local repairs, or substitute dispatches, it pushes real-time JSON frames to the frontend client:
-  ```json
-  {
-    "type": "AGENT_EVENT",
-    "event_type": "ROUND_AUDIT",
-    "summary": "Round 1 complete: 51 critiques, 4 hard vetoes across 7 agents.",
-    "stage": "ROUND_1_PEER_CRITIQUE",
-    "round": 1
-  }
+### Agent 1: `SectionCurriculumAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L42-L119`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L42)
+* **Primary Mandate**: Protects the university curriculum integrity, section quotas, student academic credits, library hours, and institutional cohort anchors.
+* **Veto Power**: **YES (Absolute Hard Veto)**.
+* **Features & Functionality**:
+  1. **Weekly Section Quota Enforcement**: Audits total teaching slots per week:
+     * **2nd Year**: Exactly 36 teaching slots/week (6 teaching slots/day MON–SAT).
+     * **3rd Year**: Exactly 45 teaching slots/week (7.5 teaching slots/day MON–SAT).
+     * **4th Year**: Exactly 39 teaching slots/week (6.5 teaching slots/day MON–SAT).
+     * If deviations are $\ge 5$ slots, issues a `HARD_VETO`; if $< 5$, issues a `SOFT_PENALTY`.
+  2. **Library Allocation Invariant**: Enforces that 2nd-year sections receive exactly 1 Library slot per week, while 3rd and 4th-year sections receive 0 Library slots.
+  3. **Minors/Honors Anchor Lock (HC-09)**: Verifies that global inter-disciplinary Minors/Honors courses are scheduled exclusively in **Wednesday P7-P8 and Thursday P7-P8**. Any deviation is flagged with a `HARD_VETO`.
+  4. **4th Year SL/EL Block Protection (HC-10)**: Guarantees that 4th-year Self-Learning / Experiential Learning (`SL/EL`) is locked strictly to **P1-P2 (08:15–09:55) Monday–Saturday** and Saturday afternoon P6-P8. Regular classes are banned from P1-P2 in 4th year.
+* **Key Code Trace**:
+  ```python
+  quotas = ConstraintRules.validate_section_weekly_quotas(slots)
+  lib_report = ConstraintRules.validate_library_allocation(slots)
+  ConstraintRules.check_minors_honors_slot_protection(day, period, code)
+  ConstraintRules.check_4th_year_slel_slot_protection(day, period, code, is_4th_year=True)
   ```
 
 ---
 
-## 8. Frontend Integration: The Agent Command Center
-
-The Next.js 14 agent console is implemented in [frontend/src/app/agent/page.tsx](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/frontend/src/app/agent/page.tsx). It provides an operator dashboard split into 6 functional tabs:
-
-1. **Synthesis Tab**: Controls the 7-agent collaborative scheduler. Allows selecting academic year scopes (`ALL`, `II_AIML`, `III_YEAR`, `IV_YEAR`), configuring max negotiation rounds, entering custom directives, displaying live peer critique streams, and visualizing unanimous voting ballots.
-2. **Simulation Tab**: Allows testing system resilience by simulating venue outages (e.g., "Room 604 projector failure"). Shows before-and-after clash counts, proposed local repairs, and a 1-click `[Approve & Apply to Database]` button.
-3. **Substitute Tab**: Emergency leave dispatcher interface. Selects an absent instructor and day, visualizes affected teaching periods, displays ranked substitute candidates with AICTE workload bars, and dispatches replacements.
-4. **Exam Tab**: Mid-term and end-sem exam timetabler. Configures exam start dates, duration, spacing factors (default: 0.5 for cheating prevention), generates conflict-free schedules, and visualizes room allocations.
-5. **Telemetry Tab**: SmartClass IoT live monitor. Simulates edge vision camera readings, identifies ghost bookings (reserved rooms with $<5$ students), and features a 1-click `[Reclaim Venue]` action.
-6. **Pareto Tab**: Multi-objective trade-off explorer comparing schedules across hard violation counts, faculty travel distance, and student gap distribution.
+### Agent 2: `FacultyWorkloadAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L120-L220`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L120)
+* **Primary Mandate**: Protects faculty from double-booking, AICTE weekly hour overloads, and daily teaching exhaustion.
+* **Veto Power**: **YES (Absolute Hard Veto)**.
+* **Features & Functionality**:
+  1. **Zero Double-Booking Guard (HC-02)**: Indexes all faculty assignments by `(day, period, faculty_key)`. If an instructor is assigned to two sections at the same hour, immediately casts a `HARD_VETO`.
+  2. **Statutory AICTE Workload Caps (HC-11 / SC-01)**: Dynamically checks weekly hours against faculty academic rank:
+     * **Professor**: Max 12 teaching hours/week.
+     * **Associate Professor**: Max 14 teaching hours/week.
+     * **Assistant Professor**: Max 16 teaching hours/week.
+     * Violations $> \text{cap} + 2\text{h}$ trigger an immediate `HARD_VETO`.
+  3. **Daily Teaching Fatigue Limits (HC-09 / SC-02)**:
+     * $> 5$ hours in a single day: Triggers a `HARD_VETO` (pedagogically unsafe).
+     * $> 4$ hours in a single day: Triggers a `SOFT_PENALTY` (advises load redistribution).
+* **Key Code Trace**:
+  ```python
+  faculty_weekly_hours[f_key] = faculty_weekly_hours.get(f_key, 0) + 1
+  faculty_daily_hours[(f_key, day)] = faculty_daily_hours.get((f_key, day), 0) + 1
+  # Triggers HARD_VETO if len(sec_list) > 1 at (day, period, f_key)
+  ```
 
 ---
 
-## 9. Code Quality & Architecture Strengths
-
-1. **Zero Hallucination Writes**: Unlike LLM agents that generate hallucinated JSON schedules, all mutations in this codebase are computed by deterministic CP-SAT solvers and verified by ground-truth conflict checkers before writing to PostgreSQL.
-2. **Atomic Row-Level Locking**: [write_tools.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py#L131) uses `.with_for_update()`, preventing race conditions during concurrent multi-user or multi-agent timetable edits.
-3. **Comprehensive Audit Logging**: Every tool call, event, decision rationale, and schedule snapshot is permanently stored in PostgreSQL relational tables.
-4. **Domain-Specific Constraints**: Integrates institutional VFSTR rules (Minors/Honors Wednesday/Thursday locks, 4th Year SL/EL blocks, AICTE faculty workload caps).
-5. **Real-Time Human-in-the-Loop Feedback**: Operators can watch negotiations unfold live via WebSockets and retain final veto authority over critical repairs.
+### Agent 3: `VenueBlockAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L221-L306`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L221)
+* **Primary Mandate**: Manages physical classrooms, computing laboratories, high-capacity GPU labs, and student campus transit.
+* **Veto Power**: **YES (Absolute Hard Veto)**.
+* **Features & Functionality**:
+  1. **Physical Room Collision Guard (HC-01)**: Indexes slots by `(day, period, room)`. Excludes virtual rooms (`VIRTUAL_LIBRARY`, `BREAK`, `LUNCH`, `SL/EL`). If two sections collide in the same physical room, emits a `HARD_VETO`.
+  2. **Room Type Matching (HC-06)**: Validates that laboratory sessions (`(P)`, `LAB`, `PRACTICAL`) are hosted exclusively in designated computer labs (`604`..`606`, `611`..`617`) or GPU labs (`AFTF-12`..`14`). Theory classes placed in labs or labs placed in standard lecture halls trigger an immediate `HARD_VETO`.
+  3. **GPU Lab Suitability (SC-06)**: Flags compute-intensive AI courses (`DL`, `CV`, `GENAI`, `MLOP`) that are scheduled in basic computer labs rather than high-performance GPU labs (`AFTF`).
+  4. **Campus Building Locality & Cross-Block Transit (SC-09)**: Audits consecutive periods for sections. Flags "cross-block sprints" (e.g., student sprint from U-Block to H-Block in 0 minutes).
+* **Key Code Trace**:
+  ```python
+  if is_lab and not any(k in room for k in ["604", "605", "606", "611", "612", "615", "616", "617", "AFTF", "AFF"]):
+      critiques.append(AgentCritique(severity="HARD_VETO", rule_id="HC-06_ROOM_TYPE"))
+  ```
 
 ---
 
-## 10. Audit Conclusion
+### Agent 4: `TemporalFlowAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L307-L395`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L307)
+* **Primary Mandate**: Controls schedule rhythm, break/lunch protection, continuous lab spans, and afternoon academic load.
+* **Veto Power**: **NO (Advisory & Soft Penalty)**.
+* **Features & Functionality**:
+  1. **Institutional Break Protection (HC-07)**: Guarantees no teaching occurs during morning tea break (09:55–10:10) and lunch break (12:40–13:40).
+  2. **Continuous Laboratory Spans (HC-08)**: Verifies that practical sessions span 2 to 3 consecutive periods without interruption. Flags single isolated lab periods (`span == 1`).
+  3. **Isolated Student Gaps (SC-03)**: Audits student daily schedules for empty downtime between classes. If department-wide isolated gaps exceed 15, emits an alert.
+  4. **Late Afternoon Academic Overload (SC-07)**: Enforces the institutional policy cap that period 7 and 8 classes must not exceed 40% of a section's weekly curriculum.
+* **Key Code Trace**:
+  ```python
+  p78_slots = sum(1 for s in slots if int(s.get("period", 1)) in (7, 8))
+  if (p78_slots / total_slots) * 100.0 > 40.0:
+      critiques.append(AgentCritique(rule_id="SC-07_LATE_AFTERNOON_LOAD", severity="SOFT_PENALTY"))
+  ```
 
-The VFSTR timetable agent subsystem is an exceptionally well-engineered, mathematically grounded neuro-symbolic platform. It successfully bridges academic domain constraints with deterministic combinatorial solvers and auditable database transactions. 
+---
 
-The next report, **[Enterprise Multi-Agent Gap Analysis Report](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/Enterprise_Multi_Agent_Gap_Analysis_Report.md)**, benchmarks this system against enterprise production standards (LangGraph, CrewAI, AutoGen, Model Context Protocol, distributed task queues, and semantic LLM reasoning) to highlight architectural gaps and production readiness limitations.
+### Agent 5: `StudentWelfareAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L396-L436`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L396)
+* **Primary Mandate**: Protects student cognitive well-being, prevents study marathons, and ensures balanced learning distribution.
+* **Veto Power**: **NO (Advisory & Soft Penalty)**.
+* **Features & Functionality**:
+  1. **Cognitive Overload Detection**: Tracks student daily class counts. If a section is assigned $> 7$ teaching periods in a single day, flags it as "High Cognitive Fatigue".
+  2. **Study Load Balancing**: Encourages redistributing intense technical subjects across lighter days (e.g., Wednesday afternoon and Saturday morning).
+* **Key Code Trace**:
+  ```python
+  if len(p_list) > 7:
+      critiques.append(AgentCritique(rule_id="STUDENT_COGNITIVE_OVERLOAD", severity="SOFT_PENALTY"))
+  ```
+
+---
+
+### Agent 6: `LabTechInfraAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L437-L474`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L437)
+* **Primary Mandate**: Safeguards laboratory hardware, GPU cluster uptime, OS image resetting, and scheduled server maintenance.
+* **Veto Power**: **NO (Advisory & Soft Penalty)**.
+* **Features & Functionality**:
+  1. **Saturday Server Maintenance Window**: Protects Saturday afternoon (SAT P7-P8) for server maintenance in GPU Labs (`AFTF-12`, `AFTF-13`, `AFTF-14`). Emits alerts if heavy classes occupy GPU labs during driver/PyTorch OS updates.
+  2. **Laboratory Machine Turnover**: Monitors back-to-back hardware utilization across different software domains.
+* **Key Code Trace**:
+  ```python
+  if "AFTF" in room and day in ("SAT", "SATURDAY") and p in (7, 8):
+      critiques.append(AgentCritique(rule_id="INFRA_MAINTENANCE_WINDOW", severity="SOFT_PENALTY"))
+  ```
+
+---
+
+### Agent 7: `ValidatorAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L628-L640`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L628)
+* **Primary Mandate**: Serves as the independent, zero-compromise mathematical ground-truth auditor.
+* **Veto Power**: **YES (Absolute Veto)**.
+* **Features & Functionality**:
+  1. **Ground-Truth Clash Detection**: Runs the standalone [`ConflictChecker`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/conflict_checker.py) across all candidate timetable entries.
+  2. **Mathematical Violation Breakdown**: Computes exact counts of:
+     * `physical_room_clashes`
+     * `faculty_clashes`
+     * `student_clashes`
+  3. **Zero-Clash Invariant Gatekeeper**: Casts `APPROVE` if and only if `total_hard_violations == 0`. If even a single hard clash exists, casts a `REJECT` ballot with a `HARD_VETO`, halting database publishing.
+* **Key Code Trace**:
+  ```python
+  report = ConflictChecker().detect(candidate_entries)
+  val_passed = (report.total_hard_violations == 0)
+  vote_validator = AgentVote(vote="APPROVE" if val_passed else "REJECT", has_veto_power=True)
+  ```
+
+---
+
+### Agent 8: `MasterArbiterAgent`
+* **File Location**: [`backend/app/services/multi_agent_scheduler.py:L476-L747`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L476)
+* **Primary Mandate**: Chief Orchestrator. Coordinates the 7-agent collaborative synthesis loop, mediates peer disputes, calls Google OR-Tools for local repair, and manages the final 7/7 unanimous consensus gate.
+* **Features & Functionality**:
+  1. **Multi-Round Negotiation Coordinator**: Runs up to `max_negotiation_rounds` (default: 5 rounds) of peer audits.
+  2. **Dispute Resolution Engine**: Gathers `HARD_VETO` critiques, extracts disrupted rooms and faculty, and invokes `CPSATSolver.solve_local_repair()`.
+  3. **Session State Logging**: Maintains `dialogue_history` and commits `AgentEvent` and `AgentDecision` records to PostgreSQL.
+  4. **Unanimous Consensus Enforcement**: Collects ballots from all 7 agents. Requires a **100% unanimous (7/7 APPROVE)** vote to publish.
+  5. **Real-time Event Broadcasting**: Uses `AgentWebSocketManager` to stream live synthesis updates to the frontend.
+
+---
+
+### Agent 9: `MultiAgentConsensusEngine`
+* **File Location**: [`backend/app/services/multi_agent_consensus.py:L11-L184`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_consensus.py#L11)
+* **Primary Mandate**: Independent 3-role consensus verification engine evaluating candidate schedules stored in session memory.
+* **Roles Coordinated**:
+  1. **`VALIDATOR` Sub-Agent**: Runs `ConflictChecker` for ground-truth hard clashes. Holds veto power.
+  2. **`ARCHITECT` Sub-Agent**: Dynamically queries database `Room` metadata. Audits room capacities ($<30$ capacity flagged) and lab type compatibility.
+  3. **`SOLVER` Sub-Agent**: Validates slot compacting and soft constraint optimization.
+* **Features**: Rejects empty bodies, ensures candidate schedules are verified before publishing, and persists formal `AgentDecision` logs.
+
+---
+
+### Agent 10: `SubstituteDispatcher`
+* **File Location**: [`backend/app/services/substitute_dispatcher.py:L21-L388`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/substitute_dispatcher.py#L21)
+* **Primary Mandate**: Autonomous faculty leave dispatcher. Detects impacted class periods, evaluates replacement instructors, and executes safe, conflict-free substitutions.
+* **Features & Functionality**:
+  1. **Impacted Slot Detection (`find_impacted_slots`)**: Queries all timetable entries assigned to an absent instructor on a given day.
+  2. **Candidate Evaluation & AICTE Workload Ranking (`find_candidate_substitutes`)**:
+     * Filters out faculty already teaching at `(day, period)` (**HC-02 zero double-booking**).
+     * Enforces AICTE weekly caps (Prof: 12h, Assoc: 14h, Asst: 16h) and daily fatigue caps ($\le 5$ classes/day).
+     * Computes a composite qualification score:
+       $$\text{Score} = (1.0 - \text{WorkloadRatio}) \times 40 + (\text{HasSubjectCompetency} \times 35) + (\text{DailyAvailability}) \times 25$$
+  3. **Safe Substitution Dispatch (`dispatch_substitute_assignment`)**:
+     * Updates both the JSON `faculty_ids` array on `TimetableEntry` and the relational `TimetableEntryFaculty` join table.
+     * Enforces pre- and post-mutation conflict checks, rolling back if faculty clashes increase.
+
+---
+
+### Agent 11: `ExamSchedulerAgent`
+* **File Location**: [`backend/app/services/exam_scheduler_agent.py:L20-L331`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/exam_scheduler_agent.py#L20)
+* **Primary Mandate**: Generates institutional Mid-Term and Semester-End examination timetables using Google OR-Tools CP-SAT.
+* **Constraints Enforced**:
+  * **EC-01**: Exactly 1 exam per student cohort per day.
+  * **EC-02**: Morning (09:30–12:30) vs. Afternoon (14:00–17:00) session partitioning.
+  * **EC-03**: 50% room seating capacity factor ($0.5 \times \text{Capacity}$) for cheating prevention.
+  * **EC-04 / EC-05**: Non-clashing invigilator duty rotation with a strict prohibition against faculty invigilating their own course exams.
+* **Features**: Built-in CP-SAT integer programming solver producing optimal exam schedules in 5–15 seconds.
+
+---
+
+### Agent 12: `RoomTelemetryAgent`
+* **File Location**: [`backend/app/services/room_telemetry_agent.py:L11-L198`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/room_telemetry_agent.py#L11)
+* **Primary Mandate**: SmartClass IoT venue monitor. Ingests edge camera and Bluetooth beacon sensor data to monitor physical classroom utilization.
+* **Features & Functionality**:
+  1. **Telemetry Ingestion (`record_sensor_telemetry`)**: Stores real-time edge readings (`room_code`, `detected_headcount`, `confidence`, `sensor_type`).
+  2. **Utilization & Anomaly Audit (`audit_room_utilization`)**:
+     * **Ghost-Booking Detection**: Classroom booked on timetable, but edge sensor detects $< 5$ students.
+     * **Overcrowding Anomaly**: Detected headcount exceeds physical room seating capacity.
+  3. **Automated Room Reclamation (`reclaim_ghost_booked_room`)**: Reclaims unused ghost-booked venues for remedial tutoring or seminar reservations.
+
+---
+
+### Agent 13: `AgentService`
+* **File Location**: [`backend/app/services/agent_service.py:L25-L425`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/agent_service.py#L25)
+* **Primary Mandate**: High-level Agent Coordinator managing the OODA Loop (Observe-Orient-Decide-Act) and conversational sessions.
+* **Features & Functionality**:
+  1. **Command Parsing (`parse_natural_command`)**: Parses administrator natural language into structured operations (`AUDIT`, `REPAIR_ROOM`, `DISPATCH_SUBSTITUTE`, `EXAM_SCHEDULE`).
+  2. **Failure Simulation (`simulate_room_failure`)**: Injects synthetic classroom equipment failures and calculates minimal-displacement repairs.
+  3. **Human-in-the-Loop Governance (`create_repair_suggestion`, `resolve_repair_decision`)**: Creates pending `ApprovalRequest` records and requires human approval before committing high-risk changes.
+  4. **State Recovery (`recover_dead_sessions`)**: Automatically detects and resets orphaned or stuck sessions upon server restart.
+
+---
+
+### Agent 14: `ToolRegistry`
+* **File Location**: [`backend/app/services/tool_registry.py:L1-L550`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/tool_registry.py)
+* **Primary Mandate**: Exposes 19 deterministic query tools, point-in-time schedule snapshots, and audit logging.
+* **Features**: Queries rooms, faculty, sections, and subjects; runs constraint audits; persists snapshots to `schedule_snapshots`; logs tool inputs, outputs, and execution latencies in `agent_actions`.
+
+---
+
+### Agent 15: `write_tools.py` Transactional Write Guard
+* **File Location**: [`backend/app/services/write_tools.py:L1-L620`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py)
+* **Primary Mandate**: The exclusive, high-assurance mutation gate for timetable modifications.
+* **Features & Functionality**:
+  1. **Row-Level Locking**: Acquires `.with_for_update()` database row locks before mutating entries.
+  2. **Pre- and Post-Mutation Verification**: Runs `ConflictChecker` before touching rows and re-checks after database flush.
+  3. **Automatic Rollback**: If hard violations increase, immediately rolls back the database transaction.
+  4. **5 Specialized Write Tools**: `apply_timetable_change`, `publish_schedule`, `assign_faculty_to_entry`, `create_timetable_entry`, `delete_timetable_entry`.
+
+---
+
+## 3. Comprehensive Summary: The 15 Agents at a Glance
+
+| # | Agent / Service Name | Layer | Primary Responsibility | Veto Power? |
+|---|---|---|---|:---:|
+| 1 | `SectionCurriculumAgent` | Multi-Agent Society | Weekly quotas, cohort anchors (Minors/Honors, SL/EL), library hours | **YES** |
+| 2 | `FacultyWorkloadAgent` | Multi-Agent Society | AICTE workload caps (12/14/16h), daily fatigue ($\le 5$h), zero double-booking | **YES** |
+| 3 | `VenueBlockAgent` | Multi-Agent Society | Room non-overlap, lab type match, GPU lab allocation, building transit | **YES** |
+| 4 | `TemporalFlowAgent` | Multi-Agent Society | Break/lunch protection, 2h/3h lab spans, student free gaps, afternoon load | No (Soft) |
+| 5 | `StudentWelfareAgent` | Multi-Agent Society | Cognitive overload ($>7$ classes/day), study marathon detection | No (Soft) |
+| 6 | `LabTechInfraAgent` | Multi-Agent Society | GPU cluster turnover, Saturday afternoon server maintenance windows | No (Soft) |
+| 7 | `ValidatorAgent` | Multi-Agent Society | Ground-truth mathematical conflict detection via `ConflictChecker` | **YES** |
+| 8 | `MasterArbiterAgent` | Multi-Agent Society | 5-round negotiation coordinator, dispute triage, CP-SAT local repair, 7/7 vote | **YES** |
+| 9 | `MultiAgentConsensusEngine`| Service Layer | 3-role consensus verification (Architect, Solver, Validator) | **YES** |
+| 10| `SubstituteDispatcher` | Specialized Agent | AICTE workload-ranked emergency faculty replacement dispatcher | N/A |
+| 11| `ExamSchedulerAgent` | Specialized Agent | CP-SAT Mid-Term & End-Sem exam timetabler with 50% room spacing | N/A |
+| 12| `RoomTelemetryAgent` | Specialized Agent | SmartClass IoT vision/BLE sensor ingest, ghost-booking detection & reclamation | N/A |
+| 13| `AgentService` | Service Layer | OODA loop, natural command parser, simulation engine, session recovery | N/A |
+| 14| `ToolRegistry` | Tooling Layer | 19 deterministic query tools, point-in-time schedule snapshots, audit logging | N/A |
+| 15| `write_tools.py` | Mutation Layer | 5 transactional write tools with row-level locking and conflict rollback | **YES** |
+
+---
+
+## 4. Next Step: Separate Enhancements for Every Single Agent
+
+To review the detailed gap analysis and the dedicated, separate upgrade blueprint for every single agent listed above, refer to:
+* **[Enterprise Multi-Agent Gap Analysis Report](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/Enterprise_Multi_Agent_Gap_Analysis_Report.md)**
+* **[Agent Enhancement, Web Research & Future State Blueprint](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/Agent_Enhancement_And_Future_State_Blueprint.md)**
