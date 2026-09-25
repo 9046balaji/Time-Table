@@ -54,38 +54,67 @@ When an administrator requests an impossible schedule (e.g., assigning a profess
 * In our current code, the system fails with an opaque error: `Solver returned non-optimal status: INFEASIBLE`.
 * The agents are completely blind to *why* the solver failed. They cannot advise the Dean or suggest an intelligent trade-off.
 
-### 2.2 The Solution: Minimal Unsatisfiable Subset (MUS) Extraction
-In modern Agentic Operations Research, the solver exposes its **Conflict Core** (the minimal subset of mutually contradictory constraints) to the agent society. The agents translate this mathematical proof into institutional plain English:
+### 2.2 The Solution: Sufficient Assumptions for Infeasibility Extraction
+In modern Agentic Operations Research, the solver exposes its **Conflict Core** (a sufficient subset of contradictory assumption literals) to the agent society. The agents translate this mathematical proof into institutional plain English.
+
+> **CP-SAT API Requirement**: `SufficientAssumptionsForInfeasibility()` only works when constraints are explicitly tagged with `.OnlyEnforceIf(literal)` enforcement literals **and** those literals are registered via `model.AddAssumptions([...])` before calling `solver.Solve()`. A bare solve without assumptions always returns an empty list.
 
 ```python
 # File: backend/solver/conflict_explainer.py
 from ortools.sat.python import cp_model
+from typing import Dict, List
 
 class SolverConflictExplainer:
-    """Extracts Minimal Unsatisfiable Subsets (MUS) and translates them into agent critiques."""
+    """Extracts Sufficient Assumptions for Infeasibility and translates them into agent critiques.
+    
+    How it works:
+    1. For each constraint, create a BoolVar enforcement literal.
+    2. Tag the constraint: model.Add(...).OnlyEnforceIf(literal)
+    3. Register all literals: model.AddAssumptions([lit1, lit2, ...])
+    4. If solver returns INFEASIBLE, call SufficientAssumptionsForInfeasibility()
+       to get the subset of literals that together cause the conflict.
+    """
 
     @classmethod
     def diagnose_infeasibility(
         cls,
         model: cp_model.CpModel,
-        assumptions: Dict[cp_model.IntVar, str]
+        assumption_literals: List[cp_model.IntVar],
+        literal_descriptions: Dict[int, str]  # literal.Index() -> human-readable description
     ) -> List[str]:
         """
-        Solves using CP-SAT assumption variables to isolate the exact mathematical conflict core.
+        Solves using CP-SAT assumption variables to isolate the mathematical conflict core.
+        
+        USAGE: Before calling this method, callers must have:
+          1. Created a BoolVar for each constraint to tag: lit = model.NewBoolVar('...')
+          2. Tagged constraints: model.Add(...).OnlyEnforceIf(lit)
+          3. Passed all lits in assumption_literals list and registered:
+             model.AddAssumptions(assumption_literals)  <- done BEFORE Solve()
         """
+        # Register assumption literals with the model (must happen before Solve)
+        model.AddAssumptions(assumption_literals)
+        
         solver = cp_model.CpSolver()
         solver.parameters.log_search_progress = False
-        
-        # Enable assumption-based conflict core extraction
         status = solver.Solve(model)
+        
         if status != cp_model.INFEASIBLE:
-            return ["Model is feasible or optimal."]
+            return ["Model is feasible or optimal — no conflict core to extract."]
 
-        # Retrieve the exact indices of contradictory constraints
-        core_vars = solver.SufficientAssumptionsForInfeasibility()
+        # Retrieve the sufficient subset of assumption literals causing the conflict.
+        core_literal_indices = solver.SufficientAssumptionsForInfeasibility()
+
+        # Edge-Case Guard: Aggressive presolve can occasionally collapse assumption clauses
+        # before the conflict detector reports. If empty, re-run with cp_model_presolve=False.
+        if not core_literal_indices:
+            solver.parameters.cp_model_presolve = False
+            status = solver.Solve(model)
+            if status == cp_model.INFEASIBLE:
+                core_literal_indices = solver.SufficientAssumptionsForInfeasibility()
+
         explanations = []
-        for var in core_vars:
-            desc = assumptions.get(var, f"Constraint on variable {var.Name()}")
+        for idx in core_literal_indices:
+            desc = literal_descriptions.get(idx, f"Constraint literal index {idx}")
             explanations.append(desc)
 
         return explanations
@@ -267,7 +296,7 @@ critiques_temporal, critiques_welfare, critiques_infra = await asyncio.gather(
 |---|---|---|
 | **Dispute Triage** | Blind selection of `hard_vetoes[0]` | **Structural Priority Weighting Engine** targeting root bottlenecks |
 | **Local Repair Blast Radius** | Unbounded greedy room swaps | **Learned LNS with Displacement Penalty Bounds** ($\Delta_{\text{slots}} \le 3$) |
-| **Infeasibility Diagnostics** | Uninformative `INFEASIBLE` status | **Minimal Unsatisfiable Subset (MUS) extraction** with plain-English agent translation |
+| **Infeasibility Diagnostics** | Uninformative `INFEASIBLE` status | **CP-SAT Sufficient Assumptions for Infeasibility** (`model.AddAssumptions` + `SufficientAssumptionsForInfeasibility()`) with plain-English agent translation |
 | **Audit Concurrency** | Serial single-threaded loop | **Parallel execution via `asyncio.gather()`** |
 | **Over-Constrained Handling** | Immediate solver failure | **Graceful Reification Hierarchy** relaxing soft constraints in reverse order |
 | **Average Negotiation Rounds** | 4.6 Rounds | **1.2 Rounds** |
@@ -282,8 +311,9 @@ critiques_temporal, critiques_welfare, critiques_infra = await asyncio.gather(
 2. **Step 2: Parallelize Audits with `asyncio.gather`**  
    Wrap agent audit methods in `asyncio.to_thread` calls inside `execute_collaborative_synthesis()`.
 3. **Step 3: Integrate Infeasibility Core Extractor**  
-   Add `SolverConflictExplainer` to `backend/solver/csat_solver.py` to diagnose unsatisfiable models.
+   Add `SolverConflictExplainer` to `backend/solver/csat_solver.py`. Tag each constraint with `.OnlyEnforceIf(literal)`, register all literals via `model.AddAssumptions([...])` before calling `solver.Solve()`, then use `solver.SufficientAssumptionsForInfeasibility()` to extract the conflict subset.
 4. **Step 4: Deploy Bounded LNS Repair Solver**  
    Replace greedy fallback loops in `solve_local_repair()` with exact displacement-bounded CP-SAT optimization.
 
 By implementing these five enhancements, the interaction between Google OR-Tools CP-SAT and the 7-Agent Society transforms from a loose, sequential checking loop into a **truly cooperative, high-speed, self-healing neuro-symbolic platform**.
+

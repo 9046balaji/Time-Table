@@ -247,8 +247,8 @@ Located in `backend/app/services/exam_scheduler_agent.py`, this engine automates
 To eliminate latency bottlenecks and token-waste from traditional generative LLMs, the platform integrates **Convai Innovations' Laya Typed-Decisions** ([`convaiinnovations/laya-typed-decisions`](https://huggingface.co/convaiinnovations/laya-typed-decisions)), stored locally in `models/laya-typed-decisions/`.
 
 * **Architecture**: ModernBERT-large backbone (421M parameters) with an instruction-calibrated decision head, operating on a 1,024-token context window.
-* **Inference Speed**: **~33 ms** single-forward-pass latency on commodity GPU (vs. 1,500–3,000 ms for autoregressive LLMs).
-* **Benchmark Performance**: **76.6% decision accuracy** (beating TypeSafe Jev 1.13 at 72.7% and base un-tuned Laya at 36.2%), with 5× better Brier calibration (0.062) and low score MAE (0.242).
+* **Inference Speed**: **~32.8 ms p50** single-forward-pass on a Tesla T4 GPU (vs. 1,500–3,000 ms for autoregressive LLMs). CPU fallback ~180 ms.
+* **Benchmark Performance**: **76.6% decision accuracy** (beating TypeSafe Jev 1.13 at 72.7% and base un-tuned Laya at 36.2%), with 5× better Brier calibration (0.062) and low score MAE (0.242). Note: production `noul` probability thresholds must be temperature-calibrated on VFSTR-specific examples (ECE = 0.213 out-of-box).
 * **Three Decision Primitives**:
   - **`choice`**: Instant classification of administrative intent (`REPAIR_ROOM_FAILURE`, `DISPATCH_SUBSTITUTE`, `AUDIT_SCHEDULE`, `GENERATE_EXAM`) and candidate substitute ranking.
   - **`score`**: Continuous schedule disruption and faculty fatigue ordinal scoring.

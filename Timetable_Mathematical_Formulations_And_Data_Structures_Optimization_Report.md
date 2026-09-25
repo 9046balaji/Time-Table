@@ -97,15 +97,41 @@ where $x_{s, c, r, t} = 1$ if section $s$ is scheduled for course $c$ in room $r
    \sum_{t_1 \in \mathcal{T}_{\text{start}}(d)} \sum_{r \in \mathcal{R}} x_{s, c, r, t_1} \le 1 \quad \forall d \in \text{Days} \quad \text{(At most one lab session per day)}
    $$
 
-6. **HC-09 and HC-10: Faculty and Section Daily Teaching Caps**:
+6. **HC-09: Minors/Honors Global Slot Lock**:
+   Minors and Honors courses across all branches are restricted exclusively to Wednesday P7-P8 and Thursday P7-P8:
+
+   $$
+   \sum_{r \in \mathcal{R}} x_{s, c_{\text{minor}}, r, t} == 0 \quad \forall t \notin \{(\text{WED}, 7), (\text{WED}, 8), (\text{THU}, 7), (\text{THU}, 8)\}
+   $$
+
+7. **HC-10: 4th-Year SL/EL Block Protection**:
+   For 4th-year sections ($s \in \mathcal{S}_{\text{Year4}}$), regular teaching classes are banned from Period 1 and Period 2 (reserved strictly for Self-Learning / Experiential Learning):
+
+   $$
+   \sum_{c \in \mathcal{C}_s^{\text{regular}}} \sum_{r \in \mathcal{R}} x_{s, c, r, t} == 0 \quad \forall t \in \text{Week} \times \{1, 2\}
+   $$
+
+8. **HC-11: Faculty Workload & Daily Teaching Fatigue Caps**:
 
    $$
    \sum_{t \in \mathcal{T}(d)} \sum_{s, c \in \text{Teaches}(f)} \sum_{r} x_{s, c, r, t} \le K_{\text{fac-daily}} \quad (K_{\text{fac-daily}} = 5)
    $$
 
    $$
-   \sum_{t \in \mathcal{T}_{\text{teach}}(d)} \sum_{c \in \mathcal{C}_s^{\text{teaching}}} \sum_{r} x_{s, c, r, t} \le K_{\text{sec-daily}} \quad (K_{\text{sec-daily}} = 5)
+   \sum_{t \in \mathcal{T}_{\text{week}}} \sum_{s, c \in \text{Teaches}(f)} \sum_{r} x_{s, c, r, t} \le \text{MaxHours}(f) \quad (\text{Professor}: 12\text{h}, \text{Assoc}: 14\text{h}, \text{Asst}: 16\text{h})
    $$
+
+9. **HC-12: Section Weekly Quotas & Year-Dependent Daily Teaching Caps**:
+   Section daily teaching caps must be parameterized by student year cohort to satisfy weekly quotas without mathematical infeasibility:
+
+   $$
+   \sum_{t \in \mathcal{T}_{\text{teach}}(d)} \sum_{c \in \mathcal{C}_s^{\text{teaching}}} \sum_{r} x_{s, c, r, t} \le K_{\text{sec-daily}}(\text{Year}(s))
+   $$
+
+   where:
+   * $K_{\text{sec-daily}}(2) = 6$ (Year 2: 36 teaching slots/week, 6 teaching periods/day).
+   * $K_{\text{sec-daily}}(3) = 8$ (Year 3: 45 teaching slots/week, 7.5 teaching periods/day; hardcoding $\le 5$ causes fatal infeasibility).
+   * $K_{\text{sec-daily}}(4) = 7$ (Year 4: 39 teaching slots/week, 6.5 teaching periods/day).
 
 #### Multi-Objective Function Formulation
 The solver optimizes a scalarized linear objective function minimizing penalties and maximizing structural preferences:

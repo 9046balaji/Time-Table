@@ -2,7 +2,7 @@
 > **Document Type:** System Architecture & Codebase Implementation Audit  
 > **Repository:** `9046balaji/Time-Table` (`vfstr-timetable-scheduler`)  
 > **Audited Directories:** `backend/app/`, `backend/solver/`, `backend/parser/`, `backend/services/`, `backend/tests/`, `frontend/src/`  
-> **Reference Standards:** `README.md`, `AGENTS.md`, `architecture_diagrams.md`  
+> **Reference Standards:** `README.md`, `AGENTS.md`, `Codebase_Mismatch_And_Gap_Report.md`  
 > **Audit Date:** September 2026  
 
 ---
@@ -27,7 +27,7 @@ The system was engineered to replace an error-prone manual Excel process (Versio
 │ **Constraint Engine**         │ HC-01..HC-13, SC-01..SC-10    │ 🟡 Fully Defined       │
 │ **Solver Engine (CP-SAT)**    │ Multi-threaded SAT Optimizer  │ 🟡 Functional Core     │
 │ **Conflict Checker**          │ Single-Pass Conflict Analyzer │ ✅ Baseline Validated  │
-│ **Agentic Architecture**      │ 6 Autonomous Micro-Services   │ ✅ Comprehensive       │
+│ **Agentic Architecture**      │ 15 Agents & Services          │ ✅ Comprehensive       │
 │ **Frontend (Next.js 14)**     │ 7 Route Groups, 38 Components │ ✅ Polished UI/UX      │
 │ **Automated Test Suite**      │ 44 Test Modules, 180+ Tests   │ ✅ Extensive Gate      │
 └────────────────────────────────────────────────────────────────────────────────────────┘
@@ -102,7 +102,12 @@ The persistence tier is built on **SQLAlchemy 2.0 ORM** mapped to PostgreSQL. Th
     - Tracks `clash_type` (`"ROOM"`, `"FACULTY"`, `"STUDENT"`, `"BREAK"`, `"CAPACITY"`, `"ROOM_TYPE"`), affected keys, and error messages.
 
 14. **Autonomous Agent Models (`app/models/agent.py`)**:
-    - `AgentWorkflow`, `AgentAuditRecord`, `ConsensusVote`, `SubstituteEvent`, `TelemetryMetric`.
+    - **`AgentSession`**: Tracks autonomous session lifecycle (`goal`, `status`, `current_step`, `priority`, `summary`, `context`, `iteration`, `total_iterations`, `approval_required`, `approval_status`, `completed_actions`, `failed_actions`, `session_timeout_at`).
+    - **`AgentEvent`**: Event log (`session_id`, `sequence_number`, `event_type`, `source`, `severity`, `room_code`, `affected_sections`, `summary`, `payload`).
+    - **`AgentAction`**: Tool invocation tracking (`session_id`, `tool_name`, `arguments`, `result`, `status`, `execution_time_ms`).
+    - **`AgentDecision`**: Governance decision history (`session_id`, `decision_type`, `reason_code`, `selected_option`, `risk_level`, `rationale`, `payload`).
+    - **`ApprovalRequest`**: Human-in-the-loop gatekeeper (`session_id`, `risk_level`, `status` (`"pending_approval"`, `"approved"`, `"rejected"`), `candidate_snapshot_id`, `rationale`, `payload`, `responded_at`).
+    - **`AgentRun`**: Multi-agent evaluation iterations (`session_id`, `iteration`, `objective_score`, `hard_violations_count`, `soft_penalty_total`, `status`).
 
 ---
 

@@ -126,7 +126,8 @@ A student section cannot be scheduled for two subjects simultaneously:
 $$\forall s \in S, \forall t \in T: \quad \sum_{c \in C_s} \sum_{r \in R} x_{s, c, r, t} \le 1$$
 * **Implementation in Code** ([csat_solver.py:L266-L269](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py#L266)):
   Uses `model.AddAtMostOne(s_vars)` grouped by `(s_id, t_id)`.
-* **Section Daily Teaching Cap** (line 261): Maximum 5 teaching hours/day per section (excluding SL/EL & Library).
+* **Section Daily Teaching Cap Defect** ([csat_solver.py:L261](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py#L261)):
+  Hardcodes a maximum of $\le 5$ teaching hours/day per section across all cohorts (`model.Add(sum(sec_daily_teaching_vars) <= 5)`). Across a 6-day week, this artificially caps total teaching slots to $5 \times 6 = 30$ slots/week. Because 3rd-year sections require **45 slots/week** ($7.5$ classes/day) and 4th-year sections require **39 slots/week** ($6.5$ classes/day), this constraint renders 3rd and 4th-year cohorts **mathematically INFEASIBLE**!
 
 #### HC-04: Subject Frequency Fulfillment
 Each subject must receive exactly its mandated number of weekly teaching periods:
@@ -301,6 +302,9 @@ In the 7-Agent collaborative synthesis loop, when peer audits detect hard vetoes
 | **BOT-03: Arbitrary Dispute Selection** | [multi_agent_scheduler.py:L590](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L590) | Arbiter selects `first_conflict = hard_vetoes[0]`. | Often repairs a minor symptom instead of the root structural bottleneck, causing 5 negotiation rounds. |
 | **BOT-04: Static Penalty Weights** | [csat_solver.py:L366](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py#L366) | Soft constraint weights ($5, 15, 80$) are hardcoded literals. | Cannot dynamically adapt when an administrator specifies custom policies (e.g., "prioritize faculty rest this week"). |
 | **BOT-05: Missing Symmetry Breaking** | [csat_solver.py:L218](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py#L218) | Identical classrooms (e.g., 601, 602, 603) and section elective groups lack symmetry-breaking constraints. | CP-SAT wastes time exploring functionally identical permutations in the search tree. |
+| **BOT-06: Section Daily Cap Infeasibility Bug** | [csat_solver.py:L261](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py#L261) | Hardcodes `sum(sec_daily_teaching_vars) <= 5` for all sections regardless of cohort year. | Caps weekly slots at $5 \times 6 = 30$, making 3rd Year (45 slots) and 4th Year (39 slots) mathematically unsolvable (`INFEASIBLE`). |
+| **BOT-07: Combined Cohort Exclusivity Conflict** | [csat_solver.py:L242](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py#L242) | `model.AddAtMostOne(r_vars)` enforces strictly $\le 1$ section per room per slot. | Makes all 26 official joint-cohort shared classes (e.g., II CSBS + II DS-A in NB607) trigger `INFEASIBLE`. |
+| **BOT-08: 3-Hour Lab Lunch Boundary Split** | [csat_solver.py:L318](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py#L318) | Indexes start variables at P4 for 3-hour labs and chains P4 $\rightarrow$ P5 $\rightarrow$ P6. | Schedules a continuous lab that is split in half across the 60-minute institutional lunch break (12:40–13:40). |
 
 ---
 

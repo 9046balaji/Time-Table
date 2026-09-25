@@ -162,7 +162,7 @@ The 15 autonomous agents interact with the database through [`ToolRegistry`](fil
 
 ### 2.4 The Laya / Gemini Neuro-Symbolic Agent Interaction Pattern
 
-- As the system integrates the Laya 8B / Gemini model for natural language conversational scheduling:
+- As the system integrates the **Laya System 1 decision model (ModernBERT-large 421M)** and **Gemini System 2 LLM** for natural language conversational scheduling:
   1. The LLM receives user prompts (e.g., *"Shift 3rd Year AI Lab to Friday morning and give Dr. Kalpana an afternoon slot"*).
   2. The LLM translates this intent into a sequence of tool calls:
      - Tool 1: `get_faculty_timetable("Dr. P. Kalpana")`

@@ -28,9 +28,10 @@ This blueprint synthesizes findings from the **International Timetabling Competi
 | **1. Variable Modeling** | Pure Boolean Matrix: $X_{s, c, r, t} \in \{0, 1\}$ (~443,520 variables) | **Hybrid Formulation**: `NewOptionalIntervalVar` for multi-period tasks + `NewBoolVar` for resource selection | **92% reduction in decision variables** (~35,000 total) |
 | **2. Lab Consecutiveness** | Pairwise Implications: `model.Add(v2 == 1).OnlyEnforceIf(v1)` | **Global `AddNoOverlap` on Interval Variables** with native edge-finding & energetic reasoning | **10x faster constraint propagation**; eliminates pairwise indicators |
 | **3. Symmetry Handling** | None; solver treats identical rooms as distinct entities | **Lexicographical Symmetry-Breaking Constraints** on identical classroom clusters | **40% reduction in search tree branch exploration** |
-| **4. Local Repair Engine** | Multi-stage greedy fallback search with displacement risk | **Learned Large Neighborhood Search (LNS)** with displacement penalties ($\Delta_{\text{slots}}$) | **Guarantees zero change cascades**; moves $\le 3$ slots |
+| **4. Local Repair Engine** | Multi-stage greedy fallback search with displacement risk | **Learned Large Neighborhood Search (LNS)** with displacement penalties ($\Delta_{\text{slots}}$) | **Bounds change cascade radius** to $\le 3$ slots per repair |
 | **5. Solver Parameters** | Uncalibrated defaults (`probing_level=2`, `linearization=2`) | **Targeted Portfolio Tuning**: Worker specialization, SAT search branching, and dynamic probing | **3.5x faster convergence to optimal objective** |
-| **6. Neural Guidance** | None; starts from cold empty grid | **Laya System 1 Warm-Start Hints (`model.AddHint`)** | **Initial feasible solution in 14s instead of 94s** |
+| **6. Neural Guidance** | None; starts from cold empty grid | **Laya System 1 Warm-Start Hints (`model.AddHint`)** | **Estimated: initial feasible solution in ~14s vs ~94s cold-start** *(projected from comparable warm-start LNS literature; validate on VFSTR dataset before publishing as hard numbers)* |
+
 
 ---
 
@@ -107,15 +108,18 @@ def build_hybrid_timetabling_model(
                 start_var = model.NewIntVar(0, SLOT_COUNT - duration, f"{task_prefix}_start")
                 end_var = model.NewIntVar(duration, SLOT_COUNT, f"{task_prefix}_end")
                 
-                # Prevent tasks from spanning across institutional break (period 2->3) or lunch (5->6)
-                # In integer coordinates: period 2 ends at idx 1, lunch starts at idx 4
-                for d in range(6):
-                    break_point_1 = d * 8 + 2  # 09:55 morning break
-                    break_point_2 = d * 8 + 5  # 12:40 lunch break
-                    if duration > 1:
-                        # Start cannot be right before a break if duration would cross it
-                        model.Add(start_var != break_point_1 - 1)
-                        model.Add(start_var != break_point_2 - 1)
+                # Prevent tasks from spanning across institutional break (period 2->3), lunch (5->6), or day boundaries
+                # Valid intra-day start period indices:
+                # 1-hour: all periods 0..7 (P1..P8)
+                # 2-hour lab: {0, 2, 3, 5, 6} -> (P1-P2, P3-P4, P4-P5, P6-P7, P7-P8)
+                # 3-hour lab: {2, 5} -> strictly morning (P3-P5) or afternoon (P6-P8)
+                valid_day_starts = {
+                    1: [0, 1, 2, 3, 4, 5, 6, 7],
+                    2: [0, 2, 3, 5, 6],
+                    3: [2, 5]
+                }.get(duration, [0])
+                valid_global_starts = [d * 8 + p for d in range(6) for p in valid_day_starts]
+                model.AddAllowedAssignments([start_var], [[s] for s in valid_global_starts])
 
                 # Room allocation via Optional Intervals
                 room_presence_vars = []

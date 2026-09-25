@@ -16,12 +16,14 @@ Currently, the system relies on two separate mechanisms:
 1. **Google OR-Tools CP-SAT** ([csat_solver.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/csat_solver.py)): A deterministic mathematical solver that searches blindly through branch-and-bound exploration, often taking 60–120 seconds to solve complex departmental schedules.
 2. **The 7-Agent Society** ([multi_agent_scheduler.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py)): An audit committee that detects hard vetoes, but arbitrates disputes arbitrarily by picking the first conflict in the list (`hard_vetoes[0]`), leading to repetitive negotiation cycles.
 
-By introducing **Laya Typed-Decisions** (`convaiinnovations/laya-typed-decisions`, stored locally in `models/laya-typed-decisions/`), a 421M parameter ModernBERT-large non-autoregressive "System 1" decision model running in **~33ms on local GPUs** (fine-tuned on the `typed-decisions` benchmark with 76.6% accuracy and 1,024 context window), we establish a **Learning-Augmented Neuro-Symbolic Timetable Engine**.
+By introducing **Laya Typed-Decisions** (`convaiinnovations/laya-typed-decisions`, stored locally in `models/laya-typed-decisions/`), a 421M parameter ModernBERT-large non-autoregressive "System 1" decision model running in **~32.8ms p50 on a Tesla T4 GPU** (fine-tuned on the `typed-decisions` benchmark with 76.6% accuracy, 1,024 context window, Brier score 0.062), we establish a **Learning-Augmented Neuro-Symbolic Timetable Engine**.
+
+> **⚠️ Calibration Note**: ECE = 0.213 out-of-the-box. Per the model card, `noul` probability thresholds used for hard-gating decisions (e.g., substitute viability, Dean signature required) **must be temperature-calibrated** on VFSTR-specific labeled validation data before production deployment. See [Laya_System1_Decision_Model_Integration_Report.md](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/Laya_System1_Decision_Model_Integration_Report.md) §1.2 for calibration guidance.
 
 Laya does not replace the mathematical solver; rather, it **supercharges** CP-SAT and the 7-Agent Society in four specific ways:
-1. **Solver Warm-Starting (`model.AddHint`)**: Pre-populates high-probability room-slot assignments, cutting CP-SAT search time by **65%–75%**.
-2. **Root-Cause Dispute Arbitration**: Replaces `hard_vetoes[0]` with an instant 7ms batched bottleneck evaluation, reducing multi-agent negotiation rounds from 5 to **1 or 2**.
-3. **Learned Large Neighborhood Search (LNS)**: Selects the minimal set of frozen slots to unfreeze during local repair, guaranteeing repair feasibility without causing change cascades.
+1. **Solver Warm-Starting (`model.AddHint`)**: Pre-populates high-probability room-slot assignments, cutting CP-SAT search time by an estimated **65%–75%** (projected from warm-start LNS literature; validate on VFSTR dataset).
+2. **Root-Cause Dispute Arbitration**: Replaces `hard_vetoes[0]` with an instant 7.2ms batched bottleneck evaluation, reducing multi-agent negotiation rounds from 5 to **1 or 2**.
+3. **Learned Large Neighborhood Search (LNS)**: Selects the minimal set of frozen slots to unfreeze during local repair, bounding repair cascade radius to ≤ 3 slots.
 4. **Dynamic Objective Weight Tuning**: Translates human policies into exact soft-constraint objective penalties ($w_1, \dots, w_{10}$) in real time.
 
 ---
@@ -33,7 +35,7 @@ The diagram below illustrates the end-to-end integration lifecycle across Laya, 
 ```mermaid
 graph TB
     subgraph "Phase 1: Cognitive Directive and Dynamic Weighting"
-        UserDirective["Operator Directive / Scope"] --> LayaTuner["Laya Objective Tuner<br/>33ms inference"]
+        UserDirective["Operator Directive / Scope"] --> LayaTuner["Laya Objective Tuner<br/>~32.8ms p50 inference"]
         LayaTuner -->|"Outputs exact SC-01..SC-10 weights"| CPSATModel["CP-SAT Model Builder<br/>Variables, Hard Constraints HC-01..HC-13"]
     end
 
@@ -41,8 +43,9 @@ graph TB
         HistPatterns[("Historical Timetable Patterns")] --> LayaHinter["Laya Domain Hint Generator<br/>convaiinnovations/laya-typed-decisions"]
         LayaHinter -->|"Injects warm_start_hints into model.AddHint"| CPSATModel
         CPSATModel --> SolverRun["Google OR-Tools CpSolver.Solve<br/>8 Search Workers + Presolve Level 2"]
-        SolverRun -->|"Feasible Solution found in 12s instead of 90s"| CandidateSchedule["Candidate Timetable<br/>1,000 Slots"]
+        SolverRun -->|"Estimated feasible solution in ~14s vs ~94s cold-start"| CandidateSchedule["Candidate Timetable<br/>1,000 Slots"]
     end
+
 
     subgraph "Phase 3: Multi-Agent Audit"
         CandidateSchedule --> SCA[SectionCurriculumAgent]
@@ -137,17 +140,21 @@ Laya evaluates the entire critique pool in a single 7.2ms forward pass using its
 
 ```python
 # Laya Question for Root-Cause Bottleneck Identification
+# NOTE: Criteria must respect Laya's head_max_len: 256 token budget.
+# Slicing to <= 16 candidate vetoes and compacting descriptions preserves high classification accuracy.
 questions = {
     "root_cause_conflict": {
         "type": "choice",
         "instructions": "From the list of detected timetable violations, identify the single root-cause bottleneck that must be repaired first to unlock other constraints.",
         "criteria": {
-            f"VETO_{i}": f"{c.agent_name} reports {c.rule_id} at {c.affected_slot or c.message}"
-            for i, c in enumerate(hard_vetoes)
+            f"VETO_{i}": f"{c.agent_name}: {c.rule_id} at {str(c.affected_slot or c.message)[:60]}"
+            for i, c in enumerate(hard_vetoes[:16])
         }
     }
 }
 ```
+
+> **⚠️ Head Token Budget Rule (`head_max_len: 256`)**: In `convaiinnovations/laya-typed-decisions` (`rl_agent_config.json`), the option head shares a fixed 256-token budget across all choices. When presenting peer vetoes, keep candidate options under 16 with descriptions truncated to $\le 60$ characters. Exceeding the budget compresses token allocations per option, causing accuracy degradation.
 
 Laya identifies `VETO_3` as the structural root bottleneck. `MasterArbiterAgent` repairs `VETO_3` first, automatically resolving the downstream quota violations in a **single round**.
 
@@ -445,16 +452,19 @@ Comparing the **Standard CP-SAT + Agent System** against the **Laya-Augmented Ne
    ```bash
    python download_laya_model.py
    ```
-2. **Install Laya Runtime**:
+2. **Install Laya Runtime with Thread Safety**:
    ```bash
    # Set USE_TF=0 to prevent abseil deadlock
    pip install laya transformers accelerate
    ```
-3. **Deploy the Bridge Service**:
+3. **Deploy the 2-Phase Operational Strategy**:
+   * **Phase 1 (Immediate Zero-Shot with Guardrails)**: Deploy `LayaCPSATIntegrator` using local weights. Keep `choice` candidates $\le 16$, apply temperature scaling on held-out data, and wrap with deterministic fallback (`ConflictChecker`).
+   * **Phase 2 (Kaggle 2xT4 Domain Fine-Tuning)**: Fine-tune `convaiinnovations/laya-typed-decisions` on 1,200 university scheduling scenarios (6,000 decisions) using the upstream `laya_finetune_typed_decisions_2xT4_kaggle.ipynb` notebook (4–5 hours on dual T4 GPUs) to maximize domain calibration.
+4. **Deploy the Bridge Service**:
    Create `backend/app/services/laya_cpsat_integrator.py` containing the warm-start hint generator and root-cause ranker loading from `models/laya-typed-decisions/`.
-4. **Pass Hints into CP-SAT**:
+5. **Pass Hints into CP-SAT**:
    Ensure `CPSATSolver.solve()` receives `warm_start_hints = LayaCPSATIntegrator.generate_warm_start_hints(...)`.
-5. **Update `MasterArbiterAgent`**:
+6. **Update `MasterArbiterAgent`**:
    Replace `first_conflict = hard_vetoes[0]` with `LayaCPSATIntegrator.select_root_bottleneck_conflict(hard_vetoes)`.
 
 By combining **Laya's fast intuitive pattern recognition (System 1)** with **Google OR-Tools CP-SAT's mathematical rigor (Symbolic Solver)** and **The 7-Agent Society's governance**, the VFSTR Timetable Scheduler achieves both **instantaneous speed** and **100% mathematical zero-clash correctness**.

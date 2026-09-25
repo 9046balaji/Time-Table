@@ -105,7 +105,7 @@ However, when benchmarked against **2026 Tier-1 Enterprise Multi-Agent Systems**
 ### Agent 8: `MasterArbiterAgent`
 * **Current Code**: [`backend/app/services/multi_agent_scheduler.py:L476-L747`](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/multi_agent_scheduler.py#L476)
 * **What is Missing Compared to Production-Ready Agents**:
-  1. **Root-Cause Dispute Triage**: Currently selects `first_conflict = hard_vetoes[0]` arbitrarily. It cannot analyze the dependency graph of conflicts, frequently attempting to repair downstream symptoms before root structural bottlenecks.
+  1. **Root-Cause Dispute Triage**: Currently selects `first_conflict = hard_vetoes[0]` arbitrarily. It cannot analyze the dependency graph of conflicts, frequently attempting to repair downstream symptoms before root structural bottlenecks. Enterprise production requires topological conflict graph weighting paired with the local **Laya System 1 non-autoregressive decision model** (`convaiinnovations/laya-typed-decisions`) to triage disputes within ~33ms before invoking expensive CP-SAT local repairs.
   2. **Asynchronous Distributed Negotiation**: The negotiation loop runs inside a single synchronous thread. A pod restart or timeout during round 3 aborts the entire synthesis without saving intermediary checkpoints.
   3. **Auction-Based Contract Net Protocol**: Production MAS systems use market-based bidding (Contract Net Protocol) where agents bid utility points to claim disputed rooms and slots.
 
@@ -171,7 +171,7 @@ However, when benchmarked against **2026 Tier-1 Enterprise Multi-Agent Systems**
 
 | Gap ID | Affected Agent | Priority | Recommended Architectural Fix |
 |---|---|:---:|---|
-| **GAP-A01** | `MasterArbiterAgent` | **CRITICAL** | Implement structural priority weighting engine to replace `hard_vetoes[0]`. |
+| **GAP-A01** | `MasterArbiterAgent` | **CRITICAL** | Replace `hard_vetoes[0]` with topological conflict dependency weighting + local Laya System 1 fast-path triage (~33ms). |
 | **GAP-A02** | `RoomTelemetryAgent` | **HIGH** | Replace `_in_memory_telemetry` with Redis L1 cache + TimescaleDB time-series store. |
 | **GAP-A03** | `AgentService` | **HIGH** | Replace regex with Pydantic JSON schema function calling (Gemini / Claude / Laya). |
 | **GAP-A04** | `SubstituteDispatcher`| **MEDIUM** | Integrate Twilio / WhatsApp Business API for interactive substitute confirmation. |

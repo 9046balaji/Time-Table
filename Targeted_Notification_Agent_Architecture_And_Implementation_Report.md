@@ -26,7 +26,7 @@ This report specifies the architecture and complete code implementation for the 
 4. **Anti-Fatigue Digest Aggregation**: Batches multiple simultaneous changes for the same recipient into a single consolidated, human-readable update.
 5. **Omnichannel Multi-Transport Delivery**:
    - **WhatsApp Business API / SMS**: Instant conversational notifications with interactive acknowledgment buttons.
-   - **RFC 5545 iCalendar (`.ics`) Synchronization**: Emits `.ics` calendar updates with incremented `SEQUENCE` integers and stable `UID` keys, allowing Google Calendar and Microsoft Outlook to update students' calendars automatically without manual import.
+   - **RFC 5545 iCalendar (`.ics`) Synchronization**: Builds upon and upgrades the active [CalendarSyncService](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/calendar_sync_service.py) in `backend/app/services/calendar_sync_service.py`. While the existing service generates static baseline calendar subscriptions, `TargetedNotificationAgent` adds monotonic `SEQUENCE` increments and stable `UID` keys across mutations, enabling Google Calendar and Microsoft Outlook to update students' calendars automatically without manual import or phantom duplicate events.
    - **Next.js 14 In-App Notification Bell & Real-time WebSockets**.
 6. **Enterprise Audit Trail**: Persists every dispatch, recipient, payload, delivery receipt, and confirmation timestamp in PostgreSQL.
 
@@ -187,24 +187,40 @@ When a student or teacher receives a rescheduled class notification via email, t
 1. **Stable Global Identifier (`UID`)**:
 
    $$
-   \text{UID}(s, c, \text{semester}) = \text{SHA256}(s \parallel c \parallel \text{SemesterID}) \parallel \text{@timetable.vignan.ac.in}
+   \text{UID}(s, c, \text{slot\_index}) = \text{SHA256}(s \parallel c \parallel \text{Day} \parallel \text{Period}) \parallel \text{@timetable.vfstr.ac.in}
    $$
 
-2. **Sequence Monotonic Increment**:
+2. **Full-Semester Version Update (`SEQUENCE`)**:
+   When a permanent timetable revision is published across the department:
 
    $$
    \text{SEQUENCE}_{V_{\text{new}}} = \text{SEQUENCE}_{V_{\text{old}}} + 1
    $$
 
-3. **Recurrence & Status**:
+   Calendar clients recognize the incremented `SEQUENCE` with identical `UID`, atomically replacing the recurring meeting series without creating phantom duplicate entries.
 
-   $$
-   \text{STATUS:CONFIRMED}
-   $$
+3. **Single-Date Emergency Mutation (`RECURRENCE-ID` per RFC 5545 §3.8.4.4 / RFC 5546 iTIP)**:
+   When an instructor takes sick leave or a room is damaged on a specific day (e.g., Monday 28-Sep-2026), emitting a full series replacement would erroneously reschedule all future weeks. Instead, the agent emits an **instance exception**:
 
-   $$
-   \text{METHOD:REQUEST}
-   $$
+   ```icalendar
+   BEGIN:VEVENT
+   UID:slot_II_AIML_A_MON_P3@timetable.vfstr.ac.in
+   RECURRENCE-ID;TZID=Asia/Kolkata:20260928T101000
+   SEQUENCE:1
+   DTSTAMP:20260927T183000Z
+   DTSTART;TZID=Asia/Kolkata:20260928T101000
+   DTEND;TZID=Asia/Kolkata:20260928T110000
+   SUMMARY:DS(L) - Substitute: Dr. Radhika (Room 605)
+   LOCATION:Room 605
+   STATUS:CONFIRMED
+   END:VEVENT
+   ```
+
+   This instructs Google Calendar and Microsoft Outlook to update **only that specific Monday's class**, preserving all other recurring weekly slots in the semester untouched.
+
+4. **Protocol Headers**:
+   * `METHOD:REQUEST` (Signals calendar engines to automatically process the modification).
+   * `STATUS:CONFIRMED` (Prevents events from lingering in tentative/unconfirmed state).
 
 ---
 

@@ -38,7 +38,7 @@ graph TB
     end
 
     subgraph "Cognitive Router and Orchestration"
-        Router["Neuro-Symbolic Cognitive Router<br/>LLM + Pydantic Schema Tool Calling"]
+        Router["Tier 2: Laya Decision Engine (33ms Local T4 GPU)<br/>convaiinnovations/laya-typed-decisions<br/>+ Tier 3: Gemini / Claude (Conversational System 2)"]
         GraphEngine["LangGraph Cyclic State Machine<br/>Postgres Checkpointer & Resumption"]
     end
 
@@ -842,8 +842,22 @@ class EnhancedAgentService:
         return workflow.compile(checkpointer=checkpointer)
 
     async def _cognitive_parse_node(self, state: AgentWorkflowState):
-        # LLM Pydantic Extraction...
-        return {"parsed_action": {"type": "RELOCATE", "room": "604"}}
+        # 1. Fast Tier-2 System 1 Path via Laya (33ms GPU)
+        from app.services.laya_service import laya_engine
+        if laya_engine.is_available:
+            laya_intent = laya_engine.classify_intent(state.user_intent)
+            if laya_intent.get("confidence", 0) >= 0.70:
+                return {
+                    "parsed_action": {
+                        "type": laya_intent["action"],
+                        "confidence": laya_intent["confidence"],
+                        "engine": "laya_system_1"
+                    }
+                }
+
+        # 2. Slow Tier-3 System 2 Fallback via Gemini / Claude (Structured Output)
+        # Used for complex multi-clause policy explanations or ambiguous operator commands
+        return {"parsed_action": {"type": "RELOCATE", "room": "604", "engine": "gemini_system_2"}}
 
     async def _audit_node(self, state: AgentWorkflowState):
         return {"audit_results": {"passed": True}}

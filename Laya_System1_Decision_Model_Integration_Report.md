@@ -55,14 +55,50 @@ Latency: ~33ms (Single) / 7.2ms (Batched) | Failure Mode: Zero formatting halluc
 | **Decision Accuracy** | 72.7% (0.727) | 36.2% (0.362) | **76.6% (0.766) — Exceeds Jev (+3.9%) & Teacher Ceiling (73.5%)** |
 | **Brier Score (Calibration)**| 0.148 | 0.316 | **0.062 (2.4× to 5× better probability calibration)** |
 | **Score MAE (Error)** | 0.391 | 0.694 | **0.242 (1.6× to 2.9× lower score error)** |
-| **Inference Latency** | ~70ms – 500ms (Network API) | ~33ms (GPU) | **~33ms single / 7.2ms batched (Local NVIDIA GPU / ONNX)** |
+| **Inference Latency** | ~70ms – 500ms (Network API) | ~33ms (GPU) | **~32.8ms p50 single / 7.2ms batched (Local Tesla T4 GPU)** |
 | **Data Privacy** | Payloads egress to cloud | Local On-Premise | **100% On-Premise / Campus Data Sovereign** |
 
 #### Benchmark Accuracy Breakdown by Workflow & Primitive
 * **By Workflow**: Invoice Processing: `80.4%` · Security Incidents: `76.6%` · Customer Service: `76.4%` · Agent-Trace Observability: `73.0%`.
 * **By Primitive**: `noul` (Boolean / Yes-No): **85.7%** (ECE 0.192) · `choice` (Categorical): **73.3%** · `score` (Continuous / Ordinal): **72.3%**.
 
+> **⚠️ Production Calibration Caveat**: The overall ECE (Expected Calibration Error) of **0.213** indicates that `laya-typed-decisions` is **over-confident out-of-the-box** on out-of-distribution inputs. The model card explicitly notes that per-type temperatures (`[1.0148, 1.0374, 1.0575]`) were fitted on training data, meaning raw probabilities are uncalibrated out-of-distribution. Decision thresholds in `LayaDecisionEngine` (e.g., `> 0.7` for substitute viability) must be calibrated against at least 50–100 VFSTR-specific labeled examples before going live. The Brier score (0.062) reflects excellent rank-ordering — probabilities just need local rescaling.
+
+#### Configuration & Hyperparameter Ground Truth (`rl_agent_config.json`)
+* **Base Encoder**: `answerdotai/ModernBERT-large` (421M parameters, `amp_dtype: bf16`, gradient checkpointing enabled).
+* **Maximum Context Length (`max_len`)**: `1,024 tokens` for the state input.
+* **Option Head Budget (`head_max_len`)**: **`256 tokens`**. In the `choice` primitive, all option descriptions share this fixed 256-token head budget. **Hard Rule:** Keep `choice` questions under **~20 options** with succinct criteria descriptions; exceeding this compresses per-label tokens and degrades classification accuracy.
+* **Temperature Calibration Multipliers**: `choice:3-5 = 1.760`, `choice:6-10 = 1.000`, `choice:11+ = 0.101`, `choice:2 = 1.906`, `noul:2 = 1.983`, `score:3-5 = 1.251`.
+* **Environment Requirement**: Run with `USE_TF=0` before importing `transformers`/`laya` to prevent TensorFlow-Abseil deadlocks during model construction.
+
 ---
+
+### 1.4 Strategic Roadmap: Direct Usage vs. Domain Training
+
+**Can we use `convaiinnovations/laya-typed-decisions` directly or do we need to train it?**
+
+The upstream model card explicitly notes: *"This is a specialist. It was fine-tuned on four specific synthetic workflows (agent-trace observability, customer service, invoice processing, and security incidents). Expect it to behave like the base `laya` checkpoint, or worse, on anything else."* 
+
+Therefore, the VFSTR Timetable deployment adopts a **2-Phase Evolutionary Plan**:
+
+```mermaid
+graph LR
+    P1["Phase 1: Direct Zero-Shot (Immediate)<br/>Run local weights with structured prompts<br/>Calibrated thresholds + Deterministic Fallback"] --> P2["Phase 2: RLCD Domain Fine-Tuning (Target)<br/>Kaggle 2xT4 Notebook (4-5 hours)<br/>1,200 Timetable Arbitration Episodes"]
+```
+
+#### Phase 1: Direct Zero-Shot Integration (Ready Now)
+1. **Immediate Execution**: Load local weights from `models/laya-typed-decisions/` via `laya.load()`.
+2. **Structured Criteria Mapping**: Frame scheduling operations as high-level intent choices and risk scores (as demonstrated in §3).
+3. **Safety Fallback**: Always wrap Laya calls with deterministic guardrails (`ConflictChecker` and `_fallback_intent`). If Laya confidence $< 0.65$ or latency $> 80\text{ms}$, fall back to deterministic logic.
+
+#### Phase 2: Domain Fine-Tuning via RLCD on Kaggle 2xT4 (Institutional Hardening)
+1. **Reproduce via Upstream Notebook**: Adapt [`laya_finetune_typed_decisions_2xT4_kaggle.ipynb`](https://github.com/NandhaKishorM/laya/blob/main/notebooks/laya_finetune_typed_decisions_2xT4_kaggle.ipynb) for VFSTR academic scheduling.
+2. **Dataset Creation**: Synthesize 1,200 university scheduling scenarios (6,000 typed decisions):
+   * Quota deviations across 2nd/3rd/4th years.
+   * Emergency substitute suitability given faculty rank and AICTE caps.
+   * Root-cause bottleneck identification among 7-agent veto critiques.
+3. **Training Execution**: Run for 1 epoch (~4–5 hours on Kaggle's free dual-T4 GPUs) using RLCD (Reinforcement Learning for Calibrated Decisions) with strictly proper scoring rules (log + spherical + ranked probability score).
+4. **Target Metrics**: Achieve $> 85\%$ domain-specific decision accuracy and reduce ECE to $< 0.08$.
 
 ### 1.3 The Three Core Decision Primitives
 
