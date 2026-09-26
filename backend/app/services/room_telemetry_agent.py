@@ -40,6 +40,10 @@ class DiscreteKalmanFilter1D:
         return self.x
 
 
+# Alias per Enterprise Deep Web Research & Industry Benchmarks Pillar 6.1
+HeadcountKalmanFilter = DiscreteKalmanFilter1D
+
+
 class RoomTelemetryAgent:
     """
     Autonomous SmartClass IoT Room Occupancy & Telemetry Ingestion Agent.

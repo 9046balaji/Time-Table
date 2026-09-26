@@ -50,6 +50,7 @@ class SolverConflictExplainer:
 
         solver = cp_model.CpSolver()
         solver.parameters.log_search_progress = False
+        solver.parameters.num_search_workers = 1  # Required for deterministic SufficientAssumptionsForInfeasibility
         status = solver.Solve(model)
 
         if status != cp_model.INFEASIBLE:

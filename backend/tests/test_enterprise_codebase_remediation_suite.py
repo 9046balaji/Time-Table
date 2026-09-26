@@ -1,0 +1,262 @@
+import pytest
+import re
+from unittest.mock import AsyncMock, patch
+from httpx import AsyncClient, ASGITransport
+from datetime import datetime
+
+from backend.main import app
+from backend.solver.csat_solver import CPSATSolver, SolverConfig
+from backend.solver.conflict_explainer import SolverConflictExplainer
+from app.services.room_telemetry_agent import HeadcountKalmanFilter, DiscreteKalmanFilter1D
+from app.services.calendar_sync_service import CalendarSyncService
+from app.services.substitute_dispatcher import SubstituteDispatcher
+from app.core.rate_limit import SolverRateLimiterMiddleware
+
+
+# ============================================================================
+# 1. Celery Worker & Redis Visibility Timeout Configuration Tests
+# ============================================================================
+
+def test_celery_config_and_visibility_timeout():
+    """Validates that Celery visibility_timeout is set to 3600s to prevent duplicate solver tasks."""
+    with open("backend/tasks/celery_app.py", "r", encoding="utf-8") as f:
+        celery_file = f.read()
+    assert '"visibility_timeout": 3600' in celery_file or "'visibility_timeout': 3600" in celery_file
+
+    # Also verify docker-compose.yml specifies --max-tasks-per-child=50
+    with open("docker-compose.yml", "r", encoding="utf-8") as f:
+        compose_text = f.read()
+    assert "--max-tasks-per-child=50" in compose_text
+
+
+# ============================================================================
+# 2. Conflict Explainer & CP-SAT Single-Worker Invariant Tests
+# ============================================================================
+
+def test_conflict_explainer_single_worker_invariant():
+    """Validates that ConflictExplainer uses num_search_workers = 1 for deterministic minimal conflict cores."""
+    explainer_code = open("backend/solver/conflict_explainer.py", "r", encoding="utf-8").read()
+    assert "solver.parameters.num_search_workers = 1" in explainer_code
+
+
+def test_cpsat_solver_hierarchical_and_linearization_config():
+    """Validates SolverConfig parameters (linearization_level, use_hierarchical) and solve_hierarchically."""
+    cfg = SolverConfig(linearization_level=2, use_hierarchical=True)
+    assert cfg.linearization_level == 2
+    assert cfg.use_hierarchical is True
+
+    solver = CPSATSolver(cfg)
+    assert hasattr(solver, "solve_hierarchically")
+
+    # Multi-cohort decomposition smoke test
+    sections = [
+        {"id": "IV CSBS", "name": "IV CSBS", "year_level": 4, "student_count": 60},
+        {"id": "III AIML-A", "name": "III AIML-A", "year_level": 3, "student_count": 60},
+        {"id": "II CSE-A", "name": "II CSE-A", "year_level": 2, "student_count": 60},
+    ]
+    section_subjects = [
+        {"section_id": "IV CSBS", "subject_id": "IV_DL", "subject_code": "DL", "subject_type": "L", "total_slots_needed": 1},
+        {"section_id": "III AIML-A", "subject_id": "III_ML", "subject_code": "ML", "subject_type": "L", "total_slots_needed": 1},
+        {"section_id": "II CSE-A", "subject_id": "II_DS", "subject_code": "DS", "subject_type": "L", "total_slots_needed": 1},
+    ]
+    rooms = [
+        {"id": "NB-601", "code": "NB-601", "capacity": 68, "room_type": "classroom"},
+        {"id": "NB-602", "code": "NB-602", "capacity": 68, "room_type": "classroom"},
+    ]
+    time_slots = [
+        {"id": "MON_3", "day": "MON", "period": 3, "is_blocked": False},
+        {"id": "MON_4", "day": "MON", "period": 4, "is_blocked": False},
+    ]
+
+    res = solver.solve_hierarchically(
+        sections=sections,
+        section_subjects=section_subjects,
+        rooms=rooms,
+        time_slots=time_slots,
+        config=cfg
+    )
+    assert res["status"] in ("FEASIBLE", "OPTIMAL")
+    assert res.get("decomposition_stages") == 3
+    assert len(res["entries"]) >= 1
+
+
+# ============================================================================
+# 3. SmartClass Telemetry Kalman Filter Naming & Noise Smoothing Tests
+# ============================================================================
+
+def test_room_telemetry_headcount_kalman_filter_alias():
+    """Validates that HeadcountKalmanFilter alias is exported and filters noise correctly."""
+    assert HeadcountKalmanFilter is DiscreteKalmanFilter1D
+
+    kf = HeadcountKalmanFilter(initial_state=60.0, q=0.1, r=5.0)
+    # Jitter burst of camera readings around 60
+    readings = [62.0, 58.0, 61.0, 59.0, 60.0]
+    smoothed = [kf.update(r) for r in readings]
+
+    # Verify smoothed outputs stay well-behaved within 58 and 62
+    for s in smoothed:
+        assert 58.0 <= s <= 62.0
+
+
+# ============================================================================
+# 4. RFC 5545 / RFC 5546 iTIP Exception Synchronization Tests
+# ============================================================================
+
+def test_calendar_sync_rfc5545_exception_generation():
+    """Validates single-day delta exception VEVENT generation with RECURRENCE-ID and SEQUENCE."""
+    ics = CalendarSyncService.generate_exception_ical(
+        event_uid="slot_II_AIML_A_MON_P3_12@timetable.vfstr.ac.in",
+        occurrence_date="2026-09-28",
+        period=3,
+        subject="Machine Learning",
+        section="II AIML-A",
+        new_faculty="Dr. T. Pavani",
+        new_room="NB-602",
+        sequence=2,
+        reason="Medical emergency cover"
+    )
+
+    assert "BEGIN:VCALENDAR" in ics
+    assert "METHOD:REQUEST" in ics
+    assert "UID:slot_II_AIML_A_MON_P3_12@timetable.vfstr.ac.in" in ics
+    assert "SEQUENCE:2" in ics
+    assert "RECURRENCE-ID;TZID=Asia/Kolkata:20260928T101000" in ics
+    assert "LOCATION:NB-602" in ics
+    assert "Instructor: Dr. T. Pavani" in ics
+    assert "END:VCALENDAR" in ics
+
+
+@pytest.mark.asyncio
+async def test_calendar_sync_exception_rest_endpoints():
+    """Tests /api/v1/export/ical/entry/{id}/exception and /api/v1/export/ical/exception endpoints."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Custom JSON exception generation
+        resp = await client.post(
+            "/api/v1/export/ical/exception",
+            json={
+                "event_uid": "slot_test@timetable.vfstr.ac.in",
+                "occurrence_date": "2026-10-05",
+                "period": 4,
+                "subject": "Deep Learning",
+                "section": "IV AIML",
+                "new_faculty": "Dr. Ramesh",
+                "new_room": "AFTF-12",
+                "sequence": 3,
+                "reason": "Relocated to GPU Lab"
+            }
+        )
+        assert resp.status_code == 200
+        assert "text/calendar" in resp.headers["content-type"]
+        assert "RECURRENCE-ID;TZID=Asia/Kolkata:20261005T110000" in resp.text
+        assert "SEQUENCE:3" in resp.text
+
+        # 2. Entry-based exception query
+        resp_entry = await client.get(
+            "/api/v1/export/ical/entry/1/exception?occurrence_date=2026-09-28&new_faculty=Dr.+Kalpana"
+        )
+        assert resp_entry.status_code == 200
+        assert "RECURRENCE-ID" in resp_entry.text
+
+
+# ============================================================================
+# 5. Lazy Cell Explanations API Endpoint Tests
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_lazy_cell_explanation_endpoint():
+    """Validates on-demand cell rationale calculation (/api/v1/timetable/entries/{id}/explain)."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/api/v1/timetable/entries/1/explain")
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert data["entry_id"] == 1
+        assert "room_rationale" in data
+        assert "temporal_rationale" in data
+        assert "faculty_rationale" in data
+        assert "hard_constraints_satisfied" in data
+        assert len(data["hard_constraints_satisfied"]) >= 5
+        assert "alternative_venues" in data
+        assert "explanation" in data
+        assert len(data["explanation"]) > 20
+
+
+# ============================================================================
+# 6. Meta WhatsApp Interactive Quick Reply Webhook Parsing Tests
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_meta_whatsapp_quick_reply_button_webhook():
+    """Validates parsing of Meta WhatsApp Cloud API button_reply interactive payloads."""
+    # Register synthetic pending substitute request
+    token = "TESTBTN1"
+    SubstituteDispatcher._pending_requests[token] = {
+        "token": token,
+        "session_id": 1,
+        "entry_id": 42,
+        "substitute_faculty_id": 99,
+        "substitute_name": "Dr. Test Substitute",
+        "phone_number": "+919999999999",
+        "original_faculty_name": "Dr. Absent",
+        "reason": "Test Meta Webhook",
+        "slot_info": {"day": "MON", "period": 3},
+        "candidate_queue": [],
+        "status": "PENDING"
+    }
+
+    # Meta Quick Reply decline button
+    meta_payload = {
+        "object": "whatsapp_business_account",
+        "entry": [{
+            "id": "WHATSAPP_BUSINESS_ACCOUNT_ID",
+            "changes": [{
+                "value": {
+                    "messaging_product": "whatsapp",
+                    "metadata": {"display_phone_number": "12345", "phone_number_id": "67890"},
+                    "messages": [{
+                        "from": "+919999999999",
+                        "id": "wamid.HBgLM...",
+                        "timestamp": "1727400000",
+                        "type": "interactive",
+                        "interactive": {
+                            "type": "button_reply",
+                            "button_reply": {
+                                "id": "sub_decline_42_99",
+                                "title": "Decline"
+                            }
+                        }
+                    }]
+                },
+                "field": "messages"
+            }]
+        }]
+    }
+
+    mock_db = AsyncMock()
+    res = await SubstituteDispatcher.handle_whatsapp_webhook(mock_db, meta_payload)
+    assert res["status"] in ("REJECTED", "CASCADED", "REJECTED_EXHAUSTED")
+    assert res["action"] == "REJECT"
+    assert SubstituteDispatcher._pending_requests[token]["status"] == "REJECTED"
+
+
+# ============================================================================
+# 7. Solver Rate Limiter Middleware Tests
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_solver_rate_limiter_middleware():
+    """Validates sliding-window rate limiting on solver execution triggers (HTTP 429)."""
+    limiter = SolverRateLimiterMiddleware(app=None, max_requests=3, window_seconds=10)
+    client_ip = "192.168.1.100"
+
+    # First 3 requests allowed
+    assert limiter.is_rate_limited(client_ip)[0] is False
+    assert limiter.is_rate_limited(client_ip)[0] is False
+    assert limiter.is_rate_limited(client_ip)[0] is False
+
+    # 4th request must be rate limited (HTTP 429)
+    limited, retry_after = limiter.is_rate_limited(client_ip)
+    assert limited is True
+    assert retry_after > 0

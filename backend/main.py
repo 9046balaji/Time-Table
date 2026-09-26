@@ -33,6 +33,8 @@ app = FastAPI(
 
 app.add_exception_handler(DomainException, rfc7807_domain_exception_handler)
 
+from app.core.rate_limit import SolverRateLimiterMiddleware
+
 # CORS configuration with explicit origins when allow_credentials=True
 app.add_middleware(
     CORSMiddleware,
@@ -41,6 +43,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Protect solver endpoints from concurrent execution flooding (RFC 6585)
+app.add_middleware(SolverRateLimiterMiddleware, max_requests=10, window_seconds=60)
 
 
 @app.get("/health", tags=["Health"])

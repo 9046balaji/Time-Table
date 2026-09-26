@@ -17,4 +17,5 @@ celery_app.conf.update(
     timezone="Asia/Kolkata",
     enable_utc=True,
     broker_connection_retry_on_startup=True,
+    broker_transport_options={"visibility_timeout": 3600},
 )

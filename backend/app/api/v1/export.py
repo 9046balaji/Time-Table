@@ -1,4 +1,5 @@
 import io
+from typing import Optional, Dict, Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -197,5 +198,58 @@ async def export_master_ical(
         io.BytesIO(ics_text.encode("utf-8")),
         media_type="text/calendar",
         headers={"Content-Disposition": f"attachment; filename=VFSTR_ACSE_Master_V{version_id}.ics"}
+    )
+
+
+@router.get("/ical/entry/{entry_id}/exception")
+async def export_entry_exception_ical(
+    entry_id: int,
+    occurrence_date: str = Query("2026-09-28"),
+    new_faculty: Optional[str] = Query(None),
+    new_room: Optional[str] = Query(None),
+    sequence: int = Query(2),
+    reason: str = Query("Emergency Substitution"),
+    db: AsyncSession = Depends(get_db)
+):
+    """Generate RFC 5545 / RFC 5546 single-day exception .ics with RECURRENCE-ID and monotonic SEQUENCE."""
+    from app.services.calendar_sync_service import CalendarSyncService
+    ics_text = await CalendarSyncService.generate_entry_exception_ical(
+        db=db,
+        entry_id=entry_id,
+        occurrence_date=occurrence_date,
+        new_faculty=new_faculty,
+        new_room=new_room,
+        sequence=sequence,
+        reason=reason
+    )
+    return StreamingResponse(
+        io.BytesIO(ics_text.encode("utf-8")),
+        media_type="text/calendar",
+        headers={"Content-Disposition": f"attachment; filename=Exception_Entry_{entry_id}_{occurrence_date}.ics"}
+    )
+
+
+@router.post("/ical/exception")
+async def export_custom_exception_ical(
+    payload: Dict[str, Any]
+):
+    """Generate arbitrary RFC 5545 / RFC 5546 delta exception .ics from structured JSON payload."""
+    from app.services.calendar_sync_service import CalendarSyncService
+    ics_text = CalendarSyncService.generate_exception_ical(
+        event_uid=str(payload.get("event_uid", "slot_sample@timetable.vfstr.ac.in")),
+        occurrence_date=str(payload.get("occurrence_date", "2026-09-28")),
+        period=int(payload.get("period", 3)),
+        subject=str(payload.get("subject", "Class Slot")),
+        section=str(payload.get("section", "Section")),
+        new_faculty=payload.get("new_faculty"),
+        new_room=payload.get("new_room"),
+        sequence=int(payload.get("sequence", 2)),
+        reason=str(payload.get("reason", "Rescheduled Class")),
+        summary_prefix=str(payload.get("summary_prefix", "[RESCHEDULED] "))
+    )
+    return StreamingResponse(
+        io.BytesIO(ics_text.encode("utf-8")),
+        media_type="text/calendar",
+        headers={"Content-Disposition": "attachment; filename=Rescheduled_Occurrence.ics"}
     )
 

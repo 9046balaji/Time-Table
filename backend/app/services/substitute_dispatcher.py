@@ -590,13 +590,54 @@ class SubstituteDispatcher:
         direct_token = str(payload.get("token") or payload.get("callback_token") or "").strip().upper()
         direct_action = str(payload.get("action") or "").strip().upper()
 
-        # 1. Parse Action
+        # Extract Meta WhatsApp Business API Quick Reply button clicks
+        button_id = None
+        if "button_reply" in payload and isinstance(payload["button_reply"], dict):
+            button_id = str(payload["button_reply"].get("id") or "")
+        elif "interactive" in payload and isinstance(payload["interactive"], dict):
+            btn = payload["interactive"].get("button_reply", {})
+            if isinstance(btn, dict):
+                button_id = str(btn.get("id") or "")
+        elif "entry" in payload and isinstance(payload["entry"], list) and payload["entry"]:
+            entry_0 = payload["entry"][0]
+            if isinstance(entry_0, dict):
+                changes = entry_0.get("changes", [])
+                if changes and isinstance(changes, list) and isinstance(changes[0], dict):
+                    val = changes[0].get("value", {})
+                    msgs = val.get("messages", [])
+                    if msgs and isinstance(msgs, list) and isinstance(msgs[0], dict):
+                        msg_0 = msgs[0]
+                        interactive = msg_0.get("interactive", {})
+                        if interactive and isinstance(interactive, dict):
+                            btn = interactive.get("button_reply", {})
+                            if isinstance(btn, dict):
+                                button_id = str(btn.get("id") or "")
+                        if not raw_from:
+                            raw_from = str(msg_0.get("from") or "").replace("whatsapp:", "").strip()
+
+        btn_entry_id = None
+        btn_faculty_id = None
         action = direct_action
-        if not action:
-            if any(k in raw_body for k in ["ACCEPT", "YES", "CONFIRM", "OK", "AGREE", "1"]):
+
+        if button_id:
+            btn_lower = button_id.lower()
+            if "accept" in btn_lower or "confirm" in btn_lower:
                 action = "ACCEPT"
-            elif any(k in raw_body for k in ["REJECT", "NO", "DECLINE", "PASS", "DENY", "0"]):
+            elif "reject" in btn_lower or "decline" in btn_lower:
                 action = "REJECT"
+            
+            # Match sub_accept_{entry_id}_{faculty_id} or sub_decline_{entry_id}_{faculty_id}
+            parts = button_id.split("_")
+            if len(parts) >= 4 and parts[2].isdigit() and parts[3].isdigit():
+                btn_entry_id = int(parts[2])
+                btn_faculty_id = int(parts[3])
+
+        # 1. Parse Action from body using word boundaries to prevent token hex false positives
+        if not action:
+            if re.search(r'\b(REJECT|NO|DECLINE|PASS|DENY)\b', raw_body) or raw_body.strip() == "0":
+                action = "REJECT"
+            elif re.search(r'\b(ACCEPT|YES|CONFIRM|AGREE|OK)\b', raw_body) or raw_body.strip() == "1":
+                action = "ACCEPT"
 
         if action not in ("ACCEPT", "REJECT"):
             raise ValueError(f"Unrecognized WhatsApp response action. Body: '{raw_body}'")
@@ -605,6 +646,11 @@ class SubstituteDispatcher:
         target_token: Optional[str] = None
         if direct_token and direct_token in cls._pending_requests:
             target_token = direct_token
+        elif btn_entry_id is not None and btn_faculty_id is not None:
+            for tok, req in cls._pending_requests.items():
+                if req.get("status") == "PENDING" and req.get("entry_id") == btn_entry_id and req.get("substitute_faculty_id") == btn_faculty_id:
+                    target_token = tok
+                    break
         else:
             # Extract 8-hex character token from message body
             match = re.search(r'\b[0-9A-F]{8}\b', raw_body)

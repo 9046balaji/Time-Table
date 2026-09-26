@@ -98,7 +98,7 @@ services:
       dockerfile: Dockerfile
     container_name: vfstr_celery_worker
     restart: always
-    command: celery -A backend.tasks.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=100
+    command: celery -A backend.tasks.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=50
     security_opt:
       - no-new-privileges:true
     cap_drop:
