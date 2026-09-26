@@ -20,6 +20,11 @@ export const metadata: Metadata = {
     'ACSE Department',
   ],
   authors: [{ name: 'VFSTR ACSE Team' }],
+  icons: {
+    icon: '/vfstr-logo.svg',
+    shortcut: '/vfstr-logo.svg',
+    apple: '/vfstr-logo.svg',
+  },
   openGraph: {
     title: 'VFSTR ACSE Timetable Scheduler',
     description:

@@ -13,6 +13,7 @@ import { Faculty, Room, Subject, Section } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
 import { CurriculumMasterProfile } from '@/components/subjects/CurriculumMasterProfile';
+import { SectionMasterProfile } from '@/components/sections/SectionMasterProfile';
 import { FacultyWorkloadChart } from '@/components/analytics/FacultyWorkloadChart';
 import { BuildingBlockChart } from '@/components/analytics/BuildingBlockChart';
 
@@ -356,87 +357,41 @@ export default function ConfigurePage() {
 
       {/* TAB 4: STUDENT SECTIONS COHORT MANAGER */}
       {activeTab === 'sections' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Active Department Student Sections ({sectionList.length})</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Section cohorts across Year II, III, IV and Postgraduate programs</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search section..."
-                  value={sectionSearch}
-                  onChange={(e) => {
-                    setSectionSearch(e.target.value);
-                    setSectionPage(1);
-                  }}
-                  className="pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 w-44"
-                />
-              </div>
-              <button
-                onClick={() => {
-                  const name = prompt("Enter new section name (e.g. II AIML-M):");
-                  if (name) {
-                    const newSec: Section = { id: Date.now(), name, label: name.slice(-1), year_level: 2, strength: 60, is_active: true };
-                    setSectionList(prev => [...prev, newSec]);
-                    showToast("New section cohort registered!");
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-all"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Section
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 pt-2">
-            {paginatedSections.map((sec) => (
-              <div key={sec.id} className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2 hover:border-amber-400 transition-all">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-slate-900 dark:text-white">{sec.name}</span>
-                  <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-full bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                    Year {sec.year_level || 'II'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Capacity: <strong className="text-slate-800 dark:text-slate-200">{sec.strength || 60}</strong></span>
-                  <span className="text-emerald-600 font-semibold">Active</span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Section Pagination Bar */}
-          {totalSectionPages > 1 && (
-            <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800 text-xs">
-              <span className="text-slate-500 dark:text-slate-400">
-                Showing {paginatedSections.length} of {filteredSections.length} section cohorts
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  disabled={sectionPage === 1}
-                  onClick={() => setSectionPage(p => Math.max(1, p - 1))}
-                  className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-semibold"
-                >
-                  Prev
-                </button>
-                <span className="px-2 font-bold text-slate-700 dark:text-slate-300">
-                  Page {sectionPage} of {totalSectionPages}
-                </span>
-                <button
-                  disabled={sectionPage === totalSectionPages}
-                  onClick={() => setSectionPage(p => Math.min(totalSectionPages, p + 1))}
-                  className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-semibold"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <SectionMasterProfile
+          sectionList={sectionList}
+          initialSearch={urlSearch && activeTab === 'sections' ? decodeURIComponent(urlSearch) : undefined}
+          onAddSection={async (newSec) => {
+            try {
+              const res = await timetableApi.createSection(newSec);
+              setSectionList((prev) => [...prev, res.data || ({ ...newSec, id: Date.now() } as Section)]);
+              showToast("New section cohort registered successfully!");
+            } catch (e) {
+              setSectionList((prev) => [...prev, { ...newSec, id: Date.now() } as Section]);
+              showToast("Section cohort registered!");
+            }
+          }}
+          onUpdateSection={async (id, updatedSec) => {
+            try {
+              await timetableApi.updateSection(id, updatedSec);
+              setSectionList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updatedSec } as Section) : s)));
+              showToast("Section specifications updated!");
+            } catch (e) {
+              setSectionList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updatedSec } as Section) : s)));
+              showToast("Section specifications updated!");
+            }
+          }}
+          onDeleteSection={async (id) => {
+            if (!confirm("Are you sure you want to remove this section cohort?")) return;
+            try {
+              await timetableApi.deleteSection(id);
+              setSectionList((prev) => prev.filter((s) => s.id !== id));
+              showToast("Section cohort removed.");
+            } catch (e) {
+              setSectionList((prev) => prev.filter((s) => s.id !== id));
+              showToast("Section cohort removed.");
+            }
+          }}
+        />
       )}
 
     </div>
@@ -459,19 +414,27 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+      className={`group p-4 rounded-2xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden ${
         active
-          ? 'bg-white dark:bg-slate-900 border-blue-500 dark:border-blue-500 shadow-md ring-2 ring-blue-500/20'
-          : 'bg-white/60 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+          ? 'bg-white dark:bg-slate-900 border-blue-500/80 dark:border-blue-500 shadow-lg shadow-blue-500/5 ring-2 ring-blue-500/25'
+          : 'bg-white/70 dark:bg-slate-900/70 backdrop-blur-sm border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
       }`}
     >
-      <div className="flex items-center gap-3 mb-2">
-        <div className="p-2 bg-slate-100 dark:bg-slate-800 rounded-xl">{icon}</div>
+      {active && (
+        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600" />
+      )}
+      <div className="flex items-center gap-3 mb-1">
+        <div className={`p-2.5 rounded-xl transition-colors ${
+          active ? 'bg-blue-50 dark:bg-blue-950/80' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-slate-200 dark:group-hover:bg-slate-700/80'
+        }`}>
+          {icon}
+        </div>
         <div>
-          <h3 className="font-bold text-slate-900 dark:text-white text-sm">{title}</h3>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">{subtitle}</p>
+          <h3 className="font-extrabold text-slate-900 dark:text-white text-sm tracking-tight">{title}</h3>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">{subtitle}</p>
         </div>
       </div>
     </button>
   );
 }
+

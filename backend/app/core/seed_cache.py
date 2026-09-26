@@ -13,20 +13,14 @@ IGNORED_ROOM_CODES = {
 
 def _normalize_entry_faculty(entries):
     """
-    Keep only unambiguous instructor assignments on each seeded entry.
-
-    The seed JSON stores every instructor associated with a section+subject, but
-    HC-02 reads `faculty` as the people teaching that one slot simultaneously.
-    450 of 610 seeded entries carry 2-6 names, which made the consensus VALIDATOR
-    report ~198 faculty double-bookings that do not exist. Move the pool to
-    `faculty_candidates` for planning and assert `faculty` only when it is certain.
+    Ensure all assigned instructors on each seeded entry are retained for individual timetable lookup.
     """
     for entry in entries or []:
         names = entry.get("faculty") or []
         if isinstance(names, str):
             names = [n.strip() for n in names.split(",") if n.strip()]
         entry["faculty_candidates"] = list(names)
-        entry["faculty"] = list(names) if len(names) == 1 else []
+        entry["faculty"] = list(names)
     return entries
 
 def get_seed_data() -> Dict[str, Any]:
@@ -89,12 +83,20 @@ def get_seed_data() -> Dict[str, Any]:
 
     raw_fac = raw_data.get("faculty", [])
     clean_fac = []
-    for idx, fac in enumerate(raw_fac):
-        fname = str(fac.get("name") or fac.get("id") or f"Faculty {idx+1}")
+    seen_fac_names = set()
+    for fac in raw_fac:
+        fname = str(fac.get("name") or fac.get("id") or "").strip()
+        # Filter out invalid noise entries like time headers ("05-09:55", "30-3:20", "***")
+        if not fname or fname in ["***", "-", "NONE", "NA", "N/A"] or any(c in fname for c in ["-", ":"]) and any(c.isdigit() for c in fname):
+            continue
+        if len(fname) < 3 or fname.lower() in seen_fac_names:
+            continue
+        seen_fac_names.add(fname.lower())
+        
         clean_fac.append({
-            "id": idx + 1,
+            "id": len(clean_fac) + 1,
             "name": fname,
-            "employee_id": str(fac.get("employee_id") or f"FAC-{100 + idx + 1}"),
+            "employee_id": str(fac.get("employee_id") or f"VF-ACSE-{len(clean_fac) + 1}"),
             "designation": str(fac.get("designation") or ("Associate Professor" if "DR" in fname.upper() else "Assistant Professor")),
             "max_hours_per_week": int(fac.get("max_hours_per_week") or (14 if "DR" in fname.upper() else 16)),
             "max_daily_classes": 5,
