@@ -12,7 +12,13 @@ VFSTR Campus Block Map (from VFSTR forensic audit):
 - Transit cost NB→AF: ~8 minutes (inter-block penalty weight = 40)
 """
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, List, Any
+
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
 
 # Block assignment for each room code prefix
 _ROOM_TO_BLOCK: Dict[str, str] = {
@@ -83,6 +89,49 @@ _TRANSIT_COST: Dict[Tuple[str, str], int] = {
 }
 
 
+class NumPyCampusSpatialMatrix:
+    """
+    Contiguous NumPy 2D uint16 Distance Matrix (Section 5.6 & Implementation 4).
+    Replaces dictionary pointer-chasing with an L1-cache friendly flat 2D array.
+    For N=35 rooms, 35 x 35 x 2 bytes = 2,450 bytes (fits entirely within L1 cache of 32 KB).
+    """
+
+    def __init__(self, rooms: Optional[List[str]] = None) -> None:
+        if rooms is None:
+            all_rooms = list(set(_ROOM_TO_BLOCK.keys()) | set(_ROOM_TO_FLOOR.keys()))
+            rooms = sorted(all_rooms)
+
+        self.rooms: List[str] = [str(r).strip().upper() for r in rooms]
+        self.room_to_idx: Dict[str, int] = {r: i for i, r in enumerate(self.rooms)}
+        self.N: int = len(self.rooms)
+
+        if HAS_NUMPY:
+            self.matrix = np.zeros((self.N, self.N), dtype=np.uint16)
+            for i, r1 in enumerate(self.rooms):
+                b1 = _ROOM_TO_BLOCK.get(r1, "NB")
+                f1 = _ROOM_TO_FLOOR.get(r1, 6)
+                for j, r2 in enumerate(self.rooms):
+                    if i == j:
+                        continue
+                    b2 = _ROOM_TO_BLOCK.get(r2, "NB")
+                    f2 = _ROOM_TO_FLOOR.get(r2, 6)
+                    base_penalty = _TRANSIT_COST.get((b1, b2), 0)
+                    floor_penalty = abs(f1 - f2) * 2 if b1 == b2 and b1 == "NB" else 0
+                    self.matrix[i, j] = np.uint16(min(65535, base_penalty + floor_penalty))
+        else:
+            self.matrix = None
+
+    def get_cost(self, r1: str, r2: str) -> int:
+        """O(1) L1-cache friendly cost lookup between two rooms."""
+        i1 = self.room_to_idx.get(str(r1).strip().upper())
+        i2 = self.room_to_idx.get(str(r2).strip().upper())
+        if i1 is not None and i2 is not None and self.matrix is not None:
+            return int(self.matrix[i1, i2])
+        b1 = _ROOM_TO_BLOCK.get(str(r1).strip().upper(), "NB")
+        b2 = _ROOM_TO_BLOCK.get(str(r2).strip().upper(), "NB")
+        return _TRANSIT_COST.get((b1, b2), 0)
+
+
 class CampusSpatialMatrix:
     """
     Pre-computed O(1) campus transit cost lookup.
@@ -99,7 +148,7 @@ class CampusSpatialMatrix:
             self._room_block[room.upper()] = block
         for room, floor in _ROOM_TO_FLOOR.items():
             self._room_floor[room.upper()] = floor
-
+        self._numpy_matrix: NumPyCampusSpatialMatrix = NumPyCampusSpatialMatrix()
 
     def register_room(self, room_code: str, block: str) -> None:
         """Register a room with its building block (e.g., 'NB', 'AF')."""
@@ -126,9 +175,16 @@ class CampusSpatialMatrix:
         """
         Returns SC-07 transit penalty for moving between rooms in consecutive periods.
         
-        O(1) dict lookup. Called in the CP-SAT objective builder per adjacent slot pair.
+        O(1) L1-cache friendly lookup using NumPy 2D uint16 contiguous matrix.
         Returns 0 for same-block moves; 40 for inter-block NB↔AF transitions.
         """
+        if self._numpy_matrix and self._numpy_matrix.matrix is not None:
+            # Check if both rooms are indexed in numpy matrix
+            norm_from = str(room_from).strip().upper()
+            norm_to = str(room_to).strip().upper()
+            if norm_from in self._numpy_matrix.room_to_idx and norm_to in self._numpy_matrix.room_to_idx:
+                return self._numpy_matrix.get_cost(norm_from, norm_to)
+
         block_from = self.get_block(room_from)
         block_to = self.get_block(room_to)
         return _TRANSIT_COST.get((block_from, block_to), 0)

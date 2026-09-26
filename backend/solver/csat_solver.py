@@ -1,5 +1,6 @@
 import re
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import List, Dict, Any, Tuple, Optional, Set
 from pydantic import BaseModel, Field
@@ -411,6 +412,29 @@ class CPSATSolver:
             if len(r_vars) > 1:
                 model.AddAtMostOne(r_vars)
 
+        # Symmetry-Breaking Room Lexicographic Inequalities (Section 4.1)
+        # Groups interchangeable physical rooms (same type, building, capacity)
+        # to collapse factorial branching permutations in branch-and-bound search.
+        room_equiv_classes: Dict[Tuple[str, str, int], List[Any]] = defaultdict(list)
+        for r in rooms:
+            rtype = str(r.get("room_type", "classroom")).lower()
+            bld = str(r.get("building", "")).upper()
+            cap = int(r.get("capacity", 60))
+            rid = r["id"]
+            if cap > 0 and rid != self.VIRTUAL_LIB_ROOM["id"]:
+                room_equiv_classes[(rtype, bld, cap)].append(rid)
+
+        for (rtype, bld, cap), r_ids in room_equiv_classes.items():
+            if len(r_ids) >= 2:
+                sorted_rids = sorted(r_ids, key=lambda rid: str(rid))
+                for i in range(len(sorted_rids) - 1):
+                    r1 = sorted_rids[i]
+                    r2 = sorted_rids[i + 1]
+                    r1_vars = [var for (s, c, r, t), var in x.items() if r == r1]
+                    r2_vars = [var for (s, c, r, t), var in x.items() if r == r2]
+                    if r1_vars and r2_vars:
+                        model.Add(sum(r1_vars) >= sum(r2_vars))
+
         # G03: Combined cohort synchronization (HC-13)
         # Bind secondary section variables to primary section variable
         if combined_secondary_map:
@@ -763,7 +787,7 @@ class CPSATSolver:
         # -----------------------------------------------------------------------
         # 11. CP-SAT Solver Tuning Parameters
         # -----------------------------------------------------------------------
-        # AddHint Warm Start support (Bottleneck 1.1)
+        # AddHint Warm Start support (Bottleneck 1.1 & Section 3.3)
         if warm_start_hints:
             for hint in warm_start_hints:
                 s_id = hint.get("section_id")
@@ -773,6 +797,26 @@ class CPSATSolver:
                 var = x.get((s_id, sub_id, r_id, t_id))
                 if var is not None:
                     model.AddHint(var, 1)
+        else:
+            # Automatic DSatur Graph Coloring Warm Start Hints (Section 3.3)
+            try:
+                try:
+                    from backend.solver.graph_feasibility import TimetableConflictGraph
+                except ImportError:
+                    from solver.graph_feasibility import TimetableConflictGraph
+
+                conflict_graph = TimetableConflictGraph(sections, section_subjects, max_slots_per_week=len(usable_slots))
+                auto_hints = conflict_graph.generate_warm_start_hints(usable_slots, rooms)
+                for hint in auto_hints:
+                    s_id = hint.get("section_id")
+                    sub_id = hint.get("subject_id")
+                    r_id = hint.get("room_id")
+                    t_id = hint.get("time_slot_id")
+                    var = x.get((s_id, sub_id, r_id, t_id))
+                    if var is not None:
+                        model.AddHint(var, 1)
+            except Exception:
+                pass
 
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = float(self.config.timeout_seconds)

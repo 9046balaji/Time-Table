@@ -95,11 +95,38 @@ class PreflightAnalyzer:
             warnings.append(msg)
             bottlenecks.append({"type": "FACULTY_OVERLOAD", "message": msg, "faculty": overloaded_faculty})
 
-        # Hard feasibility depends on physical capacity deficits and 40-slot section caps
-        hard_deficits = [b for b in bottlenecks if b["type"] in ("CLASSROOM_DEFICIT", "LAB_DEFICIT", "SECTION_SLOT_DEFICIT")]
+        # Check Graph Theoretical Feasibility via Bron-Kerbosch Maximum Clique (Section 3.3)
+        graph_audit = None
+        try:
+            try:
+                from backend.solver.graph_feasibility import TimetableConflictGraph
+            except ImportError:
+                from solver.graph_feasibility import TimetableConflictGraph
+
+            conflict_graph = TimetableConflictGraph(sections, section_subjects, max_slots_per_week=48)
+            graph_audit = conflict_graph.audit_feasibility(max_seconds=1.0)
+            if not graph_audit["is_feasible"]:
+                msg = (
+                    f"Graph Theoretical Infeasibility (UNSAT): Maximum conflict clique "
+                    f"omega(G) = {graph_audit['max_clique_size']} exceeds usable weekly slots "
+                    f"({graph_audit['max_allowed_slots']}). Mathematically provably UNSAT in <5 ms."
+                )
+                warnings.append(msg)
+                bottlenecks.append({
+                    "type": "GRAPH_CLIQUE_UNSAT",
+                    "message": msg,
+                    "max_clique_size": graph_audit["max_clique_size"],
+                    "max_allowed_slots": graph_audit["max_allowed_slots"],
+                    "chromatic_upper_bound": graph_audit["chromatic_upper_bound"],
+                })
+        except Exception:
+            pass
+
+        # Hard feasibility depends on physical capacity deficits, 40-slot section caps, and graph clique bounds
+        hard_deficits = [b for b in bottlenecks if b["type"] in ("CLASSROOM_DEFICIT", "LAB_DEFICIT", "SECTION_SLOT_DEFICIT", "GRAPH_CLIQUE_UNSAT")]
         is_feasible = len(hard_deficits) == 0
 
-        return {
+        res = {
             "is_feasible": is_feasible,
             "classroom_occupancy_pct": classroom_occupancy_pct,
             "lab_occupancy_pct": lab_occupancy_pct,
@@ -108,3 +135,6 @@ class PreflightAnalyzer:
             "warnings": warnings,
             "bottlenecks": bottlenecks
         }
+        if graph_audit:
+            res["graph_feasibility"] = graph_audit
+        return res

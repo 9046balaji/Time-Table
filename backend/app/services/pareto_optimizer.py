@@ -130,6 +130,110 @@ class ParetoOptimizer:
         return profile_scores
 
     @staticmethod
+    def compute_augmented_chebyshev_scalarization(
+        objectives: Dict[str, Any],
+        weights: Optional[Dict[str, float]] = None,
+        utopia: Optional[Dict[str, float]] = None,
+        nadir: Optional[Dict[str, float]] = None,
+        rho: float = 1e-4
+    ) -> Dict[str, Any]:
+        """
+        Multi-Objective Augmented Chebyshev Scalarization (Section 4.2).
+        Minimizes maximum weighted distance to Utopia point plus an augmentation term
+        to guarantee strict Pareto efficiency on non-convex Pareto frontiers:
+        
+            min max_i { w_i * d_i' } + rho * sum_i (w_i * d_i')
+            
+        where d_i' = (z_i^* - f_i) / (z_i^* - z_i^{nad} + eps) for maximization objectives.
+        """
+        weights = weights or {"faculty_fatigue": 0.25, "student_gaps": 0.25, "campus_transit": 0.25, "afternoon_load": 0.25}
+        utopia = utopia or {"faculty_fatigue": 100.0, "student_gaps": 100.0, "campus_transit": 100.0, "afternoon_load": 100.0}
+        nadir = nadir or {"faculty_fatigue": 0.0, "student_gaps": 0.0, "campus_transit": 0.0, "afternoon_load": 0.0}
+
+        obj_map = {
+            "faculty_fatigue": objectives.get("faculty_fatigue_score", 0.0),
+            "student_gaps": objectives.get("student_gap_score", 0.0),
+            "campus_transit": objectives.get("campus_transit_score", 0.0),
+            "afternoon_load": objectives.get("afternoon_load_score", 0.0),
+        }
+
+        weighted_distances: Dict[str, float] = {}
+        weighted_sum = 0.0
+
+        for key, val in obj_map.items():
+            w = weights.get(key, 0.25)
+            z_star = utopia.get(key, 100.0)
+            z_nad = nadir.get(key, 0.0)
+            range_val = max(1e-6, z_star - z_nad)
+            # Normalized deficiency from utopia
+            norm_dist = max(0.0, (z_star - val) / range_val)
+            w_dist = w * norm_dist
+            weighted_distances[key] = round(w_dist, 5)
+            weighted_sum += w_dist
+
+        max_weighted_dist = max(weighted_distances.values()) if weighted_distances else 0.0
+        chebyshev_metric = max_weighted_dist + (rho * weighted_sum)
+        # Scaled fitness (100 is ideal Pareto point)
+        chebyshev_fitness = max(0.0, min(100.0, 100.0 * (1.0 - chebyshev_metric)))
+
+        return {
+            "chebyshev_metric": round(chebyshev_metric, 5),
+            "chebyshev_fitness": round(chebyshev_fitness, 2),
+            "max_weighted_deviation": round(max_weighted_dist, 5),
+            "augmentation_term": round(rho * weighted_sum, 6),
+            "weighted_distances": weighted_distances,
+            "utopia_point": utopia,
+            "nadir_point": nadir,
+            "rho": rho,
+        }
+
+    @staticmethod
+    def rank_candidates_chebyshev(
+        candidates: List[Dict[str, Any]],
+        profile_key: str = "BALANCED_CONSENSUS",
+        rho: float = 1e-4
+    ) -> List[Dict[str, Any]]:
+        """
+        Ranks a list of candidate timetable evaluations using Augmented Chebyshev Scalarization.
+        Dynamically derives empirical Utopia and Nadir reference points across the candidate set.
+        """
+        if not candidates:
+            return []
+
+        weights = ParetoOptimizer.PROFILES.get(profile_key, ParetoOptimizer.PROFILES["BALANCED_CONSENSUS"])["weights"]
+
+        # Derive empirical Utopia (ideal) and Nadir (worst) across candidates
+        keys = ["faculty_fatigue_score", "student_gap_score", "campus_transit_score", "afternoon_load_score"]
+        key_short = {
+            "faculty_fatigue_score": "faculty_fatigue",
+            "student_gap_score": "student_gaps",
+            "campus_transit_score": "campus_transit",
+            "afternoon_load_score": "afternoon_load"
+        }
+
+        utopia = {}
+        nadir = {}
+        for k in keys:
+            vals = [c.get("objectives", {}).get(k, 0.0) for c in candidates]
+            utopia[key_short[k]] = max(vals) if vals else 100.0
+            nadir[key_short[k]] = min(vals) if vals else 0.0
+
+        ranked = []
+        for cand in candidates:
+            objs = cand.get("objectives", {})
+            cheb = ParetoOptimizer.compute_augmented_chebyshev_scalarization(
+                objs, weights=weights, utopia=utopia, nadir=nadir, rho=rho
+            )
+            item = dict(cand)
+            item["chebyshev_scalar"] = cheb
+            item["pareto_rank_score"] = cheb["chebyshev_fitness"]
+            ranked.append(item)
+
+        # Sort descending by chebyshev_fitness (higher fitness = closer to Utopia)
+        ranked.sort(key=lambda x: x["pareto_rank_score"], reverse=True)
+        return ranked
+
+    @staticmethod
     async def evaluate_timetable(
         db: AsyncSession,
         version_id: int = 5,
@@ -150,6 +254,7 @@ class ParetoOptimizer:
 
         objectives = ParetoOptimizer.evaluate_objectives(entries)
         profile_scores = ParetoOptimizer.compute_composite_profile_scores(objectives)
+        chebyshev_metrics = ParetoOptimizer.compute_augmented_chebyshev_scalarization(objectives)
 
         elapsed_ms = int((time.time() - start_time) * 1000)
 
@@ -160,5 +265,6 @@ class ParetoOptimizer:
             "is_feasible": clash_report.total_hard_violations == 0,
             "objectives": objectives,
             "profile_scores": profile_scores,
+            "chebyshev_scalar": chebyshev_metrics,
             "execution_time_ms": elapsed_ms
         }

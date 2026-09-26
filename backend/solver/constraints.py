@@ -1,4 +1,5 @@
 import re
+import math
 from typing import List, Dict, Any, Tuple, Set, Optional
 from functools import lru_cache
 
@@ -440,6 +441,86 @@ class ConstraintRules:
             "violation_count": len(violations),
             "is_valid": len(violations) == 0,
             "violations": violations
+        }
+
+    @classmethod
+    def calculate_shannon_entropy_dispersion(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Computes Shannon Entropy Schedule Dispersion Metric (Section 4.3).
+        Measures temporal uniformity and prevents lecture 'bunching' across the 6-day cycle.
+        
+        For each student section s and subject c:
+          p(s, c, d) = slots(s, c, d) / total_slots(s, c)
+          H(s, c) = -sum_{d} p(s, c, d) * log2(p(s, c, d))
+          H_max = log2(min(total_slots(s, c), 6))
+          E(s, c) = H(s, c) / H_max if H_max > 0 else 1.0
+        
+        Equitability / Dispersion Index:
+          E(s, c) == 1.0 indicates perfect day-to-day dispersion.
+          E(s, c) < 0.60 indicates severe cramming (e.g. 3 lectures squeezed into 1 or 2 days).
+        """
+        counts: Dict[Tuple[str, str], Dict[str, int]] = {}
+        for s in slots:
+            sec = str(s.get("section") or s.get("sectionName") or "").strip()
+            sub = cls.normalize_string(str(s.get("subject") or s.get("subjectCode") or ""))
+            day = str(s.get("day") or s.get("dayOfWeek") or "").strip().upper()
+            stype = str(s.get("type") or s.get("entry_type") or "L").upper()
+
+            if not sec or not sub or not day:
+                continue
+            if sub in ("BREAK", "LUNCH") or stype in ("BREAK", "LUNCH"):
+                continue
+
+            pair = (sec, sub)
+            if pair not in counts:
+                counts[pair] = {}
+            counts[pair][day] = counts[pair].get(day, 0) + 1
+
+        subject_entropies = []
+        crammed_subjects = []
+        total_dispersion = 0.0
+
+        for (sec, sub), day_dist in counts.items():
+            total_slots = sum(day_dist.values())
+            if total_slots <= 0:
+                continue
+
+            h = 0.0
+            for day, cnt in day_dist.items():
+                p = cnt / total_slots
+                if p > 0:
+                    h -= p * math.log2(p)
+
+            effective_days = min(total_slots, 6)
+            h_max = math.log2(effective_days) if effective_days > 1 else 0.0
+            equitability = round(h / h_max, 3) if h_max > 0.0 else 1.0
+
+            is_crammed = equitability < 0.60 and total_slots >= 3
+            item = {
+                "section": sec,
+                "subject": sub,
+                "total_slots": total_slots,
+                "days_present": len(day_dist),
+                "entropy": round(h, 3),
+                "max_entropy": round(h_max, 3),
+                "dispersion_index": equitability,
+                "is_crammed": is_crammed,
+                "day_distribution": day_dist
+            }
+            subject_entropies.append(item)
+            total_dispersion += equitability
+            if is_crammed:
+                crammed_subjects.append(item)
+
+        avg_dispersion = round(total_dispersion / max(1, len(subject_entropies)), 3)
+
+        return {
+            "total_evaluated_subjects": len(subject_entropies),
+            "average_dispersion_index": avg_dispersion,
+            "crammed_subject_count": len(crammed_subjects),
+            "is_well_dispersed": len(crammed_subjects) == 0 and avg_dispersion >= 0.75,
+            "crammed_subjects": crammed_subjects,
+            "subject_entropies": subject_entropies[:50],
         }
 
     # Leadership role title keywords for HC-11 Morning Exclusion
