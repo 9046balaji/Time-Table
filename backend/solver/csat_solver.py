@@ -1,3 +1,4 @@
+import re
 import time
 from dataclasses import dataclass
 from typing import List, Dict, Any, Tuple, Optional, Set
@@ -6,8 +7,16 @@ from ortools.sat.python import cp_model
 
 try:
     from backend.solver.constraints import ConstraintRules
+    from backend.solver.campus_spatial_matrix import CampusSpatialMatrix
+    from backend.solver.hopcroft_karp_rooms import HopcroftKarpRoomAssigner
+    from backend.solver.combined_cohorts import get_official_combined_groups, get_section_anchor_room
 except (ImportError, ModuleNotFoundError):
     from solver.constraints import ConstraintRules
+    from solver.campus_spatial_matrix import CampusSpatialMatrix
+    from solver.hopcroft_karp_rooms import HopcroftKarpRoomAssigner
+    from solver.combined_cohorts import get_official_combined_groups, get_section_anchor_room
+
+
 
 
 class SolverConfig(BaseModel):
@@ -94,7 +103,11 @@ class CPSATSolver:
         faculty_subject_map: Optional[Dict[str, List[str]]] = None,
         progress_callback: Optional[Any] = None,
         max_classes_per_teacher_per_day: int = 5,
-        warm_start_hints: Optional[List[Dict[str, Any]]] = None
+        warm_start_hints: Optional[List[Dict[str, Any]]] = None,
+        combined_groups: Optional[List[Dict[str, Any]]] = None,
+        leadership_faculty_names: Optional[Set[str]] = None,
+        faculty_subject_preferences: Optional[Dict[str, List[str]]] = None,
+        faculty_cadres: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
         Executes CP-SAT constraint optimization across section timetable demands.
@@ -136,9 +149,68 @@ class CPSATSolver:
         vars_by_sec_sub_start: Dict[Tuple[Any, Any], List[cp_model.IntVar]] = {}
         vars_by_fac_slot: Dict[Tuple[str, Any], List[cp_model.IntVar]] = {}
         vars_by_fac_day: Dict[Tuple[str, str], List[cp_model.IntVar]] = {}
+        vars_by_fac_week: Dict[str, List[cp_model.IntVar]] = {}
         vars_by_sec_day_teaching: Dict[Tuple[Any, str], List[cp_model.IntVar]] = {}
 
+        # Build mapping of secondary section subjects in combined groups (HC-13)
+        combined_secondary_map: Dict[Tuple[Any, Any], Any] = {}  # (sec_id, sub_id) -> primary_sid
+        combined_group_rooms: Dict[Tuple[Any, Any], str] = {}  # (sec_id, sub_id) -> room_id
+
+        # Index sections and subjects for robust resolution of combined cohort groups
+        sec_name_to_id: Dict[str, Any] = {}
         for sec in sections:
+            sid = sec["id"]
+            sec_name_to_id[str(sid).strip().upper()] = sid
+            if sec.get("name"):
+                sec_name_to_id[str(sec["name"]).strip().upper()] = sid
+            if sec.get("code"):
+                sec_name_to_id[str(sec["code"]).strip().upper()] = sid
+
+        sub_alias_to_id: Dict[str, Set[Any]] = {}
+        for ss_list in sec_subjs_by_sec.values():
+            for ss in ss_list:
+                s_sub_id = ss["subject_id"]
+                for key in (str(s_sub_id), str(ss.get("subject_code", "")), str(ss.get("subject_name", ""))):
+                    k_norm = key.strip().upper()
+                    if k_norm:
+                        sub_alias_to_id.setdefault(k_norm, set()).add(s_sub_id)
+
+        target_combined_groups = combined_groups if combined_groups is not None else get_official_combined_groups()
+        if target_combined_groups:
+            for grp in target_combined_groups:
+                s_raw_ids = grp.get("section_ids", [])
+                sub_raw_ids = grp.get("subject_ids", [])
+                g_room = grp.get("room_id")
+
+                s_ids = []
+                for s_key in s_raw_ids:
+                    s_norm = str(s_key).strip().upper()
+                    if s_norm in sec_name_to_id:
+                        s_ids.append(sec_name_to_id[s_norm])
+                    elif s_key in sec_subjs_by_sec:
+                        s_ids.append(s_key)
+
+                sub_ids: Set[Any] = set()
+                for sub_key in sub_raw_ids:
+                    s_norm = str(sub_key).strip().upper()
+                    if s_norm in sub_alias_to_id:
+                        sub_ids.update(sub_alias_to_id[s_norm])
+                    elif any(sub_key == ss["subject_id"] for ss_list in sec_subjs_by_sec.values() for ss in ss_list):
+                        sub_ids.add(sub_key)
+
+                if len(s_ids) >= 2 and sub_ids:
+                    p_sid = s_ids[0]
+                    for s_sid in s_ids[1:]:
+                        for sub_id in sub_ids:
+                            combined_secondary_map[(s_sid, sub_id)] = p_sid
+                    if g_room:
+                        for sid in s_ids:
+                            for sub_id in sub_ids:
+                                combined_group_rooms[(sid, sub_id)] = str(g_room)
+
+
+        for sec in sections:
+
             s_id = sec["id"]
             s_id_str = str(s_id).upper()
             is_fourth_year = "IV " in s_id_str or "IV_" in s_id_str or "IV-" in s_id_str or "IV" in s_id_str.split()
@@ -156,8 +228,22 @@ class CPSATSolver:
                     room_pool = [self.VIRTUAL_LIB_ROOM]
                 elif is_lab:
                     room_pool = [r for r in rooms if r.get("room_type") in ("lab", "computer_lab", "gpu_lab")] or rooms
-                elif sub_type in ("L", "T"):
+                elif sub_type == "L":
                     room_pool = [r for r in rooms if r.get("room_type") not in ("lab", "computer_lab", "gpu_lab")] or rooms
+                elif sub_type == "T":
+                    # G06: Tutorial Dual-Venue — programming tutorials can use computer labs
+                    # Heuristic: subject code contains prog keywords → allow labs
+                    PROG_TUTORIAL_KEYWORDS = {
+                        "DS", "OOPS", "OOP", "OS", "CN", "DBMS", "DB",
+                        "DAA", "CD", "SE", "AI", "ML", "DL", "CV",
+                        "PYTHON", "JAVA", "WEB", "PROG",
+                    }
+                    tokens = set(re.findall(r"[A-Za-z0-9]+", sub_code.upper()))
+                    is_prog_tutorial = bool(tokens & PROG_TUTORIAL_KEYWORDS)
+                    if is_prog_tutorial:
+                        room_pool = rooms  # Both classrooms and computer labs
+                    else:
+                        room_pool = [r for r in rooms if r.get("room_type") not in ("lab", "computer_lab", "gpu_lab")] or rooms
                 else:
                     room_pool = rooms
 
@@ -171,6 +257,18 @@ class CPSATSolver:
                     ]
                     if compat_pool:
                         room_pool = compat_pool
+
+                # Designated room for combined groups (HC-13)
+                designated_grp_room = combined_group_rooms.get((s_id, sub_id))
+                if designated_grp_room:
+                    designated_pool = [
+                        r for r in room_pool
+                        if str(r.get("code", "")).upper() == designated_grp_room.upper()
+                        or str(r.get("id", "")).upper() == designated_grp_room.upper()
+                    ]
+                    if designated_pool:
+                        room_pool = designated_pool
+
 
                 # Extract faculty assignments for this subject
                 ss_facs: Set[str] = set()
@@ -193,12 +291,13 @@ class CPSATSolver:
                     if is_lab and t_day == "SAT":
                         continue
 
-                    # Domain Pruning 2: Minors/Honors Global Slot Protection (WED/THU P7-P8 only)
+                    # Domain Pruning 2: Minors/Honors Global Slot Protection
+                    # G02 FIX: Ground truth is MON P7-P8 + THU P7-P8 (NOT Wed)
                     if ("MINOR" in sub_code or "HONOR" in sub_code):
-                        if not (t_day in ("WED", "THU") and t_p in (7, 8)):
+                        if not (t_day in ("MON", "THU") and t_p in (7, 8)):
                             continue
-                    elif has_minors_scope and (t_day in ("WED", "THU") and t_p in (7, 8)):
-                        # Non-minors cannot displace global cohort slots
+                    elif has_minors_scope and (t_day in ("MON", "THU") and t_p in (7, 8)):
+                        # Non-minors cannot displace global Minors cohort slots
                         continue
 
                     # Domain Pruning 3: 4th Year SL/EL Fixed Block Protection
@@ -215,26 +314,47 @@ class CPSATSolver:
                     if is_second_year and not is_self_directed and t_p in (7, 8):
                         continue
 
+                    # Domain Pruning 5: HC-11 Leadership Morning Exclusion
+                    # Deans, HoDs, Senior Profs must not teach P1-P2
+                    if t_p in (1, 2) and leadership_faculty_names and ss_facs:
+                        if ss_facs & leadership_faculty_names:
+                            continue
+
+                    # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
+                    # WED P5 is reserved globally for Student Mentoring — no regular teaching
+                    if t_day == "WED" and t_p == 5 and not is_self_directed:
+                        continue
+
+                    is_combined_secondary = (s_id, sub_id) in combined_secondary_map
                     for r in room_pool:
                         r_id = r["id"]
                         var = model.NewBoolVar(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
 
                         # Index into fast-lookup buckets
-                        if not is_self_directed:
+                        # Secondary sections in a combined cohort share the physical room & faculty with primary,
+                        # so they do NOT add an extra occupancy to vars_by_room_slot or vars_by_fac_slot!
+                        if not is_self_directed and not is_combined_secondary:
                             vars_by_room_slot.setdefault((r_id, t_id), []).append(var)
                         vars_by_sec_slot.setdefault((s_id, t_id), []).append(var)
                         vars_by_sec_sub.setdefault((s_id, sub_id), []).append(var)
 
-                        if is_lab and t_p in (1, 3, 4, 6, 7):
+                        # G05 FIX: 3-hour labs can only start at P3 or P6 (HC-08)
+                        # P4 start crosses Lunch break (P5→P6 boundary)
+                        _c_slots_raw = ss.get("continuous_slots", 2)
+                        _c_slots = int(_c_slots_raw) if _c_slots_raw else 2
+                        _valid_starts = (3, 6) if _c_slots >= 3 else (1, 3, 4, 6, 7)
+                        if is_lab and t_p in _valid_starts:
                             vars_by_sec_sub_start.setdefault((s_id, sub_id), []).append(var)
 
                         if not is_self_directed:
                             vars_by_sec_day_teaching.setdefault((s_id, t_day), []).append(var)
 
-                        for fname in ss_facs:
-                            vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
-                            vars_by_fac_day.setdefault((fname, t_day), []).append(var)
+                        if not is_combined_secondary:
+                            for fname in ss_facs:
+                                vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
+                                vars_by_fac_day.setdefault((fname, t_day), []).append(var)
+                                vars_by_fac_week.setdefault(fname, []).append(var)
 
         # -----------------------------------------------------------------------
         # 3. HC-01: Room Conflict (At most 1 class per room per slot)
@@ -242,6 +362,20 @@ class CPSATSolver:
         for (r_id, t_id), r_vars in vars_by_room_slot.items():
             if len(r_vars) > 1:
                 model.AddAtMostOne(r_vars)
+
+        # G03: Combined cohort synchronization (HC-13)
+        # Bind secondary section variables to primary section variable
+        if combined_secondary_map:
+            for (s_sid, sub_id), p_sid in combined_secondary_map.items():
+                for t in usable_slots:
+                    t_id = t["id"]
+                    for r in rooms:
+                        r_id = r["id"]
+                        p_var = x.get((p_sid, sub_id, r_id, t_id))
+                        s_var = x.get((s_sid, sub_id, r_id, t_id))
+                        if p_var is not None and s_var is not None:
+                            model.Add(s_var == p_var)
+
 
         # -----------------------------------------------------------------------
         # 4. HC-02: Faculty Assignments & Double-Booking Guard
@@ -255,10 +389,35 @@ class CPSATSolver:
             if fac_daily_vars:
                 model.Add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day)
 
-        # Section daily teaching cap (max 5 teaching hours per day, excluding SL/EL & Library)
+        # SC-01 / HC-11: Faculty weekly teaching workload cap by cadre
+        if faculty_cadres:
+            for fname, fac_week_vars in vars_by_fac_week.items():
+                if fac_week_vars:
+                    cadre = faculty_cadres.get(fname)
+                    if cadre:
+                        _, p_max, _ = ConstraintRules.get_cadre_workload_bounds(cadre)
+                        model.Add(sum(fac_week_vars) <= p_max)
+
+
+        # G04 FIX: Year-parameterized section daily teaching cap (HC-12)
+        # 2nd Year: ≤ 6/day (36 slots/wk ÷ 6 days)
+        # 3rd Year: ≤ 8/day (45 slots/wk, busiest year)
+        # 4th Year: ≤ 7/day (39 slots/wk, morning P1-P2 reserved for SL/EL)
+        YEAR_DAILY_CAPS = {"II": 6, "III": 8, "IV": 7}
         for (s_id, day), sec_daily_teaching_vars in vars_by_sec_day_teaching.items():
-            if sec_daily_teaching_vars:
-                model.Add(sum(sec_daily_teaching_vars) <= 5)
+            if not sec_daily_teaching_vars:
+                continue
+            s_id_str = str(s_id).upper().strip()
+            s_tokens = s_id_str.replace("-", " ").replace("_", " ").split()
+            if "IV" in s_tokens or s_id_str.startswith("IV"):
+                daily_cap = YEAR_DAILY_CAPS["IV"]
+            elif "III" in s_tokens or s_id_str.startswith("III"):
+                daily_cap = YEAR_DAILY_CAPS["III"]
+            elif "II" in s_tokens or s_id_str.startswith("II"):
+                daily_cap = YEAR_DAILY_CAPS["II"]
+            else:
+                daily_cap = 6  # Conservative default for postgrad / allied sections
+            model.Add(sum(sec_daily_teaching_vars) <= daily_cap)
 
         # -----------------------------------------------------------------------
         # 5. HC-03: Section Conflict (At most 1 class per section per slot)
@@ -276,7 +435,7 @@ class CPSATSolver:
             sec_subjs = sec_subjs_by_sec.get(s_id, [])
             for ss in sec_subjs:
                 sub_id = ss["subject_id"]
-                needed = ss.get("total_slots_needed", 3)
+                needed = ss.get("total_slots_needed") or ss.get("required_slots") or ss.get("slots_needed") or 3
                 sub_type = str(ss.get("subject_type", "L")).strip().upper()
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
@@ -297,14 +456,19 @@ class CPSATSolver:
                     if start_vars:
                         model.Add(sum(start_vars) == num_sessions)
 
-                    # Consecutive period implication in identical room
-                    valid_start_periods = [1, 3, 4, 6, 7]
-                    for day in ["MON", "TUE", "WED", "THU", "FRI"]:
+                    # G05 FIX: Consecutive period implication in identical room (HC-08)
+                    # 2-hour labs: valid starts = {1, 3, 4, 6, 7}
+                    # 3-hour labs: valid starts = {3, 6} ONLY — P4 start crosses Lunch boundary
+                    VALID_STARTS_2H = [1, 3, 4, 6, 7]
+                    VALID_STARTS_3H = [3, 6]
+                    valid_start_periods = VALID_STARTS_3H if effective_c_slots >= 3 else VALID_STARTS_2H
+
+                    for lab_day in ["MON", "TUE", "WED", "THU", "FRI"]:
                         day_start_vars = []
                         for p1 in valid_start_periods:
                             p2 = p1 + 1
-                            t1_id = f"{day}_{p1}"
-                            t2_id = f"{day}_{p2}"
+                            t1_id = f"{lab_day}_{p1}"
+                            t2_id = f"{lab_day}_{p2}"
                             for r in rooms:
                                 r_id = r["id"]
                                 v1 = x.get((s_id, sub_id, r_id, t1_id))
@@ -314,7 +478,7 @@ class CPSATSolver:
                                         model.Add(v2 == 1).OnlyEnforceIf(v1)
                                     day_start_vars.append(v1)
                                     if effective_c_slots >= 3:
-                                        t3_id = f"{day}_{p1 + 2}"
+                                        t3_id = f"{lab_day}_{p1 + 2}"
                                         v3 = x.get((s_id, sub_id, r_id, t3_id))
                                         if v3 is not None:
                                             model.Add(v3 == 1).OnlyEnforceIf(v1)
@@ -343,6 +507,7 @@ class CPSATSolver:
         # so different sections land on different lab blocks.
         LAB_PERIOD_ROTATION = [1, 3, 6, 4, 7, 3, 1, 6]  # Cycle through valid starts
 
+        spatial_matrix = CampusSpatialMatrix()
         obj_terms = []
         for (s_id, sub_id, r_id, t_id), var in x.items():
             try:
@@ -383,33 +548,88 @@ class CPSATSolver:
                 else:
                     cost = 80  # Invalid/non-preferred period — strong discourage
             else:
-                # For non-lab (theory/tutorial): spread across days using section_idx
-                # Different sections prefer different days via day-based cost offset
+                # G09 FIX: Diurnal Pedagogical Alignment (SC-09)
+                # Theory   → prefer P3-P5 (morning core peak, 75.3% in ground truth)
+                # Tutorial → prefer P1 or P6 (bookend, 35.7% / 34.5% in ground truth)
+                # Penalize placing theory in P1-P2 (currently inverted — was cheapest)
                 day_order = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                 day_idx = day_order.index(t_day) if t_day in day_order else 3
-                # Section offset: rotate day preferences so sections fill different days first
                 preferred_day_idx = (sec_idx * 2) % len(day_order)
                 day_cost = abs(day_idx - preferred_day_idx) * 3
-                cost = p_num * 8 + day_cost
 
-            # SC-06: GPU Lab Suitability
+                if sub_type in ("L", "LECTURE"):
+                    # SC-09: Theory in P3-P5 strongly preferred
+                    if p_num in (3, 4, 5):
+                        period_cost = 0    # Preferred morning theory window
+                    elif p_num in (6, 7):
+                        period_cost = 10   # Afternoon — slight penalty
+                    elif p_num == 8:
+                        period_cost = 20   # Very late — discourage
+                    else:  # P1, P2
+                        period_cost = 40   # Morning slots — strongly discourage for theory
+                elif sub_type == "T":
+                    # Tutorial bookend preference: P1 (35.7%) and P6 (34.5%)
+                    if p_num in (1, 6):
+                        period_cost = 0
+                    elif p_num in (2, 7):
+                        period_cost = 8
+                    else:
+                        period_cost = 20
+                else:
+                    period_cost = p_num * 5  # Generic fallback
+
+                cost = period_cost + day_cost
+
+            # SC-06: GPU Lab Suitability & SC-07: Campus Building Block Locality
             is_gpu_sub = any(k in sub_code for k in ("DL", "CV", "MLOP", "GENAI"))
-            is_gpu_room = r_meta.get("gpu_capable", False) or "AFTF" in r_code
+            r_blk = spatial_matrix.get_block(r_code)
+            is_gpu_room = (r_blk == "AF") or r_meta.get("gpu_capable", False) or "AFTF" in r_code
+
             if is_gpu_sub and is_gpu_room:
                 cost -= 15  # Preferred GPU lab allocation bonus
             elif is_gpu_sub and not is_gpu_room and sub_type in ("P", "LAB"):
-                cost += 15  # Non-GPU lab penalty
+                cost += 25  # Non-GPU lab penalty for AI/DL subjects
 
-            # SC-09: Campus Building Block Locality
-            r_blk = str(r_meta.get("block") or "").upper()
-            if "U-BLOCK" in r_blk or "U_BLOCK" in r_blk:
+            # SC-07: Inter-Block Transit Penalty (NB vs AF)
+            if r_blk == "AF" and not is_gpu_sub and sub_type not in ("P", "LAB"):
+                # Penalize placing regular theory classes in Applied Facilities (8-min walk)
+                cost += 40
+            elif "U-BLOCK" in str(r_meta.get("block") or "").upper():
                 cost -= 5
+
 
             # SC-05: Capacity Fit (discourage allocating huge venues to smaller sections)
             if r_cap > sec_cap + 40 and r_cap > 100:
                 cost += 8
 
+            # SC-02: Faculty Course Preference Satisfaction
+            if faculty_subject_preferences and ss_meta.get("faculty_name"):
+                fname = str(ss_meta.get("faculty_name"))
+                prefs = (
+                    faculty_subject_preferences.get(fname)
+                    or faculty_subject_preferences.get(str(ss_meta.get("faculty_id", "")))
+                    or []
+                )
+                if prefs:
+                    pref_score = ConstraintRules.calculate_faculty_preference_score(sub_code, prefs)
+                    if pref_score > 0:
+                        cost -= pref_score
+
+            # SC-05: Section Home Room Anchoring (reward home room, discourage excessive room drift)
+            sec_name = str(sec_meta.get("name") or s_id)
+            anchor_room = get_section_anchor_room(sec_name)
+            if anchor_room and sub_type in ("L", "LECTURE", "T"):
+                if r_code == anchor_room:
+                    cost -= 25  # Home room anchoring bonus
+                else:
+                    cost += 10  # Slight room change penalty
+
+            # SC-07: Afternoon Room Load Balancing (relieve peak P4 morning rush)
+            if sub_type in ("P", "LAB") and p_num in (6, 7):
+                cost -= 15  # Bonus for scheduling labs in underutilized afternoon valley
+
             obj_terms.append(var * cost)
+
 
         if obj_terms:
             model.Minimize(sum(obj_terms))
@@ -500,8 +720,10 @@ class CPSATSolver:
             "hard_violations": 0 if is_feasible else (5 if status == cp_model.UNKNOWN else 10),
             "soft_violations": 0,
             "entries_count": len(entries),
-            "entries": entries
+            "entries": entries,
+            "schedule": entries,
         }
+
 
     def solve_local_repair(
         self,
@@ -541,8 +763,62 @@ class CPSATSolver:
                 cell_key = (str(e.get("day")), int(e.get("period", 1)), room)
                 occupied_cells.add(cell_key)
 
+        # Collect disrupted entries and group by slot (day, period)
+        disrupted_by_slot: Dict[Tuple[str, int], List[Tuple[int, Dict[str, Any]]]] = {}
+        for idx, e in enumerate(current_entries):
+            room = str(e.get("room", "")).strip().upper()
+            facs = e.get("faculty")
+            fac_str = ", ".join(facs).upper() if isinstance(facs, list) else str(facs or "").upper()
+
+            is_disrupted = False
+            if disrupted_room_norm and room == disrupted_room_norm:
+                is_disrupted = True
+            if disrupted_fac_norm and disrupted_fac_norm in fac_str:
+                is_disrupted = True
+
+            if is_disrupted:
+                day = str(e.get("day", "MON"))
+                period = int(e.get("period", 1))
+                disrupted_by_slot.setdefault((day, period), []).append((idx, e))
+
+        # STAGE 1: Optimal Simultaneous Room Matching via Hopcroft-Karp Bipartite Matching
+        stage1_assignments: Dict[int, str] = {}
+        for (day, period), slot_entries in disrupted_by_slot.items():
+            # Identify candidate rooms unallocated at (day, period)
+            free_rooms = []
+            for r in available_rooms:
+                r_code = str(r.get("code") or r.get("id")).strip().upper()
+                if r_code == disrupted_room_norm or r_code == "VIRTUAL_LIBRARY":
+                    continue
+                if (day, period, r_code) not in occupied_cells:
+                    free_rooms.append(r)
+
+            if free_rooms and slot_entries:
+                sess_dicts = []
+                for idx, e in slot_entries:
+                    sub_type = str(e.get("entry_type") or e.get("type") or "L").upper()
+                    if "(P)" in str(e.get("subject", "")).upper() or "LAB" in str(e.get("subject", "")).upper():
+                        sub_type = "P"
+                    sess_dicts.append({
+                        "id": str(idx),
+                        "subject_type": sub_type,
+                        "student_count": e.get("student_count", 60),
+                    })
+
+                compat_graph = HopcroftKarpRoomAssigner.build_compatibility_graph(sess_dicts, free_rooms)
+                assigner = HopcroftKarpRoomAssigner(
+                    sessions=[s["id"] for s in sess_dicts],
+                    rooms=[str(r.get("code") or r.get("id")).strip().upper() for r in free_rooms],
+                    compatibility_graph=compat_graph,
+                )
+                _, assignments, _ = assigner.compute_max_matching()
+                for str_idx, r_code in assignments.items():
+                    orig_idx = int(str_idx)
+                    stage1_assignments[orig_idx] = r_code
+                    occupied_cells.add((day, period, r_code))
+
         # Process entries for repair
-        for e in current_entries:
+        for idx, e in enumerate(current_entries):
             entry_copy = dict(e)
             room = str(e.get("room", "")).strip().upper()
             facs = e.get("faculty")
@@ -562,29 +838,31 @@ class CPSATSolver:
                 if "(P)" in str(e.get("subject", "")).upper() or "LAB" in str(e.get("subject", "")).upper():
                     sub_type = "P"
 
-                # Multi-Stage Repair Fallback Search
-                assigned_room = None
+                # Check if Hopcroft-Karp already assigned an optimal venue in Stage 1
+                assigned_room = stage1_assignments.get(idx)
                 assigned_day = day
                 assigned_period = period
-                repair_stage = "STAGE_1_STRICT"
+                repair_stage = "STAGE_1_BIPARTITE" if assigned_room else "STAGE_1_STRICT"
 
-                # STAGE 1: Strict Same-Slot Room Swap
-                for r in available_rooms:
-                    r_code = str(r.get("code") or r.get("id")).strip().upper()
-                    if r_code == disrupted_room_norm or r_code == "VIRTUAL_LIBRARY":
-                        continue
+                # STAGE 1 fallback: Strict Same-Slot Room Swap (if Hopcroft-Karp did not match)
+                if not assigned_room:
+                    for r in available_rooms:
+                        r_code = str(r.get("code") or r.get("id")).strip().upper()
+                        if r_code == disrupted_room_norm or r_code == "VIRTUAL_LIBRARY":
+                            continue
 
-                    r_type = str(r.get("room_type", "classroom")).lower()
-                    if sub_type in ("P", "LAB", "PRACTICAL") and r_type not in ("lab", "computer_lab", "gpu_lab", "project_room"):
-                        continue
-                    if sub_type in ("L", "T", "LECTURE", "TUTORIAL") and r_type in ("lab", "computer_lab", "gpu_lab"):
-                        continue
+                        r_type = str(r.get("room_type", "classroom")).lower()
+                        if sub_type in ("P", "LAB", "PRACTICAL") and r_type not in ("lab", "computer_lab", "gpu_lab", "project_room"):
+                            continue
+                        if sub_type in ("L", "T", "LECTURE", "TUTORIAL") and r_type in ("lab", "computer_lab", "gpu_lab"):
+                            continue
 
-                    candidate_key = (day, period, r_code)
-                    if candidate_key not in occupied_cells:
-                        assigned_room = r_code
-                        occupied_cells.add(candidate_key)
-                        break
+                        candidate_key = (day, period, r_code)
+                        if candidate_key not in occupied_cells:
+                            assigned_room = r_code
+                            occupied_cells.add(candidate_key)
+                            break
+
 
                 # STAGE 2: Time Slot Relaxation (Adjacent Period on Same Day)
                 if not assigned_room:

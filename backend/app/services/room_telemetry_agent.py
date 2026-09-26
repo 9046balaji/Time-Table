@@ -8,6 +8,38 @@ from app.services.timetable_service import TimetableService
 from app.services.tool_registry import ToolRegistry
 
 
+class DiscreteKalmanFilter1D:
+    """
+    1D Discrete Kalman Filter for SmartClass IoT venue telemetry.
+    Filters optical noise, edge occlusions, and sensor fluctuations.
+    Q = 0.1 (process noise variance), R = 5.0 (measurement noise variance).
+    """
+
+    def __init__(
+        self,
+        initial_state: float = 0.0,
+        initial_variance: float = 1.0,
+        q: float = 0.1,
+        r: float = 5.0,
+    ) -> None:
+        self.x: float = float(initial_state)
+        self.p: float = float(initial_variance)
+        self.q: float = float(q)
+        self.r: float = float(r)
+
+    def update(self, z: float) -> float:
+        """Runs one Kalman filter cycle and returns the filtered state estimate."""
+        # 1. State Prediction
+        p_pred = self.p + self.q
+        # 2. Kalman Gain
+        k_gain = p_pred / (p_pred + self.r)
+        # 3. State Update
+        self.x = self.x + k_gain * (float(z) - self.x)
+        # 4. Error Covariance Update
+        self.p = (1.0 - k_gain) * p_pred
+        return self.x
+
+
 class RoomTelemetryAgent:
     """
     Autonomous SmartClass IoT Room Occupancy & Telemetry Ingestion Agent.
@@ -20,6 +52,7 @@ class RoomTelemetryAgent:
 
     AGENT_NAME = "RoomTelemetryAgent"
     _in_memory_telemetry: Dict[str, Dict[str, Any]] = {}
+    _kalman_filters: Dict[str, DiscreteKalmanFilter1D] = {}
 
     @classmethod
     def record_sensor_telemetry(
@@ -29,11 +62,24 @@ class RoomTelemetryAgent:
         sensor_type: str = "EDGE_VISION_CAMERA",
         confidence: float = 0.95
     ) -> Dict[str, Any]:
-        """Stores real-time telemetry from campus camera or BLE edge nodes."""
+        """Stores real-time telemetry from campus camera or BLE edge nodes with Kalman filtering."""
         norm_room = str(room_code).strip().upper()
+        if norm_room not in cls._kalman_filters:
+            cls._kalman_filters[norm_room] = DiscreteKalmanFilter1D(
+                initial_state=float(detected_headcount),
+                initial_variance=1.0,
+                q=0.1,
+                r=5.0
+            )
+
+        kf = cls._kalman_filters[norm_room]
+        filtered_headcount = round(kf.update(float(detected_headcount)), 1)
+
         reading = {
             "room_code": norm_room,
-            "detected_headcount": int(detected_headcount),
+            "raw_headcount": int(detected_headcount),
+            "detected_headcount": int(round(filtered_headcount)),
+            "filtered_headcount": filtered_headcount,
             "sensor_type": sensor_type,
             "confidence": confidence,
             "timestamp": time.time()

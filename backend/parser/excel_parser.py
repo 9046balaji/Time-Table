@@ -92,10 +92,19 @@ class ExcelTimetableParser:
         "SAT": "SAT", "SATURDAY": "SAT",
     }
 
+    # Standard sheets (TUE-SAT): col 3 = capacity, Period 1 starts at col 4
     COL_PERIOD_MAP = {
         2: 1, 3: 2,
         5: 3, 6: 4, 7: 5,
         9: 6, 10: 7, 11: 8
+    }
+
+    # G07 FIX: MONDAY sheet has an extra 'LAB/ROOM' column at position 3,
+    # shifting capacity to col 4 and Period 1 to col 5.
+    COL_PERIOD_MAP_MONDAY = {
+        3: 1, 4: 2,
+        6: 3, 7: 4, 8: 5,
+        10: 6, 11: 7, 12: 8
     }
 
     def parse_file(self, file_path: str, max_sections: Optional[int] = None) -> ParsedResult:
@@ -347,12 +356,49 @@ class ExcelTimetableParser:
             return sheet.cell(top_r, top_c).value
         return sheet.cell(r, c).value
 
+    @staticmethod
+    def _coerce_cell_to_str(val: Any) -> str:
+        """G08 FIX: Safely convert Excel cell values to string.
+        
+        openpyxl sometimes reads workload-hour ranges like '4-6' as datetime
+        objects (e.g., datetime(2026, 4, 6)). Recover them as 'month-day' strings.
+        """
+        import datetime as _dt
+        if val is None:
+            return ""
+        if isinstance(val, _dt.datetime):
+            # Recover 'month-day' format: datetime(2026,4,6) → '4-6'
+            return f"{val.month}-{val.day}"
+        if isinstance(val, _dt.date):
+            return f"{val.month}-{val.day}"
+        return str(val).strip()
+
+    @staticmethod
+    def _detect_monday_extra_col(sheet: Any, header_row: int) -> bool:
+        """G07 FIX: Detect if this sheet has the Monday extra 'LAB/ROOM' column at col 3.
+        
+        On the MONDAY sheet, column 3 contains 'LAB/ROOM' or similar text,
+        pushing all period columns one position to the right.
+        """
+        # Check columns 3-5 in the header row for 'LAB' or 'ROOM' marker
+        for c in range(3, 6):
+            val = str(sheet.cell(header_row, c).value or "").strip().upper()
+            if val in ("LAB/ROOM", "LAB", "ROOM", "SLOT", "LAB ROOM"):
+                return True
+        return False
+
     def _parse_day_row(self, sheet: Any, r: int, section: str, day: str, sheet_name: str,
                        merged_map: Dict[Tuple[int, int], Tuple[int, int]],
                        all_slots: List[ParsedSlot], section_slots: List[ParsedSlot]):
-        for col, period in self.COL_PERIOD_MAP.items():
+        # G07 FIX: Use day-specific column map when Monday extra column is detected
+        if day == "MON" and self._detect_monday_extra_col(sheet, r):
+            col_map = self.COL_PERIOD_MAP_MONDAY
+        else:
+            col_map = self.COL_PERIOD_MAP
+
+        for col, period in col_map.items():
             cell_val = self._get_cell_value(sheet, r, col, merged_map)
-            cell_str = str(cell_val or "").strip()
+            cell_str = self._coerce_cell_to_str(cell_val)  # G08 FIX: safe datetime recovery
 
             if not cell_str or cell_str.upper() in ["BREAK", "LUNCH"]:
                 continue

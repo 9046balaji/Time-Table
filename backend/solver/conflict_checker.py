@@ -1,7 +1,13 @@
 import re
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Set, Tuple, Optional
-from backend.solver.constraints import ConstraintRules
+try:
+    from backend.solver.constraints import ConstraintRules
+    from backend.solver.bitset_engine import FastScheduleRegistry, BitsetTimetable
+except (ImportError, ModuleNotFoundError):
+    from solver.constraints import ConstraintRules
+    from solver.bitset_engine import FastScheduleRegistry, BitsetTimetable
+
 
 
 def faculty_identity_key(raw: Any) -> str:
@@ -347,25 +353,33 @@ class IncrementalValidator:
     """
 
     def __init__(self, entries: List[Any]):
+        self.fast_registry = FastScheduleRegistry()
         self.room_index: Dict[Tuple[str, int, str], Any] = {}
         self.faculty_index: Dict[Tuple[str, int, str], Any] = {}
         self.section_index: Dict[Tuple[str, int, str], Any] = {}
         self.reindex(entries)
 
+    @staticmethod
+    def _get_attr(obj: Any, attr: str, default: Any = None) -> Any:
+        if isinstance(obj, dict):
+            return obj.get(attr, default)
+        return getattr(obj, attr, default)
+
     def reindex(self, entries: List[Any]) -> None:
-        """Rebuilds O(1) hash indices for room, faculty, and section slots."""
+        """Rebuilds O(1) hash and bitset indices for room, faculty, and section slots."""
+        self.fast_registry.reset()
         self.room_index.clear()
         self.faculty_index.clear()
         self.section_index.clear()
 
         for e in entries:
-            day = ConstraintRules.normalize_string(getattr(e, "day", "MON"))
-            period = getattr(e, "period", 1)
+            day = ConstraintRules.normalize_string(self._get_attr(e, "day", "MON"))
+            period = self._get_attr(e, "period", 1)
             if period is None or period <= 0:
                 continue
 
-            room = ConstraintRules.normalize_string(getattr(e, "room", ""))
-            section = getattr(e, "section", "")
+            room = ConstraintRules.normalize_string(self._get_attr(e, "room", ""))
+            section = self._get_attr(e, "section", "")
 
             if room and room not in ConflictChecker.IGNORED_ROOM_CODES:
                 self.room_index[(day, period, room)] = e
@@ -373,13 +387,26 @@ class IncrementalValidator:
             if section:
                 self.section_index[(day, period, section)] = e
 
-            faculty = getattr(e, "faculty", []) or getattr(e, "faculty_list", [])
+            faculty = self._get_attr(e, "faculty", []) or self._get_attr(e, "faculty_list", [])
             fac_list = [faculty] if isinstance(faculty, str) else faculty
+            first_fac_clean = ""
             for fac in fac_list:
                 if fac and isinstance(fac, str):
                     fac_id = faculty_identity_key(fac)
                     if fac_id:
                         self.faculty_index[(day, period, fac_id)] = e
+                        if not first_fac_clean:
+                            first_fac_clean = fac_id
+
+            # Populate fast 64-bit bitset registry
+            self.fast_registry.add_assignment(
+                section=section,
+                faculty=first_fac_clean,
+                room=room if room not in ConflictChecker.IGNORED_ROOM_CODES else "",
+                day=day,
+                period=period
+            )
+
 
     def validate_move(
         self,
@@ -402,9 +429,9 @@ class IncrementalValidator:
             room_key = (day_norm, target_period, room_norm)
             if room_key in self.room_index:
                 existing = self.room_index[room_key]
-                if getattr(existing, "id", None) != entry_id:
-                    sec = getattr(existing, "section", "another section")
-                    sub = getattr(existing, "subject_code", getattr(existing, "subject", "Subject"))
+                if self._get_attr(existing, "id", None) != entry_id:
+                    sec = self._get_attr(existing, "section", "another section")
+                    sub = self._get_attr(existing, "subject_code") or self._get_attr(existing, "subject", "Subject")
                     return False, f"Room {target_room} is occupied by {sec} ({sub})"
 
         # 2. Faculty double-booking check
@@ -414,8 +441,8 @@ class IncrementalValidator:
                 fac_key = (day_norm, target_period, fac_clean)
                 if fac_key in self.faculty_index:
                     existing = self.faculty_index[fac_key]
-                    if getattr(existing, "id", None) != entry_id:
-                        sec = getattr(existing, "section", "another section")
+                    if self._get_attr(existing, "id", None) != entry_id:
+                        sec = self._get_attr(existing, "section", "another section")
                         return False, f"Faculty {faculty_name} is already teaching {sec} at {day_norm} P{target_period}"
 
         # 3. Section double-booking check
@@ -423,9 +450,10 @@ class IncrementalValidator:
             sec_key = (day_norm, target_period, section_name)
             if sec_key in self.section_index:
                 existing = self.section_index[sec_key]
-                if getattr(existing, "id", None) != entry_id:
-                    sub = getattr(existing, "subject_code", getattr(existing, "subject", "Subject"))
+                if self._get_attr(existing, "id", None) != entry_id:
+                    sub = self._get_attr(existing, "subject_code") or self._get_attr(existing, "subject", "Subject")
                     return False, f"Section {section_name} is already scheduled for {sub} at {day_norm} P{target_period}"
 
         return True, None
+
 

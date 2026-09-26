@@ -52,7 +52,8 @@ class HierarchicalDecomposer:
             room = str(e.get("room") or e.get("roomCode") or "").upper()
 
             is_minors = "MINOR" in code.upper() or "HONOR" in code.upper()
-            is_slel = ("SL" in code.upper() or "EL" in code.upper()) and "IV " in sec
+            sec_year = ConstraintRules._get_year_from_section(sec)
+            is_slel = ("SL" in code.upper() or "EL" in code.upper()) and sec_year == "IV"
             is_gpu = "AFTF" in room
 
             if is_minors or is_slel or is_gpu:
@@ -60,10 +61,10 @@ class HierarchicalDecomposer:
             else:
                 flexible_entries.append(dict(e))
 
-        # 3. Phase 2: Domain Decomposition into Per-Year Micro-Buckets
-        year_2_entries = [e for e in flexible_entries if "II " in str(e.get("section", ""))]
-        year_3_entries = [e for e in flexible_entries if "III " in str(e.get("section", ""))]
-        year_4_entries = [e for e in flexible_entries if "IV " in str(e.get("section", ""))]
+        # 3. Phase 2: Domain Decomposition into Per-Year Micro-Buckets (G11 FIX: robust year matching)
+        year_2_entries = [e for e in flexible_entries if ConstraintRules._get_year_from_section(str(e.get("section", ""))) == "II"]
+        year_3_entries = [e for e in flexible_entries if ConstraintRules._get_year_from_section(str(e.get("section", ""))) == "III"]
+        year_4_entries = [e for e in flexible_entries if ConstraintRules._get_year_from_section(str(e.get("section", ""))) == "IV"]
         other_entries = [e for e in flexible_entries if e not in year_2_entries and e not in year_3_entries and e not in year_4_entries]
 
         # 4. Phase 3: Solve Intra-Year Micro-Solvers with Cumulative Reservation Matrix

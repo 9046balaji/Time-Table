@@ -13,9 +13,11 @@ from app.services import write_tools
 try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
+    from backend.solver.priority_substitute import PrioritySubstituteSelector
 except (ImportError, ModuleNotFoundError):
     from solver.constraints import ConstraintRules
     from solver.conflict_checker import ConflictChecker, faculty_identity_key
+    from solver.priority_substitute import PrioritySubstituteSelector
 
 
 class SubstituteDispatcher:
@@ -177,8 +179,15 @@ class SubstituteDispatcher:
                 "rejection_reasons": rejection_reasons
             })
 
-        # Sort: Eligible first, then highest score
-        candidates.sort(key=lambda c: (c["is_eligible"], c["suitability_score"]), reverse=True)
+        # Rank using PrioritySubstituteSelector (bounded heap) for optimal O(N log K) selection
+        try:
+            eligible_cands = [c for c in candidates if c.get("is_eligible")]
+            ineligible_cands = [c for c in candidates if not c.get("is_eligible")]
+            top_eligible = PrioritySubstituteSelector.select_top_k(eligible_cands, k=len(eligible_cands)) if eligible_cands else []
+            ineligible_sorted = sorted(ineligible_cands, key=lambda c: c.get("suitability_score", 0), reverse=True)
+            candidates = top_eligible + ineligible_sorted
+        except Exception:
+            candidates.sort(key=lambda c: (c["is_eligible"], c["suitability_score"]), reverse=True)
 
         # Identify impacted timetable entry for absent faculty at target slot
         impacted_slot = None
