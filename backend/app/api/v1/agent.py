@@ -778,3 +778,197 @@ async def solve_hierarchically(
         timeout_seconds=int(p.get("timeout_seconds", 30))
     )
 
+
+# ============================================================================
+# Enhanced Agent Blueprint Endpoints (Individual 15-Agent Production Upgrades)
+# ============================================================================
+
+@router.post("/enhanced/curriculum-audit", response_model=Dict[str, Any])
+async def audit_enhanced_curriculum(payload: Dict[str, Any]):
+    """Audits CBCS elective baskets, section quotas, and prerequisite temporal ordering."""
+    from app.services.enhanced_agent_blueprints import EnhancedSectionCurriculumAgent, ModularSectionSpec, ElectiveBasket
+    raw_specs = payload.get("specs") or {}
+    specs = {}
+    for sec_id, s in raw_specs.items():
+        baskets = [
+            ElectiveBasket(
+                basket_id=b.get("basket_id", "B1"),
+                track_subjects=b.get("track_subjects", []),
+                credit_hours=int(b.get("credit_hours", 3)),
+                is_parallel_locked=bool(b.get("is_parallel_locked", True))
+            )
+            for b in s.get("elective_baskets", [])
+        ]
+        specs[sec_id] = ModularSectionSpec(
+            section_id=sec_id,
+            year=int(s.get("year", 2)),
+            target_teaching_slots=int(s.get("target_teaching_slots", 36)),
+            elective_baskets=baskets,
+            prerequisite_pairs=s.get("prerequisite_pairs", [])
+        )
+    agent = EnhancedSectionCurriculumAgent(specs)
+    return agent.audit_curriculum_integrity(payload.get("entries", []))
+
+
+@router.post("/enhanced/faculty-welfare-audit", response_model=Dict[str, Any])
+async def audit_enhanced_faculty_welfare(payload: Dict[str, Any]):
+    """Audits Academic Load Index (ALI), circadian rest turnaround, and subject prep diversity."""
+    from app.services.enhanced_agent_blueprints import EnhancedFacultyWorkloadAgent, FacultyProfile
+    raw_profiles = payload.get("profiles") or {}
+    profiles = {
+        f_id: FacultyProfile(
+            faculty_id=f_id,
+            name=p.get("name", f_id),
+            designation=p.get("designation", "Assistant Professor"),
+            max_teaching_hours=int(p.get("max_teaching_hours", 16)),
+            admin_load_equivalent=int(p.get("admin_load_equivalent", 0))
+        )
+        for f_id, p in raw_profiles.items()
+    }
+    agent = EnhancedFacultyWorkloadAgent(profiles)
+    return agent.audit_faculty_welfare(payload.get("entries", []))
+
+
+@router.post("/enhanced/transit-flow-audit", response_model=Dict[str, Any])
+async def audit_enhanced_transit_flow(payload: Dict[str, Any]):
+    """Audits 3D campus transit delays, floor elevation stairs penalties, and inter-block walks."""
+    from app.services.enhanced_agent_blueprints import EnhancedVenueBlockAgent, RoomSpec
+    raw_rooms = payload.get("rooms") or {}
+    rooms = {
+        r_code: RoomSpec(
+            room_code=r_code,
+            floor=int(r.get("floor", 1)),
+            block=r.get("block", "New Block"),
+            capacity=int(r.get("capacity", 60)),
+            has_gpu=bool(r.get("has_gpu", False))
+        )
+        for r_code, r in raw_rooms.items()
+    }
+    agent = EnhancedVenueBlockAgent(rooms)
+    return agent.audit_venue_flow(payload.get("entries", []))
+
+
+@router.post("/enhanced/temporal-flow-audit", response_model=Dict[str, Any])
+async def audit_enhanced_temporal_flow(payload: Dict[str, Any]):
+    """Mitigates post-lunch cognitive slump for heavy theory courses in Period 6."""
+    from app.services.enhanced_agent_blueprints import EnhancedTemporalFlowAgent
+    agent = EnhancedTemporalFlowAgent()
+    return agent.audit_pedagogical_flow(payload.get("entries", []))
+
+
+@router.post("/enhanced/student-welfare-audit", response_model=Dict[str, Any])
+async def audit_enhanced_student_welfare(payload: Dict[str, Any]):
+    """Tracks continuous student cognitive load and flags uninterrupted >=4-hour marathons."""
+    from app.services.enhanced_agent_blueprints import EnhancedStudentWelfareAgent
+    agent = EnhancedStudentWelfareAgent()
+    return agent.audit_mental_wellbeing(payload.get("entries", []))
+
+
+@router.post("/enhanced/maintenance-audit", response_model=Dict[str, Any])
+async def audit_enhanced_maintenance(payload: Dict[str, Any]):
+    """Audits scheduled IT server/lab maintenance windows against allocations."""
+    from app.services.enhanced_agent_blueprints import EnhancedLabTechInfraAgent, MaintenanceWindow
+    windows = [
+        MaintenanceWindow(
+            room_code=w.get("room_code", ""),
+            day=w.get("day", "SAT"),
+            periods=w.get("periods", []),
+            reason=w.get("reason", "Maintenance")
+        )
+        for w in payload.get("maintenance_windows", [])
+    ]
+    agent = EnhancedLabTechInfraAgent(windows)
+    return agent.audit_hardware_availability(payload.get("entries", []))
+
+
+@router.post("/enhanced/proof-certificate", response_model=Dict[str, Any])
+async def generate_enhanced_proof_certificate(payload: Dict[str, Any]):
+    """Produces mathematical proof certificates with Merkle SHA-256 digests for accreditation."""
+    from app.services.enhanced_agent_blueprints import EnhancedValidatorAgent
+    agent = EnhancedValidatorAgent()
+    return agent.generate_formal_proof_certificate(payload.get("entries", []))
+
+
+@router.post("/enhanced/consensus-ballots", response_model=Dict[str, Any])
+async def evaluate_enhanced_consensus(payload: Dict[str, Any]):
+    """Evaluates cryptographic stake-weighted ballots with HMAC-SHA256 verification and supermajority."""
+    from app.services.enhanced_agent_blueprints import EnhancedMultiAgentConsensusEngine, CryptographicBallot
+    raw_ballots = payload.get("ballots", [])
+    ballots = [
+        CryptographicBallot(
+            role=b["role"],
+            stake_weight=float(b["stake_weight"]),
+            vote=b["vote"],
+            timestamp=b.get("timestamp", ""),
+            signature=b["signature"]
+        )
+        for b in raw_ballots
+    ]
+    engine = EnhancedMultiAgentConsensusEngine()
+    digest = str(payload.get("decision_digest", ""))
+    secret = str(payload.get("secret_key", "VFSTR_ACSE_HMAC_KEY"))
+    return engine.evaluate_weighted_consensus(ballots=ballots, decision_digest=digest, secret_key=secret)
+
+
+@router.post("/enhanced/cnp-auction", response_model=Dict[str, Any])
+async def run_contract_net_auction(payload: Dict[str, Any]):
+    """Executes Contract Net Protocol (CNP) multi-round auction for scarce venues."""
+    from app.services.enhanced_agent_blueprints import ContractNetNegotiator, ContractorBid
+    bids = [
+        ContractorBid(
+            agent_name=b["agent_name"],
+            proposed_cost=float(b["proposed_cost"]),
+            candidate_room=b["candidate_room"],
+            rationale=b.get("rationale", "")
+        )
+        for b in payload.get("bids", [])
+    ]
+    negotiator = ContractNetNegotiator(manager_name=str(payload.get("manager_name", "MasterArbiter")))
+    return negotiator.evaluate_cfp_bids(
+        task_id=str(payload.get("task_id", "TASK_001")),
+        resource_id=str(payload.get("resource_id", "AFTF-12")),
+        bids=bids
+    )
+
+
+@router.post("/mcp/rpc", response_model=Dict[str, Any])
+async def handle_mcp_rpc(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    """Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for external AI agents."""
+    from app.services.mcp_timetable_server import MCPTimetableServer, MCPRequest
+    req = MCPRequest(
+        jsonrpc=payload.get("jsonrpc", "2.0"),
+        id=str(payload.get("id", "req-1")),
+        method=payload.get("method", "tools/list"),
+        params=payload.get("params") or {}
+    )
+    return await MCPTimetableServer.process_rpc_request(req, db=db)
+
+
+@router.post("/branch/create", response_model=Dict[str, Any])
+async def create_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    """Clones master timetable into an isolated ephemeral sandbox for agent dry-runs."""
+    from app.services.ephemeral_branch_engine import EphemeralBranchEngine
+    return await EphemeralBranchEngine.create_ephemeral_branch(
+        db=db,
+        master_version_id=int(payload.get("master_version_id", 5)),
+        branch_name=str(payload.get("branch_name", "dry_run")),
+        agent_id=str(payload.get("agent_id", "MasterArbiter"))
+    )
+
+
+@router.post("/branch/commit", response_model=Dict[str, Any])
+async def commit_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    """Promotes an approved branch into master with HMAC-SHA256 cryptographic proof."""
+    from app.services.ephemeral_branch_engine import EphemeralBranchEngine
+    branch_id = str(payload.get("branch_id", ""))
+    if not branch_id:
+        raise HTTPException(status_code=400, detail="branch_id is required")
+    try:
+        return await EphemeralBranchEngine.commit_branch_to_master(
+            db=db,
+            branch_id=branch_id,
+            secret_salt=str(payload.get("secret_salt", "VFSTR_ACSE_SECURE_HMAC_SALT_2026"))
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
