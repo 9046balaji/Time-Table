@@ -16,19 +16,35 @@ from typing import Dict, Optional, Tuple
 
 # Block assignment for each room code prefix
 _ROOM_TO_BLOCK: Dict[str, str] = {
-    # New Block rooms
-    "NB601": "NB", "NB602": "NB", "NB603": "NB", "NB604": "NB", "NB605": "NB",
-    "NB606": "NB", "NB607": "NB", "NB608": "NB", "NB609": "NB", "NB610": "NB",
-    "NB611": "NB", "NB612": "NB", "NB613": "NB", "NB614": "NB",
+    # New Block rooms (6th Floor)
+    "NB601": "NB", "NB601A": "NB", "NB601-A": "NB", "NB602": "NB", "NB603": "NB",
+    "NB604": "NB", "NB605": "NB", "NB606": "NB", "NB607": "NB", "NB608": "NB",
+    "NB609": "NB", "NB610": "NB", "NB611": "NB", "NB612": "NB", "NB613": "NB",
+    "NB614": "NB", "NB615": "NB", "NB616": "NB", "NB617": "NB", "NB618": "NB",
+    "NB619": "NB", "NB619A": "NB", "NB619-A": "NB",
+    # New Block rooms (5th Floor)
+    "NB501": "NB", "NB501A": "NB", "NB501-A": "NB", "NB502": "NB", "NB514": "NB",
+    "NB514-A": "NB", "NB514-B": "NB", "NB514A": "NB", "NB514B": "NB", "NB518": "NB",
+    "NB519": "NB", "NB519A": "NB", "NB519-A": "NB",
+    # New Block rooms (4th Floor)
+    "NB402": "NB", "NB418": "NB",
+    # New Block rooms (2nd Floor)
+    "NB215": "NB", "NB216": "NB", "NB217": "NB", "NB218": "NB", "NB219": "NB", "NB-219": "NB",
     # Short codes (used in V5)
     "601": "NB", "602": "NB", "603": "NB", "604": "NB", "605": "NB",
     "606": "NB", "607": "NB", "608": "NB", "609": "NB", "610": "NB",
-    "611": "NB", "612": "NB", "613": "NB", "614": "NB",
-    # Applied Facilities (GPU Labs)
+    "611": "NB", "612": "NB", "613": "NB", "614": "NB", "615": "NB",
+    "616": "NB", "617": "NB", "618": "NB", "619": "NB",
+    "501": "NB", "502": "NB", "514": "NB", "518": "NB",
+    "402": "NB", "418": "NB",
+    "215": "NB", "216": "NB", "217": "NB", "218": "NB", "219": "NB",
+    # Applied Facilities (GPU & Project Labs)
     "AFTF-12": "AF", "AFTF-13": "AF", "AFTF-14": "AF",
     "AFTF12": "AF", "AFTF13": "AF", "AFTF14": "AF",
+    "AFF-09": "AF", "AFF-10": "AF", "AFF09": "AF", "AFF10": "AF",
+    "AF-09": "AF", "AF-10": "AF",
     # Virtual / online rooms — no transit penalty
-    "VIRTUAL_LIBRARY": "VIRTUAL", "ONLINE": "VIRTUAL",
+    "VIRTUAL_LIBRARY": "VIRTUAL", "ONLINE": "VIRTUAL", "VIRTUAL": "VIRTUAL",
 }
 
 # Floor assignment for each room code
@@ -126,6 +142,27 @@ class CampusSpatialMatrix:
         cost = self.get_transit_cost(room_from, room_to)
         return is_lunch_boundary and cost > 0
 
+    def is_forbidden_inter_block_sprint(
+        self, room_from: str, room_to: str, period_from: int, period_to: int
+    ) -> bool:
+        """
+        Micro-Pattern 10 (Section 3.1 & 7): Decoupled Block Transit.
+        Students/faculty are never forced to walk between New Block (NB) and Applied Facilities (AF)
+        during a 10-minute break. Inter-block moves must be decoupled by lunch (P5->P6).
+        Returns True if a cross-block transition occurs during a 10-min break (forbidden sprint).
+        """
+        if abs(period_to - period_from) != 1:
+            return False
+        # If transition is across lunch (P5 -> P6 or P6 -> P5), it has a 60-min buffer and is allowed
+        if {period_from, period_to} == {5, 6}:
+            return False
+        b_from = self.get_block(room_from)
+        b_to = self.get_block(room_to)
+        if b_from in ("VIRTUAL", "UNKNOWN") or b_to in ("VIRTUAL", "UNKNOWN"):
+            return False
+        return b_from != b_to
+
+
     def get_floor(self, room_code: str) -> int:
         """
         Returns the floor number (1-6) for a physical room, or 0 if unknown/virtual.
@@ -209,12 +246,16 @@ class CampusSpatialMatrix:
         prev_day = prev_period = None
         prev_room = ""
 
+        blocks_by_day: Dict[str, Set[str]] = defaultdict(set)
+
         for e in sorted_entries:
             room = str(e.get("room") or e.get("roomCode") or "")
             day = str(e.get("day") or "")
             period = int(e.get("period") or 1)
             block = self.get_block(room)
             block_freq[block] += 1
+            if block in ("NB", "AF"):
+                blocks_by_day[day].add(block)
 
             if prev_day == day and prev_period is not None:
                 if abs(period - prev_period) == 1:
@@ -227,12 +268,21 @@ class CampusSpatialMatrix:
 
             prev_day, prev_period, prev_room = day, period, room
 
+        total_days = len(blocks_by_day)
+        zero_transit_days = sum(1 for blks in blocks_by_day.values() if len(blks) <= 1)
+        zero_transit_pct = round((zero_transit_days / max(1, total_days)) * 100.0, 1)
+
         return {
             "inter_block_transitions": inter_block,
             "lunch_buffered_transitions": lunch_buffered,
             "total_transit_cost": total_cost,
             "block_frequency": dict(block_freq),
+            "total_section_days": total_days,
+            "zero_transit_days": zero_transit_days,
+            "zero_transit_pct": zero_transit_pct,
+            "is_zero_transit_compliant": zero_transit_pct >= 70.0,
         }
+
 
 
 # Module-level singleton — initialized once at app startup

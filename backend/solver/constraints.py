@@ -1,3 +1,4 @@
+import re
 from typing import List, Dict, Any, Tuple, Set, Optional
 from functools import lru_cache
 
@@ -21,6 +22,11 @@ class ConstraintRules:
     IGNORED_ROOM_CODES: Set[str] = {
         "", "NONE", "LIBRARY", "BREAK", "LUNCH", "SL/EL", "MINORS/HONORS",
         "MINOR/HONOR", "MINORS", "HONORS", "N/A", "NA", "-", "ONLINE"
+    }
+
+    # Faculty names to ignore in faculty conflict audits (unassigned / generic / virtual placeholders)
+    IGNORED_FACULTY_NAMES: Set[str] = {
+        "", "NONE", "N/A", "NA", "-", "TBD", "UNASSIGNED", "TBA", "FACULTY"
     }
 
     # Faculty workload limits (hours per week) based on rank
@@ -201,17 +207,41 @@ class ConstraintRules:
             room_code = str(room_obj)
 
         r_norm = cls.normalize_string(room_code).replace(" ", "")
+        
+        # Check campus spatial matrix first
+        try:
+            from backend.solver.campus_spatial_matrix import get_campus_spatial_matrix
+        except ImportError:
+            try:
+                from solver.campus_spatial_matrix import get_campus_spatial_matrix
+            except ImportError:
+                get_campus_spatial_matrix = None
+
+        if get_campus_spatial_matrix:
+            blk = get_campus_spatial_matrix().get_block(r_norm)
+            if blk and blk not in ("UNKNOWN", "VIRTUAL"):
+                return blk
+
+        if "AFTF" in r_norm or "AFF" in r_norm or r_norm.startswith("AF"):
+            return "AF"
+        if r_norm.startswith("NB") or (len(r_norm) >= 3 and r_norm[0] in "456"):
+            return "NB"
         if r_norm in cls.H_BLOCK_ROOMS or "21" in r_norm:
             return "H-BLOCK"
         if r_norm in cls.A_BLOCK_ROOMS or "A-BLOCK" in r_norm:
             return "A-BLOCK"
-        if r_norm in cls.U_BLOCK_ROOMS or "AFTF" in r_norm or "AFF" in r_norm or (len(r_norm) >= 3 and r_norm[0] in "456"):
+        if r_norm in cls.U_BLOCK_ROOMS:
             return "U-BLOCK"
         return "EXTERNAL"
 
     @classmethod
     def calculate_block_transit_score(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Audits SC-09: Inter-block student and faculty transit between adjacent periods."""
+        """Audits SC-07 / SC-09 & Micro-Patterns 9 & 10: Inter-block student and faculty transit.
+        
+        Decoupled Block Transit (Micro-Pattern 10 / Section 3.1):
+        - P5→P6 transit across Lunch (12:40-13:40) has a 60-min buffer and is institutionally compliant.
+        - Sprints across a 10-minute break (e.g., P1→P2, P3→P4, P4→P5, P6→P7, P7→P8) are flagged as true sprints.
+        """
         slots_by_sec_day: Dict[Tuple[str, str], Dict[int, str]] = {}
         for s in slots:
             sec = str(s.get("section") or s.get("sectionName") or "")
@@ -222,6 +252,7 @@ class ConstraintRules:
                 slots_by_sec_day.setdefault((sec, day), {})[period] = room
 
         cross_block_sprints = 0
+        lunch_buffered_transits = 0
         total_transitions = 0
         details = []
 
@@ -235,7 +266,11 @@ class ConstraintRules:
                     b1 = cls.get_room_block(period_rooms[p1])
                     b2 = cls.get_room_block(period_rooms[p2])
                     if b1 != "UNKNOWN" and b2 != "UNKNOWN" and b1 != b2:
-                        cross_block_sprints += 1
+                        is_lunch_buffered = (p1 == 5 and p2 == 6)
+                        if is_lunch_buffered:
+                            lunch_buffered_transits += 1
+                        else:
+                            cross_block_sprints += 1
                         details.append({
                             "section": sec,
                             "day": day,
@@ -245,16 +280,49 @@ class ConstraintRules:
                             "to_room": period_rooms[p2],
                             "from_block": b1,
                             "to_block": b2,
+                            "is_lunch_buffered": is_lunch_buffered,
                         })
 
         transit_ratio = round((cross_block_sprints / max(total_transitions, 1)) * 100.0, 1)
         return {
             "total_consecutive_transitions": total_transitions,
             "cross_block_sprints": cross_block_sprints,
+            "lunch_buffered_transits": lunch_buffered_transits,
             "cross_block_pct": transit_ratio,
             "is_optimal": cross_block_sprints <= 5,
-            "details": details[:10]
+            "details": details[:15]
         }
+
+    @classmethod
+    def calculate_zero_transit_zoning_ratio(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Micro-Pattern 9 (Section 3 & 7): 72.2% Zero-Transit Zoning.
+        
+        In 72.2% of all student section-days, cohorts stay contained entirely within
+        their designated building block (NB or AF) for the entire day.
+        """
+        slots_by_sec_day: Dict[Tuple[str, str], Set[str]] = {}
+        for s in slots:
+            sec = str(s.get("section") or s.get("sectionName") or "")
+            day = str(s.get("day") or "")
+            room = str(s.get("room") or s.get("roomCode") or "")
+            if sec and day and room and room not in cls.IGNORED_ROOM_CODES:
+                b = cls.get_room_block(room)
+                if b in ("NB", "AF"):
+                    slots_by_sec_day.setdefault((sec, day), set()).add(b)
+
+        total_section_days = len(slots_by_sec_day)
+        zero_transit_days = sum(1 for blocks in slots_by_sec_day.values() if len(blocks) <= 1)
+        inter_block_days = total_section_days - zero_transit_days
+        ratio = round((zero_transit_days / max(1, total_section_days)) * 100.0, 1)
+
+        return {
+            "total_section_days": total_section_days,
+            "zero_transit_days": zero_transit_days,
+            "inter_block_days": inter_block_days,
+            "zero_transit_pct": ratio,
+            "is_compliant": ratio >= 70.0,  # 72.2% baseline
+        }
+
 
     @classmethod
     def _get_year_from_section(cls, sec: str) -> str:
@@ -682,15 +750,22 @@ class ConstraintRules:
             "details": details,
         }
 
-    # 9.2 SC-10: Schedule Compactness (Minimizing Swiss-Cheese Gaps)
+    # 9.2 SC-10: Schedule Compactness & Micro-Pattern 8 (Period 2 Sandwich Gap)
     @classmethod
     def calculate_schedule_compactness(
-        cls, slots_by_day: Dict[str, List[int]]
+        cls, slots_by_day: Dict[str, List[int]], allow_p2_sandwich_gap: bool = False
     ) -> Dict[str, Any]:
         """
-        SC-10: Minimize idle gaps between morning lectures for student sections.
+        SC-10 & Micro-Pattern 8: Minimize idle gaps between morning lectures for student sections.
+        
+        Micro-Pattern 8 (Section 5.1 & 7):
+        The 'Period 2 Sandwich Gap' (205 empty section-slots in ground truth) is an institutional
+        breather between a single P1 lecture and morning break (09:55 AM). When allow_p2_sandwich_gap=True,
+        an isolated Period 2 gap (between P1 and P3) is treated as a valid breather and excluded from
+        penalized Swiss-cheese gaps.
         """
         total_idle_gaps = 0
+        sandwich_gaps = 0
         gap_details = []
 
         for day, periods in slots_by_day.items():
@@ -702,19 +777,365 @@ class ConstraintRules:
                 p2 = sorted_p[i + 1]
                 gap_size = p2 - p1 - 1
                 if gap_size > 0:
-                    total_idle_gaps += gap_size
+                    is_p2_sandwich = (p1 == 1 and p2 == 3)
+                    if is_p2_sandwich and allow_p2_sandwich_gap:
+                        sandwich_gaps += 1
+                    else:
+                        total_idle_gaps += gap_size
                     gap_details.append({
                         "day": day,
                         "from_period": p1,
                         "to_period": p2,
                         "idle_periods_count": gap_size,
+                        "is_p2_sandwich_breather": is_p2_sandwich,
                     })
 
         return {
             "total_idle_gaps": total_idle_gaps,
+            "sandwich_gaps": sandwich_gaps,
             "is_compact": total_idle_gaps == 0,
             "gap_details": gap_details,
         }
+
+    # ---------------------------------------------------------------------------
+    # Micro-Pattern 3 (Section 1.1 & 7): 98.9% Subject Daily Limit (SC-04 Theory Day Spreading)
+    # ---------------------------------------------------------------------------
+    @classmethod
+    def check_subject_daily_limit(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Micro-Pattern 3: A subject appears at most 1 time/day per section (No double L).
+        Theory lectures are spread across alternating days (e.g., Mon, Wed, Fri),
+        NEVER clustered on the same day for the same section.
+        """
+        slots_by_sec_day_sub: Dict[Tuple[str, str, str], int] = {}
+        for s in slots:
+            sec = str(s.get("section") or s.get("sectionName") or "")
+            day = str(s.get("day") or "")
+            sub = str(s.get("subject_code") or s.get("subjectCode") or "")
+            stype = str(s.get("subject_type") or s.get("subjectType") or "L").upper()
+            # Only theory lectures and single-period tutorials are subject to the daily limit
+            if sec and day and sub and stype in ("L", "T", "LECTURE", "THEORY", "TUTORIAL"):
+                # Normalize base subject (strip trailing lab indicators)
+                clean_sub = re.sub(r"\s*[\(\[]?[LTP][\)\]]?", "", sub, flags=re.IGNORECASE).strip().upper()
+                slots_by_sec_day_sub[(sec, day, clean_sub)] = slots_by_sec_day_sub.get((sec, day, clean_sub), 0) + 1
+
+        violations = []
+        for (sec, day, sub), count in slots_by_sec_day_sub.items():
+            if count > 1:
+                violations.append({
+                    "section": sec,
+                    "day": day,
+                    "subject": sub,
+                    "occurrences": count,
+                })
+
+        total_checked = len(slots_by_sec_day_sub)
+        compliant_count = total_checked - len(violations)
+        compliance_pct = round((compliant_count / max(1, total_checked)) * 100.0, 1)
+
+        return {
+            "total_subject_days": total_checked,
+            "violations_count": len(violations),
+            "compliance_pct": compliance_pct,
+            "is_compliant": compliance_pct >= 98.0,  # 98.9% empirical baseline
+            "violations": violations[:15],
+        }
+
+    # ---------------------------------------------------------------------------
+    # Micro-Pattern 4 (Section 7): Alternating Teaching Cadence & Max 2 Consec. Hours
+    # ---------------------------------------------------------------------------
+    @classmethod
+    def audit_faculty_alternating_cadence(
+        cls, slots: List[Dict[str, Any]], max_consecutive: int = 2
+    ) -> Dict[str, Any]:
+        """
+        Micro-Pattern 4: Faculty Alternating Teaching Cadence.
+        Institutional pattern: Teach 1h -> Free 1-2h -> Teach 1h.
+        Upper hard bound: Maximum 2 consecutive lecture/teaching hours without rest.
+        """
+        fac_slots_by_day: Dict[Tuple[str, str], List[int]] = {}
+        for s in slots:
+            fname = str(s.get("faculty") or s.get("facultyName") or "")
+            day = str(s.get("day") or "")
+            period = int(s.get("period") or 1)
+            if fname and day and fname not in cls.IGNORED_FACULTY_NAMES:
+                fac_slots_by_day.setdefault((fname, day), []).append(period)
+
+        violations = []
+        max_run_seen = 1 if fac_slots_by_day else 0
+
+        for (fname, day), periods in fac_slots_by_day.items():
+            sorted_p = sorted(set(periods))
+            current_run = 1
+            for i in range(len(sorted_p) - 1):
+                if sorted_p[i + 1] == sorted_p[i] + 1:
+                    current_run += 1
+                    max_run_seen = max(max_run_seen, current_run)
+                    if current_run > max_consecutive:
+                        violations.append({
+                            "faculty": fname,
+                            "day": day,
+                            "consecutive_run": current_run,
+                            "periods": sorted_p[i + 2 - current_run:i + 2],
+                        })
+                else:
+                    current_run = 1
+
+        total_faculty_days = len(fac_slots_by_day)
+        compliant_days = total_faculty_days - len(violations)
+        compliance_pct = round((compliant_days / max(1, total_faculty_days)) * 100.0, 1)
+
+        return {
+            "total_faculty_days": total_faculty_days,
+            "violations_count": len(violations),
+            "max_consecutive_hours_found": max_run_seen,
+            "compliance_pct": compliance_pct,
+            "is_compliant": len(violations) == 0,
+            "violations": violations[:15],
+        }
+
+    # ---------------------------------------------------------------------------
+    # Micro-Pattern 6 (Section 4 & 7): Library Hours Architecture
+    # ---------------------------------------------------------------------------
+    @classmethod
+    def audit_library_allocation(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Micro-Pattern 6 / HC-14: Departmental Library Study Hours Architecture.
+        - Year 2: Exactly 1 Library hour/week per section.
+        - Year 3 & 4: 0 Library hours.
+        - Wednesday Peak: 39.3% of all library hours on Wednesday.
+        - Period Placement: 89.3% in Periods 3, 4, or 5.
+        - Periods 1, 7, 8: strictly 0 slots (0.0%). Saturday: strictly 0 slots.
+        """
+        lib_slots = [
+            s for s in slots
+            if any(k in str(s.get("subject_code") or s.get("room") or "").upper() for k in ("LIB", "LIBRARY"))
+        ]
+
+        day_counts: Dict[str, int] = {}
+        period_counts: Dict[int, int] = {}
+        year_counts: Dict[str, int] = {}
+        illegal_slots = []
+
+        for s in lib_slots:
+            sec = str(s.get("section") or s.get("sectionName") or "")
+            day = str(s.get("day") or "").upper()
+            period = int(s.get("period") or 1)
+            yr = cls._get_year_from_section(sec)
+
+            day_counts[day] = day_counts.get(day, 0) + 1
+            period_counts[period] = period_counts.get(period, 0) + 1
+            year_counts[yr] = year_counts.get(yr, 0) + 1
+
+            # Check rule violations
+            if yr in ("III", "IV"):
+                illegal_slots.append({"reason": f"Year {yr} sections must not have Library slots", "slot": s})
+            if day in ("SAT", "SATURDAY"):
+                illegal_slots.append({"reason": "Saturday Library slots are forbidden", "slot": s})
+            if period in (1, 7, 8):
+                illegal_slots.append({"reason": f"Period {period} Library slots are forbidden (0.0% empirical)", "slot": s})
+
+        total_lib = len(lib_slots)
+        wed_pct = round((day_counts.get("WED", 0) / max(1, total_lib)) * 100.0, 1)
+        mid_day_count = sum(period_counts.get(p, 0) for p in (3, 4, 5))
+        mid_day_pct = round((mid_day_count / max(1, total_lib)) * 100.0, 1)
+
+        return {
+            "total_library_slots": total_lib,
+            "wednesday_slots_pct": wed_pct,
+            "mid_day_slots_pct": mid_day_pct,
+            "year_breakdown": year_counts,
+            "day_breakdown": day_counts,
+            "period_breakdown": period_counts,
+            "illegal_slots_count": len(illegal_slots),
+            "is_compliant": len(illegal_slots) == 0,
+            "illegal_slots": illegal_slots[:10],
+        }
+
+    # ---------------------------------------------------------------------------
+    # Micro-Pattern 11 (Section 2 & 7): Tutorial Decoupling & Dual-Personality
+    # ---------------------------------------------------------------------------
+    PROG_TUTORIAL_KEYWORDS: Set[str] = {
+        "DS", "DATA", "STRUCTURES", "STRUCTURE", "OOPS", "OOP", "OS", "CN", "DBMS", "DB", "DAA", "CD", "SE",
+        "AI", "ML", "DL", "CV", "PYTHON", "JAVA", "WEB", "PROG", "PROGRAMMING"
+    }
+
+    MATH_TUTORIAL_KEYWORDS: Set[str] = {
+        "DMS", "DISCRETE", "MFCS", "PS", "PROBABILITY", "STATISTICS", "SFCDS", "KRR", "QALR", "MATH"
+    }
+
+    @classmethod
+    def is_programming_tutorial(cls, subject_code: str) -> bool:
+        """Identifies programming tutorials eligible for computer labs ('L')."""
+        tokens = set(re.findall(r"[A-Za-z0-9]+", str(subject_code).upper()))
+        return bool(tokens & cls.PROG_TUTORIAL_KEYWORDS)
+
+    @classmethod
+    def is_mathematical_tutorial(cls, subject_code: str) -> bool:
+        """Identifies mathematical tutorials strictly requiring regular lecture classrooms ('R')."""
+        code_upper = str(subject_code).upper().replace(" ", "")
+        if "P&S" in code_upper or "PS" in code_upper:
+            return True
+        tokens = set(re.findall(r"[A-Za-z0-9]+", str(subject_code).upper()))
+        return bool(tokens & cls.MATH_TUTORIAL_KEYWORDS)
+
+    @classmethod
+    def audit_tutorial_compliance(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Micro-Pattern 11 & Section 2: Tutorial Compliance Audit.
+        - Strictly 1 single period duration (never multi-period blocks).
+        - Math tutorials in Regular Classrooms ('R').
+        - Programming tutorials in Computer Labs ('L') or Classrooms.
+        - Bookend placement: Periods 1 & 6 (70.2% combined), Period 8 strictly 0.
+        """
+        tut_slots = [
+            s for s in slots
+            if cls.is_tutorial_subject(s.get("subject_code"), str(s.get("subject_type") or "L"))
+        ]
+
+        bookend_count = 0
+        p8_violations = 0
+        venue_violations = []
+
+        for s in tut_slots:
+            sub = str(s.get("subject_code") or "")
+            p = int(s.get("period") or 1)
+            room = str(s.get("room") or s.get("roomCode") or "")
+            is_math = cls.is_mathematical_tutorial(sub)
+
+            if p in (1, 6):
+                bookend_count += 1
+            elif p == 8:
+                p8_violations += 1
+
+            # Check math tutorials: must not be in labs
+            if is_math:
+                is_lab = any(k in room.upper() for k in ("LAB", "AFTF", "AFF"))
+                if not is_lab:
+                    try:
+                        from backend.solver.course_typologies import is_venue_compatible_with_modality
+                    except ImportError:
+                        try:
+                            from solver.course_typologies import is_venue_compatible_with_modality
+                        except ImportError:
+                            is_venue_compatible_with_modality = None
+                    if is_venue_compatible_with_modality:
+                        is_lab = not is_venue_compatible_with_modality(room, "T", is_programming=False)
+
+                if is_lab:
+                    venue_violations.append({
+                        "subject": sub,
+                        "room": room,
+                        "reason": "Math tutorial placed in Lab room rather than Classroom with boards",
+                    })
+
+        total_tut = len(tut_slots)
+        bookend_pct = round((bookend_count / max(1, total_tut)) * 100.0, 1)
+
+        return {
+            "total_tutorials": total_tut,
+            "bookend_slots_pct": bookend_pct,
+            "period_8_violations": p8_violations,
+            "venue_violations_count": len(venue_violations),
+            "is_compliant": p8_violations == 0 and len(venue_violations) == 0,
+            "venue_violations": venue_violations[:10],
+        }
+
+    # ---------------------------------------------------------------------------
+    # Micro-Pattern 12 (Section 7): Saturday Half-Day Shift
+    # ---------------------------------------------------------------------------
+    @classmethod
+    def check_saturday_half_day_shift(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Micro-Pattern 12: Saturday Half-Day Shift.
+        Theory compressed into Periods 1-4; Periods 6-8 converted to CRT/Projects/SL/EL.
+        Regular theory lectures are prohibited in Saturday Periods 6-8.
+        """
+        sat_p6_p8_violations = []
+        for s in slots:
+            day = str(s.get("day") or "").upper()
+            period = int(s.get("period") or 1)
+            sub = str(s.get("subject_code") or "").upper()
+            stype = str(s.get("subject_type") or "L").upper()
+
+            if day in ("SAT", "SATURDAY") and period in (6, 7, 8):
+                is_permitted = any(k in sub for k in ("CRT", "PROJECT", "SL/EL", "SL_EL", "LEARNING", "IDP", "TRAINING"))
+                if not is_permitted and stype in ("L", "T", "THEORY", "LECTURE"):
+                    sat_p6_p8_violations.append({
+                        "section": s.get("section"),
+                        "period": period,
+                        "subject": sub,
+                        "reason": f"Regular theory lecture scheduled in Saturday Period {period}",
+                    })
+
+        return {
+            "violations_count": len(sat_p6_p8_violations),
+            "is_compliant": len(sat_p6_p8_violations) == 0,
+            "violations": sat_p6_p8_violations[:10],
+        }
+
+    # ---------------------------------------------------------------------------
+    # Micro-Pattern 7 (Section 5 & 7): Period 8 Transit Buffer / Quiet Hour
+    # ---------------------------------------------------------------------------
+    @classmethod
+    def audit_period_8_transit_buffer(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Micro-Pattern 7 / Section 5: Period 8 End-of-Day Quiet Hour (265 empty section-slots).
+        University buses depart at 16:15 PM; technical clubs, sports, and HoD meetings take place.
+        High empty slot ratio in Period 8 is an institutional buffer, not under-utilization.
+        """
+        p8_slots = [s for s in slots if int(s.get("period") or 1) == 8]
+        non_p8_slots = [s for s in slots if int(s.get("period") or 1) != 8]
+
+        avg_slots_per_period = len(non_p8_slots) / 7.0 if non_p8_slots else 1.0
+        p8_load_pct = round((len(p8_slots) / avg_slots_per_period) * 100.0, 1)
+
+        return {
+            "period_8_scheduled_slots": len(p8_slots),
+            "avg_scheduled_per_other_period": round(avg_slots_per_period, 1),
+            "period_8_load_vs_avg_pct": p8_load_pct,
+            "is_quiet_hour_observed": p8_load_pct <= 60.0,  # Below 60% of average period load
+        }
+
+    # ---------------------------------------------------------------------------
+    # Micro-Pattern 5 & Section 6: Wednesday Period 5 Counselling Deep Dive
+    # ---------------------------------------------------------------------------
+    @classmethod
+    def audit_counselling_cohort_protection(
+        cls, slots: List[Dict[str, Any]], mentor_cohort_map: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
+        """
+        Micro-Pattern 5 & Section 6: Wednesday Period 5 Counselling Invariant.
+        - Universally anchored to Wednesday Period 5 (11:50 AM - 12:40 PM).
+        - Mentorship cohort locking: When a faculty mentor is assigned a section,
+          that section must not have competing compulsory theory lectures during Wednesday P5.
+        """
+        wed_p5_slots = [
+            s for s in slots
+            if str(s.get("day") or "").upper() in ("WED", "WEDNESDAY") and int(s.get("period") or 1) == 5
+        ]
+
+        conflicts = []
+        for s in wed_p5_slots:
+            sub = str(s.get("subject_code") or "").upper()
+            sec = str(s.get("section") or "")
+            stype = str(s.get("subject_type") or "L").upper()
+
+            is_counselling = any(k in sub for k in ("COUNSEL", "MENTOR", "ADVISORY", "CRT"))
+            if not is_counselling and stype in ("L", "T", "P", "LAB"):
+                conflicts.append({
+                    "section": sec,
+                    "subject": sub,
+                    "reason": "Compulsory academic class scheduled during Wednesday Period 5 Counselling anchor",
+                })
+
+        return {
+            "total_wed_p5_slots": len(wed_p5_slots),
+            "conflicts_count": len(conflicts),
+            "is_compliant": len(conflicts) == 0,
+            "conflicts": conflicts[:10],
+        }
+
 
 
 

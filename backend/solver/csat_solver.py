@@ -63,6 +63,7 @@ class CPSATSolver:
     """
 
     SELF_DIRECTED_TYPES: Set[str] = frozenset({
+
         "LIBRARY", "IIC", "SL_EL", "SL/EL", "OE", "CRT", "SPECIAL",
         "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC"
     })
@@ -149,8 +150,11 @@ class CPSATSolver:
         vars_by_sec_sub_start: Dict[Tuple[Any, Any], List[cp_model.IntVar]] = {}
         vars_by_fac_slot: Dict[Tuple[str, Any], List[cp_model.IntVar]] = {}
         vars_by_fac_day: Dict[Tuple[str, str], List[cp_model.IntVar]] = {}
+        vars_by_fac_day_period: Dict[Tuple[str, str, int], List[cp_model.IntVar]] = {}
         vars_by_fac_week: Dict[str, List[cp_model.IntVar]] = {}
         vars_by_sec_day_teaching: Dict[Tuple[Any, str], List[cp_model.IntVar]] = {}
+        vars_by_sec_sub_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
+
 
         # Build mapping of secondary section subjects in combined groups (HC-13)
         combined_secondary_map: Dict[Tuple[Any, Any], Any] = {}  # (sec_id, sub_id) -> primary_sid
@@ -325,6 +329,30 @@ class CPSATSolver:
                     if t_day == "WED" and t_p == 5 and not is_self_directed:
                         continue
 
+                    # Domain Pruning 7: Micro-Pattern 11 Tutorial Bookend — Period 8 Banned
+                    if sub_type == "T" and t_p == 8:
+                        continue
+
+                    # Domain Pruning 8: Micro-Pattern 6 Library Study Hours Architecture
+                    is_library = any(k in sub_code for k in ("LIB", "LIBRARY")) or sub_type in ("LIB", "LIBRARY")
+                    if is_library:
+                        # Year 3 and Year 4 receive 0 library hours
+                        if not is_second_year:
+                            continue
+                        # Saturday library forbidden
+                        if t_day in ("SAT", "SATURDAY"):
+                            continue
+                        # Period 1, 7, 8 forbidden (89.3% in P3-P5)
+                        if t_p in (1, 7, 8):
+                            continue
+
+                    # Domain Pruning 9: Micro-Pattern 12 Saturday Half-Day Shift
+                    # Theory compressed into P1-P4; P6-P8 converted to CRT/Projects/SL/EL. Regular theory banned.
+                    if t_day in ("SAT", "SATURDAY") and t_p in (6, 7, 8) and sub_type in ("L", "T"):
+                        is_sat_special = is_slel or any(k in sub_code for k in ("CRT", "PROJECT", "IDP", "TRAINING"))
+                        if not is_sat_special:
+                            continue
+
                     is_combined_secondary = (s_id, sub_id) in combined_secondary_map
                     for r in room_pool:
                         r_id = r["id"]
@@ -338,6 +366,10 @@ class CPSATSolver:
                             vars_by_room_slot.setdefault((r_id, t_id), []).append(var)
                         vars_by_sec_slot.setdefault((s_id, t_id), []).append(var)
                         vars_by_sec_sub.setdefault((s_id, sub_id), []).append(var)
+
+                        # Micro-Pattern 3: Theory Day Spreading (at most 1 lecture/tutorial per day)
+                        if not is_lab and not is_self_directed:
+                            vars_by_sec_sub_day.setdefault((s_id, sub_id, t_day), []).append(var)
 
                         # G05 FIX: 3-hour labs can only start at P3 or P6 (HC-08)
                         # P4 start crosses Lunch break (P5→P6 boundary)
@@ -354,7 +386,9 @@ class CPSATSolver:
                             for fname in ss_facs:
                                 vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
                                 vars_by_fac_day.setdefault((fname, t_day), []).append(var)
+                                vars_by_fac_day_period.setdefault((fname, t_day, t_p), []).append(var)
                                 vars_by_fac_week.setdefault(fname, []).append(var)
+
 
         # -----------------------------------------------------------------------
         # 3. HC-01: Room Conflict (At most 1 class per room per slot)
@@ -397,6 +431,38 @@ class CPSATSolver:
                     if cadre:
                         _, p_max, _ = ConstraintRules.get_cadre_workload_bounds(cadre)
                         model.Add(sum(fac_week_vars) <= p_max)
+
+        # Micro-Pattern 4 (Section 7): Faculty Alternating Teaching Cadence (max 2 consecutive hours)
+        for (fname, day) in vars_by_fac_day.keys():
+            for start_p in (1, 2, 3):
+                p1_vars = vars_by_fac_day_period.get((fname, day, start_p), [])
+                p2_vars = vars_by_fac_day_period.get((fname, day, start_p + 1), [])
+                p3_vars = vars_by_fac_day_period.get((fname, day, start_p + 2), [])
+                consec_vars = p1_vars + p2_vars + p3_vars
+                if len(consec_vars) >= 3:
+                    model.Add(sum(consec_vars) <= 2)
+
+            p6_vars = vars_by_fac_day_period.get((fname, day, 6), [])
+            p7_vars = vars_by_fac_day_period.get((fname, day, 7), [])
+            p8_vars = vars_by_fac_day_period.get((fname, day, 8), [])
+            consec_pm = p6_vars + p7_vars + p8_vars
+            if len(consec_pm) >= 3:
+                model.Add(sum(consec_pm) <= 2)
+
+        # Micro-Pattern 3 (Section 1.1 & 7): 98.9% Subject Daily Limit (SC-04 Theory Day Spreading)
+        # At most 1 lecture/tutorial slot per subject per day per section when distinct days are sufficient
+        num_distinct_days = len({t.get("day") for t in time_slots if t.get("day")})
+        sec_sub_needed = {
+            (ss.get("section_id") or ss.get("sectionId"), ss.get("subject_id") or ss.get("subjectId")): (
+                ss.get("total_slots_needed") or 1
+            )
+            for ss in section_subjects
+        }
+        for (s_id, sub_id, day), day_sub_vars in vars_by_sec_sub_day.items():
+            needed = sec_sub_needed.get((s_id, sub_id), 1)
+            if len(day_sub_vars) > 1 and needed <= num_distinct_days:
+                model.Add(sum(day_sub_vars) <= 1)
+
 
 
         # G04 FIX: Year-parameterized section daily teaching cap (HC-12)
@@ -568,15 +634,28 @@ class CPSATSolver:
                     else:  # P1, P2
                         period_cost = 40   # Morning slots — strongly discourage for theory
                 elif sub_type == "T":
-                    # Tutorial bookend preference: P1 (35.7%) and P6 (34.5%)
+                    # Micro-Pattern 11: Tutorial bookend preference: P1 (35.7%) and P6 (34.5%)
                     if p_num in (1, 6):
                         period_cost = 0
                     elif p_num in (2, 7):
                         period_cost = 8
+                    elif p_num == 8:
+                        period_cost = 60
                     else:
                         period_cost = 20
+                elif any(k in sub_code for k in ("LIB", "LIBRARY")):
+                    # Micro-Pattern 6: Library study hours prefer Wednesday (39.3%) and P3-P5 (89.3%)
+                    if p_num in (3, 4, 5):
+                        period_cost = 0
+                    else:
+                        period_cost = 25
+                    if t_day == "WED":
+                        day_cost = 0
+                    else:
+                        day_cost = 15
                 else:
                     period_cost = p_num * 5  # Generic fallback
+
 
                 cost = period_cost + day_cost
 
@@ -698,9 +777,11 @@ class CPSATSolver:
                         "sectionName": sec_name,
                         "subject_id": sub_id,
                         "subject": sub_code,
+                        "subject_code": sub_code,
                         "subjectCode": sub_code,
                         "room_id": r_id,
                         "room": room_code,
+                        "room_code": room_code,
                         "roomCode": room_code,
                         "time_slot_id": t_id,
                         "day": t.get("day"),
@@ -918,5 +999,10 @@ class CPSATSolver:
             "displaced_sections": sorted(list(displaced_sections)),
             "entries": repaired_entries
         }
+
+
+# Module-level aliases
+CSATSolver = CPSATSolver
+
 
 

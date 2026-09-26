@@ -277,6 +277,11 @@ class ExcelTimetableParser:
                         stype = "SL_EL"
                     elif "MINOR" in val_str.upper():
                         stype = "MINORHONOR"
+                    elif "LIB" in val_str.upper() or "LIBRARY" in val_str.upper():
+                        stype = "LIB"
+                    elif "COUNSEL" in val_str.upper() or "MENTOR" in val_str.upper():
+                        stype = "COUNSEL"
+
 
                     slot = ParsedSlot(
                         section=sec_title,
