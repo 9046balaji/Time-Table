@@ -582,33 +582,69 @@ class MasterArbiterAgent:
 
             # If hard vetoes exist, orchestrate dispute resolution
             if hard_vetoes:
-                self._log_event(self.AGENT_NAME, "VenueBlockAgent", "DISPUTE_RESOLUTION", f"Resolving {len(hard_vetoes)} hard conflicts via targeted local repair.")
+                self._log_event(self.AGENT_NAME, "VenueBlockAgent", "DISPUTE_RESOLUTION", f"Resolving {len(hard_vetoes)} hard conflicts via root-cause triage & targeted repair.")
                 rooms = await ToolRegistry.get_rooms(self.db)
                 solver = CPSATSolver()
 
-                # Repair primary conflict
-                first_conflict = hard_vetoes[0]
-                disrupted_room = None
-                disrupted_fac = None
-                if first_conflict.affected_slot:
-                    disrupted_room = first_conflict.affected_slot.get("room") or first_conflict.affected_slot.get("roomCode")
-                    disrupted_fac = first_conflict.affected_slot.get("faculty")
-                if not disrupted_room and first_conflict.message:
-                    rm_m = re.search(r'Room\s+([A-Za-z0-9\-]+)', first_conflict.message)
-                    if rm_m:
-                        disrupted_room = rm_m.group(1)
-                if not disrupted_fac and first_conflict.message:
-                    fac_m = re.search(r'Faculty\s+([A-Za-z\.\s]+?)(?:→|has|is|\.|$)', first_conflict.message)
-                    if fac_m:
-                        disrupted_fac = fac_m.group(1).strip()
+                # Root-Cause Dispute Triage (Upgrade 6 & BOT-03 Fix)
+                # Prioritize root structural bottlenecks over minor downstream symptoms
+                def _veto_priority_score(critique):
+                    score = 10
+                    slot = critique.affected_slot or {}
+                    if "Room" in critique.message or slot.get("room"):
+                        score += 30
+                    if "Faculty" in critique.message or slot.get("faculty"):
+                        score += 40
+                    return score
 
-                repair_result = solver.solve_local_repair(
-                    current_entries=candidate_entries,
-                    available_rooms=rooms,
-                    disrupted_room_code=disrupted_room,
-                    disrupted_faculty_name=disrupted_fac,
-                    priority_level="P1_CRITICAL"
-                )
+                sorted_vetoes = sorted(hard_vetoes, key=_veto_priority_score, reverse=True)
+                primary_conflict = sorted_vetoes[0]
+
+                # Identify affected slots for bounded LNS repair
+                unfrozen_slot_ids = set()
+                for v in sorted_vetoes[:3]:
+                    if v.affected_slot and v.affected_slot.get("id"):
+                        unfrozen_slot_ids.add(str(v.affected_slot["id"]))
+
+                repair_result = None
+                if unfrozen_slot_ids:
+                    try:
+                        from backend.solver.lns_repair_solver import LearnedLNSRepairSolver
+                        lns_res = LearnedLNSRepairSolver.solve_bounded_local_repair(
+                            all_entries=candidate_entries,
+                            unfrozen_slot_ids=unfrozen_slot_ids,
+                            available_rooms=rooms,
+                            timeout_seconds=4.0
+                        )
+                        if lns_res.get("status") in ("OPTIMAL", "FEASIBLE") and lns_res.get("moved_count", 0) > 0:
+                            repair_result = lns_res
+                    except Exception:
+                        pass
+
+                # Fallback to targeted room/faculty repair if LNS not applicable
+                if not repair_result or not repair_result.get("entries"):
+                    disrupted_room = None
+                    disrupted_fac = None
+                    if primary_conflict.affected_slot:
+                        disrupted_room = primary_conflict.affected_slot.get("room") or primary_conflict.affected_slot.get("roomCode")
+                        disrupted_fac = primary_conflict.affected_slot.get("faculty")
+                    if not disrupted_room and primary_conflict.message:
+                        rm_m = re.search(r'Room\s+([A-Za-z0-9\-]+)', primary_conflict.message)
+                        if rm_m:
+                            disrupted_room = rm_m.group(1)
+                    if not disrupted_fac and primary_conflict.message:
+                        fac_m = re.search(r'Faculty\s+([A-Za-z\.\s]+?)(?:→|has|is|\.|$)', primary_conflict.message)
+                        if fac_m:
+                            disrupted_fac = fac_m.group(1).strip()
+
+                    repair_result = solver.solve_local_repair(
+                        current_entries=candidate_entries,
+                        available_rooms=rooms,
+                        disrupted_room_code=disrupted_room,
+                        disrupted_faculty_name=disrupted_fac,
+                        priority_level="P1_CRITICAL"
+                    )
+
                 if repair_result and repair_result.get("entries"):
                     candidate_entries = repair_result["entries"]
                     self._log_event("VenueBlockAgent", self.AGENT_NAME, "REPAIR_COMPLETE", f"Executed local repair; adjusted {repair_result.get('moved_count', 0)} slots.")

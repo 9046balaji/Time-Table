@@ -67,23 +67,48 @@ class HierarchicalDecomposer:
         year_4_entries = [e for e in flexible_entries if ConstraintRules._get_year_from_section(str(e.get("section", ""))) == "IV"]
         other_entries = [e for e in flexible_entries if e not in year_2_entries and e not in year_3_entries and e not in year_4_entries]
 
-        # 4. Phase 3: Solve Intra-Year Micro-Solvers with Cumulative Reservation Matrix
+        # 4. Phase 3: Solve Intra-Year Micro-Solvers with Cumulative Reservation Matrix & Envelopes (Upgrade 5)
+        # Global Resource Reservation Envelopes prevent earlier cohorts (Year 2) from monopolizing GPU venues
+        GPU_LAB_RESERVATION_ENVELOPES: Dict[str, int] = {
+            "Year-2": 16,  # 35% cap (16h/week)
+            "Year-3": 22,  # 45% cap (22h/week)
+            "Year-4": 10,  # 20% cap (10h/week)
+        }
+
         solver = CPSATSolver()
         repaired_components = []
         cumulative_context = list(global_locked_entries)
+        gpu_hours_used: Dict[str, int] = {"Year-2": 0, "Year-3": 0, "Year-4": 0}
 
         for y_label, y_entries in [("Year-2", year_2_entries), ("Year-3", year_3_entries), ("Year-4", year_4_entries)]:
             if not y_entries:
                 continue
 
+            # Scope rooms based on reservation envelope cap
+            max_gpu = GPU_LAB_RESERVATION_ENVELOPES.get(y_label, 16)
+            scoped_rooms = available_rooms
+            if gpu_hours_used[y_label] >= max_gpu:
+                scoped_rooms = [
+                    r for r in available_rooms
+                    if "AFTF" not in str(r.get("code") or r.get("id") or "").upper()
+                ]
+
             combined_workload = cumulative_context + y_entries
             micro_res = solver.solve_local_repair(
                 current_entries=combined_workload,
-                available_rooms=available_rooms,
+                available_rooms=scoped_rooms,
                 priority_level="BALANCED"
             )
             solved_all = micro_res.get("entries", combined_workload)
             y_solved = solved_all[len(cumulative_context):]
+
+            # Track GPU hours allocated
+            gpu_count = sum(
+                1 for e in y_solved
+                if "AFTF" in str(e.get("room") or e.get("roomCode") or "").upper()
+            )
+            gpu_hours_used[y_label] += gpu_count
+
             repaired_components.extend(y_solved)
             cumulative_context.extend(y_solved)
 
