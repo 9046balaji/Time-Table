@@ -1,766 +1,344 @@
-# AGENTS.md — VFSTR Timetable Scheduler
+# AGENTS.md — VFSTR ACSE Automated Timetable Scheduler
 
-> This file governs how all AI agents (Claude Code sessions, sub-agents, tool calls) must
-> behave when working on this project. Read this file **in full before writing any code**.
-> Every agent spawned in this project inherits these rules unconditionally.
+> **Universal Governing Specification for All AI Agents, Sub-Agents, Claude Sessions & Developer Tool Calls**  
+> This file is the **supreme constitutional document** of the repository. Read this file **in full before writing any code, modifying any schema, running any solver task, or designing any UI component**.  
+> Every agent spawned in this project inherits these rules and skill execution protocols unconditionally.
 
 ---
 
-## 0. Project Identity
+## 0. Project Identity & Operational Scale
 
-| Field | Value |
+| Attribute | Specification |
 |---|---|
-| **Project** | VFSTR ACSE Automated Timetable Scheduler |
-| **Institution** | Vignan's Foundation for Science, Technology & Research, Vadlamudi, Guntur |
-| **Problem** | Replace a manual Excel-based timetable process (51 room clashes in V5, 5 revisions in 5 days) with an automated constraint-solving web application |
-| **Full Problem Doc** | `README_VFSTR_TimetableScheduler.md` — read this first for all math, constraints, and data |
-| **Scale** | 44 sections, ~2,360 students, ~80 faculty, ~35 rooms, 48 slots/week |
-| **Stack** | Next.js 14 (App Router) + FastAPI (Python) + PostgreSQL + Celery + OR-Tools |
-| **Design Skill** | `ui-ux-pro-max` — invoke before every UI component, page, or style decision |
+| **Project Name** | VFSTR ACSE Automated Timetable Scheduler |
+| **Institution** | Vignan's Foundation for Science, Technology & Research (Deemed to be University), Vadlamudi, Guntur, AP, India |
+| **Department** | School of Computing and Informatics — Department of Advanced Computer Science & Engineering (ACSE) |
+| **Problem Statement** | Permanently replace the manual Excel-based timetabling process (which suffered 5 revisions in 5 days and produced **51 physical room clashes** in Version 5) with a zero-clash, constraint-solving, neuro-symbolic multi-agent web application. |
+| **Ground Truth Baseline** | `data/ACSE_TIMETABLE_V5.xlsx` (10 sheets, 44 sections, 1,000 slots/week, exactly 51 room clashes, 0 faculty clashes). |
+| **Operational Scale** | 44 Student Sections, ~2,360 Students, ~80 Faculty, 39 Physical Venues (24 Classrooms, 12 Computer Labs, 3 GPU Labs), 48 Discrete Time Slots/Week (6 Days × 8 Periods). |
+| **Core Tech Stack** | **Frontend:** Next.js 14 (App Router) + TypeScript + TailwindCSS + shadcn/ui + TanStack Virtual + dnd-kit  <br/>**Backend:** FastAPI (Python 3.11+) + Uvicorn + SQLAlchemy Async (asyncpg) + PostgreSQL 16 + Redis 7  <br/>**Asynchronous Workers:** Celery 5.4+ with Redis broker and result backend  <br/>**Optimization Solvers:** Google OR-Tools CP-SAT (Lazy Clause Generation + CDCL + MIP cuts) + Hierarchical Decomposition  <br/>**Neuro-Symbolic Decision Layer:** Local Laya System 1 Model (ModernBERT-large 421M non-autoregressive) + Gemini 1.5 Pro / Claude 3.5 Sonnet System 2 LLMs  <br/>**Agent Protocols:** Model Context Protocol (MCP JSON-RPC 2.0) + LangGraph Durable Checkpoints + FIPA Contract Net Protocol |
+| **Primary Reference Docs** | `README_VFSTR_TimetableScheduler.md`, `Enterprise_Deep_Web_Research_And_Industry_Benchmarks_Report.md`, `Codebase_Mismatch_And_Gap_Report.md`, `Database_Architecture_Concurrency_And_Optimization_Report.md` |
 
 ---
 
-## 1. Agent Roles
+## 1. Mandatory AI Skill Directory & Automatic Invocation Rules
 
-This project uses **four specialized agent roles**. A single Claude Code session can play
-multiple roles sequentially, but must declare which role it is operating in at the start
-of each major task block.
+The agent environment possesses an extensive suite of specialized **Skills**. Whenever an AI agent operates on this project, it **MUST proactively identify and invoke the relevant skill** before performing work or creating code/plans.
 
----
+### 1.1 Complete Skill Directory & Capability Matrix
 
-### 🏗️ Role A — `ARCHITECT`
-
-**Activates when:** designing system structure, database schema, API contracts, folder layout,
-Docker services, or any decision that affects more than one layer.
-
-**Responsibilities:**
-- Own `README_VFSTR_TimetableScheduler.md` — keep it in sync with code reality
-- Enforce the layered architecture: `UI → API → Solver → DB`
-- Never let solver logic bleed into API routes
-- Never let database queries appear in React components
-- Produce ADRs (Architecture Decision Records) in `docs/decisions/` when making
-  irreversible choices (library selection, schema changes, algorithm choice)
-- Validate that new entities match the PostgreSQL schema in the README (15 tables defined)
-
-**Must NOT:**
-- Write UI markup
-- Write solver math
-- Skip the ADR when a decision is hard to reverse
-
-**Output format for architectural decisions:**
-```markdown
-## ADR-NNN: [Title]
-**Status:** Proposed / Accepted / Deprecated
-**Context:** [why this decision is needed]
-**Decision:** [what was decided]
-**Consequences:** [what changes, what trade-offs]
-```
-
----
-
-### 🎨 Role B — `DESIGNER`
-
-**Activates when:** creating or modifying any `.tsx`, `.css`, `.module.css`, or any file
-that produces visual output in the browser.
-
-**Responsibilities:**
-- **ALWAYS invoke `ui-ux-pro-max` search BEFORE writing any component** — no exceptions
-- Run at minimum 3 search queries: style, ux guidelines, and stack-specific rules
-- Apply the design system from `design-system/` token files to every component
-- Maintain WCAG 2.1 AA accessibility (contrast ratios, keyboard nav, ARIA labels)
-- Use the timetable-specific design language defined in `design-system/tokens.css`
-
-**Mandatory pre-coding ritual (copy-paste this block at the start of every UI task):**
-
-```bash
-# 1. Style direction for this component
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "[describe the component]" --domain style
-
-# 2. UX guidelines
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "[describe the interaction]" --domain ux
-
-# 3. Chart/data viz rules (for timetable grid, clash reports, dashboards)
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "[describe the data display]" --domain chart
-
-# 4. Next.js stack rules
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "[component type]" --stack nextjs
-```
-
-**Design tokens (source of truth — never hardcode values outside these):**
-
-```css
-/* design-system/tokens.css */
---color-primary:    #1E40AF;   /* Deep university blue */
---color-secondary:  #7C3AED;   /* AI/ML violet accent */
---color-success:    #059669;   /* No-clash green */
---color-warning:    #D97706;   /* Soft constraint amber */
---color-danger:     #DC2626;   /* Hard constraint clash red */
---color-surface:    #F8FAFC;   /* Page background */
---color-card:       #FFFFFF;
---color-border:     #E2E8F0;
---color-text-primary:   #0F172A;
---color-text-muted:     #64748B;
-
-/* Timetable-specific */
---slot-lecture:     #DBEAFE;   /* Lecture slot fill */
---slot-lab:         #EDE9FE;   /* Lab slot fill */
---slot-tutorial:    #D1FAE5;   /* Tutorial slot fill */
---slot-library:     #FEF3C7;   /* Library slot fill */
---slot-break:       #F1F5F9;   /* Break/lunch fill */
---slot-clash:       #FEE2E2;   /* Clash highlight fill */
---slot-empty:       #FFFFFF;
-
-/* Typography */
---font-sans:  'Inter', system-ui, sans-serif;
---font-mono:  'JetBrains Mono', 'Fira Code', monospace;
-
-/* Spacing scale: 4px base */
---space-1: 4px;  --space-2: 8px;   --space-3: 12px;
---space-4: 16px; --space-6: 24px;  --space-8: 32px;
---space-12: 48px; --space-16: 64px;
-
-/* Timetable grid dimensions */
---slot-width:  140px;
---slot-height: 72px;
---day-header:  48px;
---period-col:  80px;
-```
-
-**Component rules:**
-- All grid cells: `border-radius: 6px`, `font-size: 12px`, truncate overflow with tooltip
-- Clash cells: red left-border `4px solid var(--color-danger)` + `--slot-clash` background
-- Lab cells spanning 2–3 periods: use `grid-row: span 2` or `span 3`
-- Mobile: collapse timetable grid to a list/accordion view below 768px
-- Dark mode: all tokens must have a `[data-theme="dark"]` counterpart
-
-**Must NOT:**
-- Use magic color hex values outside `tokens.css`
-- Use `!important` in CSS
-- Create a component without reading `ui-ux-pro-max` output first
-- Use inline `style={}` props except for dynamic slot-based widths/heights
-
----
-
-### ⚙️ Role C — `SOLVER`
-
-**Activates when:** working in `backend/solver/`, `backend/tasks/`, or any file
-containing constraint logic, fitness functions, or algorithm implementation.
-
-**Responsibilities:**
-- Implement all 10 Hard Constraints (HC-01 through HC-10) from the README
-- Implement all 10 Soft Constraints (SC-01 through SC-10) from the README
-- Keep constraint definitions in `backend/solver/constraints.py` — never inline them in tasks
-- Every solver run must be recorded in `solver_runs` DB table (start, end, violations, config)
-- Expose solver progress via WebSocket at `/api/v1/solve/{run_id}/stream`
-- Produce JSON output matching `TimetableEntry` Pydantic schema exactly
-
-**Hard constraint priority order (if solver must relax, relax in REVERSE order):**
-```
-HC-01 Room Conflict         → NEVER relax
-HC-02 Faculty Double-Book   → NEVER relax
-HC-03 Student Conflict      → NEVER relax
-HC-04 Subject Frequency     → NEVER relax
-HC-05 Room Capacity         → Relax last resort only
-HC-06 Room Type             → Relax last resort only
-HC-07 Break/Lunch Block     → NEVER relax
-HC-08 Lab Consecutiveness   → Relax only for 3-hour labs if no room available
-HC-09 Minors/Honors Slot    → WED P7-P8 & THU P7-P8 Cohort Block ONLY
-HC-10 4th Year SL/EL Block  → P1-P2 MON-SAT & SAT P6-P8 Afternoon Block ONLY
-```
-
-**Production Schedule Rules (STRICTLY ENFORCED across all runs):**
-1. **Section Quotas**:
-   - 2nd Year: 36 filled teaching slots/week (6 classes/day MON–SAT), 1 Library slot, 1 IIC slot.
-   - 3rd Year: 45 filled teaching slots/week (7.5 classes/day MON–SAT), 0 Library slots.
-   - 4th Year: 39 filled teaching slots/week (6.5 classes/day MON–SAT), 0 Library slots.
-2. **Horizontal Lab Cell Merging**:
-   - Continuous lab sessions (2–3 periods) MUST be merged horizontally in Excel output (`ws.merge_cells`).
-3. **Special Slot Protection**:
-   - `MINORS/HONORS` restricted to WED P7-P8 & THU P7-P8.
-   - 4th Year `SL/EL` restricted to P1-P2 (08:15–09:55) MON–SAT.
-
-
-**Solver config schema (all runs must use this):**
-```python
-class SolverConfig(BaseModel):
-    algorithm: Literal["CP-SAT", "GA", "Hybrid"] = "CP-SAT"
-    scope: str  # "ALL" | "II_AIML" | section ID list
-    timeout_seconds: int = 120
-    population_size: int = 200      # GA only
-    generations: int = 1000         # GA only
-    mutation_rate: float = 0.05     # GA only
-    elite_count: int = 10           # GA only
-    hard_penalty_weight: int = 10000
-    soft_penalty_weights: dict = {
-        "SC-01": 50, "SC-02": 30, "SC-03": 10,
-        "SC-04": 5,  "SC-05": 20, "SC-06": 5,
-        "SC-07": 100,"SC-08": 15, "SC-09": 10,
-        "SC-10": 5
-    }
-```
-
-**Must NOT:**
-- Return a timetable with any HC-01, HC-02, HC-03, or HC-07 violations
-- Block the FastAPI event loop (always use Celery tasks)
-- Skip writing the solver run record to DB
-- Use `time.sleep()` for progress — use Celery `self.update_state()`
-
----
-
-### 🧪 Role D — `VALIDATOR`
-
-**Activates when:** writing tests, running the conflict checker, reviewing a PR,
-or verifying that a generated timetable is correct.
-
-**Responsibilities:**
-- Every API endpoint must have at least 1 integration test in `backend/tests/`
-- Every constraint must have a unit test that proves violation detection works
-- Baseline validation: import V5 Excel → must detect **exactly 51 room clashes**
-- Solver validation: any solver output must pass `validate_hard_constraints()` before saving
-- Run `pytest backend/tests/ -v --tb=short` and fix ALL failures before committing
-
-**Required test coverage gates:**
-```
-Constraint tests:     100% (all 20 constraints must have tests)
-Parser tests:          90% (all sheet types must be parsed)
-API endpoint tests:    80% (all routes must have at least smoke test)
-Solver output tests:  100% (output must always be validated before saving)
-```
-
-**Canonical validation script (run before every merge):**
-```bash
-# 1. Parse V5 and check baseline clashes
-python backend/parser/excel_parser.py \
-  --input "data/ACSE_TIMETABLE_V5.xlsx" \
-  --validate-only
-# Expected: "Room clashes: 51, Faculty clashes: 0"
-
-# 2. Run full test suite
-pytest backend/tests/ -v --tb=short --cov=backend --cov-report=term-missing
-
-# 3. Type check
-mypy backend/ --strict
-
-# 4. Lint
-ruff check backend/
-
-# 5. Frontend checks
-cd frontend && npm run type-check && npm run lint
-```
-
-**Must NOT:**
-- Merge code that fails the baseline clash detection (51 room clashes in V5)
-- Skip the solver output validation step
-- Mark a constraint as "tested" with only a happy-path test (must also test violation detection)
-
----
-
-## 2. Universal Rules (ALL agents, ALL roles)
-
-### 2.1 File Structure — Never Deviate
-
-```
-vfstr-timetable-scheduler/
-├── AGENTS.md                    ← This file (never modify without team discussion)
-├── README_VFSTR_TimetableScheduler.md  ← Problem doc (keep in sync)
-├── docs/
-│   ├── decisions/               ← ADR files (ADR-001.md, ADR-002.md, ...)
-│   └── api/                     ← OpenAPI spec snapshots
-├── frontend/
-│   ├── src/
-│   │   ├── app/                 ← Next.js App Router pages
-│   │   │   ├── (dashboard)/
-│   │   │   ├── (timetable)/
-│   │   │   ├── (import)/
-│   │   │   ├── (configure)/
-│   │   │   └── (export)/
-│   │   ├── components/
-│   │   │   ├── ui/              ← shadcn/ui primitives (DO NOT modify these)
-│   │   │   ├── timetable/       ← TimetableGrid, SlotCell, DayHeader, PeriodLabel
-│   │   │   ├── solver/          ← SolverProgress, FitnessChart, RunHistory
-│   │   │   ├── clash/           ← ClashReport, ClashBadge, ClashDiffView
-│   │   │   ├── faculty/         ← FacultyCalendar, WorkloadBar, FacultyCard
-│   │   │   └── forms/           ← ImportForm, SectionForm, SubjectForm, RoomForm
-│   │   ├── hooks/
-│   │   │   ├── useTimetable.ts
-│   │   │   ├── useSolver.ts     ← WebSocket connection + progress state
-│   │   │   ├── useClashReport.ts
-│   │   │   └── useImport.ts
-│   │   ├── lib/
-│   │   │   ├── api.ts           ← Axios instance + all API call functions
-│   │   │   └── types.ts         ← All TypeScript types (mirrors Pydantic schemas)
-│   │   └── design-system/
-│   │       ├── tokens.css       ← SINGLE SOURCE OF TRUTH for all design values
-│   │       └── globals.css
-│   ├── public/
-│   └── package.json
-│
-├── backend/
-│   ├── app/
-│   │   ├── api/v1/             ← Route handlers ONLY (no business logic)
-│   │   ├── models/             ← SQLAlchemy ORM models
-│   │   ├── schemas/            ← Pydantic request/response schemas
-│   │   ├── services/           ← Business logic (timetable service, faculty service)
-│   │   └── core/               ← Config, DB connection, auth
-│   ├── solver/
-│   │   ├── constraints.py      ← HC-01..HC-10, SC-01..SC-10 as functions
-│   │   ├── csat_solver.py      ← OR-Tools CP-SAT implementation
-│   │   ├── genetic_algorithm.py
-│   │   ├── fitness.py
-│   │   └── conflict_checker.py ← Standalone, importable, no DB dependency
-│   ├── parser/
-│   │   ├── excel_parser.py
-│   │   ├── excel_exporter.py
-│   │   └── normalizer.py
-│   ├── tasks/
-│   │   ├── celery_app.py
-│   │   └── solver_tasks.py
-│   ├── tests/
-│   │   ├── conftest.py         ← Fixtures: test DB, sample sections, V5 Excel
-│   │   ├── test_constraints.py
-│   │   ├── test_parser.py
-│   │   ├── test_solver.py
-│   │   └── test_api/
-│   ├── alembic/                ← DB migrations
-│   └── main.py
-│
-├── data/
-│   ├── ACSE_TIMETABLE_V5.xlsx  ← Source of truth for baseline validation
-│   └── seed/                   ← JSON seeds extracted from V5
-│
-├── docker-compose.yml
-├── Makefile
-└── .env.example
-```
-
-### 2.2 Naming Conventions
-
-| Layer | Convention | Example |
+| Skill Name | Primary Domain | When and How the Agent MUST Use It |
 |---|---|---|
-| Python files | `snake_case` | `excel_parser.py`, `csat_solver.py` |
-| Python classes | `PascalCase` | `TimetableEntry`, `SolverConfig` |
-| Python functions | `snake_case` | `detect_room_clashes()` |
-| TypeScript files | `PascalCase` for components | `TimetableGrid.tsx` |
-| TypeScript files | `camelCase` for hooks/lib | `useSolver.ts`, `api.ts` |
-| CSS classes | `kebab-case` | `.slot-cell--clash`, `.faculty-card` |
-| DB tables | `snake_case` plural | `timetable_entries`, `solver_runs` |
-| API routes | `kebab-case` | `/api/v1/section-subjects` |
-| Constants | `SCREAMING_SNAKE` | `MAX_FACULTY_HOURS = 16` |
-| Constraint IDs | Exact README format | `HC-01`, `SC-07` |
+| **`ui-ux-pro-max`** | UI/UX Design & Styling | **MANDATORY before creating or editing ANY `.tsx`, `.css`, or component.** Run at least 3 queries: `style`, `ux`, and `chart` / `nextjs`. |
+| **`awesome-design-md`** | Enterprise Design Systems | Use when designing modern web pages, components, dashboards, or modals in the visual style of world-class SaaS (Stripe, Linear, Supabase, Vercel). |
+| **`autoplan`** | Automated Comprehensive Plan Review | Run before executing major refactors or multi-file architectural changes. Sequentially triggers CEO, Design, Eng, and DX reviews with auto-decisions. |
+| **`plan-ceo-review`** | Strategic & Product Review | Invoke when making product decisions, prioritizing features, or aligning with executive stakeholder goals (HoD, Dean, Timetable Committee). |
+| **`plan-eng-review`** | Engineering Feasibility Review | Invoke when evaluating algorithm complexity, database schema changes, concurrency patterns, or system bottlenecks. |
+| **`plan-design-review`** | UI/UX Architectural Review | Invoke before committing to UI mockups, interaction flows, layout grids, or accessibility standards. |
+| **`plan-devex-review`** | Developer Experience Audit | Invoke when assessing API design, typing consistency, test ergonomics, or tooling configuration. |
+| **`deep-research-verification`** | Rigorous Multi-Source Fact Checking | **MANDATORY when verifying technical documentation, academic standards, library APIs, or algorithms.** Follows the 3-Source Rule and Anti-Hallucination Protocol. |
+| **`investigate`** | Systematic Root-Cause Debugging | **MANDATORY when investigating test failures, solver infeasibility, database deadlocks, or parser bugs.** Disallows guessing; requires disciplined hypothesis testing. |
+| **`ml-best-practices`** | Machine Learning & Statistical Modeling | **MANDATORY when evaluating or training decision models, clustering, regression, calibration (ECE, Brier Score), or RLCD.** |
+| **`gemini-api-dev`** | Google Gemini API & Multimodal SDK | Use when integrating Gemini 1.5 Pro / Flash models for conversational agents, structured function calling, or multimodal schedule vision audit. |
+| **`gemini-interactions-api`** | Multi-Turn Agents & Tools | Use when constructing multi-turn agent conversations, background research loops, or agent tool calling. |
+| **`gemini-live-api-dev`** | Real-Time Bidirectional Streaming | Use when building live audio/speech interfaces or low-latency bidirectional WebSocket agent interaction. |
+| **`qa` / `qa-only`** | End-to-End Quality Assurance | Use to systematically QA test the web application, execute user journeys, and automatically locate and repair browser or API bugs. |
+| **`health`** | Code Quality & Architecture Audit | Use to generate a high-level health report of the repository, code structure, typing health, and test coverage. |
+| **`devex-review`** | Live Developer Ergonomics Audit | Use to audit endpoint usability, error messages, logging clarity, and environment setup friction. |
+| **`design-review`** | Visual Design & Accessibility QA | Use to inspect UI components for visual hierarchy, padding consistency, contrast ratios, and AI-generated design slop. |
+| **`diagram`** | Visual Architecture & Workflows | Use to generate production-quality architectural diagrams, Mermaid charts, and Excalidraw triplets (SVG + PNG + editable `.excalidraw`). |
+| **`review`** | Pre-Landing Pull Request Review | **MANDATORY before merging branches or finalizing major task blocks.** Conducts a disciplined PR code review. |
+| **`ship` / `land-and-deploy`** | Automated Shipping & CI/CD | Use to automate the full ship workflow: test suite execution, diff review, version bumping, changelog update, and PR creation. |
+| **`careful` / `guard`** | Destructive Command Safety | Enforces safety guardrails before executing potentially destructive shell commands (e.g., dropping DB tables, bulk deletions). |
+| **`freeze` / `unfreeze`** | Workspace Edit Boundaries | Restricts file edits to a designated directory (e.g., `backend/solver/` or `frontend/`) during isolated refactoring tasks. |
+| **`make-pdf`** | Publication-Quality Document Render | Use to compile markdown reports, timetable matrices, or faculty allocation sheets into professional PDFs. |
+| **`antigravity-guide` & `agy-customizations`** | AGY Customization & Extensibility | Reference when configuring agent hooks, slash commands, or creating custom workspace skills. |
 
-### 2.3 Commit Message Format
-
-All commits must follow Conventional Commits:
-```
-<type>(<scope>): <subject>
-
-Types: feat | fix | refactor | test | docs | style | chore | perf
-Scopes: solver | parser | api | ui | db | auth | config
-
-Examples:
-  feat(solver): implement HC-01 room conflict constraint in CP-SAT
-  fix(parser): handle 'LIBRARY' slots without room codes in V5
-  feat(ui): add TimetableGrid component with clash highlighting
-  test(constraints): add violation detection tests for HC-04 and HC-08
-  docs: update ADR-003 for CP-SAT timeout strategy
-```
-
-### 2.4 Agent Communication Protocol
-
-When an agent completes a task and hands off to another role, it MUST leave a handoff note:
-
-```markdown
-## 🤝 HANDOFF NOTE
-**From:** [Role A/B/C/D]
-**To:** [Role A/B/C/D]
-**Task completed:** [one line]
-**Files changed:** [list]
-**Next task:** [exact description]
-**Blockers / questions:** [or "None"]
-**Tests passing:** [YES / NO — if NO, explain]
-```
-
-### 2.5 What Agents Must NEVER Do
-
-- ❌ Delete or overwrite `AGENTS.md` or `README_VFSTR_TimetableScheduler.md`
-- ❌ Push code with failing tests
-- ❌ Use `any` type in TypeScript (use `unknown` and narrow)
-- ❌ Write solver logic inside API route handlers
-- ❌ Write UI components without first running `ui-ux-pro-max` searches
-- ❌ Hardcode room names, faculty names, or subject codes as string literals outside seed files
-- ❌ Run solver synchronously (always Celery)
-- ❌ Return timetable data with HC-01/HC-02/HC-03 violations
-- ❌ Merge a branch without `VALIDATOR` role sign-off
+### 1.2 Mandatory AI Skill Invocation Rules
+1. **Never guess an algorithm or library behavior**: If uncertain about OR-Tools, ModernBERT, PostgreSQL locking, or Celery configurations, invoke `deep-research-verification` or perform targeted web search.
+2. **Never write UI code in a vacuum**: Any frontend task modifying `.tsx` or `.css` must consult `ui-ux-pro-max` and `awesome-design-md` first.
+3. **Never push code without testing**: Run `pytest` and `npm run type-check` before declaring any task complete. Use `investigate` immediately if tests fail.
+4. **Never skip architectural validation**: Before altering database models or solver constraints, invoke `plan-eng-review` or document an Architecture Decision Record (ADR).
 
 ---
 
-## 3. Environment Setup (Every Agent Must Verify)
+## 2. Agent Roles & Operational Responsibilities
 
-### Required Tools
+Agents operating in this repository take on specialized personas based on the task domain:
 
-```bash
-# Python (solver, parser, backend)
-python --version    # Must be >= 3.11
-pip install -r backend/requirements.txt
-
-# Node (frontend)
-node --version      # Must be >= 20 LTS
-npm install         # in frontend/
-
-# OR-Tools (solver engine)
-pip install ortools>=9.9
-
-# Celery + Redis
-pip install celery[redis]
-redis-server --version  # Must be >= 7.0
-
-# Database
-psql --version      # PostgreSQL >= 16
-
-# ui-ux-pro-max skill (REQUIRED FOR DESIGNER ROLE)
-# Verify installation:
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "test query" --domain style
-# Must return results without error
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                        4 Developer Agent Personas                      │
+├─────────────────────┬──────────────────────────────────────────────────┤
+│ 🏗️ ARCHITECT        │ System topology, PostgreSQL schema, ADRs, APIs   │
+│ 🎨 DESIGNER         │ Next.js 14, tokens.css, WCAG AA, UI components   │
+│ ⚙️ SOLVER           │ CP-SAT, interval tasks, constraints, math bounds │
+│ 🧪 VALIDATOR        │ Conflict checker, pytest suite, V5 51-clash gate │
+└─────────────────────┴──────────────────────────────────────────────────┘
 ```
 
-### Environment Variables (copy from `.env.example`)
+### 2.1 🏗️ Role A — `ARCHITECT`
+* **Activates when:** Designing system topology, database schemas, API contracts, Docker compose services, or cross-cutting boundaries.
+* **Responsibilities:**
+  - Own `README_VFSTR_TimetableScheduler.md` and keep all architecture reports synchronized with code.
+  - Enforce layered isolation: `UI (Next.js) → API (FastAPI) → Solver (CP-SAT/Celery) → DB (PostgreSQL)`.
+  - Maintain the 15 normalized PostgreSQL tables and ensure all migrations are managed via Alembic.
+  - Produce Architecture Decision Records (ADRs) in `docs/decisions/` for any irreversible technical choice.
+* **Must NOT:** Write UI JSX/CSS, write low-level solver equations, or bypass ADRs for schema changes.
 
-```bash
-# Database
-DATABASE_URL=postgresql://vfstr:password@localhost:5432/timetable_db
+### 2.2 🎨 Role B — `DESIGNER`
+* **Activates when:** Modifying frontend pages, components, layouts, charts, or stylesheets.
+* **Responsibilities:**
+  - **Always consult `ui-ux-pro-max` and `awesome-design-md`** before writing visual components.
+  - Use tokens strictly from `design-system/tokens.css` (never hardcode arbitrary hex colors).
+  - Enforce WCAG 2.1 AA accessibility (minimum 4.5:1 text contrast, visible focus rings, ARIA labels).
+  - Ensure TimetableGrid supports responsive views (collapses to an accordion list below 768px).
+* **Must NOT:** Use inline `style={{}}` (except for dynamic grid spans/coordinates), use `!important`, or introduce arbitrary colors.
 
-# Redis / Celery
-REDIS_URL=redis://localhost:6379/0
-CELERY_BROKER_URL=redis://localhost:6379/0
-CELERY_RESULT_BACKEND=redis://localhost:6379/1
+### 2.3 ⚙️ Role C — `SOLVER`
+* **Activates when:** Working in `backend/solver/`, `backend/tasks/`, or writing constraint optimization logic.
+* **Responsibilities:**
+  - Implement all 15 Hard Constraints (HC-01 to HC-15) and 12 Soft Constraints (SC-01 to SC-12).
+  - Model tasks using native **Interval Variables (`NewIntervalVar`)** and **Resource Non-Overlap (`AddNoOverlap`)** rather than flat Boolean tensors.
+  - Keep constraint definitions centralized in `backend/solver/constraints.py`.
+  - Enforce section quotas: Yr 2: 36 slots/wk ($\le 6$/day), Yr 3: 45 slots/wk ($\le 8$/day), Yr 4: 39 slots/wk ($\le 7$/day).
+  - Record every solver run in the `solver_runs` database table with start, end, fitness, and violation telemetry.
+  - Stream intermediate progress via WebSockets (`/api/v1/solve/{run_id}/stream`).
+* **Must NOT:**
+  - Return a timetable with ANY hard constraint violations (HC-01, HC-02, HC-03, HC-07, etc.).
+  - Block the FastAPI async event loop (always dispatch solver jobs to Celery workers).
+  - Re-introduce the fatal static $\le 5$ daily teaching cap bug.
+  - Allow 3-hour labs to cross the institutional lunch break (12:40–13:40).
 
-# API
-SECRET_KEY=<generate with: openssl rand -hex 32>
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=1440
-
-# Solver
-SOLVER_DEFAULT_TIMEOUT=120
-SOLVER_MAX_WORKERS=8
-
-# Frontend
-NEXT_PUBLIC_API_URL=http://localhost:8000
-NEXT_PUBLIC_WS_URL=ws://localhost:8000
-```
-
-### Docker One-Command Start
-
-```bash
-make up         # docker compose up -d (postgres, redis, celery, fastapi, nextjs)
-make seed       # Import V5 Excel into DB
-make test       # Run full test suite
-make validate   # Run V5 baseline clash check (expect: 51 room clashes)
-```
+### 2.4 🧪 Role D — `VALIDATOR`
+* **Activates when:** Writing tests, running the conflict checker, reviewing PRs, or verifying generated schedules.
+* **Responsibilities:**
+  - Enforce the **51 Room Clash Baseline Gate**: Parsing `data/ACSE_TIMETABLE_V5.xlsx` must detect **exactly 51 room clashes and 0 faculty clashes**.
+  - Maintain required test coverage gates:
+    - Constraint unit tests: 100% (every constraint must have violation detection tests).
+    - Excel parser tests: $\ge 90\%$.
+    - API endpoint integration tests: $\ge 80\%$.
+    - Solver output validation: 100% (must pass `ConflictChecker.detect()` before writing to DB).
+  - Run the full test suite (`pytest backend/tests/ -v --tb=short`) before approving merges.
+* **Must NOT:** Merge code that fails baseline clash counts, skip negative test cases, or ignore lint/type errors.
 
 ---
 
-## 4. Domain Knowledge Every Agent Must Know
+## 3. The 15-Agent Autonomous Society Architecture
 
-### Subject Code → Type Mapping
+In addition to developer roles, the platform runs an autonomous **15-Agent Multi-Agent Ecosystem** operating as a deterministic, neuro-symbolic society:
 
-```python
-# All codes from the actual VFSTR ACSE data
-LAB_SUBJECTS = {  # Must have consecutive periods, must use lab rooms
-    'SFCDS', 'DMS', 'DS', 'AI', 'DBMS', 'OOPS', 'DEF',
-    'DL', 'WT', 'CV', 'ADS', 'MLOP', 'IDP',
-    'CNS', 'TM', 'GENAI', 'IOT'
-}
+```mermaid
+graph TB
+    subgraph "Perceptual & Telemetry Layer"
+        A12["RoomTelemetryAgent<br/>IoT Vision & Headcount Ingest"]
+        A10["SubstituteDispatcher<br/>Emergency Leave & WhatsApp Dispatch"]
+    end
 
-LECTURE_ONLY = {'QALR', 'KRR', 'Ethics-AI', 'OE'}
-SPECIAL_SLOTS = {'LIBRARY', 'BREAK', 'LUNCH', 'SL/EL', 'Minors/Honors'}
+    subgraph "Domain Constraint Evaluation Agents (Peer Audits)"
+        A1["SectionCurriculumAgent<br/>Quotas, Credits, SL/EL, Minors"]
+        A2["FacultyWorkloadAgent<br/>AICTE Caps, Cadres, Fatigue"]
+        A3["VenueBlockAgent<br/>3D Transit, GPU Labs, ADA"]
+        A4["TemporalFlowAgent<br/>Diurnal Rhythm, Spaced Repetition"]
+        A5["StudentWelfareAgent<br/>Cognitive Fatigue, Commuter Buffers"]
+        A6["LabTechInfraAgent<br/>Maintenance Webhooks, GPU Rest"]
+    end
 
-# Type suffix convention from the Excel files:
-# DS     → Lecture (L)
-# DS(T)  → Tutorial (T)
-# DS(P)  → Practical/Lab (P)
-# DS(T&P) → Combined Tutorial + Practical
+    subgraph "Arbitration & Decision Layer"
+        A8["MasterArbiterAgent<br/>Topological Conflict Triage"]
+        Laya["Laya System 1 Decision Model<br/>ModernBERT-large 421M (Sub-35ms)"]
+        A9["MultiAgentConsensusEngine<br/>Architect, Solver, Validator Multisig"]
+    end
+
+    subgraph "Execution & Persistence Layer"
+        A7["ValidatorAgent<br/>ConflictChecker Mathematical Gate"]
+        CPSAT["Google OR-Tools CP-SAT<br/>solve_local_repair() & Macro Solver"]
+        A15["write_tools.py<br/>Deadlock-Free Row Locks & asyncpg COPY"]
+        A14["ToolRegistry / MCP Gateway<br/>JSON-RPC 2.0 Standard Microservices"]
+        A13["AgentService<br/>OODA Loop & LangGraph Checkpointer"]
+    end
+
+    A12 --> A13
+    A10 --> A13
+    A13 --> A1 & A2 & A3 & A4 & A5 & A6
+    A1 & A2 & A3 & A4 & A5 & A6 --> A8
+    A8 <--> Laya
+    A8 --> A9
+    A9 --> A7
+    A7 --> CPSAT
+    CPSAT --> A15
+    A15 --> A14
 ```
 
-### Period Numbers → Times
+### Detailed Agent Profiles
 
-```python
-PERIODS = {
-    1: ("08:15", "09:05"),
-    2: ("09:05", "09:55"),
-    # BREAK: 09:55–10:10 (is_blocked=True, period_id=None)
-    3: ("10:10", "11:00"),
-    4: ("11:00", "11:50"),
-    5: ("11:50", "12:40"),
-    # LUNCH: 12:40–13:40 (is_blocked=True, period_id=None)
-    6: ("13:40", "14:30"),
-    7: ("14:30", "15:20"),
-    8: ("15:20", "16:05"),
-}
-DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
-```
-
-### Room Types
-
-```python
-LAB_ROOMS = {
-    '604', '605', '606',           # Computer labs (ground/2nd floor)
-    '611', '612', '615', '616', '617',  # Computer labs (6th floor)
-    'AFTF-12', 'AFTF-13', 'AFTF-14',   # High-capacity GPU labs
-    'AFF-09', 'AFF-10',            # Small project rooms
-}
-
-CLASSROOM_ROOMS = {
-    '601', '602', '603', '607', '608', '609', '610',
-    '613', '614', '618', '619',
-    '215', '216', '217', '218',
-    '514-A', '514-B', '518',
-    '401', '402', '418',
-    '501',
-}
-
-GPU_LABS = {'AFTF-12', 'AFTF-13', 'AFTF-14'}  # Prefer for DL, CV, MLOP
-```
-
-### Faculty Grades → Max Hours
-
-```python
-FACULTY_MAX_HOURS = {
-    'Professor': 12,
-    'Associate Professor': 14,
-    'Assistant Professor': 16,
-}
-```
-
-### The 5 Versions & What Changed
-
-| Version | Date | Key Change |
-|---|---|---|
-| V1 | 10-Jul | Initial release (894 slots) |
-| V2 | 11-Jul | Minor slot adjustments |
-| V3 | 13-Jul | Significant room reassignments |
-| V4 | 14-Jul | Faculty allocation fixes |
-| V5 | 15-Jul | Added MINORHONORS sheet (1000 slots) — **CURRENT BASELINE** |
-
-**V5 is the ground truth.** All parser tests, baseline clash counts (51), and slot
-counts (1000) are verified against V5 specifically.
+1. **`SectionCurriculumAgent`**: Enforces weekly section quotas (Yr 2: 36h, Yr 3: 45h, Yr 4: 39h), library placement, Wednesday/Thursday P7-P8 Minors/Honors locks, and 4th Year P1-P2 SL/EL locks.
+2. **`FacultyWorkloadAgent`**: Audits 11 academic cadres, administrative relief credits ($W_{\text{base}} - R_{\text{admin}}$), contract faculty limits (up to 26h), AICTE weekly caps, and max 5h daily fatigue.
+3. **`VenueBlockAgent`**: Evaluates room suitability, GPU requirements (AFTF-12..14 for DL/CV/MLOP), capacity fit, and campus building transitions (New Block vs. Applied Facilities).
+4. **`TemporalFlowAgent`**: Evaluates diurnal pedagogical shifts (P3–P5 morning core theory peak, P6–P8 afternoon active sessions) and spaces recurring subjects evenly across the week.
+5. **`StudentWelfareAgent`**: Monitors cumulative student cognitive fatigue, prevents back-to-back quantitative theory lectures, and guarantees adequate lunch spacing.
+6. **`LabTechInfraAgent`**: Manages laboratory hardware constraints, protects scheduled IT maintenance windows, and models thermal rest cycles for high-density GPU labs.
+7. **`ValidatorAgent`**: The absolute mathematical integrity gate. Evaluates candidate schedules using [ConflictChecker](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/solver/conflict_checker.py). Holds unconditional veto power over all other agents.
+8. **`MasterArbiterAgent`**: Resolves inter-agent disputes. Employs topological conflict dependency analysis paired with the **local Laya System 1 decision engine (~33ms)** to triage the root-cause conflict before triggering targeted CP-SAT local repairs.
+9. **`MultiAgentConsensusEngine`**: Coordinates multi-role consensus voting (Architect, Solver, Validator) with tamper-evident audit logs and structured decision records (`AgentDecision`).
+10. **`SubstituteDispatcher`**: Autonomous faculty leave dispatcher. Detects impacted class periods, evaluates replacement instructors by AICTE workload and subject competency, and dispatches interactive WhatsApp/SMS confirmation requests.
+11. **`ExamSchedulerAgent`**: CP-SAT powered examination scheduler enforcing 1 exam/cohort/day, morning/afternoon partitioning, 50% physical seating spacing, and invigilator duty equity.
+12. **`RoomTelemetryAgent`**: SmartClass IoT venue monitor. Ingests edge camera headcounts, filters optical noise using a **1D Discrete Kalman Filter ($Q=0.1, R=5.0$)**, and detects ghost bookings or overcrowding.
+13. **`AgentService`**: High-level orchestrator managing the OODA Loop (Observe-Orient-Decide-Act), conversational sessions, and durable state checkpoints via LangGraph.
+14. **`ToolRegistry`**: Exposes deterministic query and audit tools wrapped in **Model Context Protocol (MCP) JSON-RPC 2.0** interfaces for secure agent execution.
+15. **`write_tools.py`**: High-assurance mutation gate. Enforces strict canonical ascending ID ordering for **PostgreSQL deadlock immunity (`40P01`)**, pre-lock validation, OCC version tokens, and binary streaming bulk inserts (`asyncpg.copy_records_to_table`).
 
 ---
 
-## 5. Page-by-Page UI Spec
+## 4. Empirical Ground-Truth Constraints & Operational Invariants
 
-The DESIGNER role must follow this page spec. Each page corresponds to an App Router
-route group. Run `ui-ux-pro-max` before implementing each page.
+Every agent and solver run must enforce the empirical rules discovered across the 23 official workbook sheets:
 
-### Page 1: `/` — Dashboard
+### 4.1 Hard Constraints (HC-01 to HC-15) — Zero Tolerance
 
-**Purpose:** At-a-glance status of the current timetable
+| Code | Constraint Name | Mathematical Formulation / Rule | Solver Action |
+|---|---|---|:---:|
+| **HC-01** | Room Exclusivity | $\forall r \notin \text{Virtual}, \forall t: \sum_{s, c} x_{s, c, r, t} \le 1$ *(except declared joint cohorts)* | NEVER relax |
+| **HC-02** | Faculty Exclusivity | $\forall f, \forall t: \sum_{(s, c) \in \text{Assigned}(f)} \sum_r x_{s, c, r, t} \le 1$ | NEVER relax |
+| **HC-03** | Section Exclusivity | $\forall s, \forall t: \sum_{c, r} x_{s, c, r, t} \le 1$ | NEVER relax |
+| **HC-04** | Subject Frequency | $\forall s, \forall c: \sum_{r, t} x_{s, c, r, t} == \text{SlotsNeeded}(c)$ | NEVER relax |
+| **HC-05** | Venue Capacity Fit | $\forall (s, c, r, t) \text{ assigned}: \text{Capacity}(r) \ge \text{Enrollment}(s)$ | Relax last resort |
+| **HC-06** | Venue Type Match | Labs $\rightarrow$ `LAB_ROOMS`; Theory $\rightarrow$ `CLASSROOM_ROOMS`; Programming Tutorials $\rightarrow$ `LAB_ROOMS` allowed. | Relax last resort |
+| **HC-07** | Break / Lunch Block | Slots at 09:55–10:10 (Morning Break) and 12:40–13:40 (Lunch) are completely blocked. | NEVER relax |
+| **HC-08** | Lab Consecutiveness & Lunch Guard | 2h and 3h practical sessions must be continuous in the same room. **3-hour labs can ONLY start at Period 3 or Period 6.** Cannot start at Period 4 (splitting across lunch is strictly forbidden). | NEVER relax |
+| **HC-09** | Minors / Honors Protection | Global Minors/Honors slots locked strictly to **Wednesday P7-P8 and Thursday P7-P8**. | NEVER relax |
+| **HC-10** | 4th Year SL/EL Protection | 4th-Year Self-Learning / Experiential Learning locked strictly to **P1-P2 MON–SAT** and Saturday afternoon P6-P8. Regular subjects banned from P1-P2 in 4th year. | NEVER relax |
+| **HC-11** | Leadership Morning Exclusion | Deans, HoDs, Academic Leads, and Senior Professors have **0.0% teaching in P1-P2 (08:15–09:55 AM)**. Must be scheduled at Period 3 or later ($\ge P3$). | NEVER relax |
+| **HC-12** | Section Weekly Quotas | **2nd Year:** exactly 36 teaching slots/wk (6/day, cap $\le 6$).  <br/>**3rd Year:** exactly 45 teaching slots/wk (7.5/day, cap $\le 8$).  <br/>**4th Year:** exactly 39 teaching slots/wk (6.5/day, cap $\le 7$). | NEVER relax |
+| **HC-13** | Combined Cohort Bundling | 26 official cross-branch combined classes (e.g., II CSBS + II DS-A in NB607) must be scheduled together using shared assignment variables. | NEVER relax |
+| **HC-14** | Mid-Week Library Placement | 2nd Year receives exactly 1 Library slot/wk, placed mid-week (Wednesday 39.3%) and mid-day (Periods 3, 4, or 5). 3rd and 4th years receive 0 Library slots. | NEVER relax |
+| **HC-15** | Wednesday P5 Counselling | **Wednesday Period 5 (11:50–12:40)** is universally locked for Student Mentoring & Counselling. | NEVER relax |
 
-**Components:**
-- Header: `VFSTR ACSE Timetable Scheduler` + academic year badge + `[Run Solver]` CTA
-- Stats row: `44 Sections` | `~80 Faculty` | `35 Rooms` | `1,000 Slots/week`
-- Clash Summary Card: big red number showing current hard violations (51 in V5)
-- Version Timeline: horizontal list of V1–V5 cards, each showing date + violation count
-- Quick Actions: Import Excel | View Timetable | Export | Validate
+### 4.2 Soft Constraints (SC-01 to SC-12) — Multi-Objective Optimization
 
-**ui-ux-pro-max queries for this page:**
-```bash
-python ... "admin dashboard stats cards" --domain style
-python ... "data overview KPI metrics layout" --domain ux
-python ... "status indicator badge alerts" --domain ux
-```
-
----
-
-### Page 2: `/import` — Excel Import
-
-**Purpose:** Upload existing VFSTR Excel → parse → show clash report → confirm import
-
-**Components:**
-- Drag-drop zone (show accepted file format)
-- Parse progress: "Reading 10 sheets... Found 44 sections... Extracted 1,000 slots..."
-- Results summary: sections found, faculty mappings, room codes detected
-- Clash Report Table: Day | Period | Room | Section A | Section B | Subject Conflict
-- Confirm/Cancel buttons
-
-**ui-ux-pro-max queries:**
-```bash
-python ... "file upload drag drop zone" --domain ux
-python ... "data table conflict error report" --domain ux
-python ... "import wizard multi-step progress" --domain style
-```
+| Code | Preference Name | Target Metric | Weight |
+|---|---|---|:---:|
+| **SC-01** | Faculty Workload Equity | Keep faculty within rank caps (Prof: 12h, Assoc: 14h, Asst: 16h, Contract: up to 26h). | 50 |
+| **SC-02** | Daily Faculty Fatigue | Maximum 4–5 classes per day per instructor. | 30 |
+| **SC-03** | Faculty Subject Preference | Match faculty to their top 2 preferred courses. | 25 |
+| **SC-04** | Theory Day Spreading | Spread recurring lectures across alternating days (e.g., Mon-Wed-Fri). | 20 |
+| **SC-05** | Room Capacity Matching | Penalize allocating large auditoriums ($>100$) to small sections ($<40$). | 15 |
+| **SC-06** | GPU Lab Suitability | Prefer AFTF-12..14 for Deep Learning, Computer Vision, and Generative AI. | 35 |
+| **SC-07** | Campus Block Locality | Minimize inter-block transitions between New Block and Applied Facilities; decouple moves by lunch. | 40 |
+| **SC-08** | Anti-Homogenization | Rotate lab start periods across sections (`[1, 3, 6, 4, 7]`) to prevent venue congestion. | 30 |
+| **SC-09** | Diurnal Shift Alignment | Schedule theory lectures in P3–P5 (core focus); schedule labs/tutorials in P6–P8 and P1–P2. | 25 |
+| **SC-10** | Tutorial Bookend Preference | Place single-hour tutorials preferentially at Period 1 (35.7%) or Period 6 (34.5%). | 15 |
+| **SC-11** | Student Compactness | Avoid idle "Swiss-cheese" 1-hour gaps in student daily schedules. | 20 |
+| **SC-12** | End-of-Day Quiet Hour | Prefer leaving Period 8 open where possible for student self-study or transit. | 10 |
 
 ---
 
-### Page 3: `/configure` — Data Management
+## 5. Neuro-Symbolic AI & Decision Architecture
 
-**Purpose:** CRUD for all entities before running the solver
+The system operates a dual-speed cognitive architecture:
 
-**Tabs:**
-- **Sections** — list of 44 sections with branch/year filter
-- **Faculty** — list with workload bar (current h / max h per week)
-- **Rooms** — grid showing type (classroom/lab) and capacity
-- **Subjects** — table with L/T/P hours and room type requirement
-- **Assignments** — matrix: which faculty teaches which subject to which section
-
-**ui-ux-pro-max queries:**
-```bash
-python ... "admin CRUD table list sidebar tabs" --domain style
-python ... "data management form validation" --domain ux
-python ... "progress bar workload indicator" --domain chart
 ```
+┌────────────────────────────────────────────────────────────────────────┐
+│                        Neuro-Symbolic Architecture                     │
+├────────────────────────────────────────────────────────────────────────┤
+│ 1. Fast System 1 Path (~33 ms):                                        │
+│    User Input / Agent Conflict -> Local Laya ModernBERT-large 421M     │
+│    -> Evaluates typed decision (Confidence >= 0.70)                   │
+│    -> Direct Tool Call / Fast CP-SAT Local Repair                      │
+│                                                                        │
+│ 2. Deep System 2 Path (800-2500 ms):                                   │
+│    If Laya Confidence < 0.70 or Ambiguous Multi-Step Command           │
+│    -> Route to Gemini 1.5 Pro / Claude 3.5 Sonnet                      │
+│    -> Multi-Turn OODA Loop + LangGraph State Checkpoint                │
+│    -> Human-in-the-Loop Approval Request if High Risk                  │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+### 5.1 Local Laya System 1 Model Guidelines
+* Model weights reside in `models/laya-typed-decisions/` (`config.json`, `model.safetensors`, 842 MB).
+* Fixed input token budget: `max_len = 1024`, `head_max_len = 256`.
+* Criteria compaction rule: Choice lists must contain $\le 16$ candidate labels with labels $\le 60$ characters to stay within the 256-token classification head budget.
+* Calibrated confidence threshold: If top label probability $\ge 0.70$, execute directly; if $< 0.70$, escalate to System 2.
 
 ---
 
-### Page 4: `/schedule` — Timetable View & Solver
+## 6. High-Performance Database & Concurrency Rules
 
-**Purpose:** View generated timetable, trigger solver, see progress
+### 6.1 Deadlock Prevention Algorithm (`40P01`)
+When acquiring row-level locks on `timetable_entries` in [write_tools.py](file:///c:/Users/ggvfj/Downloads/All%20Projects/Time_Table/backend/app/services/write_tools.py):
+1. **Always pre-validate in memory**: Run `ConflictChecker().detect()` *before* opening a transaction or acquiring locks.
+2. **Sort IDs canonically**:
+   ```python
+   sorted_ids = sorted([int(m["id"]) for m in mutations])
+   stmt = (
+       select(TimetableEntry)
+       .where(TimetableEntry.id.in_(sorted_ids))
+       .where(TimetableEntry.timetable_version_id == version_id)
+       .order_by(TimetableEntry.id.asc())
+       .with_for_update()
+   )
+   ```
+3. **Verify OCC tokens**: Check `entry.version_token == expected_version` to prevent lost updates from concurrent human or agent edits.
 
-**Layout:**
-- Left sidebar: section tree (Year → Branch → Section A, B, ...)
-- Main area: `TimetableGrid` — 6 columns (days) × 8 rows (periods)
-- Right panel: Clash report for selected section
-- Top bar: Version selector | Solver button | View toggle (Section/Faculty/Room)
-- Solver panel: algorithm picker, config sliders, "Run" button, progress bar + fitness chart
+### 6.2 High-Speed Bulk Persistence
+* When publishing a full timetable version (~1,000 slots and ~2,000 faculty links), bypass the ORM layer and stream records using the PostgreSQL binary `COPY` protocol via `asyncpg.copy_records_to_table()` to complete writes in $< 15\text{ ms}$.
 
-**TimetableGrid cell anatomy:**
-```
-┌──────────────────────┐
-│ DS(P)     ← subject  │
-│ 604       ← room     │
-│ Dr.Reddy  ← faculty  │
-└──────────────────────┘
-• Color = slot type (lecture/lab/tutorial/library)
-• Red left border = CLASH (click for details)
-• Purple badge = Minors/Honors global slot
-```
-
-**ui-ux-pro-max queries:**
-```bash
-python ... "scheduling calendar grid week view" --domain style
-python ... "data grid cell selection highlight" --domain ux
-python ... "real-time progress chart genetic algorithm" --domain chart
-python ... "split panel layout sidebar main" --domain style
-```
+### 6.3 Redis Caching & Invalidation
+* Wrap Redis cache keys with version hash tags: `timetable:{version_id}:section:{section_id}` to guarantee keys map to the same Redis Cluster slot for atomic multi-key invalidation.
 
 ---
 
-### Page 5: `/export` — Export
+## 7. Calendar Synchronization & Communication Protocols
 
-**Purpose:** Download timetable in multiple formats
+### 7.1 RFC 5545 / RFC 5546 (iTIP) Exception Synchronization
+* Master semester schedule events use a persistent `UID` and `RRULE:FREQ=WEEKLY;BYDAY=...`.
+* When an emergency substitution or room relocation occurs for a single lecture:
+  - Emit an exception `VEVENT` with the **identical `UID`**.
+  - Set `RECURRENCE-ID:YYYYMMDDTHHMMSSZ` matching the original start time of the modified occurrence.
+  - Increment `SEQUENCE` by 1.
+  - Google Calendar, Outlook, and Apple Calendar will update **only that single date** without altering the rest of the recurring semester schedule.
 
-**Options:**
-- Excel (same format as V5 — section tabs, room codes in cells, faculty legend below)
-- PDF per section (printable A4)
-- PDF full department (all sections, 2 per page)
-- JSON (raw for API integrations)
-- Faculty Schedule PDF (one page per faculty showing their full week)
-- Room Utilization Report (which rooms are free vs occupied each period)
-
----
-
-## 6. Solver Progress WebSocket Protocol
-
-The frontend `useSolver.ts` hook connects to `ws://backend/api/v1/solve/{run_id}/stream`.
-The backend MUST emit messages in this exact JSON format:
-
-```typescript
-// Message types the WebSocket emits:
-type SolverMessage =
-  | { type: 'status';      message: string }
-  | { type: 'progress';    generation: number; fitness: number; hard_violations: number; soft_violations: number }
-  | { type: 'feasible';    message: string; hard_violations: number }
-  | { type: 'complete';    version_id: number; hard_violations: number; soft_violations: number; runtime_seconds: number }
-  | { type: 'error';       message: string; detail: string }
-```
-
-The frontend must render:
-- A fitness score line chart updating in real time (generation on X-axis, fitness on Y)
-- Hard violations countdown: `51 → 43 → 21 → 7 → 0` with each update
-- Green checkmark animation when `hard_violations` reaches 0
-- Time elapsed counter
+### 7.2 WhatsApp Business API Dispatch
+* `SubstituteDispatcher` sends interactive template messages with Quick Reply buttons (`sub_accept_{entry_id}_{faculty_id}` and `sub_decline_{entry_id}_{faculty_id}`).
+* Webhook endpoints return `HTTP 200 OK` immediately, delegating validation and assignment to background Celery tasks.
 
 ---
 
-## 7. Priority Build Order
+## 8. Statutory Accreditation Norms (AICTE, NBA, NAAC)
 
-Follow this order strictly. Do NOT jump ahead:
-
-```
-Phase 0  ✅ Problem documented (README_VFSTR_TimetableScheduler.md — DONE)
-Phase 0  ✅ Agents defined    (AGENTS.md — THIS FILE — DONE)
-
-Phase 1  🔲 Project scaffold  (Next.js + FastAPI + Docker Compose)
-Phase 2  🔲 DB schema         (Alembic migrations for all 15 tables)
-Phase 3  🔲 Excel parser      (parse V5 → 44 sections, 1000 slots, 51 clashes)
-Phase 4  🔲 Data seed         (V5 data → PostgreSQL)
-Phase 5  🔲 CRUD APIs         (all entity endpoints)
-Phase 6  🔲 Conflict checker  (standalone, no DB dep, 100% tested)
-Phase 7  🔲 Frontend shell    (routing, layout, design system tokens)
-Phase 8  🔲 Import UI         (upload → parse → clash report)
-Phase 9  🔲 CP-SAT solver     (HC-01..HC-10, Celery task, WS progress)
-Phase 10 🔲 Timetable grid    (TimetableGrid component with clash rendering)
-Phase 11 🔲 GA optimizer      (SC-01..SC-10, fitness chart)
-Phase 12 🔲 Export engine     (Excel + PDF generators)
-Phase 13 🔲 Polish & deploy   (auth, dark mode, Docker prod build)
-```
-
-**Do not start Phase N+1 until Phase N has passing tests.**
+* **AICTE Workload Compliance**:
+  - Assistant Professor: 16 hours/week direct teaching contact.
+  - Associate Professor: 14 hours/week direct teaching contact.
+  - Professor: 12–14 hours/week direct teaching contact.
+  - Total institutional engagement: 40 hours/week (including research, mentoring, and administrative duties).
+* **NBA Criterion 5 (Faculty-Student Ratio & Laboratory Verification)**:
+  - Undergraduate engineering requires SFR $\le 25:1$ (3-year accreditation) or $\le 15:1$ (6-year Tier-1 accreditation).
+  - Multi-faculty laboratory co-teaching (2–3 instructors for 60 students) must be explicitly recorded in `timetable_entry_faculties` with `role_type` (`LEAD`, `CO_INSTRUCTOR`) to count toward NBA contact hours.
+* **NAAC Evidence-Based Audit**:
+  - Requires immutable versioning (`timetable_versions`) and cryptographic hash signing for all published schedules to ensure non-repudiation during inspections.
 
 ---
 
-## 8. Skill Integration: `ui-ux-pro-max`
+## 9. Universal Agent Commandments
 
-This skill is installed at:
-```
-${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/
-```
+### What Agents Must ALWAYS Do:
+1. **Declare your active role** (`ARCHITECT`, `DESIGNER`, `SOLVER`, `VALIDATOR`) at the start of any major task block.
+2. **Consult the Skill Directory**: Automatically invoke the appropriate skill (`ui-ux-pro-max`, `deep-research-verification`, `investigate`, `autoplan`, etc.) before executing domain tasks.
+3. **Verify against V5 baseline**: Maintain 0 hard violations on generated schedules and confirm exactly 51 room clashes on raw V5 input.
+4. **Use canonical ID ordering**: Always sort row IDs in ascending numerical order when acquiring row locks.
+5. **Run the validation pipeline**: Ensure `pytest backend/tests/ -v --tb=short` and `npm run type-check` pass before completing any task.
 
-### Installation (if not already installed)
-
-```bash
-# Method 1: Claude Code plugin
-/plugin marketplace add nextlevelbuilder/ui-ux-pro-max-skill
-/plugin install ui-ux-pro-max@ui-ux-pro-max-skill
-
-# Method 2: npm CLI
-npm install -g ui-ux-pro-max-cli
-uipro init --ai claude --global
-```
-
-### Usage Pattern for This Project
-
-```bash
-# When building the TimetableGrid:
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "scheduling calendar grid week" --domain style
-
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "scheduling grid SaaS productivity" --design-system -p "VFSTRScheduler"
-
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "data grid conflict highlighting" --domain ux
-
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "data table sorting filtering" --stack nextjs
-
-# When building the Solver Progress dashboard:
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "real-time monitoring dashboard" --domain style
-
-python "${CLAUDE_PLUGIN_ROOT}/.claude/skills/ui-ux-pro-max/scripts/search.py" \
-  "line chart real-time streaming" --domain chart
-```
-
-Always read the output fully, extract the relevant palette + typography + spacing rules,
-and apply them before writing any JSX.
+### What Agents Must NEVER Do:
+- ❌ Delete, corrupt, or truncate `AGENTS.md` or `README_VFSTR_TimetableScheduler.md`.
+- ❌ Hardcode arbitrary hex colors outside `design-system/tokens.css`.
+- ❌ Re-introduce the fatal static $\le 5$ daily teaching cap bug in the solver.
+- ❌ Allow 3-hour laboratory sessions to span across the 12:40–13:40 institutional lunch break.
+- ❌ Run solver routines synchronously inside FastAPI request threads (always dispatch to Celery).
+- ❌ Write unverified timetable records to PostgreSQL without passing `ConflictChecker.detect()`.
+- ❌ Use `any` type in TypeScript (use `unknown` and narrow).
+- ❌ Push code with failing tests or unresolved linter errors.
 
 ---
 
-*AGENTS.md — VFSTR Timetable Scheduler — Version 1.0*  
-*Created: July 2026 | Maintained by: Project Lead*  
-*Last updated: when constraints, tech stack, or team roles change*
+*AGENTS.md — VFSTR ACSE Automated Timetable Scheduler — Version 2.0 (Enterprise Specification)*  
+*Maintained by: Core Architecture Team | Verified against Active Repository Codebase (September 2026)*
