@@ -1,4 +1,6 @@
 import time
+import uuid
+import re
 from typing import List, Dict, Any, Optional, Tuple, Set
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -10,6 +12,7 @@ from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.timetable_service import TimetableService
 from app.services.tool_registry import ToolRegistry
 from app.services import write_tools
+from app.services.notification_gateway import get_notification_gateway, NotificationGatewayPort
 try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
@@ -25,8 +28,11 @@ class SubstituteDispatcher:
     Autonomous Substitute Faculty Dispatcher.
     Detects faculty unavailability, analyzes impacted sections and slots,
     evaluates substitute candidates against AICTE workload and daily fatigue constraints,
-    and executes safe, auditable substitute assignments.
+    dispatches interactive WhatsApp confirmation requests via NotificationGatewayPort,
+    and executes safe, auditable substitute assignments with automatic candidate cascading.
     """
+
+    _pending_requests: Dict[str, Dict[str, Any]] = {}
 
     @staticmethod
     async def find_impacted_slots(
@@ -394,3 +400,340 @@ class SubstituteDispatcher:
             "total_hard_violations_after": report.total_hard_violations,
             "execution_time_ms": elapsed_ms
         }
+
+    @classmethod
+    async def request_substitute_via_whatsapp(
+        cls,
+        db: AsyncSession,
+        session_id: int,
+        entry_id: int,
+        substitute_faculty_id: Optional[int] = None,
+        phone_number: Optional[str] = None,
+        original_faculty_name: Optional[str] = None,
+        reason: str = "Faculty medical / emergency leave"
+    ) -> Dict[str, Any]:
+        """
+        Dispatches an interactive WhatsApp confirmation request to a candidate substitute instructor
+        via NotificationGatewayPort. Preserves a fallback queue of qualified substitutes for automatic
+        cascading if declined.
+        """
+        # 1. Fetch entry to be substituted
+        res = await db.execute(select(TimetableEntry).where(TimetableEntry.id == entry_id))
+        entry = res.scalar_one_or_none()
+        if not entry:
+            raise ValueError(f"Timetable entry ID {entry_id} not found")
+
+        # Extract slot metadata
+        from app.models.room import Room
+        from app.models.subject import Subject
+        from app.models.section import Section
+        from app.models.time_slot import TimeSlot
+
+        slot_day = "MON"
+        slot_period = 1
+        if entry.time_slot_id:
+            ts = (await db.execute(select(TimeSlot).where(TimeSlot.id == entry.time_slot_id))).scalar_one_or_none()
+            if ts:
+                slot_day = ts.day
+                slot_period = ts.period
+
+        room_name = entry.raw_room_text or "N/A"
+        if entry.room_id:
+            rm = (await db.execute(select(Room.code).where(Room.id == entry.room_id))).scalar_one_or_none()
+            if rm:
+                room_name = rm
+
+        subj_code = entry.raw_subject_text or "N/A"
+        if entry.subject_id:
+            sc = (await db.execute(select(Subject.code).where(Subject.id == entry.subject_id))).scalar_one_or_none()
+            if sc:
+                subj_code = sc
+
+        sec_name = "N/A"
+        if entry.section_id:
+            sn = (await db.execute(select(Section.name).where(Section.id == entry.section_id))).scalar_one_or_none()
+            if sn:
+                sec_name = sn
+
+        slot_info = {
+            "entry_id": entry_id,
+            "day": slot_day,
+            "period": slot_period,
+            "subject": subj_code,
+            "section": sec_name,
+            "room": room_name,
+            "version_id": entry.timetable_version_id
+        }
+
+        # 2. Determine primary candidate and fallback queue
+        candidate_queue: List[Dict[str, Any]] = []
+        if substitute_faculty_id is None:
+            # Query candidate ranking
+            cand_res = await cls.find_candidate_substitutes(
+                db=db,
+                faculty_name=original_faculty_name or "Unknown Faculty",
+                day=slot_day,
+                period=slot_period,
+                subject_code=subj_code,
+                version_id=entry.timetable_version_id
+            )
+            eligible_cands = [c for c in cand_res.get("candidates", []) if c.get("is_eligible") and c.get("id")]
+            if not eligible_cands:
+                raise ValueError(f"No eligible substitute candidates available for Entry #{entry_id} on {slot_day} P{slot_period}")
+            top_cand = eligible_cands[0]
+            substitute_faculty_id = int(top_cand["id"])
+            candidate_queue = eligible_cands[1:]
+        else:
+            # Find remaining eligible candidates for fallback queue
+            cand_res = await cls.find_candidate_substitutes(
+                db=db,
+                faculty_name=original_faculty_name or "Unknown Faculty",
+                day=slot_day,
+                period=slot_period,
+                subject_code=subj_code,
+                version_id=entry.timetable_version_id
+            )
+            candidate_queue = [
+                c for c in cand_res.get("candidates", [])
+                if c.get("is_eligible") and c.get("id") and int(c["id"]) != substitute_faculty_id
+            ]
+
+        # Fetch substitute entity
+        sub_res = await db.execute(select(Faculty).where(Faculty.id == substitute_faculty_id))
+        substitute = sub_res.scalar_one_or_none()
+        if not substitute:
+            raise ValueError(f"Substitute faculty ID {substitute_faculty_id} not found")
+
+        # Determine target phone number
+        target_phone = phone_number or f"+919800{substitute.id:06d}"
+
+        # 3. Generate secure verification token
+        token = uuid.uuid4().hex[:8].upper()
+
+        # 4. Dispatch via NotificationGatewayPort
+        gateway = get_notification_gateway()
+        dispatch_record = await gateway.send_substitute_request(
+            to_phone=target_phone,
+            faculty_name=substitute.name,
+            slot_info=slot_info,
+            callback_token=token
+        )
+
+        # 5. Store pending request state
+        request_data = {
+            "token": token,
+            "session_id": session_id,
+            "entry_id": entry_id,
+            "substitute_faculty_id": substitute.id,
+            "substitute_name": substitute.name,
+            "phone_number": target_phone,
+            "original_faculty_name": original_faculty_name,
+            "reason": reason,
+            "slot_info": slot_info,
+            "candidate_queue": candidate_queue,
+            "status": "PENDING",
+            "created_at": time.time(),
+            "dispatch_record": dispatch_record
+        }
+        cls._pending_requests[token] = request_data
+
+        # 6. Log Agent Event
+        sess_check = (await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))).scalar_one_or_none()
+        if not sess_check:
+            fallback_sess = AgentSession(goal="WhatsApp Substitute Dispatch", status="active")
+            db.add(fallback_sess)
+            await db.flush()
+            session_id = fallback_sess.id
+
+        event = AgentEvent(
+            session_id=session_id,
+            event_type="WHATSAPP_REQUEST_SENT",
+            source="substitute_dispatcher",
+            severity="low",
+            summary=f"WhatsApp substitute request sent to {substitute.name} for Entry #{entry_id} (Token: {token})",
+            payload={
+                "token": token,
+                "entry_id": entry_id,
+                "substitute_faculty_id": substitute.id,
+                "substitute_faculty_name": substitute.name,
+                "phone": target_phone,
+                "slot_info": slot_info
+            }
+        )
+        db.add(event)
+        await db.commit()
+
+        return {
+            "status": "REQUEST_SENT",
+            "token": token,
+            "substitute_faculty_id": substitute.id,
+            "substitute_faculty_name": substitute.name,
+            "phone": target_phone,
+            "slot_info": slot_info,
+            "queued_fallbacks_count": len(candidate_queue),
+            "dispatch_record": dispatch_record
+        }
+
+    @classmethod
+    async def handle_whatsapp_webhook(
+        cls,
+        db: AsyncSession,
+        payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """
+        Processes inbound WhatsApp callbacks from Twilio or HTTP client.
+        Extracts action ('ACCEPT' vs 'REJECT') and token/phone, executes atomic schedule
+        mutation on acceptance, or automatically cascades to the next qualified candidate on rejection.
+        """
+        raw_body = str(payload.get("Body") or payload.get("body") or payload.get("text") or "").strip().upper()
+        raw_from = str(payload.get("From") or payload.get("from") or payload.get("phone") or "").replace("whatsapp:", "").strip()
+        direct_token = str(payload.get("token") or payload.get("callback_token") or "").strip().upper()
+        direct_action = str(payload.get("action") or "").strip().upper()
+
+        # 1. Parse Action
+        action = direct_action
+        if not action:
+            if any(k in raw_body for k in ["ACCEPT", "YES", "CONFIRM", "OK", "AGREE", "1"]):
+                action = "ACCEPT"
+            elif any(k in raw_body for k in ["REJECT", "NO", "DECLINE", "PASS", "DENY", "0"]):
+                action = "REJECT"
+
+        if action not in ("ACCEPT", "REJECT"):
+            raise ValueError(f"Unrecognized WhatsApp response action. Body: '{raw_body}'")
+
+        # 2. Match Target Pending Request
+        target_token: Optional[str] = None
+        if direct_token and direct_token in cls._pending_requests:
+            target_token = direct_token
+        else:
+            # Extract 8-hex character token from message body
+            match = re.search(r'\b[0-9A-F]{8}\b', raw_body)
+            if match and match.group(0) in cls._pending_requests:
+                target_token = match.group(0)
+            elif raw_from:
+                # Match by phone number
+                for tok, req in cls._pending_requests.items():
+                    if req.get("status") == "PENDING" and req.get("phone_number") and (req["phone_number"] in raw_from or raw_from in req["phone_number"]):
+                        target_token = tok
+                        break
+
+        # Fallback to latest pending request if single active request exists
+        if not target_token:
+            pending_active = [tok for tok, req in cls._pending_requests.items() if req.get("status") == "PENDING"]
+            if len(pending_active) == 1:
+                target_token = pending_active[0]
+
+        if not target_token or target_token not in cls._pending_requests:
+            return {
+                "status": "NOT_FOUND",
+                "message": "No matching pending substitute request found for token or sender."
+            }
+
+        req = cls._pending_requests[target_token]
+        if req["status"] != "PENDING":
+            return {
+                "status": "ALREADY_PROCESSED",
+                "request_token": target_token,
+                "current_status": req["status"]
+            }
+
+        gateway = get_notification_gateway()
+
+        # 3. Handle ACCEPT
+        if action == "ACCEPT":
+            req["status"] = "ACCEPTED"
+            dispatch_result = await cls.dispatch_substitute(
+                db=db,
+                session_id=req["session_id"],
+                entry_id=req["entry_id"],
+                substitute_faculty_id=req["substitute_faculty_id"],
+                original_faculty_name=req.get("original_faculty_name"),
+                reason=f"Accepted via WhatsApp (Token: {target_token})"
+            )
+
+            # Send confirmation back to substitute
+            await gateway.send_dispatch_confirmation(
+                to_phone=req["phone_number"],
+                faculty_name=req["substitute_name"],
+                slot_info=req["slot_info"]
+            )
+
+            return {
+                "status": "CONFIRMED",
+                "action": "ACCEPT",
+                "request_token": target_token,
+                "substitute_faculty_id": req["substitute_faculty_id"],
+                "substitute_name": req["substitute_name"],
+                "entry_id": req["entry_id"],
+                "dispatch_result": dispatch_result
+            }
+
+        # 4. Handle REJECT & Automatic Cascade
+        req["status"] = "REJECTED"
+        await gateway.send_rejection_notice(
+            to_phone=req["phone_number"],
+            faculty_name=req["substitute_name"],
+            slot_info=req["slot_info"]
+        )
+
+        candidate_queue = req.get("candidate_queue") or []
+        if candidate_queue:
+            # Automatic cascading to next ranked candidate
+            next_cand = candidate_queue[0]
+            remaining_queue = candidate_queue[1:]
+            next_phone = f"+919800{int(next_cand['id']):06d}"
+            next_token = uuid.uuid4().hex[:8].upper()
+
+            # Dispatch request to candidate #2
+            next_dispatch = await gateway.send_substitute_request(
+                to_phone=next_phone,
+                faculty_name=next_cand["name"],
+                slot_info=req["slot_info"],
+                callback_token=next_token
+            )
+
+            new_req_data = {
+                "token": next_token,
+                "session_id": req["session_id"],
+                "entry_id": req["entry_id"],
+                "substitute_faculty_id": int(next_cand["id"]),
+                "substitute_name": next_cand["name"],
+                "phone_number": next_phone,
+                "original_faculty_name": req.get("original_faculty_name"),
+                "reason": req.get("reason"),
+                "slot_info": req["slot_info"],
+                "candidate_queue": remaining_queue,
+                "status": "PENDING",
+                "created_at": time.time(),
+                "dispatch_record": next_dispatch
+            }
+            cls._pending_requests[next_token] = new_req_data
+
+            return {
+                "status": "CASCADED",
+                "action": "REJECT",
+                "rejected_by": req["substitute_name"],
+                "request_token": target_token,
+                "cascaded_to": next_cand["name"],
+                "next_substitute_faculty_id": int(next_cand["id"]),
+                "next_token": next_token,
+                "remaining_fallbacks": len(remaining_queue)
+            }
+
+        return {
+            "status": "REJECTED_EXHAUSTED",
+            "action": "REJECT",
+            "rejected_by": req["substitute_name"],
+            "request_token": target_token,
+            "message": "Candidate declined and no further eligible substitutes exist in queue."
+        }
+
+    @classmethod
+    def get_pending_requests(cls) -> List[Dict[str, Any]]:
+        """Returns all in-flight or historical substitute requests in the current process."""
+        return list(cls._pending_requests.values())
+
+    @classmethod
+    def clear_pending_requests(cls) -> None:
+        """Utility for test suites to reset pending requests state."""
+        cls._pending_requests.clear()

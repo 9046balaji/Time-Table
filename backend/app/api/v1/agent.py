@@ -613,6 +613,69 @@ async def dispatch_substitute_faculty(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/substitute/request-whatsapp", response_model=Dict[str, Any])
+async def request_substitute_whatsapp(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """Dispatches interactive WhatsApp substitute request via NotificationGatewayPort (ADR-0005)."""
+    entry_id = payload.get("entry_id")
+    session_id = payload.get("session_id", 1)
+    if not entry_id:
+        raise HTTPException(status_code=400, detail="entry_id is required")
+
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    try:
+        return await SubstituteDispatcher.request_substitute_via_whatsapp(
+            db=db,
+            session_id=int(session_id),
+            entry_id=int(entry_id),
+            substitute_faculty_id=int(payload["substitute_faculty_id"]) if payload.get("substitute_faculty_id") else None,
+            phone_number=payload.get("phone_number") or payload.get("phone"),
+            original_faculty_name=payload.get("original_faculty_name"),
+            reason=str(payload.get("reason") or "Faculty medical / emergency leave")
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/substitute/webhook", response_model=Dict[str, Any])
+async def handle_substitute_whatsapp_webhook(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """Inbound webhook receiving interactive WhatsApp responses (ACCEPT/REJECT) with auto-cascade on rejection."""
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    try:
+        return await SubstituteDispatcher.handle_whatsapp_webhook(db=db, payload=payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/substitute/confirm-whatsapp", response_model=Dict[str, Any])
+async def confirm_substitute_whatsapp(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """Direct alias to webhook handler for programmatic confirmation and simulation."""
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    try:
+        return await SubstituteDispatcher.handle_whatsapp_webhook(db=db, payload=payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/substitute/pending-requests", response_model=Dict[str, Any])
+async def get_pending_substitute_requests():
+    """Returns active in-flight WhatsApp substitute dispatch requests."""
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    reqs = SubstituteDispatcher.get_pending_requests()
+    return {
+        "total_pending": len(reqs),
+        "requests": reqs
+    }
+
+
 @router.post("/exam/generate", response_model=Dict[str, Any])
 async def generate_exam_schedule(
     payload: Optional[Dict[str, Any]] = None,
