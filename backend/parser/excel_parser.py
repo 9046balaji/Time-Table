@@ -69,6 +69,8 @@ class ParsedResult:
     sections: Dict[str, List[ParsedSlot]] = field(default_factory=dict)
     faculty_mappings: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
     raw_entries: List[ParsedSlot] = field(default_factory=list)
+    teaching_assistants: List[Dict[str, Any]] = field(default_factory=list)
+    anomalies: List[str] = field(default_factory=list)
 
 
 class ExcelTimetableParser:
@@ -122,6 +124,12 @@ class ExcelTimetableParser:
 
         for sheet_name in wb.sheetnames:
             sheet = wb[sheet_name]
+            s_lower = sheet_name.lower().strip()
+            # GAP 14: Parse dedicated Teaching Assistants allocation sheet
+            if any(k in s_lower for k in ["teaching assistant", "ta workload", "ta allotment", "assistants"]):
+                result.teaching_assistants = self._parse_teaching_assistants_sheet(sheet)
+                continue
+
             if is_per_section_format:
                 self._parse_fourth_year_sheet(sheet, sheet_name, all_slots, sections_dict, faculty_map)
             else:
@@ -141,15 +149,102 @@ class ExcelTimetableParser:
         # onto the individual slots, leaving every ParsedSlot.faculty_list empty.
         # ConflictChecker keys HC-02 (faculty double-booking) off faculty_list, so
         # without this join the validator can never see a double-booked instructor.
-        self.attach_faculty_to_slots(all_slots, faculty_map)
+        self.attach_faculty_to_slots(all_slots, faculty_map, result.teaching_assistants)
 
         result.raw_entries = all_slots
         result.sections = sections_dict
         result.total_sections = len(sections_dict)
         result.total_slots = len(all_slots)
         result.faculty_mappings = faculty_map
+        # GAP 15: Heuristic preflight anomaly detection for ingested schedules
+        result.anomalies = self.detect_ingestion_anomalies(sections_dict)
 
         return result
+
+    @classmethod
+    def detect_ingestion_anomalies(cls, sections_dict: Dict[str, List[ParsedSlot]]) -> List[str]:
+        """GAP 15: Heuristic preflight anomaly detection for ingested schedules.
+        
+        Identifies historical workbook errors like Year 2 sections having 0 classes on Monday
+        (ROOMS TIME TABLE.xlsx drafting omission) or truncated section schedules.
+        """
+        anomalies: List[str] = []
+        for sec_name, slots in sections_dict.items():
+            if not slots:
+                anomalies.append(f"Anomaly: Section '{sec_name}' has 0 scheduled classes.")
+                continue
+
+            days_present = {s.day for s in slots if s.day}
+            sec_upper = sec_name.upper()
+
+            # GAP 15: Check Monday zero-classes anomaly on Year 2
+            is_year_2 = ("II " in sec_upper or "II_" in sec_upper or "II-" in sec_upper or sec_upper.startswith("II"))
+            if is_year_2 and "MON" not in days_present:
+                anomalies.append(
+                    f"Anomaly G15: Year 2 Section '{sec_name}' has 0 classes scheduled on Monday "
+                    "(Historical ROOMS TIME TABLE.xlsx drafting omission)."
+                )
+
+            # Check general weekday absence
+            for d in ["MON", "TUE", "WED", "THU", "FRI"]:
+                if d not in days_present:
+                    anomalies.append(f"Warning: Section '{sec_name}' has 0 classes scheduled on {d}.")
+
+            # Check weekly class count
+            if len(slots) < 12:
+                anomalies.append(f"Warning: Section '{sec_name}' has unusually low class count ({len(slots)} classes/week).")
+
+        return anomalies
+
+    def _parse_teaching_assistants_sheet(self, sheet: Any) -> List[Dict[str, Any]]:
+        """GAP 14: Parse the 'Teaching Assistants' sheet from allotment workbooks.
+        
+        Extracts assigned TAs with their assigned courses, years, programs, and section batches.
+        """
+        ta_records: List[Dict[str, Any]] = []
+        current_ta_name = ""
+        current_ta_prescribed = ""
+
+        max_r = sheet.max_row
+        for r in range(5, max_r + 1):
+            c1_val = sheet.cell(r, 1).value
+            c2_val = sheet.cell(r, 2).value
+            c3_val = sheet.cell(r, 3).value
+            c4_val = sheet.cell(r, 4).value  # Program
+            c5_val = sheet.cell(r, 5).value  # Year
+            c6_val = sheet.cell(r, 6).value  # Section(s)
+            c7_val = sheet.cell(r, 7).value  # Course name
+
+            # Check if this row begins a new TA
+            if c2_val is not None and str(c2_val).strip() and not any(k in str(c2_val).upper() for k in ["NAME", "FACULTY", "PRES"]):
+                current_ta_name = normalize_faculty_name(str(c2_val).strip())
+                current_ta_prescribed = str(c3_val or "").strip()
+
+            if not current_ta_name:
+                continue
+
+            course_name = str(c7_val or "").strip()
+            if not course_name or course_name.upper() in ["NONE", "-", "NAME OF THE COURSE", "TOTAL"]:
+                continue
+
+            prog = str(c4_val or "").strip()
+            year = str(c5_val or "").strip()
+            sec_raw = str(c6_val or "").strip()
+            sec_list = [s.strip() for s in sec_raw.split(",") if s.strip()]
+
+            clean_code, _ = normalize_subject_code(course_name)
+
+            ta_records.append({
+                "name": current_ta_name,
+                "prescribed_workload": current_ta_prescribed,
+                "program": prog,
+                "year": year,
+                "sections": sec_list,
+                "course_name": course_name,
+                "course_code": clean_code or course_name,
+            })
+
+        return ta_records
 
     @staticmethod
     def resolve_slot_faculty(section: str, subject_code: str,
@@ -176,20 +271,40 @@ class ExcelTimetableParser:
 
     @classmethod
     def attach_faculty_to_slots(cls, slots: List[ParsedSlot],
-                                faculty_map: Dict[str, Dict[str, List[str]]]) -> int:
-        """Attach legend faculty to slots. Returns how many got a definite instructor."""
+                                faculty_map: Dict[str, Dict[str, List[str]]],
+                                teaching_assistants: Optional[List[Dict[str, Any]]] = None) -> int:
+        """Attach legend faculty and teaching assistants to slots. Returns how many got a definite instructor."""
         resolved = 0
+        ta_lookup: Dict[Tuple[str, str], List[str]] = {}
+        if teaching_assistants:
+            for ta in teaching_assistants:
+                ta_name = ta.get("name")
+                c_code = str(ta.get("course_code") or "").upper()
+                c_name = str(ta.get("course_name") or "").upper()
+                yr = str(ta.get("year") or "").upper()
+                prog = str(ta.get("program") or "").upper()
+                for s_batch in ta.get("sections", []):
+                    ta_lookup.setdefault((f"{yr} {prog}-{s_batch}".upper(), c_code), []).append(ta_name)
+                    ta_lookup.setdefault((f"{yr} {prog} {s_batch}".upper(), c_code), []).append(ta_name)
+                    ta_lookup.setdefault((s_batch.upper(), c_code), []).append(ta_name)
+                    ta_lookup.setdefault((s_batch.upper(), c_name), []).append(ta_name)
+
         for slot in slots:
             names = cls.resolve_slot_faculty(slot.section, slot.subject_code, faculty_map)
+            # GAP 14: If lab slot, append assigned TA to candidates pool
+            if (slot.subject_type == "P" or "(P)" in slot.subject_code) and ta_lookup:
+                sec_upper = slot.section.upper()
+                sub_bare = re.sub(r"\((?:L|P|T|T&P)\)$", "", slot.subject_code).strip().upper()
+                for (s_key, c_key), ta_names in ta_lookup.items():
+                    if (s_key in sec_upper) and (c_key in sub_bare or sub_bare in c_key):
+                        for ta_n in ta_names:
+                            if ta_n not in names:
+                                names = list(names) + [ta_n]
+
             if not names:
                 continue
             slot.faculty_candidates = names
-            # Only assert an instructor when the legend names exactly one. For a
-            # shared subject the legend lists every instructor teaching it across
-            # the section group; asserting all of them would tell HC-02 that four
-            # people teach the same slot at once and fabricate double-bookings.
-            # Measured on V5: asserting the whole pool reports 213 faculty clashes
-            # against 1 real one.
+            # Only assert an instructor when the legend names exactly one.
             if len(names) == 1 and not slot.faculty_list:
                 slot.faculty_list = list(names)
             if slot.faculty_list:

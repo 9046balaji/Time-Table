@@ -788,6 +788,22 @@ class CPSATSolver:
 
             obj_terms.append(var * cost)
 
+        # GAP 13 & Micro-Pattern 8: Student Schedule Compactness / Swiss-Cheese Prevention
+        # Penalize 1-hour holes in core student schedules (e.g., classes at P3 & P5 but empty P4,
+        # or classes at P6 & P8 but empty P7) while respecting P2 sandwich breather and P8 quiet hour.
+        for sec in sections:
+            s_id = sec["id"]
+            for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
+                for (p_start, p_end, p_hole) in ((3, 5, 4), (6, 8, 7)):
+                    v_start_list = vars_by_sec_slot.get((s_id, f"{day}_{p_start}"), [])
+                    v_end_list = vars_by_sec_slot.get((s_id, f"{day}_{p_end}"), [])
+                    v_hole_list = vars_by_sec_slot.get((s_id, f"{day}_{p_hole}"), [])
+
+                    if v_start_list and v_end_list and v_hole_list:
+                        hole_active = model.NewBoolVar(f"swiss_hole_{s_id}_{day}_{p_hole}")
+                        # If start=1 and end=1 but hole=0: 1 + 1 - 0 - 1 = 1 <= hole_active
+                        model.Add(hole_active >= sum(v_start_list) + sum(v_end_list) - sum(v_hole_list) - 1)
+                        obj_terms.append(hole_active * 25)
 
         if obj_terms:
             model.Minimize(sum(obj_terms))
