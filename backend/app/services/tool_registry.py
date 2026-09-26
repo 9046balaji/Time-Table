@@ -264,6 +264,22 @@ class ToolRegistry:
         if not explanations:
             explanations.append("No hard constraint violations detected. Schedule is feasible.")
 
+        ranked_rules = []
+        try:
+            from app.services.conflict_priority_ranker import ConflictPriorityRanker
+            from app.services.multi_agent_scheduler import AgentCritique
+            critiques = []
+            if report.room_clashes > 0:
+                critiques.append(AgentCritique("ValidatorAgent", "HC-01_ROOM_CLASH", "HARD_VETO", f"{report.room_clashes} room clashes"))
+            if report.faculty_clashes > 0:
+                critiques.append(AgentCritique("ValidatorAgent", "HC-02_FACULTY_DOUBLE_BOOK", "HARD_VETO", f"{report.faculty_clashes} faculty double bookings"))
+            if report.student_clashes > 0:
+                critiques.append(AgentCritique("ValidatorAgent", "HC-03_SECTION_CLASH", "HARD_VETO", f"{report.student_clashes} section clashes"))
+            ranked = ConflictPriorityRanker.rank_critiques(critiques)
+            ranked_rules = [c.rule_id for c in ranked]
+        except Exception:
+            pass
+
         return {
             "is_infeasible": report.total_hard_violations > 0,
             "total_hard_violations": report.total_hard_violations,
@@ -271,6 +287,7 @@ class ToolRegistry:
             "faculty_clashes": report.faculty_clashes,
             "student_clashes": report.student_clashes,
             "diagnostic_summary": "; ".join(explanations),
+            "priority_bottlenecks": ranked_rules,
             "explanations": explanations
         }
 
@@ -516,14 +533,45 @@ class ToolRegistry:
         original_entries = tt_data.get("entries", [])
         rooms = await ToolRegistry.get_rooms(db)
 
-        from backend.solver.csat_solver import CPSATSolver
-        solver = CPSATSolver()
-        repair_res = solver.solve_local_repair(
-            current_entries=original_entries,
-            available_rooms=rooms,
-            disrupted_room_code=room_code,
-            disrupted_faculty_name=faculty_name
-        )
+        repair_res = None
+        # Try bounded LNS repair with AgentNegotiatedLNS first (Enhancement 2 & Upgrade 3)
+        try:
+            from app.services.agent_lns_negotiator import AgentNegotiatedLNS
+            from backend.solver.lns_repair_solver import LearnedLNSRepairSolver
+            target_slot = None
+            for e in original_entries:
+                if room_code and (e.get("room") == room_code or e.get("roomCode") == room_code):
+                    target_slot = e
+                    break
+                if faculty_name and (faculty_name in str(e.get("faculty", ""))):
+                    target_slot = e
+                    break
+            if target_slot:
+                unfrozen_ids = AgentNegotiatedLNS.negotiate_lns_neighborhood(
+                    disrupted_slot=target_slot,
+                    all_entries=original_entries,
+                    max_unfrozen=6
+                )
+                lns_out = LearnedLNSRepairSolver.solve_bounded_local_repair(
+                    all_entries=original_entries,
+                    unfrozen_slot_ids=unfrozen_ids,
+                    available_rooms=rooms,
+                    timeout_seconds=4.0
+                )
+                if lns_out.get("status") in ("OPTIMAL", "FEASIBLE") and lns_out.get("moved_count", 0) > 0:
+                    repair_res = lns_out
+        except Exception:
+            pass
+
+        if not repair_res or not repair_res.get("entries"):
+            from backend.solver.csat_solver import CPSATSolver
+            solver = CPSATSolver()
+            repair_res = solver.solve_local_repair(
+                current_entries=original_entries,
+                available_rooms=rooms,
+                disrupted_room_code=room_code,
+                disrupted_faculty_name=faculty_name
+            )
 
         repaired_entries = repair_res.get("entries", [])
         validation = await ToolRegistry.detect_conflicts(db, repaired_entries)
