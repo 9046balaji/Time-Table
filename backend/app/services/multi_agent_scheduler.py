@@ -1,5 +1,6 @@
 import time
 import re
+import asyncio
 from typing import List, Dict, Any, Optional, Tuple, Set
 from dataclasses import dataclass, field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +10,17 @@ from app.models.agent import AgentSession, AgentEvent, AgentDecision
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.tool_registry import ToolRegistry
+try:
+    from app.services.conflict_priority_ranker import ConflictPriorityRanker
+    from app.services.agent_lns_negotiator import AgentNegotiatedLNS
+except (ImportError, ModuleNotFoundError):
+    try:
+        from backend.app.services.conflict_priority_ranker import ConflictPriorityRanker
+        from backend.app.services.agent_lns_negotiator import AgentNegotiatedLNS
+    except (ImportError, ModuleNotFoundError):
+        ConflictPriorityRanker = None
+        AgentNegotiatedLNS = None
+
 try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
@@ -473,6 +485,46 @@ class LabTechInfraAgent:
         )
 
 
+class ValidatorAgent:
+    """The 7th agent and absolute mathematical ground-truth gatekeeper using ConflictChecker."""
+
+    AGENT_NAME = "ValidatorAgent"
+
+    @classmethod
+    def audit(cls, slots: List[Dict[str, Any]]) -> List[AgentCritique]:
+        checker = ConflictChecker()
+        report = checker.detect(slots)
+        critiques = []
+        if report.total_hard_violations > 0:
+            critiques.append(AgentCritique(
+                agent_name=cls.AGENT_NAME,
+                rule_id="HC-00_MATHEMATICAL_INTEGRITY",
+                severity="HARD_VETO",
+                message=f"ConflictChecker detected {report.total_hard_violations} hard clashes ({report.room_clashes} room, {report.faculty_clashes} faculty, {report.student_clashes} section).",
+                suggested_action="Execute bounded CP-SAT local repair to eliminate all physical clashes.",
+                affected_slot=None
+            ))
+        return critiques
+
+    @classmethod
+    def cast_vote(cls, slots: List[Dict[str, Any]]) -> AgentVote:
+        checker = ConflictChecker()
+        report = checker.detect(slots)
+        passed = (report.total_hard_violations == 0)
+        return AgentVote(
+            agent_name=cls.AGENT_NAME,
+            vote="APPROVE" if passed else "REJECT",
+            has_veto_power=True,
+            violations_detected=report.total_hard_violations,
+            rationale=f"Ground truth verified: {report.total_hard_violations} hard clashes." if passed else f"VETO: {report.total_hard_violations} hard clashes detected.",
+            metrics={
+                "room_clashes": report.room_clashes,
+                "faculty_clashes": report.faculty_clashes,
+                "student_clashes": report.student_clashes
+            }
+        )
+
+
 class MasterArbiterAgent:
     """
     Orchestrates the 7-agent collaborative synthesis loop, coordinates peer dispute resolution,
@@ -560,13 +612,16 @@ class MasterArbiterAgent:
                     "message": f"Peer negotiation Round {round_idx}: Collecting critiques across all 7 agents..."
                 })
 
-            # Run peer audits across all specialized agents
-            critiques_curriculum = SectionCurriculumAgent.audit(candidate_entries)
-            critiques_faculty = FacultyWorkloadAgent.audit(candidate_entries)
-            critiques_venue = VenueBlockAgent.audit(candidate_entries)
-            critiques_temporal = TemporalFlowAgent.audit(candidate_entries)
-            critiques_welfare = StudentWelfareAgent.audit(candidate_entries)
-            critiques_infra = LabTechInfraAgent.audit(candidate_entries)
+            # Asynchronous Concurrent Peer Audits across specialized agents (Enhancement 5)
+            critiques_curriculum, critiques_faculty, critiques_venue, \
+            critiques_temporal, critiques_welfare, critiques_infra = await asyncio.gather(
+                asyncio.to_thread(SectionCurriculumAgent.audit, candidate_entries),
+                asyncio.to_thread(FacultyWorkloadAgent.audit, candidate_entries),
+                asyncio.to_thread(VenueBlockAgent.audit, candidate_entries),
+                asyncio.to_thread(TemporalFlowAgent.audit, candidate_entries),
+                asyncio.to_thread(StudentWelfareAgent.audit, candidate_entries),
+                asyncio.to_thread(LabTechInfraAgent.audit, candidate_entries),
+            )
 
             all_critiques = (
                 critiques_curriculum + critiques_faculty + critiques_venue +
@@ -586,25 +641,26 @@ class MasterArbiterAgent:
                 rooms = await ToolRegistry.get_rooms(self.db)
                 solver = CPSATSolver()
 
-                # Root-Cause Dispute Triage (Upgrade 6 & BOT-03 Fix)
-                # Prioritize root structural bottlenecks over minor downstream symptoms
-                def _veto_priority_score(critique):
-                    score = 10
-                    slot = critique.affected_slot or {}
-                    if "Room" in critique.message or slot.get("room"):
-                        score += 30
-                    if "Faculty" in critique.message or slot.get("faculty"):
-                        score += 40
-                    return score
+                # Root-Cause Dispute Triage (Enhancement 3: Structural Priority Weighting Engine)
+                if ConflictPriorityRanker:
+                    sorted_vetoes = ConflictPriorityRanker.rank_critiques(hard_vetoes)
+                    primary_conflict = ConflictPriorityRanker.select_root_bottleneck(hard_vetoes)
+                else:
+                    sorted_vetoes = hard_vetoes
+                    primary_conflict = hard_vetoes[0]
 
-                sorted_vetoes = sorted(hard_vetoes, key=_veto_priority_score, reverse=True)
-                primary_conflict = sorted_vetoes[0]
-
-                # Identify affected slots for bounded LNS repair
+                # Enhancement 2: Agent-Negotiated LNS Destroy Voting
                 unfrozen_slot_ids = set()
-                for v in sorted_vetoes[:3]:
-                    if v.affected_slot and v.affected_slot.get("id"):
-                        unfrozen_slot_ids.add(str(v.affected_slot["id"]))
+                if AgentNegotiatedLNS:
+                    unfrozen_slot_ids = AgentNegotiatedLNS.negotiate_from_critiques(
+                        ranked_critiques=sorted_vetoes,
+                        all_entries=candidate_entries,
+                        max_unfrozen=6
+                    )
+                else:
+                    for v in sorted_vetoes[:3]:
+                        if v.affected_slot and v.affected_slot.get("id"):
+                            unfrozen_slot_ids.add(str(v.affected_slot["id"]))
 
                 repair_result = None
                 if unfrozen_slot_ids:
@@ -653,25 +709,16 @@ class MasterArbiterAgent:
                 self._log_event(self.AGENT_NAME, "ALL", "CONVERGENCE", f"Multi-Agent negotiations converged successfully at Round {round_idx} with 0 hard vetoes.")
                 break
 
-        # Final Consensus Voting Gate (Unanimous 7/7 Signed Consensus)
-        vote_curriculum = SectionCurriculumAgent.cast_vote(candidate_entries)
-        vote_faculty = FacultyWorkloadAgent.cast_vote(candidate_entries)
-        vote_venue = VenueBlockAgent.cast_vote(candidate_entries)
-        vote_temporal = TemporalFlowAgent.cast_vote(candidate_entries)
-        vote_welfare = StudentWelfareAgent.cast_vote(candidate_entries)
-        vote_infra = LabTechInfraAgent.cast_vote(candidate_entries)
-
-        # Validator Ground-Truth
-        checker = ConflictChecker()
-        report = checker.detect(candidate_entries)
-        val_passed = (report.total_hard_violations == 0)
-        vote_validator = AgentVote(
-            agent_name="ValidatorAgent",
-            vote="APPROVE" if val_passed else "REJECT",
-            has_veto_power=True,
-            violations_detected=report.total_hard_violations,
-            rationale=f"Ground truth verified: {report.total_hard_violations} hard clashes." if val_passed else f"VETO: {report.total_hard_violations} hard clashes detected.",
-            metrics={"room_clashes": report.room_clashes, "faculty_clashes": report.faculty_clashes, "student_clashes": report.student_clashes}
+        # Final Consensus Voting Gate (Concurrent 7/7 Signed Consensus)
+        vote_curriculum, vote_faculty, vote_venue, vote_temporal, \
+        vote_welfare, vote_infra, vote_validator = await asyncio.gather(
+            asyncio.to_thread(SectionCurriculumAgent.cast_vote, candidate_entries),
+            asyncio.to_thread(FacultyWorkloadAgent.cast_vote, candidate_entries),
+            asyncio.to_thread(VenueBlockAgent.cast_vote, candidate_entries),
+            asyncio.to_thread(TemporalFlowAgent.cast_vote, candidate_entries),
+            asyncio.to_thread(StudentWelfareAgent.cast_vote, candidate_entries),
+            asyncio.to_thread(LabTechInfraAgent.cast_vote, candidate_entries),
+            asyncio.to_thread(ValidatorAgent.cast_vote, candidate_entries),
         )
 
         final_votes = [

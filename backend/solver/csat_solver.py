@@ -11,11 +11,19 @@ try:
     from backend.solver.campus_spatial_matrix import CampusSpatialMatrix
     from backend.solver.hopcroft_karp_rooms import HopcroftKarpRoomAssigner
     from backend.solver.combined_cohorts import get_official_combined_groups, get_section_anchor_room
+    from backend.solver.conflict_explainer import SolverConflictExplainer
+    from backend.solver.reified_relaxation import ReifiedRelaxationManager
 except (ImportError, ModuleNotFoundError):
     from solver.constraints import ConstraintRules
     from solver.campus_spatial_matrix import CampusSpatialMatrix
     from solver.hopcroft_karp_rooms import HopcroftKarpRoomAssigner
     from solver.combined_cohorts import get_official_combined_groups, get_section_anchor_room
+    try:
+        from solver.conflict_explainer import SolverConflictExplainer
+        from solver.reified_relaxation import ReifiedRelaxationManager
+    except (ImportError, ModuleNotFoundError):
+        SolverConflictExplainer = None
+        ReifiedRelaxationManager = None
 
 
 
@@ -1118,6 +1126,33 @@ class CPSATSolver:
             timeout_seconds=timeout_seconds,
             max_displacement_radius=max_displacement_radius,
         )
+
+    @classmethod
+    def diagnose_infeasibility(
+        cls,
+        model: Any,
+        assumption_literals: List[Any],
+        literal_descriptions: Dict[int, str]
+    ) -> List[str]:
+        """
+        Diagnoses mathematical conflict core from CP-SAT assumption literals (Enhancement 1).
+        """
+        if SolverConflictExplainer is None:
+            return ["SolverConflictExplainer module unavailable."]
+        return SolverConflictExplainer.diagnose_infeasibility(
+            model=model,
+            assumption_literals=assumption_literals,
+            literal_descriptions=literal_descriptions
+        )
+
+    @classmethod
+    def create_reification_manager(cls, model: Any) -> Any:
+        """
+        Instantiates dynamic reified relaxation manager for over-constrained solving (Enhancement 4).
+        """
+        if ReifiedRelaxationManager is None:
+            return None
+        return ReifiedRelaxationManager(model)
 
 
 # Module-level aliases
