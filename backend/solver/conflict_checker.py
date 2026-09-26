@@ -53,6 +53,8 @@ class ClashReport:
     room_type_clashes: int = 0
     lab_continuity_clashes: int = 0
     special_slot_clashes: int = 0
+    leadership_morning_clashes: int = 0
+    lab_start_period_clashes: int = 0
     total_hard_violations: int = 0
     details: List[ClashDetail] = field(default_factory=list)
 
@@ -337,11 +339,69 @@ class ConflictChecker:
             + report.break_clashes
         )
         if check_extended_rules:
+            # Normalize entries to dict format for constraint auditors
+            dict_slots = [
+                s if isinstance(s, dict) else {
+                    "day": self._get_attr(s, "day"),
+                    "period": self._get_attr(s, "period"),
+                    "section": self._get_attr(s, "section"),
+                    "sectionName": self._get_attr(s, "section"),
+                    "subject": self._get_attr(s, "subject_code") or self._get_attr(s, "subject"),
+                    "subject_code": self._get_attr(s, "subject_code") or self._get_attr(s, "subject"),
+                    "subject_type": self._get_attr(s, "subject_type") or self._get_attr(s, "type") or "L",
+                    "faculty": self._get_attr(s, "faculty") or self._get_attr(s, "faculty_name"),
+                    "facultyName": self._get_attr(s, "faculty") or self._get_attr(s, "faculty_name"),
+                    "room": self._get_attr(s, "room") or self._get_attr(s, "room_code"),
+                    "roomCode": self._get_attr(s, "room") or self._get_attr(s, "room_code"),
+                }
+                for s in slots
+            ]
+
+            # HC-11: Leadership Morning Exclusion Audit
+            lead_audit = ConstraintRules.audit_leadership_morning_exclusion(dict_slots)
+            report.leadership_morning_clashes = lead_audit.get("violations_count") if "violations_count" in lead_audit else (lead_audit.get("morning_p1_p2_slots") or len(lead_audit.get("violations", [])))
+            for v in lead_audit.get("violations", []):
+                report.details.append(
+                    ClashDetail(
+                        clash_type="LEADERSHIP_MORNING",
+                        day=str(v.get("day", "")),
+                        period=int(v.get("period", 1)),
+                        key=str(v.get("faculty", "")),
+                        section_a=str(v.get("section", "")),
+                        subject_a=str(v.get("subject", "")),
+                        section_b="",
+                        subject_b="",
+                        message=f"[LEADERSHIP_MORNING] {v.get('day')} Period-{v.get('period')}: Leadership {v.get('faculty')} scheduled in morning P1/P2 for {v.get('section')} ({v.get('subject')})",
+                        is_violation=True,
+                    )
+                )
+
+            # HC-08: Laboratory Starting Period Invariant Audit
+            lab_audit = ConstraintRules.audit_lab_starting_periods(dict_slots)
+            report.lab_start_period_clashes = lab_audit.get("violations_count", 0)
+            for v in lab_audit.get("violations", []):
+                report.details.append(
+                    ClashDetail(
+                        clash_type="LAB_START_PERIOD",
+                        day=str(v.get("day", "")),
+                        period=int(v.get("start_period", 1)),
+                        key=str(v.get("room", "")),
+                        section_a=str(v.get("section", "")),
+                        subject_a=str(v.get("subject", "")),
+                        section_b="",
+                        subject_b="",
+                        message=f"[LAB_START_PERIOD] {v.get('day')} Period-{v.get('start_period')}, Room {v.get('room')}: {v.get('reason')}",
+                        is_violation=True,
+                    )
+                )
+
             report.total_hard_violations += (
                 report.capacity_clashes
                 + report.room_type_clashes
                 + report.lab_continuity_clashes
                 + report.special_slot_clashes
+                + report.leadership_morning_clashes
+                + report.lab_start_period_clashes
             )
         return report
 

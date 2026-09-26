@@ -23,7 +23,7 @@ async def test_section_curriculum_agent_audit():
     # 1. Valid slots
     valid_slots = [
         {"section": "II AIML A", "day": "MON", "period": 1, "subject": "SFCDS", "type": "L"},
-        {"section": "II AIML A", "day": "WED", "period": 7, "subject": "MINORS/HONORS", "type": "SPECIAL"},
+        {"section": "II AIML A", "day": "THU", "period": 8, "subject": "MINORS/HONORS", "type": "SPECIAL"},
         {"section": "II AIML A", "day": "THU", "period": 7, "subject": "MINORS/HONORS", "type": "SPECIAL"},
         {"section": "II AIML A", "day": "FRI", "period": 4, "subject": "LIBRARY", "type": "LIBRARY"},
     ]

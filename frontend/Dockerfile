@@ -1,15 +1,18 @@
+# syntax=docker/dockerfile:1
+
 # ==========================================
-# Stage 1: Install production dependencies only
+# Stage 1: Install dependencies with npm cache mount
 # ==========================================
 FROM node:20-alpine AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
-RUN npm ci --legacy-peer-deps
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --legacy-peer-deps
 
 # ==========================================
-# Stage 2: Build Next.js standalone application
+# Stage 2: Build Next.js standalone application with Next.js cache mount
 # ==========================================
 FROM node:20-alpine AS builder
 WORKDIR /app
@@ -20,7 +23,8 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NODE_ENV=production
 
-RUN npm run build
+RUN --mount=type=cache,target=/app/.next/cache \
+    npm run build
 
 # ==========================================
 # Stage 3: Minimal & Secure Production Runner

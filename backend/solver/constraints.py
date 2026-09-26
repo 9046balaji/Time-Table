@@ -13,6 +13,26 @@ class ConstraintRules:
     CLASSROOM_TYPES: Set[str] = {"classroom", "seminar_hall", "lecture_hall"}
     GPU_LAB_TYPES: Set[str] = {"gpu_lab"}
 
+    LAB_SUBJECTS: Set[str] = {
+        "LAB", "PRACTICAL", "WORKSHOP", "PROJECT", "SEMINAR", "INTERNSHIP",
+        "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
+        "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
+    }
+    CLASSROOM_ROOMS: Set[str] = {
+        "NB607", "NB614", "NB618", "NB514-A", "NB514-B", "NB518", "NB418", "NB218",
+        "NB402", "NB502", "NB602", "NB619", "607", "614", "618", "514A", "514B",
+        "518", "418", "218", "402", "502", "602", "619", "NB514A", "NB514B"
+    }
+    LAB_ROOMS: Set[str] = {
+        "AFTF-12", "AFTF-13", "AFTF-14", "AFTF-15", "AFTF-16", "AFTF-17",
+        "AFTF-01", "AFTF-02", "AFTF-03", "AFTF-04", "AFTF-05", "AFTF-06",
+        "AFTF12", "AFTF13", "AFTF14", "AFTF15", "AFTF16", "AFTF17",
+        "AFTF01", "AFTF02", "AFTF03", "AFTF04", "AFTF05", "AFTF06",
+        "NBL-1", "NBL-2", "NBL-3", "NBL-4", "NBL-5", "NBL-6",
+        "NBL1", "NBL2", "NBL3", "NBL4", "NBL5", "NBL6",
+        "NBL-01", "NBL-02", "NBL-03", "NBL-04", "NBL-05", "NBL-06",
+    }
+
     # Special slots that cannot have normal subject classes
     BLOCKED_SLOT_TIMES: Set[str] = {
         "09:55-10:10", "12:40-13:40", "09:55-10:10 AM", "12:40-01:40 PM"
@@ -425,8 +445,28 @@ class ConstraintRules:
     # Leadership role title keywords for HC-11 Morning Exclusion
     LEADERSHIP_ROLE_KEYWORDS: Tuple[str, ...] = (
         "DEAN", "HOD", "HEAD OF", "ACADEMIC LEAD", "SENIOR PROF",
-        "SR. PROF", "PROFESSOR I", "DIRECTOR", "PRINCIPAL"
+        "SR. PROF", "SR PROF", "PROFESSOR I", "DIRECTOR", "PRINCIPAL",
+        "CHANCELLOR", "VICE CHANCELLOR"
     )
+
+    # Concrete Verified Leadership Faculty Names (Section 1.2 & Ground Truth)
+    LEADERSHIP_FACULTY_NAMES: Set[str] = {
+        "DR. D. VENKATESULU", "VENKATESULU", "D. VENKATESULU",
+        "DR. M. NIRUPAMA BHAT", "NIRUPAMA BHAT", "NIRUPAMA", "M. NIRUPAMA BHAT",
+        "DR. B. JYOSTNA DEVI", "JYOSTNA DEVI", "JYOSTNA", "B. JYOSTNA DEVI",
+        "DR. EVA PATEL", "EVA PATEL",
+        "PROF. P. L. N. VARMA", "P. L. N. VARMA", "P L N VARMA", "VARMA", "PLN VARMA"
+    }
+
+    @classmethod
+    def is_leadership_faculty(cls, faculty_name_or_role: Optional[str]) -> bool:
+        """Determines if a faculty member belongs to the senior leadership cadre."""
+        if not faculty_name_or_role:
+            return False
+        name_upper = cls.normalize_string(faculty_name_or_role)
+        if any(leader in name_upper for leader in cls.LEADERSHIP_FACULTY_NAMES):
+            return True
+        return any(k in name_upper for k in cls.LEADERSHIP_ROLE_KEYWORDS)
 
     @classmethod
     def check_leadership_morning_exclusion(cls, faculty_name_or_role: Optional[str], period: int) -> bool:
@@ -437,9 +477,51 @@ class ConstraintRules:
         """
         if period not in (1, 2) or not faculty_name_or_role:
             return True
-        name_upper = cls.normalize_string(faculty_name_or_role)
-        is_leader = any(k in name_upper for k in cls.LEADERSHIP_ROLE_KEYWORDS)
-        return not is_leader
+        return not cls.is_leadership_faculty(faculty_name_or_role)
+
+    @classmethod
+    def audit_leadership_morning_exclusion(
+        cls, slots: List[Dict[str, Any]], leadership_names: Optional[Set[str]] = None
+    ) -> Dict[str, Any]:
+        """
+        HC-11 / Section 1: Executive & Administrative Leadership Morning Exclusion Audit.
+        - Deans, HoDs, Academic Leads, Senior Professors have 0.0% teaching in P1-P2 (08:15–09:55 AM).
+        - Their teaching slots strictly begin from Period 3 onwards (>= 10:10 AM).
+        """
+        target_leaders = leadership_names or cls.LEADERSHIP_FACULTY_NAMES
+        leadership_slots = []
+        violations = []
+
+        for s in slots:
+            fname = str(s.get("faculty") or s.get("facultyName") or "")
+            if not fname or fname in cls.IGNORED_FACULTY_NAMES:
+                continue
+            is_leader = cls.is_leadership_faculty(fname) or any(l in fname.upper() for l in target_leaders)
+            if is_leader:
+                period = int(s.get("period") or 1)
+                leadership_slots.append(s)
+                if period in (1, 2):
+                    violations.append({
+                        "faculty": fname,
+                        "day": s.get("day"),
+                        "period": period,
+                        "subject": s.get("subject_code") or s.get("subject"),
+                        "section": s.get("section") or s.get("sectionName"),
+                        "reason": f"Leadership faculty scheduled in morning Period {period} (HC-11 violation)",
+                    })
+
+        total_leadership_classes = len(leadership_slots)
+        p1_p2_count = len(violations)
+        compliance_pct = round(((total_leadership_classes - p1_p2_count) / max(1, total_leadership_classes)) * 100.0, 1)
+
+        return {
+            "total_leadership_slots": total_leadership_classes,
+            "morning_p1_p2_slots": p1_p2_count,
+            "violations_count": p1_p2_count,
+            "compliance_pct": compliance_pct,
+            "is_compliant": p1_p2_count == 0,
+            "violations": violations[:15],
+        }
 
     @classmethod
     def check_lab_start_period_invariant(cls, period: int, duration_slots: int = 2) -> bool:
@@ -452,6 +534,203 @@ class ConstraintRules:
         if duration_slots >= 3:
             return period in (3, 6)
         return period in (1, 3, 4, 6, 7)
+
+    @classmethod
+    def audit_lab_starting_periods(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        HC-08 Refinement / Section 2: Laboratory Starting Period Invariant Audit.
+        - 2h Labs can ONLY start at Periods 1, 3, 4, 6, 7.
+        - 3h Labs can ONLY start at Periods 3 or 6.
+        - Labs NEVER start at Period 2 (hits Morning Break), Period 5 (hits Lunch), or Period 8 (day end).
+        - Zero labs cross the morning break (09:55-10:10) or lunch break (12:40-13:40).
+        """
+        # Group lab slots by (section, day, room, subject)
+        lab_slots_by_session: Dict[Tuple[str, str, str, str], List[int]] = {}
+        for s in slots:
+            sub = str(s.get("subject_code") or s.get("subject") or "")
+            stype = str(s.get("subject_type") or s.get("type") or "L")
+            if not cls.is_lab_subject(sub, stype):
+                continue
+            sec = str(s.get("section") or s.get("sectionName") or "")
+            day = str(s.get("day") or "")
+            room = str(s.get("room") or s.get("roomCode") or "")
+            period = int(s.get("period") or 1)
+            lab_slots_by_session.setdefault((sec, day, room, sub), []).append(period)
+
+        total_sessions = 0
+        violations = []
+        break_lunch_crossings = 0
+
+        for (sec, day, room, sub), periods in lab_slots_by_session.items():
+            sorted_p = sorted(set(periods))
+            # Find contiguous blocks of lab periods
+            current_block = [sorted_p[0]]
+            blocks = []
+            for i in range(1, len(sorted_p)):
+                if sorted_p[i] == sorted_p[i - 1] + 1:
+                    current_block.append(sorted_p[i])
+                else:
+                    blocks.append(current_block)
+                    current_block = [sorted_p[i]]
+            blocks.append(current_block)
+
+            for blk in blocks:
+                total_sessions += 1
+                start_p = blk[0]
+                duration = len(blk)
+
+                # Check starting period rules
+                is_valid_start = cls.check_lab_start_period_invariant(start_p, duration)
+                if not is_valid_start:
+                    violations.append({
+                        "section": sec,
+                        "day": day,
+                        "room": room,
+                        "subject": sub,
+                        "start_period": start_p,
+                        "duration": duration,
+                        "reason": f"Lab session of {duration}h starts at invalid Period {start_p}",
+                    })
+
+                # Check break crossings (P2 to P3 crosses 09:55 morning break)
+                if 2 in blk and 3 in blk:
+                    break_lunch_crossings += 1
+                    violations.append({
+                        "section": sec,
+                        "day": day,
+                        "room": room,
+                        "subject": sub,
+                        "start_period": start_p,
+                        "duration": duration,
+                        "reason": "Lab session crosses mandatory Morning Break (09:55-10:10)",
+                    })
+
+                # Check lunch crossings (P5 to P6 crosses 12:40 lunch break)
+                if 5 in blk and 6 in blk:
+                    break_lunch_crossings += 1
+                    violations.append({
+                        "section": sec,
+                        "day": day,
+                        "room": room,
+                        "subject": sub,
+                        "start_period": start_p,
+                        "duration": duration,
+                        "reason": "Lab session crosses mandatory Lunch Interval (12:40-13:40)",
+                    })
+
+        compliant_sessions = total_sessions - len(violations)
+        compliance_pct = round((compliant_sessions / max(1, total_sessions)) * 100.0, 1) if total_sessions else 100.0
+
+        return {
+            "total_lab_sessions": total_sessions,
+            "compliant_sessions": compliant_sessions,
+            "violations_count": len(violations),
+            "break_lunch_crossings": break_lunch_crossings,
+            "compliance_pct": compliance_pct,
+            "is_compliant": len(violations) == 0,
+            "violations": violations[:15],
+        }
+
+    # ---------------------------------------------------------------------------
+    # SC-06 & Section 4: Diurnal Pedagogical Shift Audit
+    # ---------------------------------------------------------------------------
+    @classmethod
+    def audit_diurnal_pedagogical_shift(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        SC-06 & Section 4: Diurnal Pedagogical Shift Audit.
+        - Morning Peak (P3-P5: 10:10-12:40): 75.3% Theory Lectures (Core Engineering).
+        - Afternoon Active Learning (P6-P8: 13:40-16:05): 73.7% Active sessions
+          (Labs, Tutorials, Placement/CRT Training, Minors/Honors), Theory <= 26.3%.
+        - Foundational Morning (P1-P2: 08:15-09:55): 52.9% non-lecture sessions.
+        """
+        morning_slots = [s for s in slots if int(s.get("period") or 1) in (3, 4, 5)]
+        afternoon_slots = [s for s in slots if int(s.get("period") or 1) in (6, 7, 8)]
+        early_morning_slots = [s for s in slots if int(s.get("period") or 1) in (1, 2)]
+
+        def is_theory_slot(s: Dict[str, Any]) -> bool:
+            sub = str(s.get("subject_code") or s.get("subject") or "").upper()
+            stype = str(s.get("subject_type") or s.get("type") or "L").upper()
+            if cls.is_lab_subject(sub, stype):
+                return False
+            if any(k in sub for k in ("CRT", "PROJECT", "SL/EL", "SL_EL", "LIB", "MINOR", "HONOR", "TUT")):
+                return False
+            return stype in ("L", "THEORY", "LECTURE")
+
+        morning_theory = sum(1 for s in morning_slots if is_theory_slot(s))
+        morning_theory_pct = round((morning_theory / max(1, len(morning_slots))) * 100.0, 1)
+
+        afternoon_theory = sum(1 for s in afternoon_slots if is_theory_slot(s))
+        afternoon_active = len(afternoon_slots) - afternoon_theory
+        afternoon_active_pct = round((afternoon_active / max(1, len(afternoon_slots))) * 100.0, 1)
+        afternoon_theory_pct = round((afternoon_theory / max(1, len(afternoon_slots))) * 100.0, 1)
+
+        early_theory = sum(1 for s in early_morning_slots if is_theory_slot(s))
+        early_non_lecture = len(early_morning_slots) - early_theory
+        early_non_lecture_pct = round((early_non_lecture / max(1, len(early_morning_slots))) * 100.0, 1)
+
+        # Baseline alignment: Morning Theory >= 50% and Afternoon Active >= 50%
+        is_compliant = morning_theory_pct >= 50.0 and afternoon_active_pct >= 50.0
+
+        return {
+            "morning_p3_p5_total": len(morning_slots),
+            "morning_theory_slots": morning_theory,
+            "morning_theory_pct": morning_theory_pct,
+            "afternoon_p6_p8_total": len(afternoon_slots),
+            "afternoon_active_slots": afternoon_active,
+            "afternoon_active_pct": afternoon_active_pct,
+            "afternoon_theory_pct": afternoon_theory_pct,
+            "early_morning_p1_p2_total": len(early_morning_slots),
+            "early_non_lecture_pct": early_non_lecture_pct,
+            "is_compliant": is_compliant,
+        }
+
+    # ---------------------------------------------------------------------------
+    # SC-09 & Section 5.1: Junior & Contract Faculty Morning Loading Pattern
+    # ---------------------------------------------------------------------------
+    JUNIOR_CADRE_KEYWORDS: Tuple[str, ...] = (
+        "ASST", "ASSISTANT", "CONTRACT", "ASSOCIATE", "TEACHING ASSOCIATE", "TA"
+    )
+
+    @classmethod
+    def audit_junior_faculty_morning_loading(
+        cls, slots: List[Dict[str, Any]], faculty_cadre_map: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
+        """
+        SC-09 & Section 5.1: Junior & Contract Faculty Morning Loading Pattern.
+        - Junior Assistant Professors, Contract Faculty, and TAs absorb > 70% of
+          faculty-led Period 1 and Period 2 laboratory and tutorial teaching.
+        - Senior leadership has 0.0% allocation in P1-P2.
+        """
+        p1_p2_faculty_slots = [
+            s for s in slots
+            if int(s.get("period") or 1) in (1, 2)
+            and (s.get("faculty") or s.get("facultyName"))
+            and (s.get("faculty") or s.get("facultyName")) not in cls.IGNORED_FACULTY_NAMES
+        ]
+
+        junior_count = 0
+        senior_leader_count = 0
+
+        for s in p1_p2_faculty_slots:
+            fname = str(s.get("faculty") or s.get("facultyName") or "")
+            cadre = (faculty_cadre_map or {}).get(fname, "")
+            is_senior = cls.is_leadership_faculty(fname) or any(k in cadre.upper() for k in cls.LEADERSHIP_ROLE_KEYWORDS)
+            if is_senior:
+                senior_leader_count += 1
+            else:
+                # Regular Assistant Profs, Contract Faculty, TAs
+                junior_count += 1
+
+        total_morning_teaching = len(p1_p2_faculty_slots)
+        junior_loading_pct = round((junior_count / max(1, total_morning_teaching)) * 100.0, 1)
+
+        return {
+            "p1_p2_faculty_teaching_slots": total_morning_teaching,
+            "junior_faculty_slots": junior_count,
+            "senior_leader_slots": senior_leader_count,
+            "junior_loading_pct": junior_loading_pct,
+            "is_compliant": junior_loading_pct >= 65.0 and senior_leader_count == 0,
+        }
 
     @classmethod
     def check_subject_daily_frequency(cls, subject_count_on_day: int) -> bool:
@@ -798,16 +1077,19 @@ class ConstraintRules:
         }
 
     # ---------------------------------------------------------------------------
-    # Micro-Pattern 3 (Section 1.1 & 7): 98.9% Subject Daily Limit (SC-04 Theory Day Spreading)
+    # Micro-Pattern 3 & Section 3.2: 98.9% Subject Daily Limit (SC-04 Theory Day Spreading)
     # ---------------------------------------------------------------------------
     @classmethod
-    def check_subject_daily_limit(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def check_subject_daily_limit(
+        cls, slots: List[Dict[str, Any]], allow_morning_lecture_afternoon_tutorial_pair: bool = False
+    ) -> Dict[str, Any]:
         """
-        Micro-Pattern 3: A subject appears at most 1 time/day per section (No double L).
-        Theory lectures are spread across alternating days (e.g., Mon, Wed, Fri),
-        NEVER clustered on the same day for the same section.
+        Micro-Pattern 3 & Section 3.2: 98.9% Subject Daily Limit (SC-04 Theory Day Spreading).
+        - A subject appears at most 1 time/day per section (No double L).
+        - 1.1% Exception: A 1-hour theoretical lecture in the morning (P1-P5) plus an
+          associated hands-on tutorial in the afternoon (P6-P8).
         """
-        slots_by_sec_day_sub: Dict[Tuple[str, str, str], int] = {}
+        slots_by_sec_day_sub: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
         for s in slots:
             sec = str(s.get("section") or s.get("sectionName") or "")
             day = str(s.get("day") or "")
@@ -817,17 +1099,35 @@ class ConstraintRules:
             if sec and day and sub and stype in ("L", "T", "LECTURE", "THEORY", "TUTORIAL"):
                 # Normalize base subject (strip trailing lab indicators)
                 clean_sub = re.sub(r"\s*[\(\[]?[LTP][\)\]]?", "", sub, flags=re.IGNORECASE).strip().upper()
-                slots_by_sec_day_sub[(sec, day, clean_sub)] = slots_by_sec_day_sub.get((sec, day, clean_sub), 0) + 1
+                slots_by_sec_day_sub.setdefault((sec, day, clean_sub), []).append(s)
 
         violations = []
-        for (sec, day, sub), count in slots_by_sec_day_sub.items():
+        exception_pairs = 0
+        for (sec, day, sub), s_list in slots_by_sec_day_sub.items():
+            count = len(s_list)
             if count > 1:
-                violations.append({
-                    "section": sec,
-                    "day": day,
-                    "subject": sub,
-                    "occurrences": count,
-                })
+                # Check for 1.1% exception: exactly 2 slots, one morning theory (P1-P5) and one afternoon tutorial (P6-P8)
+                is_valid_exception = False
+                if allow_morning_lecture_afternoon_tutorial_pair and count == 2:
+                    p1 = int(s_list[0].get("period") or 1)
+                    p2 = int(s_list[1].get("period") or 1)
+                    t1 = str(s_list[0].get("subject_type") or s_list[0].get("type") or "L").upper()
+                    t2 = str(s_list[1].get("subject_type") or s_list[1].get("type") or "L").upper()
+
+                    is_pair_1 = (t1 in ("L", "THEORY", "LECTURE") and p1 <= 5) and (t2 in ("T", "TUTORIAL") and p2 >= 6)
+                    is_pair_2 = (t2 in ("L", "THEORY", "LECTURE") and p2 <= 5) and (t1 in ("T", "TUTORIAL") and p1 >= 6)
+                    if is_pair_1 or is_pair_2:
+                        is_valid_exception = True
+                        exception_pairs += 1
+
+                if not is_valid_exception:
+                    violations.append({
+                        "section": sec,
+                        "day": day,
+                        "subject": sub,
+                        "occurrences": count,
+                        "periods": [int(s.get("period") or 1) for s in s_list],
+                    })
 
         total_checked = len(slots_by_sec_day_sub)
         compliant_count = total_checked - len(violations)
@@ -836,6 +1136,7 @@ class ConstraintRules:
         return {
             "total_subject_days": total_checked,
             "violations_count": len(violations),
+            "exception_pairs_count": exception_pairs,
             "compliance_pct": compliance_pct,
             "is_compliant": compliance_pct >= 98.0,  # 98.9% empirical baseline
             "violations": violations[:15],

@@ -118,6 +118,12 @@ class CPSATSolver:
         model = cp_model.CpModel()
         faculty_subject_map = faculty_subject_map or {}
 
+        # HC-11: Leadership Morning Exclusion default fallback
+        if leadership_faculty_names is None:
+            leadership_faculty_names = set(ConstraintRules.LEADERSHIP_FACULTY_NAMES)
+        else:
+            leadership_faculty_names = set(leadership_faculty_names) | set(ConstraintRules.LEADERSHIP_FACULTY_NAMES)
+
         # -----------------------------------------------------------------------
         # 1. Pre-index and group structures for fast O(1) lookups
         # -----------------------------------------------------------------------
@@ -320,8 +326,16 @@ class CPSATSolver:
 
                     # Domain Pruning 5: HC-11 Leadership Morning Exclusion
                     # Deans, HoDs, Senior Profs must not teach P1-P2
-                    if t_p in (1, 2) and leadership_faculty_names and ss_facs:
-                        if ss_facs & leadership_faculty_names:
+                    if t_p in (1, 2) and ss_facs:
+                        is_leader_teaching = any(
+                            ConstraintRules.is_leadership_faculty(f)
+                            or (leadership_faculty_names and (
+                                ConstraintRules.normalize_string(f) in leadership_faculty_names
+                                or any(lead in ConstraintRules.normalize_string(f) for lead in leadership_faculty_names)
+                            ))
+                            for f in ss_facs
+                        )
+                        if is_leader_teaching:
                             continue
 
                     # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
@@ -448,6 +462,19 @@ class CPSATSolver:
             consec_pm = p6_vars + p7_vars + p8_vars
             if len(consec_pm) >= 3:
                 model.Add(sum(consec_pm) <= 2)
+
+        # HC-11: Leadership Morning Exclusion (Hard Model Constraint)
+        # Deans, HoDs, Senior Professors must not teach in Period 1 and Period 2
+        for (fname, day, p_num), f_p_vars in vars_by_fac_day_period.items():
+            if p_num in (1, 2) and f_p_vars:
+                if ConstraintRules.is_leadership_faculty(fname) or (
+                    leadership_faculty_names and (
+                        ConstraintRules.normalize_string(fname) in leadership_faculty_names
+                        or any(lead in ConstraintRules.normalize_string(fname) for lead in leadership_faculty_names)
+                    )
+                ):
+                    for v in f_p_vars:
+                        model.Add(v == 0)
 
         # Micro-Pattern 3 (Section 1.1 & 7): 98.9% Subject Daily Limit (SC-04 Theory Day Spreading)
         # At most 1 lecture/tutorial slot per subject per day per section when distinct days are sufficient
@@ -588,6 +615,7 @@ class CPSATSolver:
             ss_meta = sub_by_id.get(sub_id, {})
             sec_meta = sec_by_id.get(s_id, {})
             sub_type = str(ss_meta.get("subject_type", "L")).upper()
+            fname = str(ss_meta.get("faculty_name") or "")
 
             r_code = str(r_meta.get("code") or r_id).upper()
             sub_code = str(ss_meta.get("subject_code") or "").upper()
@@ -706,6 +734,25 @@ class CPSATSolver:
             # SC-07: Afternoon Room Load Balancing (relieve peak P4 morning rush)
             if sub_type in ("P", "LAB") and p_num in (6, 7):
                 cost -= 15  # Bonus for scheduling labs in underutilized afternoon valley
+
+            # SC-06 & Section 4: Diurnal Pedagogical Shift
+            # Morning Peak (P3-P5): 75.3% Theory lectures (Core Engineering Content)
+            if sub_type in ("L", "LECTURE", "THEORY") and p_num in (3, 4, 5):
+                cost -= 20  # Bonus for placing core theoretical lectures during morning cognitive peak
+            # Afternoon Active Learning (P6-P8): Theory collapses to 26.3%; active sessions >= 73.7%
+            elif sub_type in ("L", "LECTURE", "THEORY") and p_num in (6, 7, 8):
+                cost += 20  # Penalize heavy theory lectures after lunch to combat student fatigue
+            elif (sub_type in ("P", "LAB", "T", "TUTORIAL") or any(k in sub_code for k in ("CRT", "PROJECT", "MINOR", "HONOR"))) and p_num in (6, 7, 8):
+                cost -= 20  # Reward active hands-on labs/tutorials/CRT in the afternoon
+
+            # SC-09 & Section 5.1: Junior & Contract Faculty Morning Loading Pattern
+            if p_num in (1, 2) and fname:
+                if ConstraintRules.is_leadership_faculty(fname):
+                    cost += 500  # Strict objective penalty if leadership assigned in P1/P2
+                elif faculty_cadres:
+                    cadre = str(faculty_cadres.get(fname, "")).upper()
+                    if any(k in cadre for k in ("ASST", "CONTRACT", "TA", "ASSOCIATE")):
+                        cost -= 15  # Reward junior/contract faculty leading morning sessions
 
             obj_terms.append(var * cost)
 
