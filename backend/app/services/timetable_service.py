@@ -9,6 +9,7 @@ from app.models.section import Section
 from app.models.room import Room
 from app.models.time_slot import TimeSlot
 from app.models.faculty import Faculty
+from app.core.redis_cache import RedisCacheManager
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,13 @@ class TimetableService:
         version_id: int = 5,
         section_name: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Fetch timetable entries from DB asynchronously with high-performance selectinload eager loading."""
+        """Fetch timetable entries from DB asynchronously with high-performance selectinload eager loading and Redis L1 caching."""
+        is_all_sections = not section_name or section_name.strip().upper() == "ALL"
+        if is_all_sections:
+            cached_data = await RedisCacheManager.get_version_timetable(version_id)
+            if cached_data is not None:
+                return cached_data
+
         result = []
         if db is not None:
             try:
@@ -95,12 +102,15 @@ class TimetableService:
                 if not target_norm or sec_norm == target_norm:
                     result.append(e)
 
-        return {
+        ret = {
             "version_id": version_id,
             "count": len(result),
             "entries": result,
             "slots": result
         }
+        if is_all_sections and result:
+            await RedisCacheManager.set_version_timetable(version_id, ret)
+        return ret
 
     @staticmethod
     async def get_faculty_timetable(
@@ -261,7 +271,11 @@ class TimetableService:
             await db.rollback()
             raise ValueError(f"Manual slot update rejected: Introduces {report.total_hard_violations} hard constraint clash(es).")
 
+        if hasattr(entry, "version_token"):
+            entry.version_token = (entry.version_token or 1) + 1
+
         await db.commit()
+        await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
         await db.refresh(entry)
         return entry
 

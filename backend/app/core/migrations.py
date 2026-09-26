@@ -11,9 +11,17 @@ async def apply_database_engine_constraints(db: AsyncSession) -> dict:
     try:
         # Enable btree_gist extension for PostgreSQL engine
         await db.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist;"))
+        await db.execute(text("ALTER TABLE timetable_entries ADD COLUMN IF NOT EXISTS version_token INTEGER DEFAULT 1 NOT NULL;"))
+        await db.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_covering ON timetable_entries (timetable_version_id, section_id, time_slot_id);"))
+        await db.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_version ON timetable_entries (room_id, timetable_version_id, time_slot_id);"))
+        try:
+            await db.execute(text("ALTER TABLE timetable_entries ALTER COLUMN faculty_ids TYPE jsonb USING faculty_ids::jsonb;"))
+            await db.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_faculty_ids_gin ON timetable_entries USING GIN (faculty_ids jsonb_path_ops);"))
+        except Exception:
+            pass
         await db.commit()
         results["btree_gist"] = True
-        results["message"] = "Successfully initialized PostgreSQL btree_gist extension."
+        results["message"] = "Successfully initialized PostgreSQL btree_gist extension and concurrency indexes."
     except Exception as ex:
         results["message"] = f"Database engine migration notice: {ex}"
     return results

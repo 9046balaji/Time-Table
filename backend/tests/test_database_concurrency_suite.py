@@ -1,0 +1,204 @@
+"""
+Comprehensive Database Architecture, Concurrency, and Optimization Test Suite.
+Tests ConcurrentWriteEngine, AdvisoryLockManager, FastBulkIngester, RedisCacheManager,
+and Optimistic Concurrency Control (OCC) tokens.
+"""
+
+import pytest
+import pytest_asyncio
+import zlib
+from unittest.mock import AsyncMock, patch, MagicMock
+
+from app.core.redis_cache import RedisCacheManager
+from app.services.advisory_lock_manager import AdvisoryLockManager
+from app.services.fast_bulk_ingester import FastBulkIngester
+from app.services.concurrent_write_engine import ConcurrentWriteEngine, OptimisticLockError
+from app.models.timetable import TimetableEntry, TimetableVersion
+
+
+@pytest.mark.asyncio
+async def test_redis_cache_manager_lifecycle():
+    """Verify set, get, and invalidation lifecycle of RedisCacheManager."""
+    RedisCacheManager.reset_in_memory()
+    
+    test_version = 999
+    payload = {
+        "version_id": test_version,
+        "count": 2,
+        "entries": [
+            {"id": 1, "section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA"},
+            {"id": 2, "section": "II AIML-A", "day": "MON", "period": 2, "room": "601", "subject": "DSA"}
+        ]
+    }
+    
+    # Initially None
+    cached = await RedisCacheManager.get_version_timetable(test_version)
+    assert cached is None
+    
+    # Store in cache
+    await RedisCacheManager.set_version_timetable(test_version, payload)
+    
+    # Retrieve
+    cached = await RedisCacheManager.get_version_timetable(test_version)
+    assert cached is not None
+    assert cached["version_id"] == test_version
+    assert len(cached["entries"]) == 2
+    
+    # Invalidate
+    await RedisCacheManager.invalidate_version_cache(test_version)
+    cached_after = await RedisCacheManager.get_version_timetable(test_version)
+    assert cached_after is None
+
+
+def test_advisory_lock_manager_key_computation():
+    """Verify stable 64-bit CRC32 hash key calculation for pg_advisory_xact_lock."""
+    sec_key1 = AdvisoryLockManager._compute_lock_key("section", "II AIML-A")
+    sec_key2 = AdvisoryLockManager._compute_lock_key("section", "II  aiml-a ")
+    assert sec_key1 == sec_key2
+    assert isinstance(sec_key1, int)
+    assert sec_key1 >= 0
+    
+    room_key = AdvisoryLockManager._compute_lock_key("room", "601")
+    assert room_key != sec_key1
+
+
+@pytest.mark.asyncio
+async def test_advisory_lock_manager_context_managers():
+    """Verify acquire_section_lock and acquire_room_lock context managers execute cleanly."""
+    mock_db = AsyncMock()
+    mock_db.bind.dialect.name = "sqlite"  # Non-postgres fallback
+    
+    async with AdvisoryLockManager.acquire_section_lock(mock_db, "II AIML-A"):
+        pass  # cleanly entered and exited
+        
+    async with AdvisoryLockManager.acquire_room_lock(mock_db, "601"):
+        pass
+
+    async with AdvisoryLockManager.acquire_faculty_lock(mock_db, "Dr. P. Kalpana"):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_advisory_lock_manager_postgresql_dialect():
+    """Verify PostgreSQL statement execution for advisory locks."""
+    mock_db = AsyncMock()
+    mock_db.bind.dialect.name = "postgresql"
+    mock_res = MagicMock()
+    mock_res.scalar.return_value = True  # acquired = True
+    mock_db.execute = AsyncMock(return_value=mock_res)
+    
+    async with AdvisoryLockManager.acquire_section_lock(mock_db, "II AIML-A"):
+        assert mock_db.execute.called
+
+
+@pytest.mark.asyncio
+async def test_fast_bulk_ingester_fallback():
+    """Verify FastBulkIngester successfully falls back to session batch insert."""
+    mock_db = AsyncMock()
+    mock_db.add_all = MagicMock()
+    mock_db.flush = AsyncMock()
+    
+    entries = [
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA", "span_periods": 1},
+        {"section": "II AIML-B", "day": "MON", "period": 2, "room": "602", "subject": "OOP", "span_periods": 1}
+    ]
+    sec_map = {"IIAIMLA": 1, "IIAIMLB": 2}
+    room_map = {"601": 10, "602": 20}
+    slot_map = {("MON", 1): 101, ("MON", 2): 102}
+    subj_map = {"DSA": 201, "OOP": 202}
+    
+    with patch("asyncpg.connect", side_effect=Exception("No postgres")):
+        count = await FastBulkIngester.bulk_publish_timetable(
+            version_id=5,
+            entries=entries,
+            section_map=sec_map,
+            room_map=room_map,
+            slot_map=slot_map,
+            subject_map=subj_map,
+            db=mock_db
+        )
+        assert count == 2
+        assert mock_db.add_all.called
+        assert mock_db.flush.called
+
+
+@pytest.mark.asyncio
+async def test_concurrent_write_engine_occ_conflict():
+    """Verify ConcurrentWriteEngine raises OptimisticLockError on version token mismatch."""
+    mock_db = AsyncMock()
+    
+    # Mock row with version_token = 2
+    mock_row = MagicMock()
+    mock_row.id = 42
+    mock_row.version_token = 2
+    mock_row.time_slot = MagicMock(day="MON", period=1)
+    
+    mock_res = MagicMock()
+    mock_res.scalars.return_value.all.return_value = [mock_row]
+    mock_db.execute = AsyncMock(return_value=mock_res)
+    
+    with patch("app.services.timetable_service.TimetableService.get_version_timetable", return_value={"entries": []}):
+        with patch("app.services.write_tools.resolve_lookup_maps", return_value={"slots": {}, "rooms": {}, "faculty_by_name": {}, "faculty_by_key": {}}):
+            mutations = [
+                {"id": 42, "day": "TUE", "period": 2, "expected_version": 1}  # Mismatch: expects 1, but row has 2
+            ]
+            with pytest.raises(OptimisticLockError) as exc_info:
+                await ConcurrentWriteEngine.apply_batch_changes_safe(
+                    db=mock_db,
+                    version_id=5,
+                    mutations=mutations
+                )
+            assert "expected version 1 but found 2" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_write_engine_success():
+    """Verify ConcurrentWriteEngine succeeds, increments version_token, and invalidates cache."""
+    mock_db = AsyncMock()
+    
+    mock_row = MagicMock()
+    mock_row.id = 100
+    mock_row.version_token = 1
+    mock_row.time_slot = MagicMock(day="MON", period=1)
+    mock_row.time_slot_id = 1
+    mock_row.room_id = 10
+    
+    mock_res2 = MagicMock()
+    mock_res2.scalars.return_value.all.return_value = [mock_row]
+    mock_db.execute = AsyncMock(return_value=mock_res2)
+    
+    with patch("app.services.timetable_service.TimetableService.get_version_timetable", return_value={"entries": []}):
+        with patch("app.services.write_tools.resolve_lookup_maps", return_value={
+            "slots": {("TUE", 3): 55},
+            "rooms": {"603": 15},
+            "faculty_by_name": {},
+            "faculty_by_key": {}
+        }):
+            with patch("app.core.redis_cache.RedisCacheManager.invalidate_version_cache", new_callable=AsyncMock) as mock_inv:
+                mutations = [
+                    {"id": 100, "day": "TUE", "period": 3, "room": "603", "expected_version": 1}
+                ]
+                res = await ConcurrentWriteEngine.apply_batch_changes_safe(
+                    db=mock_db,
+                    version_id=5,
+                    mutations=mutations
+                )
+                assert res["status"] == "COMMITTED"
+                assert res["updated_count"] == 1
+                assert mock_row.version_token == 2  # incremented OCC token
+                assert mock_row.time_slot_id == 55
+                assert mock_row.room_id == 15
+                assert mock_db.commit.called
+                assert mock_inv.called
+
+
+def test_timetable_entry_model_has_version_token_and_indexes():
+    """Verify TimetableEntry has version_token column and composite covering indexes."""
+    columns = {c.name: c for c in TimetableEntry.__table__.columns}
+    assert "version_token" in columns
+    assert columns["version_token"].default.arg == 1
+    
+    index_names = {idx.name for idx in TimetableEntry.__table__.indexes}
+    assert "idx_tt_entries_covering" in index_names
+    assert "idx_tt_entries_room_version" in index_names
+    assert "idx_tt_entries_faculty_ids_gin" in index_names

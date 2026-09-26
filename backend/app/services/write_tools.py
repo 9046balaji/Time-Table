@@ -29,6 +29,7 @@ from app.models.time_slot import TimeSlot
 from app.models.timetable import TimetableEntry, TimetableVersion
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.timetable_service import TimetableService
+from app.core.redis_cache import RedisCacheManager
 from backend.solver.conflict_checker import ConflictChecker
 
 
@@ -113,6 +114,24 @@ async def apply_timetable_change(
     updated = 0
     skipped = 0
 
+    valid_entries = [e for e in entries if e.get("id") and _slot_key(e) is not None]
+    # Deadlock immunity: strictly sort by primary key in ascending order
+    sorted_entries = sorted(valid_entries, key=lambda e: int(e["id"]))
+    target_ids = [int(e["id"]) for e in sorted_entries]
+
+    row_map = {}
+    if target_ids:
+        # Atomic batch lock in sorted ascending order
+        locked_rows = (
+            await db.execute(
+                select(TimetableEntry)
+                .where(TimetableEntry.id.in_(target_ids))
+                .order_by(TimetableEntry.id.asc())
+                .with_for_update()
+            )
+        ).scalars().all()
+        row_map = {r.id: r for r in locked_rows}
+
     for entry in entries:
         entry_id = entry.get("id")
         slot_key = _slot_key(entry)
@@ -124,16 +143,15 @@ async def apply_timetable_change(
             skipped += 1
             continue
 
-        row = (
-            await db.execute(
-                select(TimetableEntry)
-                .where(TimetableEntry.id == int(entry_id))
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
+        row = row_map.get(int(entry_id))
         if row is None:
             skipped += 1
             continue
+
+        # Verify OCC version token if expected
+        expected_ver = entry.get("expected_version") or entry.get("version_token")
+        if expected_ver is not None and getattr(row, "version_token", 1) != expected_ver:
+            raise ValueError(f"OCC Conflict on entry {row.id}: concurrently modified by another session.")
 
         row.time_slot_id = slot_id
         room_id = maps["rooms"].get(normalize_code(entry.get("room")))
@@ -186,6 +204,10 @@ async def apply_timetable_change(
                     )
                 )
 
+        # Increment OCC version token
+        if hasattr(row, "version_token"):
+            row.version_token = (row.version_token or 1) + 1
+
         updated += 1
 
     await db.flush()
@@ -205,6 +227,7 @@ async def apply_timetable_change(
         )
 
     await db.commit()
+    await RedisCacheManager.invalidate_version_cache(version_id)
     await ToolRegistry.log_action(
         db,
         session_id,
@@ -343,6 +366,7 @@ async def publish_schedule(
             await db.flush()
 
     await db.commit()
+    await RedisCacheManager.invalidate_version_cache(new_version.id)
     await ToolRegistry.log_action(
         db,
         session_id,

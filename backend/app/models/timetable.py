@@ -1,4 +1,5 @@
 from sqlalchemy import Column, String, Text, Integer, Date, Boolean, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -31,18 +32,22 @@ class TimetableEntry(BaseModel):
     subject_id = Column(Integer, ForeignKey("subjects.id"), nullable=True, index=True)
     room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True, index=True)
     time_slot_id = Column(Integer, ForeignKey("time_slots.id"), nullable=False, index=True)
-    faculty_ids = Column(JSON, nullable=True)  # List[int]: [lead_id, co1_id, co2_id]
+    faculty_ids = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)  # List[int]: [lead_id, co1_id, co2_id]
     entry_type = Column(String(20), default="L", nullable=False)
     # Values: "L", "T", "P", "LIBRARY", "IIC", "SL_EL", "OE", "CRT", "IDP", "M_H", "PROJECT", "BREAK", "LUNCH"
     is_global_sync = Column(Boolean, default=False, nullable=False)
     span_periods = Column(Integer, default=1, nullable=False)
     raw_subject_text = Column(String(100), nullable=True)
     raw_room_text = Column(String(50), nullable=True)
+    version_token = Column(Integer, default=1, nullable=False)  # Optimistic Concurrency Control (OCC) token
 
     __table_args__ = (
         UniqueConstraint('timetable_version_id', 'section_id', 'time_slot_id', name='uq_entry_section_slot'),
         Index('idx_tt_entries_room_slot', 'timetable_version_id', 'room_id', 'time_slot_id'),
         Index('idx_tt_entries_section_slot', 'timetable_version_id', 'section_id', 'time_slot_id'),
+        Index('idx_tt_entries_covering', 'timetable_version_id', 'section_id', 'time_slot_id'),
+        Index('idx_tt_entries_room_version', 'room_id', 'timetable_version_id', 'time_slot_id'),
+        Index('idx_tt_entries_faculty_ids_gin', 'faculty_ids', postgresql_using='gin', postgresql_ops={'faculty_ids': 'jsonb_path_ops'}),
         CheckConstraint("span_periods BETWEEN 1 AND 4", name="chk_span_periods_range"),
     )
 
