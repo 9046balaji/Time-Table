@@ -11,6 +11,9 @@ async def apply_database_engine_constraints(db: AsyncSession) -> dict:
     try:
         # Enable btree_gist extension for PostgreSQL engine
         await db.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist;"))
+        await db.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS cadre VARCHAR(60);"))
+        await db.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS admin_role VARCHAR(60);"))
+        await db.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS relief_hours INTEGER DEFAULT 0 NOT NULL;"))
         await db.execute(text("ALTER TABLE timetable_entries ADD COLUMN IF NOT EXISTS version_token INTEGER DEFAULT 1 NOT NULL;"))
         await db.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_covering ON timetable_entries (timetable_version_id, section_id, time_slot_id);"))
         await db.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_version ON timetable_entries (room_id, timetable_version_id, time_slot_id);"))

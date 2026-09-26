@@ -56,6 +56,13 @@ class ConstraintRules:
         "Associate Professor": 14,
         "Assistant Professor": 16,
         "Default": 16,
+        "Dean": 6,
+        "Associate Dean": 6,
+        "Head of Department": 10,
+        "Academic Lead": 14,
+        "Contract Faculty": 18,
+        "Teaching Associate": 18,
+        "Teaching Assistant": 20,
     }
 
     BREAK_GUARD_PAIRS: Set[Tuple[int, int]] = {(2, 3), (5, 6)}
@@ -892,6 +899,40 @@ class ConstraintRules:
         "BOS_MEMBER": 2,      # Board of Studies (BoR / BoE / BoA)
         "REGULAR": 0,         # Prescribed: 16-18h
     }
+
+    FACULTY_CADRE_LIMITS: Dict[str, Dict[str, Any]] = FACULTY_CADRE_PRESCRIBED_LIMITS
+    ADMINISTRATIVE_RELIEF_HOURS: Dict[str, int] = ADMIN_RELIEF_CREDITS
+
+    @classmethod
+    def calculate_prescribed_workload(
+        cls,
+        base_rank: Optional[str] = None,
+        admin_role: Optional[str] = None,
+        cadre: Optional[str] = None,
+        relief_hours: int = 0,
+    ) -> int:
+        """
+        Calculates the prescribed weekly teaching hours for a faculty member.
+        Enforces W_prescribed = max(2, W_base - R_admin - relief_hours)
+        where W_base is derived from cadre or base_rank (defaulting to BASE_WORKLOAD_HOURS = 16).
+        """
+        target_cadre = cadre or base_rank
+        if target_cadre:
+            _, p_max, _ = cls.get_cadre_workload_bounds(target_cadre, admin_role)
+            prescribed = p_max
+        else:
+            prescribed = cls.BASE_WORKLOAD_HOURS
+            if admin_role:
+                role_norm = cls.normalize_string(admin_role)
+                for k, relief in sorted(cls.ADMIN_RELIEF_CREDITS.items(), key=lambda x: len(x[0]), reverse=True):
+                    if k in role_norm:
+                        prescribed = max(4, cls.BASE_WORKLOAD_HOURS - relief)
+                        break
+
+        if relief_hours > 0:
+            prescribed = max(2, prescribed - relief_hours)
+
+        return prescribed
 
     @classmethod
     def normalize_cadre_key(cls, cadre_str: Optional[str]) -> str:

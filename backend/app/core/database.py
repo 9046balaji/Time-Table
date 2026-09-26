@@ -54,7 +54,10 @@ async def ensure_database() -> None:
                 await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS completed_actions JSON DEFAULT '[]'::json NOT NULL;"))
                 await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS failed_actions JSON DEFAULT '[]'::json NOT NULL;"))
                 await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS session_timeout_at TIMESTAMP WITHOUT TIME ZONE;"))
-                await conn.execute(text("ALTER TABLE agent_events ADD COLUMN IF NOT EXISTS sequence_number INTEGER DEFAULT 1 NOT NULL;"))
+                # Faculty cadre and relief columns
+                await conn.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS cadre VARCHAR(60);"))
+                await conn.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS admin_role VARCHAR(60);"))
+                await conn.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS relief_hours INTEGER DEFAULT 0 NOT NULL;"))
                 # Timetable performance indexes
                 await conn.execute(text("ALTER TABLE timetable_entries ADD COLUMN IF NOT EXISTS version_token INTEGER DEFAULT 1 NOT NULL;"))
                 await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_slot ON timetable_entries (timetable_version_id, room_id, time_slot_id);"))

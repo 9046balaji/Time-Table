@@ -10,6 +10,9 @@ class Faculty(BaseModel):
     employee_id = Column(String(30), unique=True, index=True, nullable=True)
     name = Column(Text, nullable=False, index=True)
     designation = Column(String(50), default="Assistant Professor", nullable=False)
+    cadre = Column(String(60), nullable=True)
+    admin_role = Column(String(60), nullable=True)
+    relief_hours = Column(Integer, default=0, nullable=False)
     max_hours_per_week = Column(Integer, default=16, nullable=False)
     is_external = Column(Boolean, default=False, nullable=False)
     # availability format: {"MON": [1, 2, 3, 4, 5, 6, 7, 8], "TUE": [...]}
