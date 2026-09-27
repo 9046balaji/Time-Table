@@ -71,6 +71,11 @@ async def ensure_database() -> None:
                     await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_faculty_ids_gin ON timetable_entries USING GIN (faculty_ids jsonb_path_ops);"))
                 except Exception:
                     pass
+                try:
+                    await conn.execute(text("ALTER TABLE agent_events ALTER COLUMN affected_sections TYPE jsonb USING affected_sections::jsonb;"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agent_events_affected_sections_gin ON agent_events USING GIN (affected_sections jsonb_path_ops);"))
+                except Exception:
+                    pass
     except (RuntimeError, Exception) as ex:
         print(f"[ensure_database Warning] {ex}")
 

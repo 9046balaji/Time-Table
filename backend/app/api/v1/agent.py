@@ -972,3 +972,84 @@ async def commit_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = De
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+
+# ---------------------------------------------------------------------------
+# Substitute Dispatcher — WhatsApp Webhook Endpoints
+# Implements the three REST surfaces required by SubstituteDispatcher:
+#   POST /api/v1/agent/substitute/request-whatsapp  → dispatch substitute request
+#   GET  /api/v1/agent/substitute/pending-requests  → list in-flight requests
+#   POST /api/v1/agent/substitute/webhook           → Twilio / manual callback
+# ---------------------------------------------------------------------------
+
+@router.post("/substitute/request-whatsapp", response_model=Dict[str, Any])
+async def request_substitute_via_whatsapp(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Initiates an interactive WhatsApp substitute request for a timetable entry.
+    Optionally picks the top-ranked eligible substitute automatically if
+    substitute_faculty_id is omitted. Stores a cascading fallback queue so that
+    automatic re-dispatch fires on rejection.
+    """
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+
+    session_id = payload.get("session_id")
+    entry_id = payload.get("entry_id")
+    if not session_id or not entry_id:
+        raise HTTPException(status_code=400, detail="session_id and entry_id are required")
+
+    try:
+        result = await SubstituteDispatcher.request_substitute_via_whatsapp(
+            db=db,
+            session_id=int(session_id),
+            entry_id=int(entry_id),
+            substitute_faculty_id=int(payload["substitute_faculty_id"]) if payload.get("substitute_faculty_id") else None,
+            phone_number=str(payload.get("phone_number") or ""),
+            original_faculty_name=str(payload.get("original_faculty_name") or ""),
+            reason=str(payload.get("reason") or "Faculty medical / emergency leave"),
+        )
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/substitute/pending-requests", response_model=Dict[str, Any])
+async def list_pending_substitute_requests():
+    """
+    Returns all in-flight or historical substitute requests tracked in the
+    current process (in-memory store — survives only until process restart).
+    """
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+
+    requests = SubstituteDispatcher.get_pending_requests()
+    pending = [r for r in requests if r.get("status") == "PENDING"]
+    return {
+        "total_requests": len(requests),
+        "total_pending": len(pending),
+        "requests": requests,
+    }
+
+
+@router.post("/substitute/webhook", response_model=Dict[str, Any])
+async def substitute_whatsapp_webhook(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Inbound WhatsApp callback endpoint.
+
+    Accepts both Twilio's standard POST format (``From`` + ``Body`` fields)
+    and a simplified direct JSON format (``token`` + ``action`` fields).
+    On ACCEPT: atomically commits the substitute assignment and ConflictChecker
+    validates zero hard violations.
+    On REJECT: automatically cascades to the next ranked candidate.
+    """
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+
+    try:
+        result = await SubstituteDispatcher.handle_whatsapp_webhook(db=db, payload=payload)
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+

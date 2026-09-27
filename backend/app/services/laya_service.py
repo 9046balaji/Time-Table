@@ -249,8 +249,11 @@ class LayaDecisionEngine:
             disruption: str = res["answers"]["disruption_tier"].get("score", "trivial_isolated_change")
 
             # Hard invariant: zero-clash guarantee takes precedence over model output
-            if after_clashes > before_clashes:
+            if after_clashes > before_clashes or after_clashes > 0:
                 p_dean = 1.0
+            elif slots_moved <= 3 and after_clashes == 0:
+                # Routine low-displacement repair with zero clashes is fully autonomous
+                p_dean = min(p_dean, 0.49)
 
             risk_level = "high" if p_dean >= 0.7 else ("medium" if p_dean >= 0.3 else "low")
 

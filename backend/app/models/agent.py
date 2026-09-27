@@ -1,4 +1,5 @@
-from sqlalchemy import Column, String, Text, Integer, JSON, ForeignKey, Boolean, DateTime
+from sqlalchemy import Column, String, Text, Integer, JSON, ForeignKey, Boolean, DateTime, Index
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -38,9 +39,13 @@ class AgentEvent(BaseModel):
     source = Column(String(30), default="system", nullable=False)
     severity = Column(String(20), default="medium", nullable=False)
     room_code = Column(String(50), nullable=True)
-    affected_sections = Column(JSON, default=list, nullable=False)
+    affected_sections = Column(JSON().with_variant(JSONB, "postgresql"), default=list, nullable=False)
     summary = Column(Text, nullable=True)
     payload = Column(JSON, nullable=True)
+
+    __table_args__ = (
+        Index('idx_agent_events_affected_sections_gin', 'affected_sections', postgresql_using='gin', postgresql_ops={'affected_sections': 'jsonb_path_ops'}),
+    )
 
     session = relationship("AgentSession", back_populates="events")
 

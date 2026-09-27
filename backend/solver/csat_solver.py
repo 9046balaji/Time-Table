@@ -2,7 +2,7 @@ import re
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import List, Dict, Any, Tuple, Optional, Set
+from typing import List, Dict, Any, Tuple, Optional, Set, FrozenSet
 from pydantic import BaseModel, Field
 from ortools.sat.python import cp_model
 
@@ -35,7 +35,7 @@ class SolverConfig(BaseModel):
     population_size: int = 200
     generations: int = 1000
     hard_penalty_weight: int = 10000
-    linearization_level: int = 1
+    linearization_level: int = 2
     use_hierarchical: bool = False
 
 
@@ -73,7 +73,7 @@ class CPSATSolver:
     Enforces Hard Constraints HC-01 through HC-13 and optimizes slot compacting objectives.
     """
 
-    SELF_DIRECTED_TYPES: Set[str] = frozenset({
+    SELF_DIRECTED_TYPES: FrozenSet[str] = frozenset({
 
         "LIBRARY", "IIC", "SL_EL", "SL/EL", "OE", "CRT", "SPECIAL",
         "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC"
@@ -801,7 +801,7 @@ class CPSATSolver:
                 if ConstraintRules.is_leadership_faculty(fname):
                     cost += 500  # Strict objective penalty if leadership assigned in P1/P2
                 elif faculty_cadres:
-                    cadre = str(faculty_cadres.get(fname, "")).upper()
+                    cadre = (faculty_cadres.get(fname) or "").upper()
                     if any(k in cadre for k in ("ASST", "CONTRACT", "TA", "ASSOCIATE")):
                         cost -= 15  # Reward junior/contract faculty leading morning sessions
 
@@ -956,8 +956,8 @@ class CPSATSolver:
         Priority Levels: P1_CRITICAL (Labs/4th-Year), P2_HIGH (Standard Theory), P3_NORMAL (Tutorial/Library)
         """
         start_time = time.time()
-        disrupted_room_norm = str(disrupted_room_code or "").strip().upper()
-        disrupted_fac_norm = str(disrupted_faculty_name or "").strip().upper()
+        disrupted_room_norm = (disrupted_room_code or "").strip().upper()
+        disrupted_fac_norm = (disrupted_faculty_name or "").strip().upper()
 
         repaired_entries = []
         moved_entries = []
