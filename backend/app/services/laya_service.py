@@ -210,7 +210,7 @@ class LayaDecisionEngine:
           disruption_score (str), risk_level (str)
         """
         if not self._router:
-            req_human = (after_clashes > 0) or (slots_moved > 3)
+            req_human = (after_clashes > before_clashes) or (slots_moved > 3)
             return {
                 "requires_human": req_human,
                 "dean_approval_probability": 1.0 if req_human else 0.0,
@@ -248,11 +248,11 @@ class LayaDecisionEngine:
             p_dean: float = res["answers"]["requires_dean_signature"].get("noul", 0.0)
             disruption: str = res["answers"]["disruption_tier"].get("score", "trivial_isolated_change")
 
-            # Hard invariant: zero-clash guarantee takes precedence over model output
-            if after_clashes > before_clashes or after_clashes > 0:
+            # Hard invariant: clashes increased takes precedence over model output
+            if after_clashes > before_clashes:
                 p_dean = 1.0
-            elif slots_moved <= 3 and after_clashes == 0:
-                # Routine low-displacement repair with zero clashes is fully autonomous
+            elif slots_moved <= 3 and after_clashes <= before_clashes:
+                # Routine low-displacement repair with non-increasing clashes is fully autonomous
                 p_dean = min(p_dean, 0.49)
 
             risk_level = "high" if p_dean >= 0.7 else ("medium" if p_dean >= 0.3 else "low")

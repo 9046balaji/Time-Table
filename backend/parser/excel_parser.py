@@ -370,7 +370,7 @@ class ExcelTimetableParser:
                     val = row_vals[c_idx]
                     if not val:
                         continue
-                    val_str = str(val).strip()
+                    val_str = self._coerce_cell_to_str(val)
                     if not val_str or val_str.upper() in ["BREAK", "LUNCH"]:
                         continue
 

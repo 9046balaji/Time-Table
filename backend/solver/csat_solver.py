@@ -36,7 +36,7 @@ class SolverConfig(BaseModel):
     generations: int = 1000
     hard_penalty_weight: int = 10000
     linearization_level: int = 2
-    use_hierarchical: bool = False
+    use_hierarchical: bool = True
 
 
 class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
@@ -120,12 +120,30 @@ class CPSATSolver:
         leadership_faculty_names: Optional[Set[str]] = None,
         faculty_subject_preferences: Optional[Dict[str, List[str]]] = None,
         faculty_cadres: Optional[Dict[str, str]] = None,
+        blocked_room_slots: Optional[Set[Tuple[Any, Any]]] = None,
+        blocked_faculty_slots: Optional[Set[Tuple[Any, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Executes CP-SAT constraint optimization across section timetable demands.
         Returns a response dict containing status, runtime, entry counts, and scheduled slot entries.
         """
         start_time = time.time()
+
+        # Hybrid interval decomposition routing (Upgrade 1 & 2: NewIntervalVar + AddNoOverlap)
+        if str(getattr(self.config, "algorithm", "")).upper() in ("HYBRID", "HYBRID_INTERVAL", "INTERVAL"):
+            try:
+                from backend.solver.hybrid_cpsat_solver import HybridCPSATSolver
+            except ImportError:
+                from solver.hybrid_cpsat_solver import HybridCPSATSolver
+            hybrid_solver = HybridCPSATSolver(timeout_seconds=getattr(self.config, "timeout_seconds", 30))
+            return hybrid_solver.solve(
+                sections=sections,
+                section_subjects=section_subjects,
+                rooms=rooms,
+                time_slots=time_slots,
+                faculty_subject_map=faculty_subject_map,
+                progress_callback=progress_callback
+            )
 
         # Hierarchical decomposition routing (Yr 4 -> Yr 3 -> Yr 2)
         if getattr(self.config, "use_hierarchical", False) or str(getattr(self.config, "algorithm", "")).upper() in ("HIERARCHICAL", "HIERARCHICAL_DECOMPOSITION"):
@@ -325,9 +343,13 @@ class CPSATSolver:
                     t_day = str(t.get("day", "MON")).upper()
                     t_p = int(t.get("period", 1))
 
-                    # Domain Pruning 1: Saturday lab prohibition
-                    if is_lab and t_day == "SAT":
-                        continue
+                    # Domain Pruning 1: Lab domain constraints (Saturday ban & 3h lunch guard domain pruning)
+                    if is_lab:
+                        if t_day == "SAT":
+                            continue
+                        c_slots = getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2
+                        if c_slots >= 3 and t_p in (1, 2):
+                            continue
 
                     # Domain Pruning 2: Minors/Honors Global Slot Protection
                     # G02 FIX: Ground truth is MON P7-P8 + THU P7-P8 (NOT Wed)
@@ -398,6 +420,10 @@ class CPSATSolver:
                     is_combined_secondary = (s_id, sub_id) in combined_secondary_map
                     for r in room_pool:
                         r_id = r["id"]
+                        if blocked_room_slots and (str(r_id), str(t_id)) in blocked_room_slots:
+                            continue
+                        if blocked_faculty_slots and ss_facs and any((str(f), str(t_id)) in blocked_faculty_slots for f in ss_facs):
+                            continue
                         var = model.NewBoolVar(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
 
@@ -804,6 +830,10 @@ class CPSATSolver:
                     cadre = (faculty_cadres.get(fname) or "").upper()
                     if any(k in cadre for k in ("ASST", "CONTRACT", "TA", "ASSOCIATE")):
                         cost -= 15  # Reward junior/contract faculty leading morning sessions
+
+            # SC-12 & Micro-Pattern 8: End-of-Day Quiet Hour (Period 8 preference for open self-study/transit)
+            if p_num == 8 and sub_type in ("L", "LECTURE", "THEORY", "T", "TUTORIAL"):
+                cost += 10
 
             obj_terms.append(var * cost)
 
@@ -1238,6 +1268,8 @@ class CPSATSolver:
 
         all_entries: List[Dict[str, Any]] = []
         total_runtime = 0.0
+        occupied_room_slots: Set[Tuple[Any, Any]] = set()
+        occupied_faculty_slots: Set[Tuple[Any, Any]] = set()
 
         for yr in active_years:
             yr_secs = cohorts[yr]
@@ -1255,11 +1287,27 @@ class CPSATSolver:
                 faculty_subject_map=faculty_subject_map,
                 combined_groups=combined_groups,
                 progress_callback=progress_callback,
+                blocked_room_slots=occupied_room_slots,
+                blocked_faculty_slots=occupied_faculty_slots,
                 **kwargs
             )
             entries = stage_res.get("entries", [])
             all_entries.extend(entries)
             total_runtime += stage_res.get("runtime_seconds", 0.0)
+
+            # Accumulate assigned room and faculty slots to guarantee inter-cohort exclusivity
+            for e in entries:
+                r_val = str(e.get("room") or e.get("room_id") or e.get("roomCode") or "")
+                t_val = str(e.get("time_slot_id") or f"{e.get('day')}_{e.get('period')}")
+                if r_val and r_val != "VIRTUAL_LIBRARY" and t_val:
+                    occupied_room_slots.add((r_val, t_val))
+                f_val = e.get("faculty") or e.get("faculty_name")
+                if f_val and t_val:
+                    if isinstance(f_val, list):
+                        for f_item in f_val:
+                            occupied_faculty_slots.add((str(f_item).strip(), t_val))
+                    else:
+                        occupied_faculty_slots.add((str(f_val).strip(), t_val))
 
         return {
             "status": "FEASIBLE" if all_entries else "INFEASIBLE",

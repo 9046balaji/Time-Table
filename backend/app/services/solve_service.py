@@ -17,6 +17,15 @@ class SolveService:
     @classmethod
     async def start_solve_job(cls, db: Optional[AsyncSession], config: SolverConfig) -> Dict[str, Any]:
         """Initialize a solver run record and trigger optimization background task."""
+        # Concurrency & rate-limiting guard: prevent parallel runaway solver execution
+        running_jobs = [rid for rid, r in cls._solver_runs_memory.items() if r.get("status") == "RUNNING"]
+        if len(running_jobs) >= 2:
+            return {
+                "run_id": running_jobs[0],
+                "status": "THROTTLED",
+                "message": f"Solver concurrency cap reached ({len(running_jobs)} active runs). Please wait for {running_jobs[0]} to finish."
+            }
+
         run_count = len(cls._solver_runs_memory) + 1
         run_id = f"run_{run_count}"
 
@@ -67,8 +76,14 @@ class SolveService:
                 from app.models.room import Room
                 from app.models.section_subject import SectionSubject
                 from sqlalchemy.orm import selectinload
+                from sqlalchemy import text
 
                 async with AsyncSessionLocal() as session:
+                    # Acquire transaction advisory lock for solver concurrency
+                    try:
+                        await session.execute(text("SELECT pg_advisory_xact_lock(847291);"))
+                    except Exception:
+                        pass
                     sec_q = await session.execute(select(Section).where(Section.is_active == True))
                     db_secs = sec_q.scalars().all()
                     if db_secs:

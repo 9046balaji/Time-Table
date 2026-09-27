@@ -45,12 +45,15 @@ class RedisCacheManager:
 
     @classmethod
     async def get_version_timetable(cls, version_id: int) -> Optional[Dict[str, Any]]:
-        """Fetch cached full timetable for a version."""
-        key = f"cache:tt:v{version_id}:full"
+        """Fetch cached full timetable for a version using Redis cluster hash-tags."""
+        hash_tag_key = f"cache:tt:{{v{version_id}}}:full"
+        legacy_key = f"cache:tt:v{version_id}:full"
         client = cls.get_client()
         if client is not None and cls._redis_available is not False:
             try:
-                cached = await client.get(key)
+                cached = await client.get(hash_tag_key)
+                if not cached:
+                    cached = await client.get(legacy_key)
                 if cached:
                     return json.loads(cached)
             except Exception as e:
@@ -58,46 +61,51 @@ class RedisCacheManager:
                 cls._redis_available = False
         
         # In-memory fallback
-        if key in cls._in_memory_cache:
-            try:
-                return json.loads(cls._in_memory_cache[key])
-            except Exception:
-                pass
+        for k in (hash_tag_key, legacy_key):
+            if k in cls._in_memory_cache:
+                try:
+                    return json.loads(cls._in_memory_cache[k])
+                except Exception:
+                    pass
         return None
 
     @classmethod
     async def set_version_timetable(cls, version_id: int, payload: Dict[str, Any], ttl_seconds: int = 3600):
-        """Store full timetable for a version in cache."""
-        key = f"cache:tt:v{version_id}:full"
+        """Store full timetable for a version in cache using Redis cluster hash-tags."""
+        hash_tag_key = f"cache:tt:{{v{version_id}}}:full"
         serialized = json.dumps(payload)
         client = cls.get_client()
         if client is not None and cls._redis_available is not False:
             try:
-                await client.setex(key, ttl_seconds, serialized)
+                await client.setex(hash_tag_key, ttl_seconds, serialized)
                 return
             except Exception as e:
                 logger.debug(f"Redis set failed: {e}. Falling back to in-memory cache.")
                 cls._redis_available = False
         
         # In-memory fallback
-        cls._in_memory_cache[key] = serialized
+        cls._in_memory_cache[hash_tag_key] = serialized
+        cls._in_memory_cache[f"cache:tt:v{version_id}:full"] = serialized
 
     @classmethod
     async def invalidate_version_cache(cls, version_id: int):
-        """Invalidates all cached slices for the modified timetable version."""
-        prefix = f"cache:tt:v{version_id}:"
+        """Invalidates all cached slices for the modified timetable version across hash-tag and legacy prefixes."""
+        prefix_tag = f"cache:tt:{{v{version_id}}}:"
+        prefix_legacy = f"cache:tt:v{version_id}:"
         
         # Clear in-memory
-        keys_to_del = [k for k in cls._in_memory_cache if k.startswith(prefix)]
+        keys_to_del = [k for k in cls._in_memory_cache if k.startswith(prefix_tag) or k.startswith(prefix_legacy)]
         for k in keys_to_del:
             cls._in_memory_cache.pop(k, None)
 
         client = cls.get_client()
         if client is not None and cls._redis_available is not False:
             try:
-                keys = await client.keys(f"{prefix}*")
-                if keys:
-                    await client.delete(*keys)
+                keys_tag = await client.keys(f"{prefix_tag}*")
+                keys_legacy = await client.keys(f"{prefix_legacy}*")
+                all_keys = list(set((keys_tag or []) + (keys_legacy or [])))
+                if all_keys:
+                    await client.delete(*all_keys)
                 # Broadcast real-time invalidation event to WebSockets
                 await client.publish("timetable_mutations", json.dumps({"version_id": version_id}))
             except Exception as e:

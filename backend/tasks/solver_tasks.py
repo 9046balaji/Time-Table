@@ -126,3 +126,34 @@ def run_async_local_repair(
         disrupted_faculty_name=disrupted_faculty_name,
     )
 
+
+@celery_app.task(bind=True, name="dispatch_substitute_whatsapp_task")
+def dispatch_substitute_whatsapp_task(
+    self,
+    session_id: int,
+    entry_id: int,
+    substitute_faculty_id: Optional[int] = None,
+    phone_number: str = "",
+    original_faculty_name: str = "",
+    reason: str = "Faculty medical / emergency leave",
+) -> Dict[str, Any]:
+    """Celery task to dispatch interactive WhatsApp substitute notifications asynchronously."""
+    import asyncio
+    from app.core.database import AsyncSessionLocal
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+
+    async def _run():
+        async with AsyncSessionLocal() as db:
+            return await SubstituteDispatcher.request_substitute_via_whatsapp(
+                db=db,
+                session_id=session_id,
+                entry_id=entry_id,
+                substitute_faculty_id=substitute_faculty_id,
+                phone_number=phone_number,
+                original_faculty_name=original_faculty_name,
+                reason=reason,
+            )
+
+    return asyncio.run(_run())
+
+

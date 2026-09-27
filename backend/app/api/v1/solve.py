@@ -12,7 +12,10 @@ router = APIRouter()
 
 @router.post("", response_model=Dict[str, Any])
 async def trigger_solver(config: SolverConfig = SolverConfig(), db: AsyncSession = Depends(get_db)):
-    return await SolveService.start_solve_job(db=db, config=config)
+    res = await SolveService.start_solve_job(db=db, config=config)
+    if res.get("status") == "THROTTLED":
+        raise HTTPException(status_code=429, detail=res.get("message", "Solver concurrency cap reached."))
+    return res
 
 
 @router.post("/benchmark", response_model=Dict[str, Any])

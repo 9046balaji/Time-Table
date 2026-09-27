@@ -25,10 +25,15 @@ try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
     from backend.solver.csat_solver import CPSATSolver
+    from backend.solver.conflict_explainer import SolverConflictExplainer
 except (ImportError, ModuleNotFoundError):
     from solver.constraints import ConstraintRules
     from solver.conflict_checker import ConflictChecker, faculty_identity_key
     from solver.csat_solver import CPSATSolver
+    try:
+        from solver.conflict_explainer import SolverConflictExplainer
+    except (ImportError, ModuleNotFoundError):
+        SolverConflictExplainer = None
 
 
 @dataclass
@@ -710,6 +715,18 @@ class MasterArbiterAgent:
                 if repair_result and repair_result.get("entries"):
                     candidate_entries = repair_result["entries"]
                     self._log_event("VenueBlockAgent", self.AGENT_NAME, "REPAIR_COMPLETE", f"Executed local repair; adjusted {repair_result.get('moved_count', 0)} slots.")
+                else:
+                    if SolverConflictExplainer is not None:
+                        critique_payload = SolverConflictExplainer.format_conflict_critique(
+                            [v.message for v in sorted_vetoes[:3]]
+                        )
+                        self._log_event(
+                            "SolverConflictExplainer",
+                            self.AGENT_NAME,
+                            "INFEASIBILITY_EXPLANATION",
+                            critique_payload.get("message", "Mathematical conflict core isolated."),
+                            payload=critique_payload,
+                        )
             else:
                 negotiation_success = True
                 self._log_event(self.AGENT_NAME, "ALL", "CONVERGENCE", f"Multi-Agent negotiations converged successfully at Round {round_idx} with 0 hard vetoes.")

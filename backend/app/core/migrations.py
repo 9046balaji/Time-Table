@@ -22,6 +22,11 @@ async def apply_database_engine_constraints(db: AsyncSession) -> dict:
             await db.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_faculty_ids_gin ON timetable_entries USING GIN (faculty_ids jsonb_path_ops);"))
         except Exception:
             pass
+        try:
+            await db.execute(text("ALTER TABLE agent_events ALTER COLUMN affected_sections TYPE jsonb USING affected_sections::jsonb;"))
+            await db.execute(text("CREATE INDEX IF NOT EXISTS idx_agent_events_affected_sections_gin ON agent_events USING GIN (affected_sections jsonb_path_ops);"))
+        except Exception:
+            pass
         await db.commit()
         results["btree_gist"] = True
         results["message"] = "Successfully initialized PostgreSQL btree_gist extension and concurrency indexes."
