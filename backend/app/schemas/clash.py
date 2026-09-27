@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 
 
@@ -13,6 +13,8 @@ class ClashItem(BaseModel):
     subject_b: str = Field(..., json_schema_extra={"example": "DS(P)"})
     message: str = Field(..., json_schema_extra={"example": "WED Period-1, Room 606 → II AIML-E: OOPS(P) AND II CSBS: DS(P)"})
 
+    model_config = ConfigDict(from_attributes=True)
+
 
 class ClashReportResponse(BaseModel):
     version_id: int
@@ -21,3 +23,6 @@ class ClashReportResponse(BaseModel):
     soft_violations: int
     status: str
     details: List[ClashItem]
+
+    model_config = ConfigDict(from_attributes=True)
+

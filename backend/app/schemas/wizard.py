@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Dict, Any, Optional
 
 
@@ -11,6 +11,8 @@ class CourseAssignmentInput(BaseModel):
     weekly_hours: int = Field(3, ge=1, le=30)
     continuous_slots: int = Field(1, ge=1, le=3, json_schema_extra={"example": 2})  # 1 for theory, 2 or 3 for continuous labs
 
+    model_config = ConfigDict(from_attributes=True)
+
 
 class TimetableGenerationRequest(BaseModel):
     branch: str = Field("AIML", json_schema_extra={"example": "AIML"})
@@ -21,7 +23,11 @@ class TimetableGenerationRequest(BaseModel):
     max_classes_per_teacher_per_day: int = Field(5, ge=1, le=8)
     rooms: Optional[List[Dict[str, Any]]] = Field(None, description="Optional custom room pool to override default building block list")
     assignments: List[CourseAssignmentInput] = Field(default_factory=list)
+    use_hierarchical: bool = Field(True, description="Enable hierarchical two-phase decomposition")
+    linearization_level: int = Field(2, description="CP-SAT linearization level (0, 1, 2)")
+    enforce_lunch_lock: bool = Field(True, description="Lock slots 09:55-10:10 and 12:40-13:40")
 
+    model_config = ConfigDict(from_attributes=True)
 
 
 class WizardGenerationResponse(BaseModel):
@@ -33,3 +39,6 @@ class WizardGenerationResponse(BaseModel):
     message: str
     version_id: Optional[int] = None
     entries: List[Dict[str, Any]]
+
+    model_config = ConfigDict(from_attributes=True)
+

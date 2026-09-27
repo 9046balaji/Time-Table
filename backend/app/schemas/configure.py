@@ -7,6 +7,9 @@ class FacultyCreate(BaseModel):
     employee_id: Optional[str] = Field(None, description="Unique institutional ID")
     dept_id: Optional[int] = Field(1, description="Department ID")
     designation: str = Field("Assistant Professor", description="Professor | Associate Professor | Assistant Professor")
+    cadre: Optional[str] = Field(None, description="Faculty cadre: CADRE_PROF_DIRECTOR ... CADRE_CONTRACT")
+    admin_role: Optional[str] = Field(None, description="Administrative designation: Dean / HoD, etc.")
+    relief_hours: int = Field(0, ge=0, le=20, description="Administrative teaching relief hours per week")
     phone: Optional[str] = Field("N/A", description="Contact Phone Number")
     email: Optional[str] = Field(None, description="Institutional Email Address")
     max_hours_per_week: int = Field(16, ge=1, le=30, description="Weekly hours limit")
@@ -32,6 +35,9 @@ class FacultyUpdate(BaseModel):
     name: Optional[str] = None
     employee_id: Optional[str] = None
     designation: Optional[str] = None
+    cadre: Optional[str] = None
+    admin_role: Optional[str] = None
+    relief_hours: Optional[int] = None
     phone: Optional[str] = None
     email: Optional[str] = None
     max_hours_per_week: Optional[int] = None
@@ -120,6 +126,9 @@ class SectionCreate(BaseModel):
 
 
 class SectionUpdate(BaseModel):
+    branch_id: Optional[int] = None
+    year_level: Optional[int] = None
+    academic_year_id: Optional[int] = None
     label: Optional[str] = None
     name: Optional[str] = None
     strength: Optional[int] = None

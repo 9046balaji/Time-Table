@@ -690,19 +690,22 @@ class MasterArbiterAgent:
 
                 # Fallback to targeted room/faculty repair if LNS not applicable
                 if not repair_result or not repair_result.get("entries"):
-                    disrupted_room = None
-                    disrupted_fac = None
-                    if primary_conflict.affected_slot:
-                        disrupted_room = primary_conflict.affected_slot.get("room") or primary_conflict.affected_slot.get("roomCode")
-                        disrupted_fac = primary_conflict.affected_slot.get("faculty")
-                    if not disrupted_room and primary_conflict.message:
-                        rm_m = re.search(r'Room\s+([A-Za-z0-9\-]+)', primary_conflict.message)
-                        if rm_m:
-                            disrupted_room = rm_m.group(1)
-                    if not disrupted_fac and primary_conflict.message:
-                        fac_m = re.search(r'Faculty\s+([A-Za-z\.\s]+?)(?:→|has|is|\.|$)', primary_conflict.message)
-                        if fac_m:
-                            disrupted_fac = fac_m.group(1).strip()
+                    disrupted_room: Optional[str] = None
+                    disrupted_fac: Optional[str] = None
+                    if primary_conflict is not None:
+                        aff_slot = getattr(primary_conflict, "affected_slot", None)
+                        if isinstance(aff_slot, dict):
+                            disrupted_room = aff_slot.get("room") or aff_slot.get("roomCode")
+                            disrupted_fac = aff_slot.get("faculty")
+                        msg = str(getattr(primary_conflict, "message", "") or "")
+                        if not disrupted_room and msg:
+                            rm_m = re.search(r'Room\s+([A-Za-z0-9\-]+)', msg)
+                            if rm_m:
+                                disrupted_room = rm_m.group(1)
+                        if not disrupted_fac and msg:
+                            fac_m = re.search(r'Faculty\s+([A-Za-z\.\s]+?)(?:→|has|is|\.|$)', msg)
+                            if fac_m:
+                                disrupted_fac = fac_m.group(1).strip()
 
                     repair_result = solver.solve_local_repair(
                         current_entries=candidate_entries,

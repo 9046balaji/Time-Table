@@ -14,6 +14,7 @@ class SubjectRepository(BaseRepository[Subject]):
         self,
         slot_type: Optional[str] = None,
         is_lab: Optional[bool] = None,
+        gpu_required: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Subject]:
         query = select(Subject)
@@ -21,6 +22,8 @@ class SubjectRepository(BaseRepository[Subject]):
             query = query.where(Subject.slot_type == slot_type)
         if is_lab is not None:
             query = query.where(Subject.is_lab == is_lab)
+        if gpu_required is not None:
+            query = query.where(Subject.gpu_required == gpu_required)
         if search:
             query = query.where(
                 (Subject.code.ilike(f"%{search}%")) | (Subject.full_name.ilike(f"%{search}%"))

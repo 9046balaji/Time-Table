@@ -420,9 +420,9 @@ class CPSATSolver:
                     is_combined_secondary = (s_id, sub_id) in combined_secondary_map
                     for r in room_pool:
                         r_id = r["id"]
-                        if blocked_room_slots and (str(r_id), str(t_id)) in blocked_room_slots:
+                        if blocked_room_slots and (str(r_id), t_id) in blocked_room_slots:
                             continue
-                        if blocked_faculty_slots and ss_facs and any((str(f), str(t_id)) in blocked_faculty_slots for f in ss_facs):
+                        if blocked_faculty_slots and ss_facs and any((str(f), t_id) in blocked_faculty_slots for f in ss_facs):
                             continue
                         var = model.NewBoolVar(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var

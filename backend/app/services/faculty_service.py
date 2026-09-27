@@ -10,9 +10,11 @@ class FacultyService:
         db: Optional[AsyncSession],
         dept_id: Optional[int] = None,
         designation: Optional[str] = None,
+        cadre: Optional[str] = None,
+        is_external: Optional[bool] = None,
         search: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Fetch all faculty members with workload stats from DB asynchronously."""
+        """Fetch all faculty members with workload stats and academic cadres from DB asynchronously."""
         if db is not None:
             try:
                 stmt = select(Faculty)
@@ -20,6 +22,10 @@ class FacultyService:
                     stmt = stmt.where(Faculty.dept_id == dept_id)
                 if designation:
                     stmt = stmt.where(Faculty.designation == designation)
+                if cadre:
+                    stmt = stmt.where(Faculty.cadre == cadre)
+                if is_external is not None:
+                    stmt = stmt.where(Faculty.is_external == is_external)
                 if search:
                     stmt = stmt.where(Faculty.name.ilike(f"%{search}%"))
 
@@ -30,8 +36,13 @@ class FacultyService:
                         {
                             "id": f.id,
                             "name": f.name,
+                            "employee_id": f.employee_id,
                             "designation": f.designation,
+                            "cadre": f.cadre,
+                            "admin_role": f.admin_role,
+                            "relief_hours": f.relief_hours,
                             "max_hours": f.max_hours_per_week,
+                            "is_external": f.is_external,
                             "hours_this_week": getattr(f, "hours_this_week", 12),
                             "dept_id": f.dept_id,
                         }
@@ -51,23 +62,42 @@ class FacultyService:
             if isinstance(f, dict):
                 name = f.get("name", "")
                 desig = f.get("designation", "Assistant Professor")
+                c_cadre = f.get("cadre")
+                a_role = f.get("admin_role")
+                r_hours = f.get("relief_hours", 0)
+                emp_id = f.get("employee_id")
+                is_ext = f.get("is_external", False)
                 max_h = f.get("max_hours_per_week", 16)
             else:
                 name = str(f)
                 desig = "Assistant Professor"
+                c_cadre = None
+                a_role = None
+                r_hours = 0
+                emp_id = None
+                is_ext = False
                 max_h = 16
             if name:
                 items.append({
                     "id": idx,
                     "name": name,
+                    "employee_id": emp_id,
                     "designation": desig,
+                    "cadre": c_cadre,
+                    "admin_role": a_role,
+                    "relief_hours": r_hours,
                     "max_hours": max_h,
+                    "is_external": is_ext,
                     "hours_this_week": 12,
                     "dept_id": 1
                 })
 
         if designation:
             items = [f for f in items if f["designation"] == designation]
+        if cadre:
+            items = [f for f in items if f.get("cadre") == cadre]
+        if is_external is not None:
+            items = [f for f in items if f.get("is_external") == is_external]
         if search:
             items = [f for f in items if search.lower() in f["name"].lower()]
 

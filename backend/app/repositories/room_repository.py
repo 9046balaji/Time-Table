@@ -14,7 +14,9 @@ class RoomRepository(BaseRepository[Room]):
         self,
         room_type: Optional[str] = None,
         block: Optional[str] = None,
+        floor: Optional[str] = None,
         gpu_capable: Optional[bool] = None,
+        is_available: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Room]:
         query = select(Room)
@@ -22,8 +24,12 @@ class RoomRepository(BaseRepository[Room]):
             query = query.where(Room.room_type == room_type)
         if block:
             query = query.where(Room.block == block)
+        if floor:
+            query = query.where(Room.floor == str(floor))
         if gpu_capable is not None:
             query = query.where(Room.gpu_capable == gpu_capable)
+        if is_available is not None:
+            query = query.where(Room.is_available == is_available)
         if search:
             query = query.where(Room.code.ilike(f"%{search}%"))
 

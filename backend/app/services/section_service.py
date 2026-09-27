@@ -21,21 +21,31 @@ class SectionService:
                 res.append({
                     "id": s.get("id", idx),
                     "name": sname,
+                    "label": s.get("label", "A"),
                     "branch": bcode,
                     "year": y_val,
                     "year_level": f"{y_val}nd Year" if y_val == 2 else (f"{y_val}rd Year" if y_val == 3 else f"{y_val}th Year"),
-                    "strength": int(s.get("strength", 60))
+                    "strength": int(s.get("strength", 60)),
+                    "is_active": s.get("is_active", True)
                 })
             return res
         return []
 
     @classmethod
-    async def list_sections(cls, db: Optional[AsyncSession], branch: Optional[str] = None, year: Optional[int] = None) -> Dict[str, Any]:
+    async def list_sections(
+        cls,
+        db: Optional[AsyncSession],
+        branch: Optional[str] = None,
+        year: Optional[int] = None,
+        is_active: Optional[bool] = None
+    ) -> Dict[str, Any]:
         """Fetch section records from DB asynchronously or fall back to seed catalog."""
         items: List[Dict[str, Any]] = []
         if db is not None:
             try:
                 stmt = select(Section).options(selectinload(Section.branch)).order_by(Section.name)
+                if is_active is not None:
+                    stmt = stmt.where(Section.is_active == is_active)
                 res = await db.execute(stmt)
                 db_sections = res.scalars().all()
                 if db_sections:
@@ -48,10 +58,12 @@ class SectionService:
                         items.append({
                             "id": s.id,
                             "name": s.name,
+                            "label": getattr(s, "label", "A"),
                             "branch": b_code,
                             "year": y_num,
                             "year_level": f"{y_num}nd Year" if y_num == 2 else (f"{y_num}rd Year" if y_num == 3 else f"{y_num}th Year"),
-                            "strength": getattr(s, "strength", 60)
+                            "strength": getattr(s, "strength", 60),
+                            "is_active": getattr(s, "is_active", True)
                         })
             except Exception as ex:
                 import logging
@@ -65,6 +77,8 @@ class SectionService:
             filtered = [s for s in filtered if branch in str(s["branch"]) or str(s["branch"]) in branch]
         if year and year != "ALL":
             filtered = [s for s in filtered if str(year) in str(s["year"]) or str(s["year"]) in str(year)]
+        if is_active is not None:
+            filtered = [s for s in filtered if s.get("is_active") == is_active]
 
         return {
             "total": len(items),

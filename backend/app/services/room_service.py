@@ -28,7 +28,14 @@ class RoomService:
         return []
 
     @classmethod
-    async def list_rooms(cls, db: Optional[AsyncSession], type_filter: Optional[str] = None) -> Dict[str, Any]:
+    async def list_rooms(
+        cls,
+        db: Optional[AsyncSession],
+        type_filter: Optional[str] = None,
+        block: Optional[str] = None,
+        gpu_capable: Optional[bool] = None,
+        is_available: Optional[bool] = None
+    ) -> Dict[str, Any]:
         """Fetch rooms from DB asynchronously or fall back to seed catalog."""
         items: List[Dict[str, Any]] = []
         if db is not None:
@@ -36,6 +43,12 @@ class RoomService:
                 stmt = select(Room)
                 if type_filter:
                     stmt = stmt.where(Room.room_type == type_filter)
+                if block:
+                    stmt = stmt.where(Room.block == block)
+                if gpu_capable is not None:
+                    stmt = stmt.where(Room.gpu_capable == gpu_capable)
+                if is_available is not None:
+                    stmt = stmt.where(Room.is_available == is_available)
                 res = await db.execute(stmt)
                 db_rooms = res.scalars().all()
                 if db_rooms:
@@ -61,6 +74,12 @@ class RoomService:
 
         if type_filter:
             items = [r for r in items if r.get("type") == type_filter or r.get("room_type") == type_filter]
+        if block:
+            items = [r for r in items if r.get("block") == block]
+        if gpu_capable is not None:
+            items = [r for r in items if r.get("gpu_capable") == gpu_capable]
+        if is_available is not None:
+            items = [r for r in items if r.get("is_available") == is_available]
 
         return {
             "total": len(items),

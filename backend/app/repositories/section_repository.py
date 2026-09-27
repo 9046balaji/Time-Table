@@ -14,6 +14,7 @@ class SectionRepository(BaseRepository[Section]):
         self,
         year_level: Optional[int] = None,
         branch_id: Optional[int] = None,
+        is_active: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Section]:
         query = select(Section)
@@ -21,6 +22,8 @@ class SectionRepository(BaseRepository[Section]):
             query = query.where(Section.year_level == year_level)
         if branch_id is not None:
             query = query.where(Section.branch_id == branch_id)
+        if is_active is not None:
+            query = query.where(Section.is_active == is_active)
         if search:
             query = query.where(Section.name.ilike(f"%{search}%"))
 

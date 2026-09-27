@@ -11,6 +11,7 @@ router = APIRouter()
 async def list_sections(
     branch: Optional[str] = Query(None, description="Filter by branch code (e.g. AIML, CS)"),
     year: Optional[int] = Query(None, description="Filter by year (2, 3, 4)"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
     db: AsyncSession = Depends(get_db)
 ):
-    return await SectionService.list_sections(db=db, branch=branch, year=year)
+    return await SectionService.list_sections(db=db, branch=branch, year=year, is_active=is_active)

@@ -14,6 +14,8 @@ class FacultyRepository(BaseRepository[Faculty]):
         self,
         dept_id: Optional[int] = None,
         designation: Optional[str] = None,
+        cadre: Optional[str] = None,
+        is_external: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Faculty]:
         query = select(Faculty)
@@ -21,6 +23,10 @@ class FacultyRepository(BaseRepository[Faculty]):
             query = query.where(Faculty.dept_id == dept_id)
         if designation:
             query = query.where(Faculty.designation == designation)
+        if cadre:
+            query = query.where(Faculty.cadre == cadre)
+        if is_external is not None:
+            query = query.where(Faculty.is_external == is_external)
         if search:
             query = query.where(Faculty.name.ilike(f"%{search}%"))
 

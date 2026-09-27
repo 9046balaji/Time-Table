@@ -11,8 +11,17 @@ router = APIRouter()
 async def list_faculty(
     dept_id: Optional[int] = Query(None, description="Filter by department ID"),
     designation: Optional[str] = Query(None, description="Filter by rank/designation"),
+    cadre: Optional[str] = Query(None, description="Filter by cadre"),
+    is_external: Optional[bool] = Query(None, description="Filter external faculty"),
     search: Optional[str] = Query(None, description="Search by faculty name"),
     db: AsyncSession = Depends(get_db)
 ):
-    return await FacultyService.get_all_faculty(db=db, dept_id=dept_id, designation=designation, search=search)
+    return await FacultyService.get_all_faculty(
+        db=db,
+        dept_id=dept_id,
+        designation=designation,
+        cadre=cadre,
+        is_external=is_external,
+        search=search
+    )
 
