@@ -1,4 +1,16 @@
-.PHONY: up down seed test validate lint type-check clean
+.PHONY: start dev backend frontend up down seed test validate lint type-check clean
+
+start:
+	python start.py
+
+dev:
+	python start.py --open
+
+backend:
+	python start.py --backend-only
+
+frontend:
+	python start.py --frontend-only
 
 up:
 	docker compose up -d
