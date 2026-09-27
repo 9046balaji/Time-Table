@@ -38,7 +38,7 @@ def test_sync_smartclass_endpoint():
 def test_export_excel_lab_horizontal_merge():
     """Verify continuous lab sessions are horizontally merged in Excel export."""
     import io
-    import openpyxl
+    import openpyxl  # type: ignore
 
     response = client.post("/api/v1/export/excel")
     assert response.status_code == 200

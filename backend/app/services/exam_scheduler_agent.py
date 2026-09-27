@@ -184,7 +184,7 @@ class ExamSchedulerAgent:
             sorted_fac = sorted(fac_names, key=lambda f: faculty_duties.get(f, 0))
 
             for fac in sorted_fac:
-                inv_key = (assigned_day, assigned_session, fac)
+                inv_key: Tuple[str, str, str] = (assigned_day or "MON", assigned_session or "MORNING", fac)
                 if inv_key not in slot_invigilator_assigned:
                     invigilators.append(fac)
                     slot_invigilator_assigned.add(inv_key)
@@ -215,7 +215,7 @@ class ExamSchedulerAgent:
         # 4. Optional Agent Session Tracking
         if session_id:
             try:
-                sess_res = await db.execute(select(AgentSession).where(AgentSession.id == int(session_id)))
+                sess_res = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
                 sess = sess_res.scalar_one_or_none()
                 if sess:
                     summary = f"Exam Timetable Generated: {len(scheduled_exams)} exams scheduled over {num_days} days ({audit['hard_violations']} clashes)."

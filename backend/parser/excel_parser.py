@@ -1,4 +1,4 @@
-import openpyxl
+import openpyxl  # type: ignore
 import re
 import os
 from dataclasses import dataclass, field
@@ -21,7 +21,7 @@ def resolve_v5_path(v_name: str = "V5") -> str:
 
 
 def resolve_version_path(v_name: str = "V5") -> str:
-    if str(v_name).upper() in ("3", "V3"):
+    if (v_name or "").upper() in ("3", "V3"):
         candidates = [
             V3_FILE_PATH,
             "data/ACSE_TIMETABLE_V3.xlsx",
@@ -278,7 +278,9 @@ class ExcelTimetableParser:
         ta_lookup: Dict[Tuple[str, str], List[str]] = {}
         if teaching_assistants:
             for ta in teaching_assistants:
-                ta_name = ta.get("name")
+                ta_name = str(ta.get("name") or "").strip()
+                if not ta_name:
+                    continue
                 c_code = str(ta.get("course_code") or "").upper()
                 c_name = str(ta.get("course_name") or "").upper()
                 yr = str(ta.get("year") or "").upper()
@@ -363,7 +365,7 @@ class ExcelTimetableParser:
             non_empty = [str(v).strip() for v in row_vals if v is not None and str(v).strip() != ""]
             if not non_empty:
                 continue
-            first_val = str(non_empty[0]).strip().capitalize()
+            first_val = non_empty[0].capitalize()
             if first_val in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]:
                 day_norm = self.DAY_NORM_MAP.get(first_val.upper(), first_val[:3].upper())
                 for c_idx in range(1, min(len(headers), len(row_vals))):

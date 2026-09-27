@@ -133,6 +133,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
     if isinstance(fac_names, str):
         fac_names = [f.strip() for f in fac_names.split(",") if f.strip()]
 
+    entry_obj = None
     # If DB session available, attempt database update
     if db is not None:
         try:

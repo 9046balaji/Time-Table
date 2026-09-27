@@ -102,7 +102,7 @@ class ScheduleIndexStore:
         Validates a manual drag-and-drop cell swap in < 5ms.
         """
         t_day = ConstraintRules.normalize_string(target_day)
-        t_period = int(target_period)
+        t_period = target_period
         t_room = target_room_code.strip().upper() if target_room_code else None
 
         # 1. Room Clash Check

@@ -2,7 +2,7 @@ import os
 import logging
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
             "callback_token": callback_token,
             "slot_info": slot_info,
             "body": body,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "status": "DISPATCHED_SIMULATED"
         }
         self.dispatched_messages.append(record)
@@ -118,7 +118,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
             "faculty_name": faculty_name,
             "slot_info": slot_info,
             "body": body,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "status": "DISPATCHED_SIMULATED"
         }
         self.dispatched_messages.append(record)
@@ -137,7 +137,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
             "faculty_name": faculty_name,
             "slot_info": slot_info,
             "body": f"Decline received from {faculty_name}. Cascading to next candidate.",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "status": "DISPATCHED_SIMULATED"
         }
         self.dispatched_messages.append(record)

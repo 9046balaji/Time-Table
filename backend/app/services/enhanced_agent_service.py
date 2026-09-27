@@ -32,7 +32,7 @@ class EnhancedAgentService:
     @classmethod
     def build_resilient_workflow(cls):
         """Constructs and compiles the cyclic multi-agent state graph."""
-        if not LANGGRAPH_AVAILABLE:
+        if not LANGGRAPH_AVAILABLE or StateGraph is None or END is None:
             return None
 
         workflow = StateGraph(AgentWorkflowState)

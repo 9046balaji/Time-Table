@@ -1,7 +1,7 @@
 import io
 import os
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+import openpyxl  # type: ignore
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
 from typing import List, Dict, Any, Optional
 
 from .excel_parser import ExcelTimetableParser, resolve_v5_path
@@ -296,7 +296,8 @@ class ExcelTimetableExporter:
     def export_timetable(self, timetable_data: Optional[Dict[str, Any]] = None) -> bytes:
         timetable_data = timetable_data or {}
         wb = openpyxl.Workbook()
-        wb.remove(wb.active)  # Remove default sheet
+        if wb.active is not None:
+            wb.remove(wb.active)  # Remove default sheet
 
         sections = timetable_data.get("sections") or []
         slots = timetable_data.get("slots") or []
@@ -349,7 +350,8 @@ class ExcelTimetableExporter:
         cohort_label = cohort_info["label"]
 
         wb = openpyxl.Workbook()
-        wb.remove(wb.active)  # Remove default sheet
+        if wb.active is not None:
+            wb.remove(wb.active)  # Remove default sheet
 
         slots = timetable_data.get("slots") or []
 
@@ -391,7 +393,10 @@ class ExcelTimetableExporter:
         """Generate Minors/Honors Department Master Allocation Sheet matching Screenshot 2026-07-23 214040.png."""
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = "MINORS_HONORS"
+        if ws is None:
+            ws = wb.create_sheet("MINORS_HONORS")
+        else:
+            ws.title = "MINORS_HONORS"
 
         yellow_banner_fill = PatternFill(start_color="FACC15", end_color="FACC15", fill_type="solid") # Bright Yellow
         header_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")

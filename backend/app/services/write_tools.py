@@ -470,7 +470,7 @@ async def assign_faculty_to_entry(
     row = (
         await db.execute(
             select(TimetableEntry)
-            .where(TimetableEntry.id == int(entry_id))
+            .where(TimetableEntry.id == entry_id)
             .with_for_update()
         )
     ).scalar_one_or_none()
@@ -561,7 +561,7 @@ async def create_timetable_entry(
     if section_id is None:
         raise ValueError(f"Unknown section: {section}")
 
-    slot_id = maps["slots"].get((str(day).upper()[:3], int(period)))
+    slot_id = maps["slots"].get((day.upper()[:3], period))
     if slot_id is None:
         raise ValueError(f"Unknown time slot: {day} P{period}")
 
@@ -591,8 +591,8 @@ async def create_timetable_entry(
         {
             "id": -1,
             "section": section,
-            "day": str(day).upper()[:3],
-            "period": int(period),
+            "day": day.upper()[:3],
+            "period": period,
             "subject": subject,
             "room": room,
             "faculty": faculty_names,
@@ -672,7 +672,7 @@ async def delete_timetable_entry(
     row = (
         await db.execute(
             select(TimetableEntry)
-            .where(TimetableEntry.id == int(entry_id))
+            .where(TimetableEntry.id == entry_id)
             .with_for_update()
         )
     ).scalar_one_or_none()

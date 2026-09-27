@@ -31,7 +31,7 @@ class BitsetTimetable:
     @classmethod
     def slot_to_bit(cls, day: str, period: int) -> int:
         """Converts (day, period) into a bit index in range [0, 47]."""
-        d_idx = cls.DAY_TO_IDX.get(str(day).upper()[:3], 0)
+        d_idx = cls.DAY_TO_IDX.get(day.upper()[:3], 0)
         p_idx = max(0, min(cls.PERIODS_PER_DAY - 1, period - 1))
         return d_idx * cls.PERIODS_PER_DAY + p_idx
 
@@ -77,7 +77,7 @@ class BitsetTimetable:
     @classmethod
     def day_mask(cls, day: str) -> int:
         """Returns a mask for all 8 periods in a given day."""
-        d_idx = cls.DAY_TO_IDX.get(str(day).upper()[:3], 0)
+        d_idx = cls.DAY_TO_IDX.get(day.upper()[:3], 0)
         base_bit = d_idx * cls.PERIODS_PER_DAY
         # 8 consecutive bits starting at base_bit
         return ((1 << 8) - 1) << base_bit

@@ -346,7 +346,7 @@ def get_section_anchor_room(section_name: str) -> Optional[str]:
     """
     if not section_name:
         return None
-    sec_norm = str(section_name).strip().upper()
+    sec_norm = section_name.strip().upper()
     if sec_norm in SECTION_ANCHOR_ROOMS:
         return SECTION_ANCHOR_ROOMS[sec_norm]
 

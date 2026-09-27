@@ -1,6 +1,6 @@
 import time
 from typing import List, Dict, Any, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -58,7 +58,7 @@ class CalendarSyncService:
         ref_monday = reference_monday or CalendarSyncService.REFERENCE_MONDAY
         term_end = ref_monday + timedelta(weeks=semester_weeks)
         until_str = term_end.strftime("%Y%m%dT235959Z")
-        now_str = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        now_str = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
         for idx, ev in enumerate(events):
             day = str(ev.get("day", "MON")).upper()[:3]
@@ -179,7 +179,7 @@ class CalendarSyncService:
         dtstart = f"{date_clean}T{times[0]}"
         dtend = f"{date_clean}T{times[1]}"
         recurrence_id = f"{date_clean}T{times[0]}"
-        now_str = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        now_str = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
         summary = f"{summary_prefix}{subject} ({section})"
         desc = (

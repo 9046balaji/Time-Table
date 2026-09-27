@@ -130,11 +130,13 @@ def test_incremental_validator():
     # Invalid room collision
     valid, msg = validator.validate_move(entry_id=2, target_day="MON", target_period=1, target_room="604")
     assert valid is False
+    assert msg is not None
     assert "occupied by SEC-A" in msg
 
     # Invalid faculty double-booking
     valid, msg = validator.validate_move(entry_id=2, target_day="MON", target_period=1, target_room="605", faculty_name="Dr. Smith")
     assert valid is False
+    assert msg is not None
     assert "Dr. Smith is already teaching" in msg
 
 

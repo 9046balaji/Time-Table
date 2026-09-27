@@ -224,7 +224,9 @@ class DailyIntervalSchedule:
 
         if tree.overlaps_any(start_period, end_period):
             overlap = tree.find_first_overlap(start_period, end_period)
-            return False, f"Clash detected with existing session at periods [{overlap[0]}..{overlap[1]}]"
+            if overlap is not None:
+                return False, f"Clash detected with existing session at periods [{overlap[0]}..{overlap[1]}]"
+            return False, "Clash detected with existing session"
 
         tree.insert(start_period, end_period, data)
         return True, ""

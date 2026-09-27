@@ -55,6 +55,7 @@ class LBBDTimetableSolver:
         available_room_codes = list(room_by_id.keys())
 
         benders_cuts: List[Dict[str, Any]] = []
+        final_schedule: List[Dict[str, Any]] = []
 
         for iteration in range(1, self.max_benders_iterations + 1):
             # -------------------------------------------------------------

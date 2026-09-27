@@ -30,7 +30,7 @@ class DSUCohorts:
 
     def make_set(self, x: str, metadata: Optional[Dict[str, Any]] = None) -> None:
         """Initializes a new singleton set."""
-        norm_x = str(x).strip().upper()
+        norm_x = x.strip().upper()
         if norm_x not in self.parent:
             self.parent[norm_x] = norm_x
             self.rank[norm_x] = 0
@@ -38,7 +38,7 @@ class DSUCohorts:
 
     def find(self, x: str) -> str:
         """Finds representative root with path compression (nearly O(1) amortized)."""
-        norm_x = str(x).strip().upper()
+        norm_x = x.strip().upper()
         if norm_x not in self.parent:
             self.make_set(norm_x)
             return norm_x

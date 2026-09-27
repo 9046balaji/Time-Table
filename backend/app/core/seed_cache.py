@@ -91,12 +91,14 @@ def get_seed_data() -> Dict[str, Any]:
     clean_fac = []
     for idx, fac in enumerate(raw_fac):
         fname = str(fac.get("name") or fac.get("id") or f"Faculty {idx+1}")
+        val_h = str(fac.get("max_hours_per_week") or "")
+        max_h = int(val_h) if val_h.isdigit() else (14 if "DR" in fname.upper() else 16)
         clean_fac.append({
             "id": idx + 1,
             "name": fname,
             "employee_id": str(fac.get("employee_id") or f"FAC-{100 + idx + 1}"),
             "designation": str(fac.get("designation") or ("Associate Professor" if "DR" in fname.upper() else "Assistant Professor")),
-            "max_hours_per_week": int(fac.get("max_hours_per_week") or (14 if "DR" in fname.upper() else 16)),
+            "max_hours_per_week": max_h,
             "max_daily_classes": 5,
             "is_external": bool(fac.get("is_external", False)),
             "dept_id": 1,
@@ -109,12 +111,14 @@ def get_seed_data() -> Dict[str, Any]:
         sname = str(sec.get("name") or sec.get("id") or f"Section {idx+1}")
         y_lvl = 2 if "II " in sname else (3 if "III " in sname else (4 if "IV " in sname else 1))
         lbl = sname.split("-")[-1].strip() if "-" in sname else sname[-1]
+        val_str = str(sec.get("strength") or "")
+        sec_strength = int(val_str) if val_str.isdigit() else (66 if "501" not in sname else 30)
         clean_secs.append({
             "id": idx + 1,
             "name": sname,
             "label": lbl,
             "year_level": y_lvl,
-            "strength": int(sec.get("strength") or (66 if "501" not in sname else 30)),
+            "strength": sec_strength,
             "branch_id": 1,
             "academic_year_id": 1,
             "is_active": True

@@ -306,6 +306,7 @@ async def test_ephemeral_branch_engine(async_db_session):
 
     # Seed an isolated clean entry into the branch directly for test
     branch = EphemeralBranchEngine.get_branch(b_id)
+    assert branch is not None
     branch["entries"] = [{
         "id": 1001,
         "day": "MON",

@@ -560,6 +560,7 @@ class TestIncrementalValidatorBitset:
         # Attempting to move e2 to NB601 at MON P1 should collide with e1
         ok, msg = val.validate_move("e2", "MON", 1, "NB601", "Dr. Jones", "II AIML-B")
         assert ok is False
+        assert msg is not None
         assert "occupied" in msg.lower()
 
 

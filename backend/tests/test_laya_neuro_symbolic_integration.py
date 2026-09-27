@@ -29,7 +29,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 class TestLayaDecisionEngineExistence:
     def test_module_importable(self):
         """laya_service.py must be importable (was crashing at runtime before)."""
-        import importlib
+        import importlib.util
         spec = importlib.util.find_spec("app.services.laya_service")
         assert spec is not None, "app.services.laya_service module not found"
 
@@ -120,7 +120,7 @@ class TestLayaDecisionEngineExistence:
 
 class TestLayaCPSATIntegratorExistence:
     def test_module_importable(self):
-        import importlib
+        import importlib.util
         spec = importlib.util.find_spec("app.services.laya_cpsat_integrator")
         assert spec is not None, "app.services.laya_cpsat_integrator module not found"
 
@@ -204,6 +204,7 @@ class TestRootBottleneckSelection:
         v_low = self._make_veto("HC-04_SUBJECT_FREQUENCY")
         v_high = self._make_veto("HC-01_ROOM_CLASH")
         result = LayaCPSATIntegrator.select_root_bottleneck_conflict([v_low, v_high])
+        assert result is not None
         assert result.rule_id == "HC-01_ROOM_CLASH"
 
     def test_lab_over_quota(self):
@@ -212,6 +213,7 @@ class TestRootBottleneckSelection:
         v1 = self._make_veto("HC-12_QUOTA")
         v2 = self._make_veto("HC-08_LAB_CONSECUTIVE")
         result = LayaCPSATIntegrator.select_root_bottleneck_conflict([v1, v2])
+        assert result is not None
         assert result.rule_id == "HC-08_LAB_CONSECUTIVE"
 
 
@@ -468,6 +470,7 @@ class TestDownloadLayaHelper:
         script_path = Path(__file__).parent.parent.parent / "download_laya_model.py"
         import importlib.util
         spec = importlib.util.spec_from_file_location("download_laya_model", script_path)
+        assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
 

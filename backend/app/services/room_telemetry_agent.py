@@ -67,7 +67,7 @@ class RoomTelemetryAgent:
         confidence: float = 0.95
     ) -> Dict[str, Any]:
         """Stores real-time telemetry from campus camera or BLE edge nodes with Kalman filtering."""
-        norm_room = str(room_code).strip().upper()
+        norm_room = room_code.strip().upper()
         if norm_room not in cls._kalman_filters:
             cls._kalman_filters[norm_room] = DiscreteKalmanFilter1D(
                 initial_state=float(detected_headcount),
@@ -81,8 +81,8 @@ class RoomTelemetryAgent:
 
         reading = {
             "room_code": norm_room,
-            "raw_headcount": int(detected_headcount),
-            "detected_headcount": int(round(filtered_headcount)),
+            "raw_headcount": detected_headcount,
+            "detected_headcount": round(filtered_headcount),
             "filtered_headcount": filtered_headcount,
             "sensor_type": sensor_type,
             "confidence": confidence,
@@ -109,8 +109,8 @@ class RoomTelemetryAgent:
         rooms = await ToolRegistry.get_rooms(db)
         room_capacity_map = {str(r["code"]).upper(): int(r.get("capacity", 60)) for r in rooms}
 
-        norm_day = str(day).upper()[:3]
-        target_period = int(period)
+        norm_day = day.upper()[:3]
+        target_period = period
 
         # Find scheduled classes at target time slot
         active_scheduled = {}
@@ -244,7 +244,7 @@ class RoomTelemetryAgent:
         """
         Dynamically reclaims a vacant ghost room and registers an audit record.
         """
-        norm_room = str(room_code).strip().upper()
+        norm_room = room_code.strip().upper()
         summary = f"SmartClass Reclaim: Room {norm_room} reclaimed during {day} P{period} for '{purpose}' (physical headcount confirmed < 5)."
 
         # Ensure session exists to avoid FK constraint failure

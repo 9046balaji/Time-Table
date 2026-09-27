@@ -25,7 +25,7 @@ class RoomRepository(BaseRepository[Room]):
         if block:
             query = query.where(Room.block == block)
         if floor:
-            query = query.where(Room.floor == str(floor))
+            query = query.where(Room.floor == floor)
         if gpu_capable is not None:
             query = query.where(Room.gpu_capable == gpu_capable)
         if is_available is not None:

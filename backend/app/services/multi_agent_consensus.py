@@ -134,7 +134,7 @@ class MultiAgentConsensusEngine:
         elif consensus_passed:
             summary = "Multi-Agent Consensus APPROVED: Unanimous 3/3 roles (VALIDATOR, ARCHITECT, SOLVER) voted APPROVE."
         else:
-            rejected_roles = [v["role"] for v in [architect_vote, solver_vote] if v["vote"] == "REJECT"]
+            rejected_roles = [str(v["role"]) for v in [architect_vote, solver_vote] if v["vote"] == "REJECT"]
             summary = f"Multi-Agent Consensus HELD: Rejected by {', '.join(rejected_roles)}. Human review required."
 
         result_payload = {

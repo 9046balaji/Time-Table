@@ -3,7 +3,7 @@ import hashlib
 import json
 import time
 from typing import Dict, Any, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -45,7 +45,7 @@ class EphemeralBranchEngine:
             "branch_name": branch_name,
             "agent_id": agent_id,
             "master_version_id": master_version_id,
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "status": "ACTIVE",
             "entries": master_entries,
             "mutation_count": 0

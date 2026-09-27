@@ -1390,16 +1390,16 @@ class ConstraintRules:
     @classmethod
     def is_programming_tutorial(cls, subject_code: str) -> bool:
         """Identifies programming tutorials eligible for computer labs ('L')."""
-        tokens = set(re.findall(r"[A-Za-z0-9]+", str(subject_code).upper()))
+        tokens = set(re.findall(r"[A-Za-z0-9]+", subject_code.upper()))
         return bool(tokens & cls.PROG_TUTORIAL_KEYWORDS)
 
     @classmethod
     def is_mathematical_tutorial(cls, subject_code: str) -> bool:
         """Identifies mathematical tutorials strictly requiring regular lecture classrooms ('R')."""
-        code_upper = str(subject_code).upper().replace(" ", "")
+        code_upper = subject_code.upper().replace(" ", "")
         if "P&S" in code_upper or "PS" in code_upper:
             return True
-        tokens = set(re.findall(r"[A-Za-z0-9]+", str(subject_code).upper()))
+        tokens = set(re.findall(r"[A-Za-z0-9]+", subject_code.upper()))
         return bool(tokens & cls.MATH_TUTORIAL_KEYWORDS)
 
     @classmethod

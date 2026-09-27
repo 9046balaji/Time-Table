@@ -60,7 +60,7 @@ def normalize_faculty_name(raw: Optional[str]) -> str:
     """
     if not raw:
         return ""
-    name = str(raw).strip()
+    name = raw.strip()
     # Remove type-prefix artefacts e.g. "(P):Dr. Name", "(T&P):Name"
     name = re.sub(r'^\([A-Z&]+\)\s*:', '', name).strip()
     # Remove leading dots or commas
@@ -77,7 +77,7 @@ def normalize_room_code(raw: Optional[str]) -> str:
     """
     if not raw:
         return ""
-    room = str(raw).strip().upper()
+    room = raw.strip().upper()
 
     # Typo correction: UFTF-13 -> AFTF-13
     if "UFTF-13" in room:
@@ -102,7 +102,7 @@ def normalize_subject_code(subj_part: Optional[str]) -> Tuple[str, str]:
     if not subj_part:
         return "", ""
     
-    subj_str = str(subj_part).strip()
+    subj_str = subj_part.strip()
     subj_upper = subj_str.upper()
 
     # Extract type suffix
@@ -134,6 +134,6 @@ def normalize_section_name(raw: Optional[str]) -> str:
     """Standardizes section header text."""
     if not raw:
         return ""
-    clean_name = str(raw).replace("\n", " ").strip()
+    clean_name = raw.replace("\n", " ").strip()
     clean_name = re.sub(r"\s+", " ", clean_name)
     return clean_name

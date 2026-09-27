@@ -76,4 +76,5 @@ def test_incremental_validator_room_conflict():
     result = validator.validate_swap(req)
     assert result.is_valid is False
     assert result.clash_type == "ROOM"
+    assert result.conflict_message is not None
     assert "Room 601 is already booked" in result.conflict_message

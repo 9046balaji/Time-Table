@@ -223,7 +223,7 @@ class TimetableService:
         """Fetch weekly occupancy schedule for a specific venue/room code using indexed DB query."""
         all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = all_tt.get("entries", [])
-        norm_code = str(room_code).strip().upper()
+        norm_code = room_code.strip().upper()
         matched = [
             e for e in entries
             if str(e.get("room", "")).strip().upper() == norm_code

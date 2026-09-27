@@ -1,9 +1,9 @@
 import io
 from typing import Dict, Any, List, Optional
-from reportlab.lib.pagesizes import A4, landscape, portrait
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape, portrait  # type: ignore
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak  # type: ignore
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle  # type: ignore
+from reportlab.lib import colors  # type: ignore
 
 from parser.excel_parser import ExcelTimetableParser, resolve_version_path
 
@@ -192,7 +192,7 @@ class ExportService:
                 slots_list = []
 
         if target_section:
-            resolved_target = str(target_section).strip()
+            resolved_target = (target_section or "").strip()
             if db is not None and resolved_target.isdigit():
                 try:
                     from sqlalchemy import select
@@ -239,7 +239,7 @@ class ExportService:
                         cell_text = f"{subj}\n{rm}" if rm else subj
                     else:
                         cell_text = "FREE"
-                    row.append(cell_text)
+                    row.append(str(cell_text))
                 table_data.append(row)
 
             table = Table(table_data, colWidths=[62, 70, 70, 62, 70, 70, 70, 62, 70, 70, 70])
@@ -296,8 +296,8 @@ class ExportService:
             lec_fac_map = {}
             lab_fac_map = {}
             for s in sec_slots:
-                subj = s.get("subject", "")
-                fac = s.get("faculty", "")
+                subj = str(s.get("subject") or "")
+                fac = str(s.get("faculty") or "")
                 if subj:
                     clean = subj.replace("(P)", "").replace("(T&P)", "").replace("(T)", "").strip()
                     SKIP = {"BREAK", "LUNCH", "LIBRARY", "SL/EL", "IDP", "MINORS_HONORS", "CRT"}
@@ -492,9 +492,10 @@ class ExportService:
         total_faculty = len(valid_faculty)
 
         for idx, f_obj in enumerate(valid_faculty):
-            f_id = f_obj.get("id")
-            f_name = f_obj.get("name", "Faculty Member")
-            f_desig = f_obj.get("designation", "Assistant Professor")
+            val_fid = f_obj.get("id")
+            f_id = int(val_fid) if (val_fid is not None and str(val_fid).isdigit()) else None
+            f_name = str(f_obj.get("name") or "Faculty Member")
+            f_desig = str(f_obj.get("designation") or "Assistant Professor")
 
             fac_tt = await TimetableService.get_faculty_timetable(db, faculty_id=f_id, faculty_name=f_name, version_id=version_id)
             entries = fac_tt.get("entries", [])
@@ -566,8 +567,8 @@ class ExportService:
     @staticmethod
     async def generate_room_utilization_excel(db: Any = None, version_id: int = 5) -> bytes:
         """Generate room utilization Excel report across all rooms and 48 weekly time slots."""
-        import openpyxl
-        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        import openpyxl  # type: ignore
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
         from app.services.timetable_service import TimetableService
 
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
@@ -575,7 +576,10 @@ class ExportService:
 
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = "Room Utilization Matrix"
+        if ws is None:
+            ws = wb.create_sheet("Room Utilization Matrix")
+        else:
+            ws.title = "Room Utilization Matrix"
 
         # Headers
         ws.append(["VFSTR ACSE Room Utilization & Occupancy Report (Version V" + str(version_id) + ")"])

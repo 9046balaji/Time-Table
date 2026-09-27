@@ -211,7 +211,7 @@ class SeedService:
             for names in subject_map.values()
             for name in names
             # Drop legend placeholders like "***" that name no real person.
-            if name and re.search(r"[A-Za-z]{2}", str(name))
+            if name and re.search(r"[A-Za-z]{2}", name)
         }
         seed_dir = os.path.abspath("data/seed")
         for sname_json in ["original_v5_faculty.json", "original_v4_faculty.json"]:

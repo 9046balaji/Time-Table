@@ -101,7 +101,7 @@ class NumPyCampusSpatialMatrix:
             all_rooms = list(set(_ROOM_TO_BLOCK.keys()) | set(_ROOM_TO_FLOOR.keys()))
             rooms = sorted(all_rooms)
 
-        self.rooms: List[str] = [str(r).strip().upper() for r in rooms]
+        self.rooms: List[str] = [r.strip().upper() for r in rooms]
         self.room_to_idx: Dict[str, int] = {r: i for i, r in enumerate(self.rooms)}
         self.N: int = len(self.rooms)
 
@@ -123,12 +123,14 @@ class NumPyCampusSpatialMatrix:
 
     def get_cost(self, r1: str, r2: str) -> int:
         """O(1) L1-cache friendly cost lookup between two rooms."""
-        i1 = self.room_to_idx.get(str(r1).strip().upper())
-        i2 = self.room_to_idx.get(str(r2).strip().upper())
+        u1 = r1.strip().upper()
+        u2 = r2.strip().upper()
+        i1 = self.room_to_idx.get(u1)
+        i2 = self.room_to_idx.get(u2)
         if i1 is not None and i2 is not None and self.matrix is not None:
             return int(self.matrix[i1, i2])
-        b1 = _ROOM_TO_BLOCK.get(str(r1).strip().upper(), "NB")
-        b2 = _ROOM_TO_BLOCK.get(str(r2).strip().upper(), "NB")
+        b1 = _ROOM_TO_BLOCK.get(u1, "NB")
+        b2 = _ROOM_TO_BLOCK.get(u2, "NB")
         return _TRANSIT_COST.get((b1, b2), 0)
 
 
@@ -180,8 +182,8 @@ class CampusSpatialMatrix:
         """
         if self._numpy_matrix and self._numpy_matrix.matrix is not None:
             # Check if both rooms are indexed in numpy matrix
-            norm_from = str(room_from).strip().upper()
-            norm_to = str(room_to).strip().upper()
+            norm_from = room_from.strip().upper()
+            norm_to = room_to.strip().upper()
             if norm_from in self._numpy_matrix.room_to_idx and norm_to in self._numpy_matrix.room_to_idx:
                 return self._numpy_matrix.get_cost(norm_from, norm_to)
 
@@ -226,7 +228,7 @@ class CampusSpatialMatrix:
         """
         if not room_code:
             return 0
-        code_upper = str(room_code).upper().strip()
+        code_upper = room_code.upper().strip()
         if code_upper in self._room_floor:
             return self._room_floor[code_upper]
         # Regex or substring heuristics: e.g. "NB604" -> 6, "NB218" -> 2

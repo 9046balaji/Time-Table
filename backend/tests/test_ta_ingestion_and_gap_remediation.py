@@ -1,6 +1,6 @@
 import os
 import pytest
-import openpyxl
+import openpyxl  # type: ignore
 from backend.parser.excel_parser import ExcelTimetableParser, ParsedSlot
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
 

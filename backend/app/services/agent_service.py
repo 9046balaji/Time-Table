@@ -66,7 +66,7 @@ class AgentService:
         from app.services.tool_registry import ToolRegistry
         from backend.solver.conflict_checker import faculty_identity_key
 
-        raw = str(command_text or "").strip()
+        raw = (command_text or "").strip()
         text = raw.lower()
         if not raw:
             raise ValueError("Empty command")
@@ -113,6 +113,9 @@ class AgentService:
         wants_faculty = any(k in text for k in ["faculty", "dr.", "prof", "absent", "leave", "sick", "instructor", "teacher"])
         wants_capacity = any(k in text for k in ["surge", "capacity", "crowded", "overflow", "too many", "strength"])
         wants_room = any(k in text for k in ["room", "lab", "closed", "maintenance", "failure", "outage", "unavailable", "down"])
+
+        scenario: str = ""
+        target: str = ""
 
         # --- Map Laya action to scenario when confidence is sufficient ---
         if laya_confidence >= 0.70 and laya_action:
@@ -415,7 +418,7 @@ class AgentService:
         from app.models.agent import ApprovalRequest
         from datetime import datetime, timezone
 
-        normalized_decision = str(decision or "").strip().lower()
+        normalized_decision = (decision or "").strip().lower()
         allowed = {"approved", "rejected"}
         if normalized_decision not in allowed:
             raise ValueError("decision must be either 'approved' or 'rejected'")
@@ -542,7 +545,7 @@ class AgentService:
             raise ValueError(f"Session {session_id} not found")
 
         sections = list(affected_sections or [])
-        validation_name = str(check_type or "room_capacity_and_conflict").strip()
+        validation_name = (check_type or "room_capacity_and_conflict").strip()
         passed = bool(room_code and (len(sections) >= 0))
         payload = {
             "session_id": session.id,
@@ -668,8 +671,8 @@ class AgentService:
     async def recover_dead_sessions(db: AsyncSession, max_stuck_seconds: int = 300) -> Dict[str, Any]:
         """Risk A: Detects and auto-recovers agent sessions stuck in 'REPAIRING' state past timeout threshold."""
         await ensure_database()
-        from datetime import datetime, timedelta
-        threshold = datetime.utcnow() - timedelta(seconds=max_stuck_seconds)
+        from datetime import datetime, timedelta, timezone
+        threshold = datetime.now(timezone.utc) - timedelta(seconds=max_stuck_seconds)
 
         res = await db.execute(
             select(AgentSession)

@@ -175,7 +175,7 @@ class TimetableStateDiffEngine:
                     old_faculty=b["faculty"], new_faculty=None,
                     old_time_slot=b["time_slot"], new_time_slot=None,
                 ))
-            elif a != b:
+            elif a is not None and b is not None and a != b:
                 # Slot was MOVED / MODIFIED
                 change_type = "MOVED" if (b["room"] != a["room"] or b["faculty"] != a["faculty"]) else "MODIFIED"
                 changes.append(SlotChange(

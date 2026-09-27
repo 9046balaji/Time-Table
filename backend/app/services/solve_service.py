@@ -201,7 +201,7 @@ class SolveService:
             elif scope_str != "ALL" and "IV" in scope_str:
                 sections_to_solve = [s for s in sections_raw if "IV " in _sec_label(s)]
             elif scope_str != "ALL" and isinstance(getattr(config, "scope", None), (list, set, tuple)):
-                allowed = {str(x) for x in config.scope}
+                allowed = set(config.scope)
                 sections_to_solve = [s for s in sections_raw if _sec_label(s) in allowed or str(s.get("id")) in allowed]
             else:
                 sections_to_solve = sections_raw

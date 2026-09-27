@@ -90,6 +90,7 @@ def test_incremental_validator():
     # Invalid move into occupied room 602
     valid, msg = validator.validate_move(1, "MON", 1, "602", "Dr. Reddy")
     assert valid is False
+    assert msg is not None
     assert "Room 602 is occupied" in msg
 
 

@@ -58,6 +58,10 @@ class ClashReport:
     total_hard_violations: int = 0
     details: List[ClashDetail] = field(default_factory=list)
 
+    @property
+    def is_valid(self) -> bool:
+        return self.total_hard_violations == 0
+
 
 class ConflictChecker:
     """

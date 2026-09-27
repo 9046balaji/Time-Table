@@ -46,51 +46,51 @@ class MissionSimulator:
         if session is None:
             raise ValueError(f"Session {session_id} not found")
 
-        scenario = str(scenario_type or "").strip().lower()
+        scenario = (scenario_type or "").strip().lower()
         event_type = MissionSimulator.SCENARIOS.get(scenario, "DISRUPTION_EVENT")
         sections = list(affected_sections or [])
         extra = payload_extra or {}
 
         if scenario == "room_failure":
-            room_code = str(target_code or "604").strip()
+            room_code = (target_code or "604").strip()
             summary = f"Emergency maintenance triggered for Room {room_code}. Impacted sections: {', '.join(sections) or 'All assigned'}."
             severity = "high"
             code_key = room_code
         elif scenario == "gpu_lab_failure":
-            room_code = str(target_code or "AFTF-12").strip()
+            room_code = (target_code or "AFTF-12").strip()
             summary = f"M7 GPU High-Performance Lab {room_code} hardware outage. Re-routing AI/DL lab sessions to alternate GPU block."
             severity = "high"
             code_key = room_code
         elif scenario == "faculty_absence":
-            fac_name = str(target_code or "Dr. S. Srikantha Reddy").strip()
+            fac_name = (target_code or "Dr. S. Srikantha Reddy").strip()
             summary = f"Faculty member {fac_name} reported unavailable. Re-allocating assigned slots."
             severity = "high"
             code_key = fac_name
         elif scenario == "capacity_surge":
-            room_code = str(target_code or "601").strip()
+            room_code = (target_code or "601").strip()
             new_capacity = extra.get("new_student_count", 95)
             summary = f"Section enrollment surge detected for Room {room_code} (student count: {new_capacity}). Capacity audit required."
             severity = "medium"
             code_key = room_code
         elif scenario == "new_class_addition":
-            sec_name = str(target_code or "II CSBS-B").strip()
+            sec_name = (target_code or "II CSBS-B").strip()
             summary = f"M6 Mid-semester new class section {sec_name} added. Seeking available classroom and faculty slots."
             severity = "medium"
             code_key = sec_name
         elif scenario == "priority_reroute":
-            target_sec = str(target_code or "IV AIML-A").strip()
+            target_sec = (target_code or "IV AIML-A").strip()
             summary = f"Priority boost granted for cohort {target_sec}. Morning slot preference re-aligned."
             severity = "low"
             code_key = target_sec
         elif scenario in ("constraint_adjustment", "constraint_modification"):
-            rule_name = str(target_code or "HC-08").strip()
+            rule_name = (target_code or "HC-08").strip()
             summary = f"Global constraint rule {rule_name} modification enforced."
             severity = "medium"
             code_key = rule_name
         else:
             summary = f"Custom disruption event triggered: {scenario}"
             severity = "medium"
-            code_key = str(target_code or "GENERIC")
+            code_key = target_code or "GENERIC"
 
         # 1. Log Disruption Incident Event
         event = AgentEvent(

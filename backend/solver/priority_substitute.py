@@ -102,7 +102,7 @@ class PrioritySubstituteSelector:
 
     def _get_aicte_cap(self, cadre: str) -> int:
         """Returns AICTE weekly teaching cap for a given cadre string."""
-        cadre_upper = str(cadre).upper().strip()
+        cadre_upper = cadre.upper().strip()
         for key, cap in self.AICTE_CADRE_CAPS.items():
             if key in cadre_upper:
                 return cap
@@ -115,7 +115,7 @@ class PrioritySubstituteSelector:
             return 0.0
         # Exact match: 1.0; Prefix match: 0.7; No match: 0.1
         for sub in competent_subjects:
-            sub_upper = str(sub).upper().strip()
+            sub_upper = sub.upper().strip()
             if sub_upper == self.subject_code:
                 return 1.0
             if self.subject_code.startswith(sub_upper[:3]) or sub_upper.startswith(self.subject_code[:3]):

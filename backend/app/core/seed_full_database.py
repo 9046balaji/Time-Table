@@ -3,7 +3,7 @@ import sys
 import re
 import asyncio
 import datetime
-import openpyxl
+import openpyxl  # type: ignore
 
 sys.path.insert(0, '.')
 sys.path.insert(0, 'backend')

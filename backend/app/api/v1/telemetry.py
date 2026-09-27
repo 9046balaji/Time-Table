@@ -1,6 +1,6 @@
 import os
 import sys
-import psutil
+import psutil  # type: ignore
 from typing import Dict, Any
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession

@@ -14,10 +14,10 @@ from app.services.preflight_analyzer import PreflightAnalyzer
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from parser.excel_exporter import ExcelTimetableExporter
 
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape  # type: ignore
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle  # type: ignore
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle  # type: ignore
+from reportlab.lib import colors  # type: ignore
 
 
 OUTPUT_DIR = os.path.join(ROOT_DIR, "data", "test_outputs")

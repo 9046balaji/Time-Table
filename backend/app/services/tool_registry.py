@@ -130,7 +130,7 @@ class ToolRegistry:
                 slot_q = await db.execute(
                     select(TimeSlot.id).where(
                         TimeSlot.day == norm_day,
-                        TimeSlot.period == int(period)
+                        TimeSlot.period == period
                     )
                 )
                 slot_ids = slot_q.scalars().all()
@@ -152,7 +152,7 @@ class ToolRegistry:
             occupied_rooms = {
                 str(e.get("room")).strip().upper()
                 for e in tt_data.get("entries", [])
-                if str(e.get("day")).upper() == day.upper() and int(e.get("period", 0)) == int(period)
+                if str(e.get("day")).upper() == day.upper() and int(e.get("period", 0)) == period
             }
 
         all_rooms = await ToolRegistry.get_rooms(db)
@@ -177,7 +177,7 @@ class ToolRegistry:
                 slot_q = await db.execute(
                     select(TimeSlot.id).where(
                         TimeSlot.day == norm_day,
-                        TimeSlot.period == int(period)
+                        TimeSlot.period == period
                     )
                 )
                 slot_ids = slot_q.scalars().all()
@@ -198,7 +198,7 @@ class ToolRegistry:
         if not occupied_fac:
             tt_data = await ToolRegistry.get_current_timetable(db)
             for e in tt_data.get("entries", []):
-                if str(e.get("day")).upper() == day.upper() and int(e.get("period", 0)) == int(period):
+                if str(e.get("day")).upper() == day.upper() and int(e.get("period", 0)) == period:
                     facs = e.get("faculty") or []
                     if isinstance(facs, str):
                         facs = [f.strip() for f in facs.split(",") if f.strip()]

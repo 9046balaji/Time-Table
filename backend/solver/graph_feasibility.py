@@ -128,7 +128,7 @@ class TimetableConflictGraph:
         clique_size = len(max_clique)
         is_feasible = clique_size <= self.max_slots_per_week
 
-        report = {
+        report: Dict[str, Any] = {
             "clique_number_omega": clique_size,
             "max_available_slots": self.max_slots_per_week,
             "is_feasible": is_feasible,

@@ -31,7 +31,7 @@ class WizardDefaultsService:
             raw_facs = seed.get("faculty", [])
             seen_facs = set()
             for f in raw_facs:
-                name = (f.get("name") if isinstance(f, dict) else str(f)).strip()
+                name = str(f.get("name") if isinstance(f, dict) else (f or "")).strip()
                 if name.startswith("(P):") or name.startswith("(T):"):
                     name = name.split(":", 1)[1].strip()
                 if name and name not in ["***", "undefined", "null"] and not name[0].isdigit() and name not in seen_facs:

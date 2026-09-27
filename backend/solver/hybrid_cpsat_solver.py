@@ -72,6 +72,9 @@ class HybridCPSATSolver:
         rooms: List[Dict[str, Any]],
         time_slots: Optional[List[Dict[str, Any]]] = None,
         warm_start_hints: Optional[List[Dict[str, Any]]] = None,
+        faculty_subject_map: Optional[Dict[str, Any]] = None,
+        progress_callback: Optional[Any] = None,
+        **kwargs: Any,
     ) -> Dict[str, Any]:
         """
         Builds and solves the hybrid interval-scheduling constraint model.

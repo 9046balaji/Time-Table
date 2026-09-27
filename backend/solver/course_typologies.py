@@ -130,7 +130,7 @@ def get_venue_spec(room_code: str) -> Optional[VenueSpec]:
     """Retrieves the VenueSpec for a room code or short code."""
     if not room_code:
         return None
-    code_upper = str(room_code).upper().strip()
+    code_upper = room_code.upper().strip()
     if code_upper in PHYSICAL_VENUES_39:
         return PHYSICAL_VENUES_39[code_upper]
     alias = _SHORT_CODE_ALIASES.get(code_upper)
@@ -158,7 +158,7 @@ def is_venue_compatible_with_modality(
     spec = get_venue_spec(room_code)
     if not spec:
         # Fallback heuristic if room is not in primary 39
-        r_upper = str(room_code).upper()
+        r_upper = room_code.upper()
         if m in ("P", "LAB", "PRACTICAL"):
             return "LAB" in r_upper or "AF" in r_upper
         return True
@@ -219,7 +219,7 @@ def classify_course_typology(
 
 def infer_typology_from_code(subject_code: str) -> CourseTypology:
     """Infers institutional typology from course code name keywords."""
-    sc = str(subject_code).upper().strip()
+    sc = subject_code.upper().strip()
     # 1. Comprehensive Core
     if any(k in sc for k in ("DS", "DATA STRUCTURES", "DBMS", "DATABASE", "OOP", "OOPS")):
         return CourseTypology.CORE_COMPREHENSIVE

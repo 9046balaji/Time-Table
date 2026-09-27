@@ -117,6 +117,7 @@ def test_conflict_priority_ranker_4_tier_hierarchy():
     assert ranked[4].rule_id == "SECTION_QUOTA"
     
     root = ConflictPriorityRanker.select_root_bottleneck(vetoes)
+    assert root is not None
     assert root.rule_id == "HC-01_ROOM_CLASH"
 
 

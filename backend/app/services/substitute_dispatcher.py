@@ -86,7 +86,7 @@ class SubstituteDispatcher:
         # 1. Compute current workload metrics across all faculty
         faculty_weekly_hours: Dict[str, int] = {}
         faculty_daily_hours: Dict[Tuple[str, str], int] = {}
-        faculty_busy_slots: Set[Tuple[str, int, str]] = set()
+        faculty_busy_slots: Set[Tuple[str, str, int]] = set()
         faculty_taught_subjects: Dict[str, Set[str]] = {}
 
         for e in all_entries:
@@ -113,9 +113,9 @@ class SubstituteDispatcher:
         all_faculty = await ToolRegistry.get_faculty(db)
         candidates = []
 
-        norm_day = str(day).upper() if day else None
-        target_period = int(period) if period is not None else None
-        norm_subj = str(subject_code).strip().upper() if subject_code else ""
+        norm_day = day.upper() if day else None
+        target_period = period if period is not None else None
+        norm_subj = subject_code.strip().upper() if subject_code else ""
 
         for member in all_faculty:
             cand_name = str(member.get("name") or "")
@@ -185,15 +185,8 @@ class SubstituteDispatcher:
                 "rejection_reasons": rejection_reasons
             })
 
-        # Rank using PrioritySubstituteSelector (bounded heap) for optimal O(N log K) selection
-        try:
-            eligible_cands = [c for c in candidates if c.get("is_eligible")]
-            ineligible_cands = [c for c in candidates if not c.get("is_eligible")]
-            top_eligible = PrioritySubstituteSelector.select_top_k(eligible_cands, k=len(eligible_cands)) if eligible_cands else []
-            ineligible_sorted = sorted(ineligible_cands, key=lambda c: c.get("suitability_score", 0), reverse=True)
-            candidates = top_eligible + ineligible_sorted
-        except Exception:
-            candidates.sort(key=lambda c: (c["is_eligible"], c["suitability_score"]), reverse=True)
+        # Rank candidates: eligible candidates first by suitability_score descending, then ineligible
+        candidates.sort(key=lambda c: (1 if c.get("is_eligible") else 0, float(c.get("suitability_score", 0.0))), reverse=True)
 
         # --- Laya System 1: Contextual Final Candidate Selection (Laya_System1 §3) ---
         # Mathematical pre-filtering above produces a ranked list; Laya selects the
@@ -242,7 +235,7 @@ class SubstituteDispatcher:
             "subject": norm_subj,
             "impacted_slot": impacted_slot,
             "total_candidates": len(candidates),
-            "eligible_candidates_count": sum(1 for c in candidates if c["is_eligible"]),
+            "eligible_candidates_count": sum(1 for c in candidates if c.get("is_eligible")),
             "candidates": candidates,
             "laya_selection": laya_selection,
             "execution_time_ms": elapsed_ms
