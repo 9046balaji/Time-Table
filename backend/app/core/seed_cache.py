@@ -20,7 +20,7 @@ def _normalize_entry_faculty(entries):
         if isinstance(names, str):
             names = [n.strip() for n in names.split(",") if n.strip()]
         entry["faculty_candidates"] = list(names)
-        entry["faculty"] = list(names) if len(names) == 1 else []
+        entry["faculty"] = list(names) if names else []
     return entries
 
 def get_seed_data() -> Dict[str, Any]:

@@ -52,15 +52,19 @@ const DEFAULT_ROOMS_LIST = [
  */
 export function mapRawSlotsToSlotEntries(rawSlots: any[]): SlotEntry[] {
   return (rawSlots || []).map((s: any, idx: number) => {
-    const facList: string[] = Array.isArray(s.faculty)
-      ? s.faculty.map((f: any) => String(f))
-      : (Array.isArray(s.faculty_names)
-          ? s.faculty_names.map((f: any) => String(f))
-          : (typeof s.faculty === 'string' && s.faculty ? [s.faculty] : []));
+    const rawFac = s.faculty || s.faculty_names || s.faculty_candidates || s.faculty_assigned;
+    let facList: string[] = [];
+    if (Array.isArray(rawFac)) {
+      facList = rawFac.map((f: any) => String(f).trim()).filter(Boolean);
+    } else if (typeof rawFac === 'string' && rawFac.trim()) {
+      facList = rawFac.split(',').map((f: string) => f.trim()).filter(Boolean);
+    } else if (s.facultyName || s.instructor) {
+      facList = [String(s.facultyName || s.instructor).trim()];
+    }
 
-    const facStr: string = typeof s.faculty === 'string'
+    const facStr: string = typeof s.faculty === 'string' && s.faculty
       ? s.faculty
-      : (facList.length > 0 ? facList.join(', ') : '');
+      : (facList.length > 0 ? facList.join(', ') : (s.facultyName || ''));
 
     const subjStr: string = String(s.subject || s.subject_code || 'LECTURE');
 
@@ -97,14 +101,27 @@ export function getFacultyGridEntries(
   let raw = facultyTimetableData?.entries || facultyTimetableData?.slots || [];
 
   if ((!raw || raw.length === 0) && activeFacultyObject && cohortAllSlots.length > 0) {
-    const facNameClean = activeFacultyObject.name.replace(/^(Dr|Mr|Ms|Prof)\.?\s*/i, '').trim().toLowerCase();
-    const tokens = facNameClean.split(/\s+/).filter((t: string) => t.length >= 3);
+    const facNameClean = activeFacultyObject.name.replace(/^(Dr|Prof|Mr|Ms|Mrs|Smt|Sri|DR|PROF|MR|MS|MRS|SMT|SRI)\.?\s*/i, '').trim().toLowerCase();
+    const tokens = facNameClean.split(/[\s\.\-_,]+/).filter((t: string) => t.length >= 3);
 
     raw = cohortAllSlots.filter(s => {
-      const sFac = String(s.faculty || s.faculty_names || '').toLowerCase();
-      if (!sFac) return false;
-      if (sFac.includes(facNameClean) || facNameClean.includes(sFac)) return true;
-      return tokens.some((t: string) => sFac.includes(t));
+      if (activeFacultyObject.id && Array.isArray(s.faculty_ids) && s.faculty_ids.includes(activeFacultyObject.id)) {
+        return true;
+      }
+      if (activeFacultyObject.id && s.faculty_id === activeFacultyObject.id) {
+        return true;
+      }
+
+      const rawFacList = Array.isArray(s.faculty)
+        ? s.faculty
+        : (Array.isArray(s.faculty_names)
+            ? s.faculty_names
+            : (Array.isArray(s.faculty_candidates) ? s.faculty_candidates : [s.faculty || s.faculty_names || s.faculty_candidates || '']));
+      
+      const combinedFac = rawFacList.map((f: any) => String(f).toLowerCase()).join(' ');
+      if (!combinedFac) return false;
+      if (combinedFac.includes(facNameClean) || facNameClean.includes(combinedFac)) return true;
+      return tokens.some((t: string) => combinedFac.includes(t));
     });
   }
 

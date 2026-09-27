@@ -6,13 +6,14 @@ import {
   Grid,
   Columns,
   UserCheck,
+  Building2,
   Sparkles,
   Bot,
 } from "lucide-react";
 
 interface ScheduleToolbarProps {
-  mode: 'matrix' | 'stack' | 'faculty' | 'compare';
-  setMode: (mode: 'matrix' | 'stack' | 'faculty' | 'compare') => void;
+  mode: 'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector';
+  setMode: (mode: 'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector') => void;
   versions: any[];
   selectedVersionId: number;
   setSelectedVersionId: (id: number) => void;
@@ -89,6 +90,15 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
             }`}
           >
             <UserCheck className="w-4 h-4" /> Faculty Schedules
+          </button>
+
+          <button
+            onClick={() => setMode('inspector')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              mode === 'inspector' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            }`}
+          >
+            <Building2 className="w-4 h-4" /> Free Venues &amp; Resources
           </button>
 
           <Link

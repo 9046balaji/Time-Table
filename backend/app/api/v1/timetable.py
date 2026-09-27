@@ -26,14 +26,24 @@ def _safe_format_date(val: Any) -> str:
 
 @router.get("/versions")
 async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
-    from sqlalchemy import select
-    from app.models.timetable import TimetableVersion
-    res = await db.execute(select(TimetableVersion).order_by(TimetableVersion.id.desc()))
-    versions = res.scalars().all()
-    if not versions:
+    from sqlalchemy import select, func
+    from app.models.timetable import TimetableVersion, TimetableEntry
+    stmt = (
+        select(TimetableVersion, func.count(TimetableEntry.id).label("cnt"))
+        .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
+        .group_by(TimetableVersion.id)
+        .order_by(func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
+    )
+    res = await db.execute(stmt)
+    versions_with_counts = res.all()
+    valid_versions = [
+        (v, cnt) for v, cnt in versions_with_counts
+        if cnt > 0 or v.version_label in ("V5", "V3")
+    ]
+    if not valid_versions:
         return [
-            {"id": 5, "version_label": "V5", "effective_date": "15-07-2026", "is_active": True, "hard_violations_count": 51, "notes": "Baseline imported from V5 Excel dataset"},
-            {"id": 3, "version_label": "V3", "effective_date": "13-07-2026", "is_active": False, "hard_violations_count": 64, "notes": "Previous revision imported from V3 Excel dataset"}
+            {"id": 12, "version_label": "V5", "effective_date": "15-07-2026", "is_active": True, "hard_violations_count": 51, "notes": "Baseline imported from V5 Excel dataset (1508 slots)"},
+            {"id": 13, "version_label": "V3", "effective_date": "13-07-2026", "is_active": False, "hard_violations_count": 64, "notes": "Previous revision imported from V3 Excel dataset (1277 slots)"}
         ]
     return [
         {
@@ -42,9 +52,10 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
             "effective_date": _safe_format_date(v.valid_from or getattr(v, "created_at", None)),
             "is_active": v.is_current,
             "hard_violations_count": getattr(v, "hard_violations_count", 51 if v.version_label == "V5" else 0),
-            "notes": v.notes
+            "notes": f"{v.notes or ''} ({cnt} slots)".strip(),
+            "slots_count": cnt
         }
-        for v in versions
+        for v, cnt in valid_versions
     ]
 
 

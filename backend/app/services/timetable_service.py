@@ -15,30 +15,55 @@ logger = logging.getLogger(__name__)
 class TimetableService:
     @staticmethod
     async def _resolve_version_id(db: Optional[AsyncSession], version_id: Any = 5) -> Optional[int]:
-        """Resolves version parameter (e.g. 5, '5', 'V5') to the exact DB primary key ID."""
+        """Resolves version parameter (e.g. 5, '5', 'V5', 12) to the exact DB primary key ID with entries."""
         if db is None:
             return None
         try:
-            from sqlalchemy import or_
+            from sqlalchemy import or_, func
             v_id_int = int(version_id) if str(version_id).isdigit() else None
-            stmt = select(TimetableVersion.id).where(
-                or_(
-                    TimetableVersion.id == v_id_int if v_id_int is not None else False,
-                    TimetableVersion.version_label == f"V{version_id}",
-                    TimetableVersion.version_label == str(version_id)
-                )
-            )
-            res = await db.execute(stmt)
-            found_id = res.scalar_one_or_none()
-            if found_id is not None:
-                return found_id
 
-            # Fallback to active current version or latest version
-            cur_stmt = select(TimetableVersion.id).order_by(TimetableVersion.is_current.desc(), TimetableVersion.id.desc()).limit(1)
+            # 1. If exact primary key ID passed, verify if it has entries
+            if v_id_int is not None:
+                exact_res = await db.execute(
+                    select(TimetableVersion.id, func.count(TimetableEntry.id))
+                    .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
+                    .where(TimetableVersion.id == v_id_int)
+                    .group_by(TimetableVersion.id)
+                )
+                exact_row = exact_res.first()
+                if exact_row and exact_row[1] > 0:
+                    return exact_row[0]
+
+            # 2. Match by version_label (e.g. "V5", "V3", or version_id=5 -> "V5") ordered by entry count desc
+            labels = [str(version_id)]
+            if v_id_int is not None:
+                labels.append(f"V{v_id_int}")
+            lbl_res = await db.execute(
+                select(TimetableVersion.id)
+                .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
+                .where(TimetableVersion.version_label.in_(labels))
+                .group_by(TimetableVersion.id)
+                .order_by(func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
+                .limit(1)
+            )
+            lbl_id = lbl_res.scalar_one_or_none()
+            if lbl_id is not None:
+                return lbl_id
+
+            # 3. Fallback to active/current version with the most entries
+            cur_stmt = (
+                select(TimetableVersion.id)
+                .join(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
+                .group_by(TimetableVersion.id)
+                .order_by(func.count(TimetableEntry.id).desc(), TimetableVersion.is_current.desc(), TimetableVersion.id.desc())
+                .limit(1)
+            )
             res_cur = await db.execute(cur_stmt)
-            return res_cur.scalar_one_or_none()
-        except Exception:
-            return None
+            best_id = res_cur.scalar_one_or_none()
+            return best_id or v_id_int or 12
+        except Exception as ex:
+            logger.exception("Error in _resolve_version_id for %s: %s", version_id, ex)
+            return int(version_id) if str(version_id).isdigit() else 12
 
     @staticmethod
     async def get_version_timetable(

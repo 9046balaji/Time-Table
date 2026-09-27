@@ -41,6 +41,7 @@ import { useSearchParams } from "next/navigation";
 import { CompareView } from "@/components/schedule/CompareView";
 import { FacultyScheduleView } from "@/components/schedule/FacultyScheduleView";
 import { FreeVenueInspector } from "@/components/schedule/FreeVenueInspector";
+import { VenueInspectorView } from "@/components/schedule/VenueInspectorView";
 import { ScheduleToolbar } from "@/components/schedule/ScheduleToolbar";
 import { SectionSolverRibbon } from "@/components/schedule/SectionSolverRibbon";
 import { StackScheduleView } from "@/components/schedule/StackScheduleView";
@@ -74,10 +75,10 @@ export default function SchedulePage() {
 
   // Versions tracking
   const [versions, setVersions] = useState<any[]>([]);
-  const [selectedVersionId, setSelectedVersionId] = useState<number>(5);
+  const [selectedVersionId, setSelectedVersionId] = useState<number>(12);
 
-  // View modes: matrix | stack | faculty | compare
-  const [mode, setMode] = useState<'matrix' | 'stack' | 'faculty' | 'compare'>('matrix');
+  // View modes: matrix | stack | faculty | compare | inspector
+  const [mode, setMode] = useState<'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector'>('matrix');
 
   // Inspector Drawer State (Free Slot / Venue / Faculty Inspector)
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
@@ -148,30 +149,44 @@ export default function SchedulePage() {
     timetableApi.getVersions()
       .then(res => {
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [
-          { id: 5, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline imported from V5 Excel dataset' },
-          { id: 3, version_label: 'V3', effective_date: '13-07-2026', hard_violations_count: 64, notes: 'Previous revision imported from V3 Excel dataset' }
+          { id: 12, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline imported from V5 Excel dataset' },
+          { id: 13, version_label: 'V3', effective_date: '13-07-2026', hard_violations_count: 64, notes: 'Previous revision imported from V3 Excel dataset' }
         ];
-        setVersions(vList);
+
+        // Sort versions so primary full baselines (V5, V3) or versions with most slots appear first
+        const sortedVersions = [...vList].sort((a: any, b: any) => {
+          if (a.version_label === 'V5' || a.id === 12) return -1;
+          if (b.version_label === 'V5' || b.id === 12) return 1;
+          if (a.version_label === 'V3' || a.id === 13) return -1;
+          if (b.version_label === 'V3' || b.id === 13) return 1;
+          return (b.slots_count || 0) - (a.slots_count || 0);
+        });
+        setVersions(sortedVersions);
+
         if (urlVersionId) {
-          const matched = vList.find((v: any) => String(v.id) === String(urlVersionId));
+          const matched = sortedVersions.find((v: any) => String(v.id) === String(urlVersionId));
           if (matched) {
             setSelectedVersionId(matched.id);
             return;
           }
         }
-        setSelectedVersionId(vList[0].id);
+        const v5 = sortedVersions.find((v: any) => v.version_label === 'V5' || v.id === 12);
+        setSelectedVersionId(v5 ? v5.id : sortedVersions[0].id);
       })
       .catch(() => {
         setVersions([
-          { id: 5, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline' }
+          { id: 12, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline' }
         ]);
-        setSelectedVersionId(5);
+        setSelectedVersionId(12);
       });
 
     timetableApi.getFaculty().then(res => {
       const facs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setFacultyList(facs);
-      if (facs.length > 0) setSelectedFacultyId(facs[0].id);
+      if (facs.length > 0) {
+        const topFac = facs.find((f: any) => f.name.includes("Srikantha") || f.name.includes("Srinivasa") || f.name.includes("Sudha")) || facs[0];
+        setSelectedFacultyId(topFac.id);
+      }
     });
 
     timetableApi.getRooms().then(res => {
@@ -185,9 +200,9 @@ export default function SchedulePage() {
     }).catch(() => setSubjectList([]));
   }, [urlVersionId]);
 
-  // Fetch full timetable slots for selected version when Free Venue Inspector is opened
+  // Fetch full timetable slots for selected version so all views have complete data
   useEffect(() => {
-    if (isInspectorOpen && selectedVersionId) {
+    if (selectedVersionId) {
       timetableApi.getTimetable(selectedVersionId, 'ALL')
         .then((res) => {
           const rawSlots = res.data.slots || res.data.entries || (Array.isArray(res.data) ? res.data : []);
@@ -195,7 +210,7 @@ export default function SchedulePage() {
         })
         .catch(() => setAllVersionSlots([]));
     }
-  }, [isInspectorOpen, selectedVersionId]);
+  }, [selectedVersionId]);
 
   // Filtered & Sorted Sections List
   const filteredAndSortedSections = useMemo(() => {
@@ -308,8 +323,13 @@ export default function SchedulePage() {
     return filtered.sort((a, b) => {
       const nameA = typeof a === 'string' ? a : (a.name || a.section_name || String(a));
       const nameB = typeof b === 'string' ? b : (b.name || b.section_name || String(b));
+      const yearA = typeof a === 'object' && a.year ? String(a.year) : "";
+      const yearB = typeof b === 'object' && b.year ? String(b.year) : "";
+
       if (sectionSortBy === "NAME_ASC") return nameA.localeCompare(nameB, undefined, { numeric: true });
       if (sectionSortBy === "NAME_DESC") return nameB.localeCompare(nameA, undefined, { numeric: true });
+      if (sectionSortBy === "YEAR_ASC") return yearA.localeCompare(yearB) || nameA.localeCompare(nameB, undefined, { numeric: true });
+      if (sectionSortBy === "YEAR_DESC") return yearB.localeCompare(yearA) || nameA.localeCompare(nameB, undefined, { numeric: true });
       return 0;
     });
   }, [dbSectionsList, sectionYearFilter, sectionBranchFilter, sectionSortBy]);
@@ -543,11 +563,38 @@ export default function SchedulePage() {
       }
     }
   }, [processedFacultyList, selectedFacultyId]);
+  // Instant fallback active entries derived from allVersionSlots if direct fetch is pending or section changed
+  const activeEntries = useMemo(() => {
+    if (entries.length > 0) return entries;
+    if (allVersionSlots.length > 0 && selectedSection) {
+      const targetClean = selectedSection.replace(/[\s\-]/g, '').toUpperCase();
+      const filtered = allVersionSlots.filter((s: any) => {
+        const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+        return sec === targetClean;
+      });
+      if (filtered.length > 0) return mapRawSlotsToSlotEntries(filtered);
+    }
+    return entries;
+  }, [entries, allVersionSlots, selectedSection]);
+
+  const activeCompareEntries = useMemo(() => {
+    if (compareEntries.length > 0) return compareEntries;
+    if (allVersionSlots.length > 0 && compareSection) {
+      const targetClean = compareSection.replace(/[\s\-]/g, '').toUpperCase();
+      const filtered = allVersionSlots.filter((s: any) => {
+        const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+        return sec === targetClean;
+      });
+      if (filtered.length > 0) return mapRawSlotsToSlotEntries(filtered);
+    }
+    return compareEntries;
+  }, [compareEntries, allVersionSlots, compareSection]);
+
   // Comparative Intelligence between selectedSection and compareSection
   const comparisonInsights = useMemo(() => {
     if (mode !== 'compare') return null;
-    return computeComparisonInsights(entries, compareEntries);
-  }, [mode, entries, compareEntries]);
+    return computeComparisonInsights(activeEntries, activeCompareEntries);
+  }, [mode, activeEntries, activeCompareEntries]);
 
   // Interactive Cell Click & Slot Editor Handlers
   const handleCellClick = (slot: SlotEntry) => {
@@ -592,8 +639,9 @@ export default function SchedulePage() {
   }, [facultyList, processedFacultyList, selectedFacultyId]);
 
   const facultyGridEntries = useMemo((): SlotEntry[] => {
-    return getFacultyGridEntries(facultyTimetableData, activeFacultyObject, cohortAllSlots);
-  }, [facultyTimetableData, cohortAllSlots, activeFacultyObject]);
+    const slotsSource = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
+    return getFacultyGridEntries(facultyTimetableData, activeFacultyObject, slotsSource);
+  }, [facultyTimetableData, cohortAllSlots, allVersionSlots, activeFacultyObject]);
 
   // Export iCal (.ics) Calendar Feed
   const handleExportICalFeed = () => {
@@ -676,7 +724,7 @@ export default function SchedulePage() {
         versions={versions}
         selectedVersionId={selectedVersionId}
         setSelectedVersionId={setSelectedVersionId}
-        onOpenInspector={() => setIsInspectorOpen(true)}
+        onOpenInspector={() => setMode('inspector')}
         onExportICal={handleExportICalFeed}
         sectionYearFilter={sectionYearFilter}
         setSectionYearFilter={setSectionYearFilter}
@@ -700,14 +748,14 @@ export default function SchedulePage() {
         <div className="space-y-5 w-full">
           <SectionSolverRibbon
             selectedSection={selectedSection}
-            entries={entries}
+            entries={activeEntries}
             solverState={solverState}
             onRunSolver={startSolver}
           />
 
           {/* Full-Width Master Timetable Matrix */}
           <div className="w-full">
-            {loading ? (
+            {loading && activeEntries.length === 0 ? (
               <div className="w-full h-80 rounded-3xl border border-slate-200 bg-white flex flex-col items-center justify-center text-slate-400 gap-2">
                 <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
                 <p className="text-xs font-semibold">Loading {selectedSection} Schedule...</p>
@@ -715,7 +763,7 @@ export default function SchedulePage() {
             ) : (
               <TimetableGrid
                 sectionName={selectedSection}
-                entries={entries}
+                entries={activeEntries}
                 onSlotSwap={handleSlotSwap}
                 onCellClick={handleCellClick}
                 showDownloadBtn={true}
@@ -734,7 +782,7 @@ export default function SchedulePage() {
                 selectedSection={selectedSection}
                 onSelectSection={setSelectedSection}
                 filteredAndSortedSections={filteredAndSortedSections}
-                onOpenInspector={() => setIsInspectorOpen(true)}
+                onOpenInspector={() => setMode('inspector')}
                 onExportICal={handleExportICalFeed}
               />
             )}
@@ -749,8 +797,8 @@ export default function SchedulePage() {
           setSelectedSection={setSelectedSection}
           compareSection={compareSection}
           setCompareSection={setCompareSection}
-          entries={entries}
-          compareEntries={compareEntries}
+          entries={activeEntries}
+          compareEntries={activeCompareEntries}
           compareViewType={compareViewType}
           setCompareViewType={setCompareViewType}
           comparisonInsights={comparisonInsights}
@@ -765,7 +813,7 @@ export default function SchedulePage() {
           sectionSortBy={sectionSortBy}
           onSelectSortBy={setSectionSortBy}
           filteredAndSortedSections={filteredAndSortedSections}
-          onOpenInspector={() => setIsInspectorOpen(true)}
+          onOpenInspector={() => setMode('inspector')}
           onExportICal={handleExportICalFeed}
           onDownloadPdf={handleDownloadSinglePdf}
           onPrint={() => window.print()}
@@ -806,8 +854,31 @@ export default function SchedulePage() {
           versions={versions}
           selectedVersionId={selectedVersionId}
           onSelectVersionId={setSelectedVersionId}
-          onOpenInspector={() => setIsInspectorOpen(true)}
+          onOpenInspector={() => setMode('inspector')}
           onExportICal={handleExportICalFeed}
+        />
+      )}
+
+      {/* MODE 5: FREE VENUES & RESOURCES INSPECTOR */}
+      {mode === 'inspector' && (
+        <VenueInspectorView
+          allVersionSlots={allVersionSlots}
+          cohortAllSlots={cohortAllSlots}
+          roomList={roomList}
+          facultyList={facultyList}
+          subjectList={subjectList}
+          versions={versions}
+          selectedVersionId={selectedVersionId}
+          onSelectVersionId={setSelectedVersionId}
+          inspectDay={inspectDay}
+          setInspectDay={setInspectDay}
+          inspectPeriod={inspectPeriod}
+          setInspectPeriod={setInspectPeriod}
+          onCellClick={handleCellClick}
+          onSelectFaculty={(facId) => {
+            setSelectedFacultyId(facId);
+            setMode('faculty');
+          }}
         />
       )}
 
