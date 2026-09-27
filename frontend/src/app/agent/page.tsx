@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Activity, AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, RotateCcw,
-  Bot, Zap, UserCheck, Calendar, Radio, Compass
+  Bot, Zap, UserCheck, Calendar, Radio, Compass, Download
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
 import { DecisionTrace } from '@/components/agent/DecisionTrace';
@@ -28,6 +28,8 @@ type AgentEvent = {
   payload?: any;
 };
 
+import { CalendarSyncPanel } from '@/components/agent/CalendarSyncPanel';
+
 type AgentSession = {
   id: number;
   goal: string;
@@ -40,7 +42,7 @@ type AgentSession = {
 };
 
 export default function AgentConsolePage() {
-  type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'telemetry' | 'pareto';
+  type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'telemetry' | 'pareto' | 'calendar';
   const [activeTab, setActiveTab] = useState<AgentWorkspaceTab>('synthesis');
   const [session, setSession] = useState<AgentSession | null>(null);
   const [originalEntries, setOriginalEntries] = useState<any[]>([]);
@@ -363,6 +365,18 @@ export default function AgentConsolePage() {
           <Compass className="w-4 h-4" />
           Pareto Trade-offs
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('calendar')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+            activeTab === 'calendar'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+          }`}
+        >
+          <Download className="w-4 h-4" />
+          Calendar Sync (.ics)
+        </button>
       </div>
 
       {/* Tab Panel 1: 7-Agent Society Workspace */}
@@ -494,6 +508,11 @@ export default function AgentConsolePage() {
       {/* Tab Panel 6: Pareto Trade-offs */}
       {activeTab === 'pareto' && (
         <ParetoExplorerPanel />
+      )}
+
+      {/* Tab Panel 7: Calendar Sync */}
+      {activeTab === 'calendar' && (
+        <CalendarSyncPanel />
       )}
     </div>
   );

@@ -641,6 +641,8 @@ export default function TestingLabPage() {
             entries={sectionGridEntries}
             showDownloadBtn={true}
             onDownloadPdf={triggerPDFExport}
+            hideHeader={true}
+            hideToolbar={true}
           />
         </div>
       )}
@@ -695,6 +697,8 @@ export default function TestingLabPage() {
           <TimetableGrid
             sectionName={`${selectedFacultyFilter} Schedule`}
             entries={facultyGridEntries}
+            hideHeader={true}
+            hideToolbar={true}
           />
         </div>
       )}
@@ -749,6 +753,8 @@ export default function TestingLabPage() {
           <TimetableGrid
             sectionName={`Room ${selectedRoomFilter} Utilization`}
             entries={roomGridEntries}
+            hideHeader={true}
+            hideToolbar={true}
           />
         </div>
       )}
