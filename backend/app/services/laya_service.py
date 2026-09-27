@@ -66,6 +66,7 @@ class LayaDecisionEngine:
 
             # Locate local weights — candidate paths
             candidates = [
+                "/app/models/laya-typed-decisions",
                 os.path.abspath(
                     os.path.join(
                         os.path.dirname(__file__),
@@ -87,23 +88,25 @@ class LayaDecisionEngine:
             )
 
             import laya  # type: ignore[import]
+            device_target = os.getenv("LAYA_DEVICE", None)  # None = auto-detect (CUDA if available, else CPU)
 
             if os.path.exists(os.path.join(local_weights_dir, "model.safetensors")):
                 logger.info(
-                    "Laya: Loading from local weights at %s …", local_weights_dir
+                    "Laya: Loading from local weights at %s (target device: %s)…", local_weights_dir, device_target or "auto"
                 )
-                self._router = laya.load(local_weights_dir)
+                self._router = laya.load(local_weights_dir, device=device_target)
             else:
                 logger.warning(
                     "Laya: Local weights not found at %s. "
                     "Attempting HuggingFace download…",
                     local_weights_dir,
                 )
-                self._router = laya.load("convaiinnovations/laya-typed-decisions")
+                self._router = laya.load("convaiinnovations/laya-typed-decisions", device=device_target)
 
             load_ms = round((time.time() - start_time) * 1000)
+            active_dev = getattr(self._router, "device", "unknown")
             logger.info(
-                "Laya System 1 Decision Model initialized successfully in %dms.", load_ms
+                "Laya System 1 Decision Model initialized on device [%s] in %dms.", active_dev, load_ms
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
