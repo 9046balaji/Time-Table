@@ -713,32 +713,37 @@ export function MultiAgentSynthesisWorkspace({
       </div>
 
       {/* LIVE WORKING TIMETABLE GRID SECTION */}
-      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-indigo-600 text-white shadow-sm">
-              <Grid className="w-4 h-4" />
+      <div className="rounded-3xl border border-indigo-200/80 dark:border-indigo-900/60 bg-gradient-to-b from-white via-slate-50/50 to-white dark:from-slate-900 dark:via-slate-950 dark:to-slate-900 p-5 sm:p-6 space-y-4 shadow-xl">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-2xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/20">
+              <Grid className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                Live Working Timetable Grid
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-mono">
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                  Live Working Timetable Grid
+                </h3>
+                <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 font-mono flex items-center gap-1.5 border border-emerald-300 dark:border-emerald-800">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                   LIVE WORKING • {mappedEntries.length} SLOTS
                 </span>
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Institutional week view (Days as Rows × Periods as Columns) with continuous lab merging and faculty allocation legend.
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                High-range interactive institutional matrix with continuous lab cell merging, real-time clash monitoring, and faculty assignment roster.
               </p>
             </div>
           </div>
 
-          {/* Section Picker for Grid View */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Preview Section:</span>
+          {/* Section Picker & Quick Switcher for Grid View */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              Active Section:
+            </span>
             <select
               value={activePreviewSection}
               onChange={(e) => setActivePreviewSection(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-800 text-xs font-black text-indigo-950 dark:text-indigo-200 shadow-sm outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
               {(availableSections.all_sections || []).map((sec) => (
                 <option key={sec} value={sec}>
@@ -749,7 +754,7 @@ export function MultiAgentSynthesisWorkspace({
           </div>
         </div>
 
-        {/* Embedded Canonical TimetableGrid */}
+        {/* Embedded Canonical High-Visibility TimetableGrid */}
         <TimetableGrid
           sectionName={activePreviewSection || 'II AIML A'}
           entries={mappedEntries}

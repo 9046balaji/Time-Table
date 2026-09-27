@@ -1067,15 +1067,91 @@ export default function SchedulePage() {
 
 
 
-      {/* MODE 1: SINGLE SECTION MATRIX GRID */}
+      {/* MODE 1: SINGLE SECTION MATRIX GRID — FULL 100% WIDTH */}
       {mode === 'matrix' && (
+        <div className="space-y-5 w-full">
+          {/* Quick CP-SAT AI Solver & Section Metrics Intelligence Ribbon */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 w-full">
+            {/* Section Live Metrics */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-xs text-slate-800 dark:text-slate-200">
+                    Section {selectedSection}
+                  </h3>
+                  <div className="flex items-center gap-3 mt-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <span>Total: <strong className="text-slate-900 dark:text-white">{entries.length}</strong></span>
+                    <span>•</span>
+                    <span>Labs: <strong className="text-purple-600 dark:text-purple-400">{entries.filter(e => e.subjectType === 'P').length}</strong></span>
+                  </div>
+                </div>
+              </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          <div className={isSidePanelCollapsed ? "lg:col-span-4 transition-all duration-300" : "lg:col-span-3 transition-all duration-300"}>
+              <div className={`px-3 py-1.5 rounded-xl text-xs font-black border flex items-center gap-1.5 ${
+                entries.filter(e => e.hasClash).length > 0
+                  ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 border-rose-200 dark:border-rose-800 animate-pulse'
+                  : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 border-emerald-200 dark:border-emerald-800'
+              }`}>
+                {entries.filter(e => e.hasClash).length > 0 ? (
+                  <>
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>{entries.filter(e => e.hasClash).length} Clashes</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>0 Clashes</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* CP-SAT Solver Control Card */}
+            <div className="lg:col-span-2 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 border border-indigo-800/40 rounded-2xl p-4 shadow-md text-white flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className={`p-2.5 rounded-xl shrink-0 ${solverState.isComplete ? 'bg-emerald-600' : solverState.isSolving ? 'bg-purple-600 animate-pulse' : 'bg-blue-600'}`}>
+                  {solverState.isSolving ? <Loader2 className="w-5 h-5 animate-spin" /> : solverState.isComplete ? <CheckCircle2 className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-extrabold text-sm leading-tight text-white">Google OR-Tools CP-SAT</h3>
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                      8 THREADS
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-0.5 truncate max-w-md">
+                    {solverState.message || "Fast parallel constraint engine ready to optimize full section cohort."}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => startSolver('CP-SAT')}
+                disabled={solverState.isSolving}
+                className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 text-white font-black text-xs px-5 py-2.5 rounded-xl transition-all shadow-md cursor-pointer"
+              >
+                {solverState.isSolving ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Solving...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-blue-200" /> Run AI Solver Engine
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Full-Width Master Timetable Matrix */}
+          <div className="w-full">
             {loading ? (
-              <div className="w-full h-80 rounded-2xl border border-slate-200 bg-white flex flex-col items-center justify-center text-slate-400 gap-2">
+              <div className="w-full h-80 rounded-3xl border border-slate-200 bg-white flex flex-col items-center justify-center text-slate-400 gap-2">
                 <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-                <p className="text-xs font-medium">Loading {selectedSection} Schedule...</p>
+                <p className="text-xs font-semibold">Loading {selectedSection} Schedule...</p>
               </div>
             ) : (
               <TimetableGrid
@@ -1085,67 +1161,10 @@ export default function SchedulePage() {
                 onCellClick={handleCellClick}
                 showDownloadBtn={true}
                 onDownloadPdf={handleDownloadSinglePdf}
-                isFullWidth={isSidePanelCollapsed}
-                onToggleFullWidth={() => setIsSidePanelCollapsed(prev => !prev)}
+                isFullWidth={true}
               />
             )}
           </div>
-
-          {!isSidePanelCollapsed && (
-            <div className="space-y-4 transition-all duration-300">
-              {/* Section Quick Stats */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-                <h3 className="font-bold text-xs text-slate-700 dark:text-slate-300 mb-2 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-500" /> Section Metrics
-                </h3>
-                <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Section:</span>
-                    <span className="font-bold text-blue-600 dark:text-blue-400">{selectedSection}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Total Slots:</span>
-                    <span className="font-bold text-slate-900 dark:text-white">{entries.length}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Lab (P) Slots:</span>
-                    <span className="font-bold text-purple-600 dark:text-purple-400">{entries.filter(e => e.subjectType === 'P').length}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Hard Clashes:</span>
-                    <span className={`font-bold ${entries.filter(e => e.hasClash).length > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
-                      {entries.filter(e => e.hasClash).length}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* CP-SAT Solver Control Card */}
-              <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-900 border border-indigo-800/40 rounded-2xl p-5 shadow-xl space-y-4 text-white">
-                <div className="flex items-center gap-3">
-                  <div className={`p-2.5 rounded-xl ${solverState.isComplete ? 'bg-emerald-600' : solverState.isSolving ? 'bg-purple-600 animate-pulse' : 'bg-blue-600'}`}>
-                    {solverState.isSolving ? <Loader2 className="w-5 h-5 animate-spin" /> : solverState.isComplete ? <CheckCircle2 className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-sm leading-tight">Google OR-Tools CP-SAT</h3>
-                    <p className="text-[10px] text-blue-300">Fast Parallel Engine • 8 Worker Threads</p>
-                  </div>
-                </div>
-
-                <div className="text-[11px] text-blue-200 font-medium bg-white/5 rounded-lg px-3 py-2 border border-white/10">
-                  {solverState.message}
-                </div>
-
-                <button
-                  onClick={() => startSolver('CP-SAT')}
-                  disabled={solverState.isSolving}
-                  className="w-full inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all shadow-md cursor-pointer"
-                >
-                  {solverState.isSolving ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Solving in progress...</> : <><Sparkles className="w-3.5 h-3.5" /> Run AI Solver Engine</>}
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 

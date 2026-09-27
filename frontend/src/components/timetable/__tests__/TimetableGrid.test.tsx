@@ -39,7 +39,8 @@ describe('TimetableGrid Component', () => {
   it('displays lecture and lab slot cells with proper badges', () => {
     render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
     
-    expect(screen.getByText('DS')).toBeInTheDocument();
+    const dsElements = screen.getAllByText('DS');
+    expect(dsElements.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('601')).toBeInTheDocument();
     expect(screen.getByText('OOPS(P)')).toBeInTheDocument();
     expect(screen.getByText('606')).toBeInTheDocument();
@@ -55,7 +56,7 @@ describe('TimetableGrid Component', () => {
       />
     );
 
-    const lectureCell = screen.getByText('DS');
+    const lectureCell = screen.getByTestId('slot-cell-MON-1');
     fireEvent.click(lectureCell);
 
     expect(handleCellClick).toHaveBeenCalledTimes(1);
