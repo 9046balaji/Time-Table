@@ -15,6 +15,7 @@ export interface Faculty {
   name: string;
   employee_id?: string;
   designation: string;
+  department?: string;
   phone?: string;
   email?: string;
   max_hours_per_week?: number;

@@ -124,7 +124,9 @@ export default function SchedulePage() {
   // Search & Sort states for Schedule Workbench
   const [gridSearchQuery, setGridSearchQuery] = useState("");
   const [facultySearchQuery, setFacultySearchQuery] = useState("");
-  const [facultySortBy, setFacultySortBy] = useState<"NAME_ASC" | "HOURS_DESC">("NAME_ASC");
+  const [facultySortBy, setFacultySortBy] = useState<string>("NAME_ASC");
+  const [facultyCadreFilter, setFacultyCadreFilter] = useState<string>("ALL");
+  const [facultyDeptFilter, setFacultyDeptFilter] = useState<string>("ALL");
   const [inspectorSearchQuery, setInspectorSearchQuery] = useState("");
   const [inspectorSortBy, setInspectorSortBy] = useState<"CODE_ASC" | "CAPACITY_DESC">("CODE_ASC");
 
@@ -500,18 +502,37 @@ export default function SchedulePage() {
 
   // Sorted & Filtered Faculty List for Faculty Schedules View
   const processedFacultyList = useMemo(() => {
-    let list = facultyList.filter(f => {
-      if (!facultySearchQuery) return true;
-      const q = facultySearchQuery.toLowerCase();
-      return f.name.toLowerCase().includes(q) || (f.employee_id || "").toLowerCase().includes(q);
+    let list = facultyList.filter((f) => {
+      // Search query
+      if (facultySearchQuery) {
+        const q = facultySearchQuery.toLowerCase();
+        const matches = f.name.toLowerCase().includes(q) || (f.employee_id || "").toLowerCase().includes(q);
+        if (!matches) return false;
+      }
+      // Cadre filter
+      if (facultyCadreFilter !== "ALL") {
+        const desig = (f.designation || "").toUpperCase();
+        if (facultyCadreFilter === "PROF" && !desig.includes("PROFESSOR")) return false;
+        if (facultyCadreFilter === "ASSOC" && !desig.includes("ASSOC")) return false;
+        if (facultyCadreFilter === "ASST" && !desig.includes("ASST")) return false;
+        if (facultyCadreFilter === "HOD_DEAN" && !desig.includes("HOD") && !desig.includes("DEAN") && !desig.includes("HEAD")) return false;
+      }
+      // Department filter
+      if (facultyDeptFilter !== "ALL") {
+        const dept = (f.department || "").toUpperCase();
+        if (!dept.includes(facultyDeptFilter.toUpperCase())) return false;
+      }
+      return true;
     });
 
     return list.sort((a, b) => {
       if (facultySortBy === "NAME_ASC") return a.name.localeCompare(b.name);
+      if (facultySortBy === "NAME_DESC") return b.name.localeCompare(a.name);
       if (facultySortBy === "HOURS_DESC") return (b.current_weekly_hours || 12) - (a.current_weekly_hours || 12);
+      if (facultySortBy === "HOURS_ASC") return (a.current_weekly_hours || 12) - (b.current_weekly_hours || 12);
       return 0;
     });
-  }, [facultyList, facultySearchQuery, facultySortBy]);
+  }, [facultyList, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultySortBy]);
 
   // Auto-sync selectedFacultyId if current selection is filtered out
   useEffect(() => {
@@ -700,7 +721,21 @@ export default function SchedulePage() {
                 showDownloadBtn={true}
                 onDownloadPdf={handleDownloadSinglePdf}
                 isFullWidth={true}
-                hideHeader={true}
+                hideHeader={false}
+                versions={versions}
+                selectedVersionId={selectedVersionId}
+                onSelectVersionId={setSelectedVersionId}
+                sectionYearFilter={sectionYearFilter}
+                onSelectYearFilter={setSectionYearFilter}
+                sectionBranchFilter={sectionBranchFilter}
+                onSelectBranchFilter={setSectionBranchFilter}
+                sectionSortBy={sectionSortBy}
+                onSelectSortBy={setSectionSortBy}
+                selectedSection={selectedSection}
+                onSelectSection={setSelectedSection}
+                filteredAndSortedSections={filteredAndSortedSections}
+                onOpenInspector={() => setIsInspectorOpen(true)}
+                onExportICal={handleExportICalFeed}
               />
             )}
           </div>
@@ -711,13 +746,29 @@ export default function SchedulePage() {
       {mode === 'compare' && (
         <CompareView
           selectedSection={selectedSection}
+          setSelectedSection={setSelectedSection}
           compareSection={compareSection}
+          setCompareSection={setCompareSection}
           entries={entries}
           compareEntries={compareEntries}
           compareViewType={compareViewType}
           setCompareViewType={setCompareViewType}
           comparisonInsights={comparisonInsights}
           onCellClick={handleCellClick}
+          versions={versions}
+          selectedVersionId={selectedVersionId}
+          onSelectVersionId={setSelectedVersionId}
+          sectionYearFilter={sectionYearFilter}
+          onSelectYearFilter={setSectionYearFilter}
+          sectionBranchFilter={sectionBranchFilter}
+          onSelectBranchFilter={setSectionBranchFilter}
+          sectionSortBy={sectionSortBy}
+          onSelectSortBy={setSectionSortBy}
+          filteredAndSortedSections={filteredAndSortedSections}
+          onOpenInspector={() => setIsInspectorOpen(true)}
+          onExportICal={handleExportICalFeed}
+          onDownloadPdf={handleDownloadSinglePdf}
+          onPrint={() => window.print()}
         />
       )}
 
@@ -743,11 +794,20 @@ export default function SchedulePage() {
           setFacultySearchQuery={setFacultySearchQuery}
           facultySortBy={facultySortBy}
           setFacultySortBy={setFacultySortBy}
+          facultyCadreFilter={facultyCadreFilter}
+          setFacultyCadreFilter={setFacultyCadreFilter}
+          facultyDeptFilter={facultyDeptFilter}
+          setFacultyDeptFilter={setFacultyDeptFilter}
           activeFacultyObject={activeFacultyObject}
           facultyGridEntries={facultyGridEntries}
           downloadingPdf={downloadingPdf}
           onDownloadPdf={handleDownloadFacultyPdf}
           onCellClick={handleCellClick}
+          versions={versions}
+          selectedVersionId={selectedVersionId}
+          onSelectVersionId={setSelectedVersionId}
+          onOpenInspector={() => setIsInspectorOpen(true)}
+          onExportICal={handleExportICalFeed}
         />
       )}
 

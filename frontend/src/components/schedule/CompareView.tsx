@@ -10,6 +10,10 @@ import {
   FlaskConical,
   Calendar,
   Grid,
+  Layers,
+  Search,
+  Printer,
+  Download,
 } from 'lucide-react';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
 
@@ -24,33 +28,68 @@ export interface ComparisonInsights {
   slotMapB: Map<string, SlotEntry>;
 }
 
-interface CompareViewProps {
+export interface CompareViewProps {
   selectedSection: string;
+  setSelectedSection?: (sec: string) => void;
   compareSection: string;
+  setCompareSection?: (sec: string) => void;
   entries: SlotEntry[];
   compareEntries: SlotEntry[];
   compareViewType: 'interleaved' | 'sideBySide';
   setCompareViewType: (type: 'interleaved' | 'sideBySide') => void;
   comparisonInsights: ComparisonInsights | null;
   onCellClick: (slot: SlotEntry) => void;
+
+  // Integrated Navigation & Filter Props
+  versions?: any[];
+  selectedVersionId?: number;
+  onSelectVersionId?: (id: number) => void;
+  sectionYearFilter?: string;
+  onSelectYearFilter?: (val: string) => void;
+  sectionBranchFilter?: string;
+  onSelectBranchFilter?: (val: string) => void;
+  sectionSortBy?: string;
+  onSelectSortBy?: (val: string) => void;
+  filteredAndSortedSections?: any[];
+  onOpenInspector?: () => void;
+  onExportICal?: () => void;
+  onDownloadPdf?: () => void;
+  onPrint?: () => void;
 }
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
 export function CompareView({
   selectedSection,
+  setSelectedSection,
   compareSection,
+  setCompareSection,
   entries,
   compareEntries,
   compareViewType,
   setCompareViewType,
   comparisonInsights,
   onCellClick,
+  versions,
+  selectedVersionId,
+  onSelectVersionId,
+  sectionYearFilter,
+  onSelectYearFilter,
+  sectionBranchFilter,
+  onSelectBranchFilter,
+  sectionSortBy,
+  onSelectSortBy,
+  filteredAndSortedSections,
+  onOpenInspector,
+  onExportICal,
+  onDownloadPdf,
+  onPrint,
 }: CompareViewProps) {
   return (
     <div className="space-y-6">
       {/* Comparison Control & Telemetry Header */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+        {/* Top Info Banner */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800">
@@ -99,6 +138,177 @@ export function CompareView({
               <Columns className="w-3.5 h-3.5" />
               Synchronized Dual Column
             </button>
+          </div>
+        </div>
+
+        {/* Unified 2-Tier Command & Scope Deck */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-2.5 text-xs">
+          <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
+            {/* Left: Scope Selectors */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              {/* Version Selector */}
+              {versions && versions.length > 0 && onSelectVersionId && (
+                <div className="flex items-center gap-1 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                  <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <select
+                    value={selectedVersionId}
+                    onChange={(e) => onSelectVersionId(Number(e.target.value))}
+                    className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[170px] truncate"
+                    title="Select Timetable Version Track"
+                  >
+                    {versions.map((v) => (
+                      <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+                        V-{v.version_label} ({v.hard_violations_count} Clashes)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Year Filter */}
+              {onSelectYearFilter && (
+                <select
+                  value={sectionYearFilter || "ALL"}
+                  onChange={(e) => onSelectYearFilter(e.target.value)}
+                  className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                  title="Filter by Academic Year"
+                >
+                  <option value="ALL">All Years</option>
+                  <option value="II">II Year</option>
+                  <option value="III">III Year</option>
+                  <option value="IV">IV Year</option>
+                </select>
+              )}
+
+              {/* Branch Filter */}
+              {onSelectBranchFilter && (
+                <select
+                  value={sectionBranchFilter || "ALL"}
+                  onChange={(e) => onSelectBranchFilter(e.target.value)}
+                  className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                  title="Filter by Branch"
+                >
+                  <option value="ALL">All Branches</option>
+                  <option value="AIML">AIML</option>
+                  <option value="CS">CS</option>
+                  <option value="DS">DS</option>
+                  <option value="CSBS">CSBS</option>
+                  <option value="IOT">IOT</option>
+                  <option value="BS(DS)">BS(DS)</option>
+                  <option value="MSC(DS)">MSC(DS)</option>
+                  <option value="M.TECH">M.TECH</option>
+                  <option value="MINORHONORS">Minors</option>
+                </select>
+              )}
+
+              {/* Section A vs Section B */}
+              {filteredAndSortedSections && (
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                    <Grid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="text-[10px] font-black uppercase text-blue-700 dark:text-blue-300">A:</span>
+                    <select
+                      value={selectedSection}
+                      onChange={(e) => setSelectedSection && setSelectedSection(e.target.value)}
+                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer"
+                      title="Select Section A"
+                    >
+                      {filteredAndSortedSections.map((s, idx) => {
+                        const secName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
+                        return (
+                          <option key={idx} value={secName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
+                            {secName}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <span className="text-xs font-black text-purple-600 dark:text-purple-400">VS</span>
+
+                  <div className="flex items-center gap-1 bg-purple-50 dark:bg-purple-950/80 border border-purple-300 dark:border-purple-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                    <Grid className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                    <span className="text-[10px] font-black uppercase text-purple-700 dark:text-purple-300">B:</span>
+                    <select
+                      value={compareSection || selectedSection}
+                      onChange={(e) => setCompareSection && setCompareSection(e.target.value)}
+                      className="bg-transparent text-purple-950 dark:text-purple-100 font-black text-xs outline-none cursor-pointer"
+                      title="Select Section B"
+                    >
+                      {filteredAndSortedSections.map((s, idx) => {
+                        const secName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
+                        return (
+                          <option key={idx} value={secName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
+                            {secName}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Section Sort */}
+              {onSelectSortBy && (
+                <select
+                  value={sectionSortBy || "NAME_ASC"}
+                  onChange={(e) => onSelectSortBy(e.target.value)}
+                  className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                  title="Sort Sections Order"
+                >
+                  <option value="NAME_ASC">Sort A-Z</option>
+                  <option value="NAME_DESC">Sort Z-A</option>
+                </select>
+              )}
+
+              {/* Section Count Badge */}
+              {filteredAndSortedSections && (
+                <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-2 py-0.5 rounded-lg hidden xl:inline">
+                  {filteredAndSortedSections.length} Sec
+                </span>
+              )}
+            </div>
+
+            {/* Right: Actions Cluster */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenInspector && (
+                <button
+                  onClick={onOpenInspector}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold hover:bg-slate-800 dark:hover:bg-slate-700 transition-all shadow-2xs cursor-pointer border border-slate-700 whitespace-nowrap"
+                  title="Open Free Slot & Room Inspector Drawer"
+                >
+                  <Search className="w-3 h-3 text-blue-400" /> Free Venue Inspector
+                </button>
+              )}
+              {onExportICal && (
+                <button
+                  onClick={onExportICal}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
+                  title="Export Comparison iCal"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-purple-600" /> iCal (.ics)
+                </button>
+              )}
+              {onPrint && (
+                <button
+                  onClick={onPrint}
+                  title="Print Comparison Matrix"
+                  className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shadow-2xs transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onDownloadPdf && (
+                <button
+                  onClick={onDownloadPdf}
+                  title="Download Comparison PDF"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-black text-xs shadow-md shadow-purple-500/20 cursor-pointer transition-all whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>PDF</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

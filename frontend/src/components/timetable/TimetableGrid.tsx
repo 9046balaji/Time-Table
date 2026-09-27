@@ -67,6 +67,21 @@ interface TimetableGridProps {
   hideToolbar?: boolean;
   hideRoster?: boolean;
   compact?: boolean;
+  // Integrated Navigation & Dropdown Props
+  versions?: any[];
+  selectedVersionId?: number;
+  onSelectVersionId?: (id: number) => void;
+  sectionYearFilter?: string;
+  onSelectYearFilter?: (val: string) => void;
+  sectionBranchFilter?: string;
+  onSelectBranchFilter?: (val: string) => void;
+  sectionSortBy?: string;
+  onSelectSortBy?: (val: string) => void;
+  selectedSection?: string;
+  onSelectSection?: (val: string) => void;
+  filteredAndSortedSections?: any[];
+  onOpenInspector?: () => void;
+  onExportICal?: () => void;
 }
 
 const PERIODS = [
@@ -166,6 +181,20 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   hideToolbar = false,
   hideRoster = false,
   compact = false,
+  versions,
+  selectedVersionId,
+  onSelectVersionId,
+  sectionYearFilter,
+  onSelectYearFilter,
+  sectionBranchFilter,
+  onSelectBranchFilter,
+  sectionSortBy,
+  onSelectSortBy,
+  selectedSection,
+  onSelectSection,
+  filteredAndSortedSections,
+  onOpenInspector,
+  onExportICal,
 }) => {
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
@@ -512,6 +541,20 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           distinctSubjects={distinctSubjects}
           highlightSubject={highlightSubject}
           setHighlightSubject={setHighlightSubject}
+          versions={versions}
+          selectedVersionId={selectedVersionId}
+          onSelectVersionId={onSelectVersionId}
+          sectionYearFilter={sectionYearFilter}
+          onSelectYearFilter={onSelectYearFilter}
+          sectionBranchFilter={sectionBranchFilter}
+          onSelectBranchFilter={onSelectBranchFilter}
+          sectionSortBy={sectionSortBy}
+          onSelectSortBy={onSelectSortBy}
+          selectedSection={selectedSection || sectionName}
+          onSelectSection={onSelectSection}
+          filteredAndSortedSections={filteredAndSortedSections}
+          onOpenInspector={onOpenInspector}
+          onExportICal={onExportICal}
         />
       )}
 
