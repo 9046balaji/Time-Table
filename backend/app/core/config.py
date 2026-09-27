@@ -28,10 +28,13 @@ class Settings(BaseSettings):
 
     # Production CORS Whitelist
     ALLOWED_ORIGINS: list[str] = [
+        "http://localhost",
+        "http://127.0.0.1",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:8000",
-        "https://timetable.vignan.ac.in"
+        "http://127.0.0.1:8000",
+        "https://timetable.vignan.ac.in",
     ]
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

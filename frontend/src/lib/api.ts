@@ -20,9 +20,12 @@ export function getApiBaseUrl(): string {
     return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '');
   }
   if (typeof window !== 'undefined') {
+    if (window.location.port === '3000' && !process.env.NEXT_PUBLIC_API_URL) {
+      return 'http://127.0.0.1:8000';
+    }
     return window.location.origin;
   }
-  return 'http://localhost:8000';
+  return 'http://127.0.0.1:8000';
 }
 
 export function getWsBaseUrl(): string {
@@ -30,10 +33,13 @@ export function getWsBaseUrl(): string {
     return process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, '');
   }
   if (typeof window !== 'undefined') {
+    if (window.location.port === '3000' && !process.env.NEXT_PUBLIC_WS_URL) {
+      return 'ws://127.0.0.1:8000';
+    }
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${protocol}//${window.location.host}`;
   }
-  return 'ws://localhost:8000';
+  return 'ws://127.0.0.1:8000';
 }
 
 const api = axios.create({

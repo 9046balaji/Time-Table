@@ -49,13 +49,16 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: vfstr_backend_prod
-    restart: always
+    volumes:
+      - ./time_table:/app/time_table:ro
+      - ./data:/app/data:ro
+      - ./models:/app/models:ro
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-SecureProductionPassword2026!}@postgres:5432/${POSTGRES_DB:-timetable_db}
       REDIS_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
       CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
-      SECRET_KEY: ${SECRET_KEY}
+      SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,11 +84,16 @@ services:
     container_name: vfstr_celery_prod
     restart: always
     command: celery -A backend.tasks.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=50
+    volumes:
+      - ./time_table:/app/time_table:ro
+      - ./data:/app/data:ro
+      - ./models:/app/models:ro
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-SecureProductionPassword2026!}@postgres:5432/${POSTGRES_DB:-timetable_db}
       REDIS_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
       CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
+      SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,6 +111,9 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=https://timetable.vignan.ac.in
+        - NEXT_PUBLIC_WS_URL=wss://timetable.vignan.ac.in
     container_name: vfstr_frontend_prod
     restart: always
     environment:

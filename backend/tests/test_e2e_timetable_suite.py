@@ -1,7 +1,5 @@
 import os
 import sys
-import time
-import io
 from typing import List, Dict, Any
 
 # Ensure project root and backend are in Python path
@@ -358,8 +356,8 @@ def build_dense_semester_subjects(sec_list: List[Dict[str, Any]], fac_pool: List
         template = curricula_by_year[year_key]
 
         for sub_idx, sub in enumerate(template):
-            sub_code = sub["code"]
-            sub_type = sub["type"]
+            sub_code = str(sub["code"])
+            sub_type = str(sub["type"])
             clean_sub = sub_code.replace("(P)", "").replace("(T&P)", "").replace("(T)", "").strip()
 
             # MEDIUM-04 FIX: Self-directed slots get no faculty
