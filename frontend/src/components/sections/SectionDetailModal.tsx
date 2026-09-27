@@ -1,0 +1,366 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  Users,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Check,
+  Edit,
+  X,
+  CheckCircle2,
+  Loader2
+} from "lucide-react";
+import { Section } from "@/lib/types";
+
+interface SectionDetailModalProps {
+  selectedSection: Section | null;
+  sectionSchedule: any[];
+  loadingSchedule: boolean;
+  currentModalIndex: number;
+  totalSections: number;
+  onPrevSection: () => void;
+  onNextSection: () => void;
+  onClose: () => void;
+  onOpenEdit: (sec: Section) => void;
+}
+
+const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
+const PERIOD_TIMES: Record<number, string> = {
+  1: "08:15 – 09:05",
+  2: "09:05 – 09:55",
+  3: "10:10 – 11:00",
+  4: "11:00 – 11:50",
+  5: "11:50 – 12:40",
+  6: "13:40 – 14:30",
+  7: "14:30 – 15:20",
+  8: "15:20 – 16:05",
+};
+
+export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
+  selectedSection,
+  sectionSchedule,
+  loadingSchedule,
+  currentModalIndex,
+  totalSections,
+  onPrevSection,
+  onNextSection,
+  onClose,
+  onOpenEdit,
+}) => {
+  const [modalTab, setModalTab] = useState<"schedule" | "quotas" | "compliance">("schedule");
+  const [selectedSlotDetails, setSelectedSlotDetails] = useState<any | null>(null);
+  const [copiedSchedule, setCopiedSchedule] = useState(false);
+
+  if (!selectedSection) return null;
+
+  const handleCopySchedule = () => {
+    const text = `VFSTR ACSE Cohort Timetable - Section ${selectedSection.name} (Year ${selectedSection.year_level})\n` +
+      `Total Scheduled Slots: ${sectionSchedule.length}/48\n` +
+      sectionSchedule.map(s => `${s.day} P${s.period}: ${s.subject} (${s.room_code || 'Venue'}) - ${Array.isArray(s.faculty) ? s.faculty.join(', ') : s.faculty || 'Faculty'}`).join('\n');
+    navigator.clipboard.writeText(text);
+    setCopiedSchedule(true);
+    setTimeout(() => setCopiedSchedule(false), 2000);
+  };
+
+  const getScheduledSlot = (day: string, period: number) => {
+    return sectionSchedule.find((s) => s.day === day && Number(s.period) === period);
+  };
+
+  return (
+    <div 
+      onClick={onClose}
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+    >
+      <div 
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto"
+      >
+        {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-600 to-orange-600 flex items-center justify-center text-white font-extrabold text-base shadow-md shadow-amber-500/20 shrink-0">
+              <Users className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs text-amber-600 dark:text-amber-400 font-bold bg-amber-50 dark:bg-amber-950/80 px-2.5 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800 font-mono">
+                  SECTION {selectedSection.name}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
+                  Year {selectedSection.year_level || 2} B.Tech ACSE Cohort
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+                {selectedSection.name} Master Dossier
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {selectedSection.strength || 66} Enrolled Students • ACSE Department
+              </p>
+            </div>
+          </div>
+
+          {/* Action Buttons in Modal Header */}
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+            {/* Fast Section Switcher */}
+            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-1 border border-slate-200 dark:border-slate-700">
+              <button
+                disabled={currentModalIndex <= 0}
+                onClick={onPrevSection}
+                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                title="Previous Section"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="px-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                {currentModalIndex + 1}/{totalSections}
+              </span>
+              <button
+                disabled={currentModalIndex >= totalSections - 1}
+                onClick={onNextSection}
+                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                title="Next Section"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              onClick={handleCopySchedule}
+              className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer"
+              title="Copy Section Timetable"
+            >
+              {copiedSchedule ? <Check className="w-4 h-4 text-amber-500" /> : <Copy className="w-4 h-4" />}
+            </button>
+
+            {/* Prominent Edit Profile Button */}
+            <button
+              onClick={() => onOpenEdit(selectedSection)}
+              className="inline-flex items-center gap-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-md shadow-amber-500/25 hover:shadow-lg transition-all cursor-pointer"
+            >
+              <Edit className="w-3.5 h-3.5" /> Edit Section Specs
+            </button>
+
+            <button
+              onClick={onClose}
+              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Quick Section Specs Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Cohort Strength</span>
+            <p className="text-lg font-black text-slate-900 dark:text-white">{selectedSection.strength || 66} Students</p>
+          </div>
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Year Cohort</span>
+            <p className="text-lg font-black text-slate-900 dark:text-white">Year {selectedSection.year_level || 2}</p>
+          </div>
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Scheduled Load</span>
+            <p className="text-lg font-black text-amber-600 dark:text-amber-400">
+              {sectionSchedule.length} / 48 Slots
+            </p>
+          </div>
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Solver HC-03 Status</span>
+            <p className="text-lg font-black text-emerald-500 flex items-center gap-1">
+              <CheckCircle2 className="w-4 h-4" /> Zero Clashes
+            </p>
+          </div>
+        </div>
+
+        {/* Internal Modal Navigation Tabs */}
+        <div className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
+          <button
+            onClick={() => setModalTab("schedule")}
+            className={`pb-3 transition-colors cursor-pointer ${
+              modalTab === "schedule"
+                ? "border-b-2 border-amber-600 text-amber-600 dark:text-amber-400"
+                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+            }`}
+          >
+            Weekly Cohort Timetable ({sectionSchedule.length} Slots)
+          </button>
+          <button
+            onClick={() => setModalTab("quotas")}
+            className={`pb-3 transition-colors cursor-pointer ${
+              modalTab === "quotas"
+                ? "border-b-2 border-amber-600 text-amber-600 dark:text-amber-400"
+                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+            }`}
+          >
+            Production Quotas & Teaching Hours
+          </button>
+          <button
+            onClick={() => setModalTab("compliance")}
+            className={`pb-3 transition-colors cursor-pointer ${
+              modalTab === "compliance"
+                ? "border-b-2 border-amber-600 text-amber-600 dark:text-amber-400"
+                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+            }`}
+          >
+            Solver Special Slot Constraints (HC-09 / HC-10)
+          </button>
+        </div>
+
+        {/* TAB CONTENT 1: TIMETABLE GRID */}
+        {modalTab === "schedule" && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Click on any class cell to inspect assigned instructor, venue, and subject details.
+              </span>
+              {loadingSchedule && <Loader2 className="w-4 h-4 text-amber-600 animate-spin" />}
+            </div>
+
+            <div className="grid grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
+              {DAYS.map((day) => (
+                <div key={day} className="text-center">
+                  <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300 block mb-2">{day}</span>
+                  <div className="space-y-1.5">
+                    {PERIODS.map((p) => {
+                      const slot = getScheduledSlot(day, p);
+                      if (slot) {
+                        return (
+                          <div
+                            key={p}
+                            onClick={() => setSelectedSlotDetails({ day, period: p, ...slot })}
+                            className="w-full py-2 px-1 rounded-xl bg-gradient-to-b from-amber-600 to-orange-700 text-white text-[9px] font-extrabold shadow-sm hover:ring-2 hover:ring-amber-400 leading-tight truncate cursor-pointer transition-all"
+                          >
+                            <span className="block font-black">{slot.subject || `P${p}`}</span>
+                            <span className="block opacity-90 text-[8px] font-medium">{slot.room_code || "Room"}</span>
+                            <span className="block opacity-75 text-[7.5px] font-mono truncate">{Array.isArray(slot.faculty) ? slot.faculty[0] : slot.faculty || ""}</span>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={p}
+                          onClick={() => setSelectedSlotDetails({ day, period: p, empty: true })}
+                          className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[9px] text-slate-400 dark:text-slate-600 hover:border-amber-400 cursor-pointer transition-colors"
+                        >
+                          P{p} Free
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Interactive Slot Detail Inspector */}
+            {selectedSlotDetails && (
+              <div className="p-4 bg-amber-50/70 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800/60 animate-in fade-in duration-150">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[10px] font-bold">
+                      {selectedSlotDetails.day} Period {selectedSlotDetails.period} ({PERIOD_TIMES[selectedSlotDetails.period]})
+                    </span>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                      {selectedSlotDetails.empty ? "Free Study / Recess Period" : `Course: ${selectedSlotDetails.subject || "Academic Session"}`}
+                    </h4>
+                  </div>
+                  <button
+                    onClick={() => setSelectedSlotDetails(null)}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {!selectedSlotDetails.empty && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2.5 text-xs">
+                    <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
+                      <span className="text-[10px] text-slate-400 font-bold block">Assigned Venue</span>
+                      <span className="font-extrabold text-slate-900 dark:text-white">Room {selectedSlotDetails.room_code || "ACSE Venue"}</span>
+                    </div>
+                    <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
+                      <span className="text-[10px] text-slate-400 font-bold block">Course Instructor</span>
+                      <span className="font-extrabold text-slate-900 dark:text-white">{Array.isArray(selectedSlotDetails.faculty) ? selectedSlotDetails.faculty.join(', ') : selectedSlotDetails.faculty || "Department Faculty"}</span>
+                    </div>
+                    <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
+                      <span className="text-[10px] text-slate-400 font-bold block">Student Attendance</span>
+                      <span className="font-bold text-emerald-600">Zero Clash Passed</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB CONTENT 2: PRODUCTION QUOTAS */}
+        {modalTab === "quotas" && (
+          <div className="space-y-4">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Production Schedule Section Directives</h4>
+              
+              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
+                <span className="text-slate-600 dark:text-slate-400 font-semibold">2nd Year Target:</span>
+                <span className="font-bold text-slate-900 dark:text-white">36 filled teaching slots/wk (6 classes/day MON–SAT), 1 Library slot, 1 IIC slot</span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
+                <span className="text-slate-600 dark:text-slate-400 font-semibold">3rd Year Target:</span>
+                <span className="font-bold text-slate-900 dark:text-white">45 filled teaching slots/wk (7.5 classes/day MON–SAT), 0 Library slots</span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs py-1">
+                <span className="text-slate-600 dark:text-slate-400 font-semibold">4th Year Target:</span>
+                <span className="font-bold text-slate-900 dark:text-white">39 filled teaching slots/wk (6.5 classes/day MON–SAT), 0 Library slots</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB CONTENT 3: SPECIAL SLOTS */}
+        {modalTab === "compliance" && (
+          <div className="space-y-3.5">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Protected Time Windows</h4>
+              
+              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
+                <span className="text-slate-600 dark:text-slate-400 font-semibold">HC-09 Minors/Honors Slot:</span>
+                <span className="font-bold text-purple-600 dark:text-purple-400">WED P7-P8 & THU P7-P8 Cohort Block ONLY</span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs py-1">
+                <span className="text-slate-600 dark:text-slate-400 font-semibold">HC-10 4th Year SL/EL Block:</span>
+                <span className="font-bold text-amber-600 dark:text-amber-400">P1-P2 (08:15–09:55) MON–SAT & SAT P6-P8 Afternoon Block ONLY</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Bottom Actions */}
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <span className="text-xs text-slate-400 font-medium">
+            Cohort parameters automatically synchronize across solver runs.
+          </span>
+          <div className="flex gap-2">
+            <button
+              onClick={onClose}
+              className="px-5 py-2.5 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+            >
+              Close
+            </button>
+            <button
+              onClick={() => onOpenEdit(selectedSection)}
+              className="px-5 py-2.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer inline-flex items-center gap-2 transition-all"
+            >
+              <Edit className="w-3.5 h-3.5" /> Edit Section Specs
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

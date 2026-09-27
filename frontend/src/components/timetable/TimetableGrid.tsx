@@ -35,6 +35,9 @@ import {
   FileSpreadsheet
 } from "lucide-react";
 import { VfstrLogo } from "@/components/ui/VfstrLogo";
+import { TimetableToolbar } from "./TimetableToolbar";
+import { TimetableRoster, SubjectEntry } from "./TimetableRoster";
+export type { SubjectEntry };
 
 export interface SlotEntry {
   id: string;
@@ -126,12 +129,6 @@ const COURSE_PALETTE: Record<string, { bg: string; border: string; text: string;
   CV:    { bg: "bg-rose-50 dark:bg-rose-950/60", border: "border-rose-500", text: "text-rose-900 dark:text-rose-200", badge: "bg-rose-600 text-white" },
 };
 
-type SubjectEntry = {
-  code: string;
-  fullName: string;
-  type: "L" | "T" | "P" | "T&P";
-  faculty: string;
-};
 
 const SKIP_CODES = new Set(["BREAK", "LUNCH", "LIBRARY", "SL/EL", "IDP", "MINORS_HONORS", "CRT", "SL_EL"]);
 
@@ -497,197 +494,30 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
       {/* 2. HIGH-RANGE INTERACTIVE COMMAND TOOLBAR */}
       {!hideToolbar && (
-        <div className="px-4 sm:px-6 py-3.5 bg-slate-50/90 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-3 text-xs">
-        
-        {/* Upper Row: Filter Pills & Search */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          
-          {/* Category Filter Pills */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-extrabold text-slate-500 dark:text-slate-400 mr-1 flex items-center gap-1">
-              <Filter className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" /> Filter:
-            </span>
-            {[
-              { id: "ALL", label: "All Slots" },
-              { id: "LECTURE", label: "📘 Lectures (L)" },
-              { id: "LAB", label: "🔬 Labs (P)" },
-              { id: "TUTORIAL", label: "📗 Tutorials (T)" },
-              { id: "LIBRARY", label: "📚 Library" },
-              ...(stats.clashes > 0 ? [{ id: "CLASH", label: `⚠️ Clashes (${stats.clashes})` }] : []),
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveFilter(tab.id)}
-                className={`px-3 py-1 rounded-xl font-bold transition-all cursor-pointer ${
-                  activeFilter === tab.id
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20 ring-2 ring-indigo-500/50"
-                    : "text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Right Toolbar Controls: Display Mode & Search */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            
-            {/* Display Mode Switcher */}
-            <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 shadow-xs">
-              <button
-                onClick={() => setDisplayMode("standard")}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                  displayMode === "standard"
-                    ? "bg-indigo-600 text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                }`}
-              >
-                <LayoutGrid className="w-3 h-3" /> Standard
-              </button>
-
-              <button
-                onClick={() => setDisplayMode("faculty")}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                  displayMode === "faculty"
-                    ? "bg-indigo-600 text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                }`}
-              >
-                <Users className="w-3 h-3" /> Faculty
-              </button>
-
-              <button
-                onClick={() => setDisplayMode("venue")}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                  displayMode === "venue"
-                    ? "bg-indigo-600 text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                }`}
-              >
-                <MapPin className="w-3 h-3" /> Room
-              </button>
-
-              <button
-                onClick={() => setDisplayMode("course_hue")}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                  displayMode === "course_hue"
-                    ? "bg-indigo-600 text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                }`}
-              >
-                <Sparkles className="w-3 h-3" /> Colors
-              </button>
-            </div>
-
-            {/* Quick Search */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Find Subject / Room / Faculty..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 pr-3 py-1 w-44 sm:w-56 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs outline-none focus:ring-2 focus:ring-indigo-500 font-semibold placeholder:text-slate-400 shadow-xs"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-
-            {/* Density Picker */}
-            <div className="hidden md:flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5">
-              {(["compact", "normal", "spacious"] as const).map((d) => (
-                <button
-                  key={d}
-                  onClick={() => setDensity(d)}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-black capitalize transition-colors ${
-                    density === d
-                      ? "bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs"
-                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                  }`}
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
-
-            {/* Export & Print */}
-            <button
-              onClick={handlePrint}
-              title="Print Timetable Matrix"
-              className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shadow-xs transition-colors"
-            >
-              <Printer className="w-4 h-4" />
-            </button>
-
-            {showDownloadBtn && onDownloadPdf && (
-              <button
-                onClick={onDownloadPdf}
-                title="Download Official Timetable PDF"
-                className="flex items-center gap-1.5 px-3.5 py-1 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-black text-xs shadow-md shadow-indigo-500/20 cursor-pointer transition-all"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>PDF</span>
-              </button>
-            )}
-
-            {onToggleFullWidth && (
-              <button
-                onClick={onToggleFullWidth}
-                title={isFullWidth ? "Collapse Grid View" : "Expand to Full Screen Width"}
-                className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shadow-xs transition-colors"
-              >
-                {isFullWidth ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Lower Row: Quick Subject Highlight Pills for High-Speed Inspection */}
-        {distinctSubjects.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800">
-            <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-400">
-              Quick Focus:
-            </span>
-            {highlightSubject && (
-              <button
-                onClick={() => setHighlightSubject(null)}
-                className="px-2 py-0.5 rounded-md bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[10px] font-black cursor-pointer flex items-center gap-1"
-              >
-                ✕ Clear ({highlightSubject})
-              </button>
-            )}
-            {distinctSubjects.map((code) => {
-              const isSelected = highlightSubject === code;
-              const displayCode = code.length > 12 ? `${code.slice(0, 10)}…` : code;
-              return (
-                <button
-                  key={code}
-                  title={code}
-                  onClick={() => setHighlightSubject(isSelected ? null : code)}
-                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-bold transition-all cursor-pointer truncate max-w-[130px] ${
-                    isSelected
-                      ? "bg-indigo-600 text-white ring-2 ring-indigo-400 shadow-sm"
-                      : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400"
-                  }`}
-                >
-                  {displayCode}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        </div>
+        <TimetableToolbar
+          activeFilter={activeFilter}
+          setActiveFilter={setActiveFilter}
+          stats={stats}
+          displayMode={displayMode}
+          setDisplayMode={setDisplayMode}
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
+          density={density}
+          setDensity={setDensity}
+          onPrint={handlePrint}
+          showDownloadBtn={showDownloadBtn}
+          onDownloadPdf={onDownloadPdf}
+          isFullWidth={isFullWidth}
+          onToggleFullWidth={onToggleFullWidth}
+          distinctSubjects={distinctSubjects}
+          highlightSubject={highlightSubject}
+          setHighlightSubject={setHighlightSubject}
+        />
       )}
 
       {/* 3. TIMETABLE MATRIX HIGH-VISIBILITY GRID */}
       <div className="w-full overflow-x-auto relative">
-        <table className="w-full border-collapse text-xs table-fixed min-w-[900px]">
+        <table className="w-full border-collapse text-xs table-fixed min-w-[900px] border border-slate-300 dark:border-slate-700">
           <colgroup>
             <col className="w-[7.5%] min-w-[65px]" />
             <col className="w-[10.875%] min-w-[85px]" />
@@ -979,79 +809,12 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
       {/* 5. FACULTY & COURSE ALLOCATION ROSTER */}
       {!hideRoster && (
-        <div className="border-t border-slate-300 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60">
-          <div
-            onClick={() => setShowRoster(!showRoster)}
-            className="px-4 sm:px-6 py-3.5 flex items-center justify-between cursor-pointer hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-colors"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
-                <GraduationCap className="w-4 h-4" />
-              </div>
-              <div>
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
-                  Faculty & Course Allocation Matrix — {sectionName}
-                </h4>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Institutional Instructor Assignments ({allocationRows.length} Courses Registered)
-                </span>
-              </div>
-            </div>
-            <button className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg">
-              {showRoster ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
-          </div>
-
-          {showRoster && (
-            <div className="px-4 sm:px-6 pb-5 overflow-x-auto">
-              {allocationRows.length === 0 ? (
-                <p className="py-3 text-xs italic text-slate-400 dark:text-slate-500">
-                  All section slots assigned to department instructors.
-                </p>
-              ) : (
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-[10.5px]">
-                      <th className="text-left py-2.5 pr-4 font-black w-10">#</th>
-                      <th className="text-left py-2.5 pr-4 font-black w-24">Course Code</th>
-                      <th className="text-left py-2.5 pr-4 font-black">Course Title</th>
-                      <th className="text-center py-2.5 pr-4 font-black w-24">Category</th>
-                      <th className="text-left py-2.5 font-black">Faculty In-Charge</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                    {allocationRows.map((row, i) => {
-                      const badgeClass: Record<string, string> = {
-                        L:     "bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300 border-blue-200 dark:border-blue-800",
-                        T:     "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
-                        P:     "bg-violet-100 text-violet-800 dark:bg-violet-950/80 dark:text-violet-300 border-violet-200 dark:border-violet-800",
-                        "T&P": "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800",
-                      };
-                      return (
-                        <tr key={i} className="hover:bg-white dark:hover:bg-slate-800/50 transition-colors">
-                          <td className="py-2.5 pr-4 text-slate-400 font-mono text-[10px]">{i + 1}.</td>
-                          <td className="py-2.5 pr-4 font-black text-slate-900 dark:text-slate-100 font-mono text-xs">{row.code}</td>
-                          <td className="py-2.5 pr-4 text-slate-800 dark:text-slate-200 font-semibold">{row.fullName}</td>
-                          <td className="py-2.5 pr-4 text-center">
-                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${badgeClass[row.type] ?? "bg-slate-100 text-slate-800"}`}>
-                              {row.type}
-                            </span>
-                          </td>
-                          <td className="py-2.5 text-slate-800 dark:text-slate-200 font-semibold flex items-center gap-2">
-                            <span className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center text-[10px] font-black shrink-0 shadow-xs">
-                              {row.faculty ? row.faculty.charAt(0).toUpperCase() : "D"}
-                            </span>
-                            <span>{row.faculty || <span className="italic text-slate-400 font-normal">Department Instructor</span>}</span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
-        </div>
+        <TimetableRoster
+          sectionName={sectionName}
+          allocationRows={allocationRows}
+          showRoster={showRoster}
+          setShowRoster={setShowRoster}
+        />
       )}
     </div>
   );
