@@ -1,0 +1,12 @@
+{
+  "venvPath": "C:\\ProgramData\\anaconda3\\envs",
+  "venv": "heart",
+  "extraPaths": [
+    "backend",
+    "backend/app"
+  ],
+  "pythonVersion": "3.11",
+  "pythonPlatform": "Windows",
+  "typeCheckingMode": "basic",
+  "reportMissingImports": "none"
+}

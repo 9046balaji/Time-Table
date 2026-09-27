@@ -12,7 +12,7 @@ VFSTR Campus Block Map (from VFSTR forensic audit):
 - Transit cost NB→AF: ~8 minutes (inter-block penalty weight = 40)
 """
 
-from typing import Dict, Optional, Tuple, List, Any
+from typing import Dict, Optional, Tuple, List, Set
 
 try:
     import numpy as np

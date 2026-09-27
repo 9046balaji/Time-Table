@@ -6,8 +6,6 @@ from sqlalchemy.orm import selectinload
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.models.section import Section
-from app.models.room import Room
-from app.models.time_slot import TimeSlot
 from app.models.faculty import Faculty
 from app.core.redis_cache import RedisCacheManager
 
@@ -284,7 +282,7 @@ class TimetableService:
                 TargetedTimetableNotificationAgent,
             )
             TargetedTimetableNotificationAgent.spawn_background_task(
-                db=db,
+                version_id=entry.timetable_version_id,
                 before_entries=[{
                     "section": getattr(entry.section, "name", "Section") if entry.section else "Section",
                     "day": "MON",
@@ -297,8 +295,8 @@ class TimetableService:
                     "period": new_time_slot_id,
                     "room": str(new_room_id or orig_room or ""),
                 }],
-                version_id=entry.timetable_version_id,
-                trigger="manual_slot_update",
+                trigger_source="manual_slot_update",
+                db=db,
             )
         except Exception as _ex:
             logger.warning("Targeted notification spawn skipped: %s", _ex)
@@ -319,7 +317,6 @@ class TimetableService:
 
         tt_data = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = tt_data.get("entries", [])
-        total = max(len(entries), 1)
 
         physical_slots = [
             e for e in entries

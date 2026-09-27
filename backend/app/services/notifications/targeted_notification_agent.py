@@ -210,6 +210,9 @@ class TargetedTimetableNotificationAgent:
         before_entries: List[Dict[str, Any]],
         after_entries: List[Dict[str, Any]],
         trigger_source: str = "unknown",
+        db: Optional[Any] = None,
+        trigger: Optional[str] = None,
+        **kwargs: Any,
     ) -> None:
         """
         Fire-and-forget helper — creates an asyncio.Task and returns immediately.
@@ -217,13 +220,16 @@ class TargetedTimetableNotificationAgent:
 
         Does not propagate exceptions (logs them) to preserve the primary commit path.
         """
+        effective_trigger = trigger or trigger_source
+
         async def _safe_run():
             try:
                 await cls.process_timetable_change(
                     version_id=version_id,
                     before_entries=before_entries,
                     after_entries=after_entries,
-                    trigger_source=trigger_source,
+                    trigger_source=effective_trigger,
+                    db=db,
                 )
             except Exception as exc:
                 logger.error(

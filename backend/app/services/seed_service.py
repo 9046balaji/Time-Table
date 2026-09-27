@@ -1,9 +1,8 @@
 import re
 import os
-import sys
 import json
-from datetime import datetime, timezone, time
-
+from datetime import time
+from typing import Dict
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -14,7 +13,6 @@ from app.models.branch import Branch
 from app.models.section import Section
 from app.models.faculty import Faculty
 from app.models.room import Room
-from app.models.subject import Subject
 from app.models.time_slot import TimeSlot
 from app.models.timetable import TimetableVersion, TimetableEntry
 

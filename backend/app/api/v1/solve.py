@@ -44,8 +44,10 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
     
     # Try connecting to Redis Pub/Sub channel
     try:
-        import aioredis
-        r_client = aioredis.from_url("redis://redis:6379/0", decode_responses=True)
+        import redis.asyncio as aioredis
+        from app.core.config import settings
+        redis_url = settings.REDIS_URL or "redis://redis:6379/0"
+        r_client = aioredis.from_url(redis_url, decode_responses=True)
         pubsub = r_client.pubsub()
         await pubsub.subscribe(f"solver_progress:{run_id}")
 
@@ -60,7 +62,7 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
                         break
         await pubsub.unsubscribe(f"solver_progress:{run_id}")
         await r_client.close()
-    except Exception as ex:
+    except Exception:
         # Real memory status polling fallback when Redis Pub/Sub is unavailable
         prev_gen = -1
         for _ in range(120):  # Poll up to 60 seconds

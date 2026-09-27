@@ -635,5 +635,10 @@ def run_e2e_test_suite():
     print("=" * 80)
 
 
+def test_e2e_timetable_suite():
+    """Execute full end-to-end multi-year timetabling solver, preflight, Excel and PDF generation pipeline."""
+    run_e2e_test_suite()
+
+
 if __name__ == "__main__":
     run_e2e_test_suite()
