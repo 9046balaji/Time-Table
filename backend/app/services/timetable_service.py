@@ -14,6 +14,33 @@ logger = logging.getLogger(__name__)
 
 class TimetableService:
     @staticmethod
+    async def _resolve_version_id(db: Optional[AsyncSession], version_id: Any = 5) -> Optional[int]:
+        """Resolves version parameter (e.g. 5, '5', 'V5') to the exact DB primary key ID."""
+        if db is None:
+            return None
+        try:
+            from sqlalchemy import or_
+            v_id_int = int(version_id) if str(version_id).isdigit() else None
+            stmt = select(TimetableVersion.id).where(
+                or_(
+                    TimetableVersion.id == v_id_int if v_id_int is not None else False,
+                    TimetableVersion.version_label == f"V{version_id}",
+                    TimetableVersion.version_label == str(version_id)
+                )
+            )
+            res = await db.execute(stmt)
+            found_id = res.scalar_one_or_none()
+            if found_id is not None:
+                return found_id
+
+            # Fallback to active current version or latest version
+            cur_stmt = select(TimetableVersion.id).order_by(TimetableVersion.is_current.desc(), TimetableVersion.id.desc()).limit(1)
+            res_cur = await db.execute(cur_stmt)
+            return res_cur.scalar_one_or_none()
+        except Exception:
+            return None
+
+    @staticmethod
     async def get_version_timetable(
         db: Optional[AsyncSession],
         version_id: int = 5,
@@ -27,7 +54,8 @@ class TimetableService:
                 return cached_data
 
         result = []
-        if db is not None:
+        actual_v_id = await TimetableService._resolve_version_id(db, version_id)
+        if db is not None and actual_v_id is not None:
             try:
                 stmt = select(TimetableEntry)\
                     .options(
@@ -37,7 +65,7 @@ class TimetableService:
                         selectinload(TimetableEntry.subject),
                         selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
                     )\
-                    .where(TimetableEntry.timetable_version_id == version_id)
+                    .where(TimetableEntry.timetable_version_id == actual_v_id)
 
                 if section_name and section_name.upper() != "ALL":
                     stmt = stmt.join(Section, TimetableEntry.section_id == Section.id)\
@@ -46,7 +74,6 @@ class TimetableService:
                 res = await db.execute(stmt)
                 entries = res.scalars().all()
 
-                # Resolve the faculty_ids JSON column without an N+1 query.
                 faculty_names_by_id: Dict[int, str] = {}
                 needed_ids = {
                     fid
@@ -63,11 +90,6 @@ class TimetableService:
                     period_val = e.time_slot.period if e.time_slot else 1
                     room_val = e.room.code if e.room else (e.raw_room_text or "")
                     
-                    # NOTE: there is no `raw_faculty_text` column on TimetableEntry.
-                    # Reading one raised AttributeError for every entry without a
-                    # faculty_assignments row, which the broad except below swallowed,
-                    # silently serving the static seed cache for *every* version.
-                    # Fall back to the real `faculty_ids` JSON column instead.
                     fac_names = [fa.faculty.name for fa in e.faculty_assignments if fa.faculty]
                     if not fac_names and e.faculty_ids:
                         fac_ids = e.faculty_ids if isinstance(e.faculty_ids, list) else []
@@ -85,8 +107,6 @@ class TimetableService:
                         "span_periods": e.span_periods or 1
                     })
             except Exception as ex:
-                # Do not fail silently: a broken DB read here degrades the whole
-                # agent to stale seed-cache data while still reporting success.
                 logger.exception("get_version_timetable DB read failed for version %s: %s", version_id, ex)
 
         # Fast memory seed cache fallback if DB entries are empty
@@ -124,17 +144,33 @@ class TimetableService:
 
         import re
 
+        def normalize_name(name: str) -> str:
+            if not name:
+                return ''
+            n = re.sub(r'^(Dr|Prof|Mr|Ms|Mrs|Smt|Sri|DR|PROF|MR|MS|MRS|SMT|SRI)\.?\s*', '', name, flags=re.IGNORECASE).strip()
+            n = re.sub(r'[\.\s\-_,()]+', ' ', n).strip().lower()
+            return n
+
         def is_fac_match(t_name: str, r_fac: str) -> bool:
             if not t_name or not r_fac:
                 return False
-            t_clean = re.sub(r'^(Dr|Mr|Ms|Prof)\.?\s*', '', t_name, flags=re.IGNORECASE).strip().lower()
-            r_clean = re.sub(r'^(Dr|Mr|Ms|Prof)\.?\s*', '', r_fac, flags=re.IGNORECASE).strip().lower()
-            if t_clean in r_clean or r_clean in t_clean:
+            t_clean = normalize_name(t_name)
+            r_clean = normalize_name(r_fac)
+            if not t_clean or not r_clean:
+                return False
+            if t_clean == r_clean or t_clean in r_clean or r_clean in t_clean:
                 return True
-            t_toks = [tok for tok in re.split(r'[\s\.,_-]+', t_clean) if len(tok) >= 3]
-            r_toks = [tok for tok in re.split(r'[\s\.,_-]+', r_clean) if len(tok) >= 3]
-            return any(tt in r_clean or any(tt in rt for rt in r_toks) for tt in t_toks)
+            t_toks = set(t_clean.split())
+            r_toks = set(r_clean.split())
+            if t_toks and (t_toks.issubset(r_toks) or r_toks.issubset(t_toks)):
+                return True
+            common = t_toks.intersection(r_toks)
+            long_common = [c for c in common if len(c) >= 3]
+            if len(long_common) >= 1 and (len(long_common) >= len(t_toks) - 1 or len(long_common) >= len(r_toks) - 1):
+                return True
+            return False
 
+        actual_v_id = await TimetableService._resolve_version_id(db, version_id)
         if db is not None:
             try:
                 if faculty_id:
@@ -143,55 +179,54 @@ class TimetableService:
                     if fac_obj:
                         target_name = fac_obj.name
 
-                stmt = select(TimetableEntry)\
-                    .options(
-                        selectinload(TimetableEntry.section),
-                        selectinload(TimetableEntry.time_slot),
-                        selectinload(TimetableEntry.room),
-                        selectinload(TimetableEntry.subject),
-                        selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
-                    )\
-                    .where(TimetableEntry.timetable_version_id == version_id)
+                if actual_v_id is not None:
+                    stmt = select(TimetableEntry)\
+                        .options(
+                            selectinload(TimetableEntry.section),
+                            selectinload(TimetableEntry.time_slot),
+                            selectinload(TimetableEntry.room),
+                            selectinload(TimetableEntry.subject),
+                            selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
+                        )\
+                        .where(TimetableEntry.timetable_version_id == actual_v_id)
 
-                res = await db.execute(stmt)
-                entries = res.scalars().all()
+                    res = await db.execute(stmt)
+                    entries = res.scalars().all()
 
-                needed_ids = {
-                    fid
-                    for e in entries
-                    for fid in (e.faculty_ids if isinstance(e.faculty_ids, list) else [])
-                }
-                faculty_names_by_id: Dict[int, str] = {}
-                if needed_ids:
-                    fac_res2 = await db.execute(select(Faculty).where(Faculty.id.in_(needed_ids)))
-                    faculty_names_by_id = {f.id: f.name for f in fac_res2.scalars().all()}
+                    needed_ids = {
+                        fid
+                        for e in entries
+                        for fid in (e.faculty_ids if isinstance(e.faculty_ids, list) else [])
+                    }
+                    faculty_names_by_id: Dict[int, str] = {}
+                    if needed_ids:
+                        fac_res2 = await db.execute(select(Faculty).where(Faculty.id.in_(needed_ids)))
+                        faculty_names_by_id = {f.id: f.name for f in fac_res2.scalars().all()}
 
-                for e in entries:
-                    raw_fac = getattr(e, "raw_faculty_text", "") or ""
-                    fac_names = [fa.faculty.name for fa in e.faculty_assignments if fa.faculty]
-                    if not fac_names and e.faculty_ids:
-                        f_ids = e.faculty_ids if isinstance(e.faculty_ids, list) else []
-                        fac_names = [faculty_names_by_id[fid] for fid in f_ids if fid in faculty_names_by_id]
+                    for e in entries:
+                        fac_names = [fa.faculty.name for fa in e.faculty_assignments if fa.faculty]
+                        if not fac_names and e.faculty_ids:
+                            f_ids = e.faculty_ids if isinstance(e.faculty_ids, list) else []
+                            fac_names = [faculty_names_by_id[fid] for fid in f_ids if fid in faculty_names_by_id]
 
-                    is_match = (faculty_id and e.faculty_ids and faculty_id in e.faculty_ids) or \
-                               any(fa.faculty_id == faculty_id for fa in e.faculty_assignments) or \
-                               (bool(raw_fac) and is_fac_match(target_name, raw_fac)) or \
-                               any(is_fac_match(target_name, fn) for fn in fac_names)
-                    if is_match:
-                        result.append({
-                            "id": e.id,
-                            "section": e.section.name if e.section else "II AIML-A",
-                            "day": e.time_slot.day if e.time_slot else "MON",
-                            "period": e.time_slot.period if e.time_slot else 1,
-                            "subject": e.subject.code if e.subject else (e.raw_subject_text or ""),
-                            "room": e.room.code if e.room else (e.raw_room_text or ""),
-                            "faculty": fac_names if fac_names else ([raw_fac] if raw_fac else []),
-                            "entry_type": e.entry_type or "L"
-                        })
+                        is_match = (faculty_id and e.faculty_ids and faculty_id in e.faculty_ids) or \
+                                   any(fa.faculty_id == faculty_id for fa in e.faculty_assignments) or \
+                                   any(is_fac_match(target_name, fn) for fn in fac_names)
+                        if is_match:
+                            result.append({
+                                "id": e.id,
+                                "section": e.section.name if e.section else "II AIML-A",
+                                "day": e.time_slot.day if e.time_slot else "MON",
+                                "period": e.time_slot.period if e.time_slot else 1,
+                                "subject": e.subject.code if e.subject else (e.raw_subject_text or ""),
+                                "room": e.room.code if e.room else (e.raw_room_text or ""),
+                                "faculty": fac_names,
+                                "entry_type": e.entry_type or "L"
+                            })
             except Exception as ex:
                 logger.exception("get_faculty_timetable DB read failed for faculty %s: %s", faculty_id or target_name, ex)
 
-        # Fast memory seed cache fallback if DB data empty
+        # Fast memory seed cache fallback if DB data empty for this faculty
         if not result:
             from app.core.seed_cache import get_seed_data
             seed = get_seed_data()
@@ -201,7 +236,9 @@ class TimetableService:
                     target_name = facs[faculty_id - 1].get("name", "")
 
             for e in seed.get("entries", []):
-                fac_list = e.get("faculty", [])
+                fac_list = e.get("faculty") or e.get("faculty_candidates") or []
+                if isinstance(fac_list, str):
+                    fac_list = [fac_list]
                 if target_name and any(is_fac_match(target_name, str(f)) for f in fac_list):
                     result.append(e)
 

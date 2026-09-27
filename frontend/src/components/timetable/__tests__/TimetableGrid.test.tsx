@@ -31,7 +31,7 @@ describe('TimetableGrid Component', () => {
     render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
     
     expect(screen.getByText('II AIML-A')).toBeInTheDocument();
-    expect(screen.getByText(/Academic year/i)).toBeInTheDocument();
+    expect(screen.getByText(/Timetable Matrix —/i)).toBeInTheDocument();
     expect(screen.getByText('MON')).toBeInTheDocument();
     expect(screen.getByText('WED')).toBeInTheDocument();
   });
@@ -39,10 +39,11 @@ describe('TimetableGrid Component', () => {
   it('displays lecture and lab slot cells with proper badges', () => {
     render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
     
-    expect(screen.getAllByText('DS')[0]).toBeInTheDocument();
-    expect(screen.getAllByText('601')[0]).toBeInTheDocument();
-    expect(screen.getAllByText('OOPS(P)')[0]).toBeInTheDocument();
-    expect(screen.getAllByText('606')[0]).toBeInTheDocument();
+    const dsElements = screen.getAllByText('DS');
+    expect(dsElements.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('601')).toBeInTheDocument();
+    expect(screen.getByText('OOPS(P)')).toBeInTheDocument();
+    expect(screen.getByText('606')).toBeInTheDocument();
   });
 
   it('triggers onCellClick when a slot cell is clicked', () => {
@@ -55,7 +56,7 @@ describe('TimetableGrid Component', () => {
       />
     );
 
-    const lectureCell = screen.getAllByText('DS')[0];
+    const lectureCell = screen.getByTestId('slot-cell-MON-1');
     fireEvent.click(lectureCell);
 
     expect(handleCellClick).toHaveBeenCalledTimes(1);

@@ -112,6 +112,20 @@ async function cachedGet<T>(url: string, ttlMs: number = DEFAULT_TTL_MS): Promis
 
 export const timetableApi = {
   getSections: () => cachedGet<{ total: number; count: number; items: Section[] }>('/api/v1/sections'),
+  createSection: (data: Partial<Section>) => {
+    invalidateApiCache('/api/v1/sections');
+    return api.post<Section>('/api/v1/configure/sections', data);
+  },
+  updateSection: (id: number, data: Partial<Section>) => {
+    invalidateApiCache('/api/v1/sections');
+    return api.put<Section>(`/api/v1/configure/sections/${id}`, data);
+  },
+  deleteSection: (id: number) => {
+    invalidateApiCache('/api/v1/sections');
+    return api.delete(`/api/v1/configure/sections/${id}`);
+  },
+  getSectionTimetable: (sectionName: string, versionId: number = 5) =>
+    api.get(`/api/v1/timetable/version/${versionId}`, { params: { section_name: sectionName } }),
   getFaculty: () => cachedGet<Faculty[]>('/api/v1/configure/faculty'),
   getRooms: () => cachedGet<Room[]>('/api/v1/configure/rooms'),
   getSubjects: () => cachedGet<Subject[]>('/api/v1/configure/subjects'),

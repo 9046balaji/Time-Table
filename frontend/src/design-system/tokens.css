@@ -2,14 +2,18 @@
 
 :root {
   /* Brand & Core Palette */
-  --color-primary:    #1E40AF;   /* Deep university blue */
-  --color-secondary:  #7C3AED;   /* AI/ML violet accent */
-  --color-success:    #059669;   /* No-clash green */
-  --color-warning:    #D97706;   /* Soft constraint amber */
-  --color-danger:     #DC2626;   /* Hard constraint clash red */
-  --color-surface:    #F8FAFC;   /* Page background */
-  --color-card:       #FFFFFF;
-  --color-border:     #E2E8F0;
+  --color-primary:        #1E40AF;   /* Deep university blue */
+  --color-primary-light:  #3B82F6;
+  --color-primary-dark:   #1E3A8A;
+  --color-secondary:      #7C3AED;   /* AI/ML violet accent */
+  --color-secondary-light:#8B5CF6;
+  --color-success:        #059669;   /* No-clash green */
+  --color-warning:        #D97706;   /* Soft constraint amber */
+  --color-danger:         #DC2626;   /* Hard constraint clash red */
+  --color-surface:        #F8FAFC;   /* Page background */
+  --color-card:           #FFFFFF;
+  --color-border:         #E2E8F0;
+  --color-border-subtle:  #F1F5F9;
   --color-text-primary:   #0F172A;
   --color-text-muted:     #64748B;
 
@@ -23,8 +27,8 @@
   --slot-empty:       #FFFFFF;
 
   /* Typography */
-  --font-sans:  'Inter', system-ui, -apple-system, sans-serif;
-  --font-mono:  'JetBrains Mono', 'Fira Code', monospace;
+  --font-sans:  'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono:  'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace;
 
   /* Spacing Scale (4px base) */
   --space-1: 4px;
@@ -42,18 +46,22 @@
   --day-header:  48px;
   --period-col:  80px;
 
-  /* Radii & Shadows */
-  --radius-sm: 6px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --shadow-card: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+  /* Radii & Elevation */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.02);
+  --shadow-hover: 0 12px 30px -4px rgba(15, 23, 42, 0.08), 0 4px 12px -2px rgba(15, 23, 42, 0.04);
+  --shadow-modal: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
   --shadow-dropdown: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
 }
 
 [data-theme="dark"] {
-  --color-surface:    #0F172A;
-  --color-card:       #1E293B;
-  --color-border:     #334155;
+  --color-surface:        #0B0F19;
+  --color-card:           #111827;
+  --color-border:         #1F2937;
+  --color-border-subtle:  #161E2E;
   --color-text-primary:   #F8FAFC;
   --color-text-muted:     #94A3B8;
 
@@ -61,7 +69,7 @@
   --slot-lab:         #4C1D95;
   --slot-tutorial:    #065F46;
   --slot-library:     #78350F;
-  --slot-break:       #334155;
+  --slot-break:       #1E293B;
   --slot-clash:       #7F1D1D;
-  --slot-empty:       #1E293B;
+  --slot-empty:       #111827;
 }

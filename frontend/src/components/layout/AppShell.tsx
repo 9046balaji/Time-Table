@@ -77,7 +77,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onToggleMobileMenu={toggleMobileMenu}
           />
         </div>
-        <main className="p-4 sm:p-6 lg:p-8 flex-1 w-full max-w-full">{children}</main>
+        <main className="p-2.5 sm:p-4 lg:p-5 flex-1 w-full max-w-full">{children}</main>
       </div>
 
 

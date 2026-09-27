@@ -241,7 +241,7 @@ export default function AgentConsolePage() {
   const eventList = (session?.events || []) as any[];
 
   return (
-    <div className="space-y-6 w-full max-w-7xl mx-auto px-4 pb-16 font-sans">
+    <div className="space-y-6 w-full max-w-full px-1 sm:px-2 pb-16 font-sans">
       {/* Console Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-4 border-b border-slate-100 dark:border-slate-800 pb-4">
         <div>

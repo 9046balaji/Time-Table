@@ -27,6 +27,7 @@ import {
 import { BuildingBlockChart } from '@/components/analytics/BuildingBlockChart';
 import { ClashAnalyticsChart } from '@/components/analytics/ClashAnalyticsChart';
 import { timetableApi, getApiBaseUrl } from '@/lib/api';
+import { VfstrLogo } from '@/components/ui/VfstrLogo';
 
 
 
@@ -103,22 +104,27 @@ export default function DashboardPage() {
     <div className="space-y-6 w-full max-w-full pb-12">
 
       {/* Top Header Banner */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-purple-900 text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
+      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-purple-900 text-white rounded-3xl p-6 sm:p-7 shadow-xl relative overflow-hidden">
         <div className="absolute right-0 top-0 translate-x-12 -translate-y-12 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-white/10 backdrop-blur border border-white/20 rounded-full text-xs font-semibold mb-3 text-blue-200">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>VFSTR ACSE Automated Timetable Scheduler</span>
-              <span>•</span>
-              <span>AY 2026-27 Semester I</span>
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl p-1 bg-slate-900/90 border border-white/20 shadow-xl flex items-center justify-center shrink-0">
+              <VfstrLogo className="w-11 h-11" />
             </div>
-            <h1 className="text-2xl md:text-3xl font-black tracking-tight mb-2">
-              Department Operations & Timetable Overview
-            </h1>
-            <p className="text-blue-200 text-xs md:text-sm max-w-2xl font-medium leading-relaxed">
-              AI constraint satisfaction engine powering full scheduling operations for ~2,360 students, 72 faculty members, and 71 venues across 6 branch specializations.
-            </p>
+            <div>
+              <div className="inline-flex items-center gap-2 px-3 py-1 bg-white/10 backdrop-blur border border-white/20 rounded-full text-xs font-semibold mb-2 text-blue-200">
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <span>VFSTR ACSE Automated Timetable Scheduler</span>
+                <span>•</span>
+                <span>AY 2026-27 Semester I</span>
+              </div>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight mb-2">
+                Department Operations & Timetable Overview
+              </h1>
+              <p className="text-blue-200 text-xs md:text-sm max-w-2xl font-medium leading-relaxed">
+                AI constraint satisfaction engine powering full scheduling operations for ~2,360 students, 72 faculty members, and 71 venues across 6 branch specializations.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
