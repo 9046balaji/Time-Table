@@ -82,6 +82,17 @@ interface TimetableGridProps {
   filteredAndSortedSections?: any[];
   onOpenInspector?: () => void;
   onExportICal?: () => void;
+  // Faculty Mode Specific Props
+  mode?: 'section' | 'faculty';
+  facultyCadreFilter?: string;
+  onSelectCadreFilter?: (cadre: string) => void;
+  facultyDeptFilter?: string;
+  onSelectDeptFilter?: (dept: string) => void;
+  selectedFacultyId?: number | null;
+  onSelectFacultyId?: (id: number) => void;
+  processedFacultyList?: any[];
+  facultySortBy?: string;
+  onSelectFacultySortBy?: (val: string) => void;
 }
 
 const PERIODS = [
@@ -195,6 +206,16 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   filteredAndSortedSections,
   onOpenInspector,
   onExportICal,
+  mode = 'section',
+  facultyCadreFilter,
+  onSelectCadreFilter,
+  facultyDeptFilter,
+  onSelectDeptFilter,
+  selectedFacultyId,
+  onSelectFacultyId,
+  processedFacultyList,
+  facultySortBy,
+  onSelectFacultySortBy,
 }) => {
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
@@ -555,6 +576,16 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           filteredAndSortedSections={filteredAndSortedSections}
           onOpenInspector={onOpenInspector}
           onExportICal={onExportICal}
+          mode={mode}
+          facultyCadreFilter={facultyCadreFilter}
+          onSelectCadreFilter={onSelectCadreFilter}
+          facultyDeptFilter={facultyDeptFilter}
+          onSelectDeptFilter={onSelectDeptFilter}
+          selectedFacultyId={selectedFacultyId}
+          onSelectFacultyId={onSelectFacultyId}
+          processedFacultyList={processedFacultyList}
+          facultySortBy={facultySortBy}
+          onSelectFacultySortBy={onSelectFacultySortBy}
         />
       )}
 
@@ -741,7 +772,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             {/* Center Content: View Mode dependent rendering */}
                             {displayMode === "faculty" ? (
                               <div className="w-full py-0.5 px-1 bg-indigo-100/90 dark:bg-indigo-950/80 rounded border border-indigo-200 dark:border-indigo-800 font-black text-indigo-950 dark:text-indigo-200 text-[10px] truncate">
-                                👨‍🏫 {facShort || "Unassigned"}
+                                {mode === "faculty" ? `🎓 ${entry.sectionName || "Section"}` : `👨‍🏫 ${facShort || "Unassigned"}`}
                               </div>
                             ) : displayMode === "venue" ? (
                               <div className="w-full py-0.5 px-1 bg-amber-100/90 dark:bg-amber-950/80 rounded border border-amber-200 dark:border-amber-800 font-black text-amber-950 dark:text-amber-200 text-[10px] truncate">
@@ -769,13 +800,24 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                                 </span>
                               ) : <span />}
 
-                              {facShort && displayMode !== "faculty" && (
-                                <span
-                                  className="text-slate-700 dark:text-slate-300 font-bold text-[10px] truncate max-w-[95px] text-right"
-                                  title={facFull}
-                                >
-                                  {facShort}
-                                </span>
+                              {mode === "faculty" ? (
+                                entry.sectionName && (
+                                  <span
+                                    className="text-indigo-700 dark:text-indigo-300 font-extrabold text-[10px] truncate max-w-[95px] text-right bg-indigo-50 dark:bg-indigo-950/60 px-1 py-0.5 rounded border border-indigo-200 dark:border-indigo-800"
+                                    title={entry.sectionName}
+                                  >
+                                    {entry.sectionName}
+                                  </span>
+                                )
+                              ) : (
+                                facShort && displayMode !== "faculty" && (
+                                  <span
+                                    className="text-slate-700 dark:text-slate-300 font-bold text-[10px] truncate max-w-[95px] text-right"
+                                    title={facFull}
+                                  >
+                                    {facShort}
+                                  </span>
+                                )
                               )}
                             </div>
                           </div>

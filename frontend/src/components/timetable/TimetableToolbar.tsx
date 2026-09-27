@@ -15,6 +15,7 @@ import {
   Layers,
   Calendar,
   Grid,
+  GraduationCap,
 } from 'lucide-react';
 
 interface TimetableToolbarProps {
@@ -54,6 +55,18 @@ interface TimetableToolbarProps {
   filteredAndSortedSections?: any[];
   onOpenInspector?: () => void;
   onExportICal?: () => void;
+
+  // Faculty Mode Specific Props
+  mode?: 'section' | 'faculty';
+  facultyCadreFilter?: string;
+  onSelectCadreFilter?: (cadre: string) => void;
+  facultyDeptFilter?: string;
+  onSelectDeptFilter?: (dept: string) => void;
+  selectedFacultyId?: number | null;
+  onSelectFacultyId?: (id: number) => void;
+  processedFacultyList?: any[];
+  facultySortBy?: string;
+  onSelectFacultySortBy?: (val: string) => void;
 }
 
 export function TimetableToolbar({
@@ -88,8 +101,19 @@ export function TimetableToolbar({
   filteredAndSortedSections,
   onOpenInspector,
   onExportICal,
+  mode = 'section',
+  facultyCadreFilter,
+  onSelectCadreFilter,
+  facultyDeptFilter,
+  onSelectDeptFilter,
+  selectedFacultyId,
+  onSelectFacultyId,
+  processedFacultyList,
+  facultySortBy,
+  onSelectFacultySortBy,
 }: TimetableToolbarProps) {
-  const hasDropdowns = Boolean(onSelectSection || versions);
+  const isFacultyMode = mode === 'faculty' || Boolean(onSelectFacultyId);
+  const hasDropdowns = Boolean(onSelectSection || versions || onSelectFacultyId);
 
   return (
     <div className="px-4 sm:px-6 py-2.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-2 text-xs">
@@ -118,83 +142,165 @@ export function TimetableToolbar({
               </div>
             )}
 
-            {/* Academic Year Filter */}
-            {onSelectYearFilter && (
-              <select
-                value={sectionYearFilter || "ALL"}
-                onChange={(e) => onSelectYearFilter(e.target.value)}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                title="Filter by Academic Year"
-              >
-                <option value="ALL" className="bg-white dark:bg-slate-900">All Years</option>
-                <option value="II" className="bg-white dark:bg-slate-900">II Year</option>
-                <option value="III" className="bg-white dark:bg-slate-900">III Year</option>
-                <option value="IV" className="bg-white dark:bg-slate-900">IV Year</option>
-              </select>
-            )}
+            {/* FACULTY MODE: Cadre, Department, Faculty Select, Sort & Count */}
+            {isFacultyMode ? (
+              <>
+                {/* Cadre Filter */}
+                {onSelectCadreFilter && (
+                  <select
+                    value={facultyCadreFilter || "ALL"}
+                    onChange={(e) => onSelectCadreFilter(e.target.value)}
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    title="Filter by Academic Cadre"
+                  >
+                    <option value="ALL" className="bg-white dark:bg-slate-900">All Cadres</option>
+                    <option value="PROF" className="bg-white dark:bg-slate-900">Professors</option>
+                    <option value="ASSOC" className="bg-white dark:bg-slate-900">Associate Prof</option>
+                    <option value="ASST" className="bg-white dark:bg-slate-900">Assistant Prof</option>
+                    <option value="HOD_DEAN" className="bg-white dark:bg-slate-900">Deans &amp; HoD</option>
+                  </select>
+                )}
 
-            {/* Branch Filter */}
-            {onSelectBranchFilter && (
-              <select
-                value={sectionBranchFilter || "ALL"}
-                onChange={(e) => onSelectBranchFilter(e.target.value)}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                title="Filter by Branch"
-              >
-                <option value="ALL" className="bg-white dark:bg-slate-900">All Branches</option>
-                <option value="AIML" className="bg-white dark:bg-slate-900">AIML</option>
-                <option value="CS" className="bg-white dark:bg-slate-900">CS</option>
-                <option value="DS" className="bg-white dark:bg-slate-900">DS</option>
-                <option value="CSBS" className="bg-white dark:bg-slate-900">CSBS</option>
-                <option value="IOT" className="bg-white dark:bg-slate-900">IOT</option>
-                <option value="BS(DS)" className="bg-white dark:bg-slate-900">BS(DS)</option>
-                <option value="MSC(DS)" className="bg-white dark:bg-slate-900">MSC(DS)</option>
-                <option value="M.TECH" className="bg-white dark:bg-slate-900">M.TECH</option>
-                <option value="MINORHONORS" className="bg-white dark:bg-slate-900">Minors</option>
-              </select>
-            )}
+                {/* Department Filter */}
+                {onSelectDeptFilter && (
+                  <select
+                    value={facultyDeptFilter || "ALL"}
+                    onChange={(e) => onSelectDeptFilter(e.target.value)}
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    title="Filter by Department"
+                  >
+                    <option value="ALL" className="bg-white dark:bg-slate-900">All Departments</option>
+                    <option value="ACSE" className="bg-white dark:bg-slate-900">ACSE</option>
+                    <option value="AIML" className="bg-white dark:bg-slate-900">AIML</option>
+                    <option value="DS" className="bg-white dark:bg-slate-900">DS</option>
+                    <option value="CSBS" className="bg-white dark:bg-slate-900">CSBS</option>
+                  </select>
+                )}
 
-            {/* Section Selector */}
-            {onSelectSection && filteredAndSortedSections && (
-              <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-1 rounded-xl shadow-2xs">
-                <Grid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300 hidden sm:inline">Section:</span>
-                <select
-                  value={selectedSection}
-                  onChange={(e) => onSelectSection(e.target.value)}
-                  className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer"
-                  title="Select Target Student Section"
-                >
-                  {filteredAndSortedSections.map((s, idx) => {
-                    const secName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
-                    return (
-                      <option key={idx} value={secName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
-                        {secName}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-            )}
+                {/* Faculty Selector */}
+                {onSelectFacultyId && processedFacultyList && (
+                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                    <Users className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300 hidden sm:inline">Faculty:</span>
+                    <select
+                      value={selectedFacultyId || ""}
+                      onChange={(e) => onSelectFacultyId(Number(e.target.value))}
+                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer max-w-[190px] truncate"
+                      title="Select Target Faculty"
+                    >
+                      {processedFacultyList.map((f) => (
+                        <option key={f.id} value={f.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
+                          {f.name} ({f.employee_id || `VF-${f.id}`})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
-            {/* Section Sort */}
-            {onSelectSortBy && (
-              <select
-                value={sectionSortBy || "NAME_ASC"}
-                onChange={(e) => onSelectSortBy(e.target.value)}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                title="Sort Sections Order"
-              >
-                <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
-                <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
-              </select>
-            )}
+                {/* Faculty Sort */}
+                {onSelectFacultySortBy && (
+                  <select
+                    value={facultySortBy || "NAME_ASC"}
+                    onChange={(e) => onSelectFacultySortBy(e.target.value)}
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    title="Sort Faculty Order"
+                  >
+                    <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
+                    <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
+                    <option value="HOURS_DESC" className="bg-white dark:bg-slate-900">Sort Hours (High→Low)</option>
+                    <option value="HOURS_ASC" className="bg-white dark:bg-slate-900">Sort Hours (Low→High)</option>
+                  </select>
+                )}
 
-            {/* Section Count Badge */}
-            {filteredAndSortedSections && (
-              <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-2 py-0.5 rounded-lg hidden xl:inline">
-                {filteredAndSortedSections.length} Sec
-              </span>
+                {/* Faculty Count Badge */}
+                {processedFacultyList && (
+                  <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-2 py-0.5 rounded-lg hidden xl:inline">
+                    {processedFacultyList.length} Faculty
+                  </span>
+                )}
+              </>
+            ) : (
+              /* SECTION MODE: Year, Branch, Section Select, Sort & Count */
+              <>
+                {/* Academic Year Filter */}
+                {onSelectYearFilter && (
+                  <select
+                    value={sectionYearFilter || "ALL"}
+                    onChange={(e) => onSelectYearFilter(e.target.value)}
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    title="Filter by Academic Year"
+                  >
+                    <option value="ALL" className="bg-white dark:bg-slate-900">All Years</option>
+                    <option value="II" className="bg-white dark:bg-slate-900">II Year</option>
+                    <option value="III" className="bg-white dark:bg-slate-900">III Year</option>
+                    <option value="IV" className="bg-white dark:bg-slate-900">IV Year</option>
+                  </select>
+                )}
+
+                {/* Branch Filter */}
+                {onSelectBranchFilter && (
+                  <select
+                    value={sectionBranchFilter || "ALL"}
+                    onChange={(e) => onSelectBranchFilter(e.target.value)}
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    title="Filter by Branch"
+                  >
+                    <option value="ALL" className="bg-white dark:bg-slate-900">All Branches</option>
+                    <option value="AIML" className="bg-white dark:bg-slate-900">AIML</option>
+                    <option value="CS" className="bg-white dark:bg-slate-900">CS</option>
+                    <option value="DS" className="bg-white dark:bg-slate-900">DS</option>
+                    <option value="CSBS" className="bg-white dark:bg-slate-900">CSBS</option>
+                    <option value="IOT" className="bg-white dark:bg-slate-900">IOT</option>
+                    <option value="BS(DS)" className="bg-white dark:bg-slate-900">BS(DS)</option>
+                    <option value="MSC(DS)" className="bg-white dark:bg-slate-900">MSC(DS)</option>
+                    <option value="M.TECH" className="bg-white dark:bg-slate-900">M.TECH</option>
+                    <option value="MINORHONORS" className="bg-white dark:bg-slate-900">Minors</option>
+                  </select>
+                )}
+
+                {/* Section Selector */}
+                {onSelectSection && filteredAndSortedSections && (
+                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                    <Grid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300 hidden sm:inline">Section:</span>
+                    <select
+                      value={selectedSection}
+                      onChange={(e) => onSelectSection(e.target.value)}
+                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer"
+                      title="Select Target Student Section"
+                    >
+                      {filteredAndSortedSections.map((s, idx) => {
+                        const secName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
+                        return (
+                          <option key={idx} value={secName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
+                            {secName}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
+                {/* Section Sort */}
+                {onSelectSortBy && (
+                  <select
+                    value={sectionSortBy || "NAME_ASC"}
+                    onChange={(e) => onSelectSortBy(e.target.value)}
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    title="Sort Sections Order"
+                  >
+                    <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
+                    <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
+                  </select>
+                )}
+
+                {/* Section Count Badge */}
+                {filteredAndSortedSections && (
+                  <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-2 py-0.5 rounded-lg hidden xl:inline">
+                    {filteredAndSortedSections.length} Sec
+                  </span>
+                )}
+              </>
             )}
           </div>
 
@@ -299,8 +405,17 @@ export function TimetableToolbar({
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
               }`}
+              title={isFacultyMode ? "Highlight Student Sections Taught" : "Highlight Faculty Instructors"}
             >
-              <Users className="w-3 h-3" /> Faculty
+              {isFacultyMode ? (
+                <>
+                  <GraduationCap className="w-3 h-3" /> Section
+                </>
+              ) : (
+                <>
+                  <Users className="w-3 h-3" /> Faculty
+                </>
+              )}
             </button>
 
             <button
