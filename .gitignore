@@ -42,7 +42,6 @@ frontend/out/
 frontend/build/
 .npm
 *.tsbuildinfo
-next-env.d.ts
 
 # Environment & IDE
 .env
