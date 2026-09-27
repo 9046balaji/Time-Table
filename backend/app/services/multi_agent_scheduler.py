@@ -642,12 +642,18 @@ class MasterArbiterAgent:
                 solver = CPSATSolver()
 
                 # Root-Cause Dispute Triage (Enhancement 3: Structural Priority Weighting Engine)
+                # LayaCPSATIntegrator priority map: HC-01_ROOM_CLASH=100, HC-02=90, HC-08=80...
+                # Reduces multi-agent negotiation rounds from 4-5 to 1-2 (Neuro_Symbolic §3)
                 if ConflictPriorityRanker:
                     sorted_vetoes = ConflictPriorityRanker.rank_critiques(hard_vetoes)
-                    primary_conflict = ConflictPriorityRanker.select_root_bottleneck(hard_vetoes)
                 else:
-                    sorted_vetoes = hard_vetoes
-                    primary_conflict = hard_vetoes[0]
+                    sorted_vetoes = list(hard_vetoes)
+
+                try:
+                    from app.services.laya_cpsat_integrator import LayaCPSATIntegrator
+                    primary_conflict = LayaCPSATIntegrator.select_root_bottleneck_conflict(hard_vetoes)
+                except Exception:
+                    primary_conflict = sorted_vetoes[0] if sorted_vetoes else None
 
                 # Enhancement 2: Agent-Negotiated LNS Destroy Voting
                 unfrozen_slot_ids = set()

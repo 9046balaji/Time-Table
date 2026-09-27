@@ -226,8 +226,71 @@ async def apply_timetable_change(
             f"{after_violations} hard violations (was {before_violations})."
         )
 
+    # --- Laya System 1: Dynamic Risk Gating (Laya_System1 §4.4) ---
+    # Evaluates operational disruption level and determines Dean approval requirement
+    # before committing permanently to PostgreSQL.
+    impacted_fac_names = list({
+        str(e.get("faculty") or "").strip()
+        for e in entries
+        if e.get("faculty")
+    })[:5]
+    try:
+        from app.services.laya_service import laya_engine
+        risk = laya_engine.evaluate_repair_risk(
+            before_clashes=before_violations,
+            after_clashes=after_violations,
+            slots_moved=updated,
+            impacted_faculty=impacted_fac_names,
+        )
+        if risk.get("requires_human"):
+            # Persist as ApprovalRequest instead of committing immediately
+            try:
+                from app.models.agent import AgentAction
+                approval = AgentAction(
+                    session_id=session_id,
+                    action_type="apply_timetable_change",
+                    status="PENDING",
+                    requires_human=True,
+                    proposed_payload={"version_id": version_id, "reason": reason, "risk": risk},
+                )
+                db.add(approval)
+                await db.commit()
+            except Exception:
+                await db.rollback()
+            return {
+                "status": "held_for_dean_approval",
+                "updated": 0,
+                "skipped": skipped,
+                "hard_violations_before": before_violations,
+                "hard_violations_after": after_violations,
+                "risk": risk,
+            }
+    except Exception as _laya_exc:
+        import logging as _log
+        _log.getLogger(__name__).warning(
+            "[write_tools] Laya risk gating skipped: %s", _laya_exc
+        )
+
     await db.commit()
     await RedisCacheManager.invalidate_version_cache(version_id)
+
+    # --- Targeted Notification Agent: Hook 1 (Targeted_Notification §5) ---
+    # Fire-and-forget: diff → resolve → dispatch → audit. Never blocks commit path.
+    try:
+        from app.services.notifications.targeted_notification_agent import (
+            TargetedTimetableNotificationAgent,
+        )
+        TargetedTimetableNotificationAgent.spawn_background_task(
+            version_id=version_id,
+            before_entries=before_entries,
+            after_entries=verify.get("entries", []),
+            trigger_source="apply_timetable_change",
+        )
+    except Exception as _notif_exc:
+        import logging as _log
+        _log.getLogger(__name__).warning(
+            "[write_tools] Notification hook failed (non-fatal): %s", _notif_exc
+        )
     await ToolRegistry.log_action(
         db,
         session_id,

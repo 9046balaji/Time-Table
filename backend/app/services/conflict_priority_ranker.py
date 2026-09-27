@@ -111,6 +111,8 @@ class ConflictPriorityRanker:
             return []
         return sorted(hard_vetoes, key=cls.get_critique_weight, reverse=True)
 
+    rank_conflicts = rank_critiques
+
     @classmethod
     def select_root_bottleneck(cls, hard_vetoes: List[Any]) -> Optional[Any]:
         """Selects the single root structural bottleneck to repair first."""

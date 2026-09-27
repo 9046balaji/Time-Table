@@ -62,7 +62,7 @@ next-env.d.ts
 postgres_data/
 
 # Machine Learning Model Weights
-models/
+/models/
 *.safetensors
 *.bin
 *.onnx

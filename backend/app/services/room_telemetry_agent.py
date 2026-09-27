@@ -139,19 +139,62 @@ class RoomTelemetryAgent:
             headcount = sensor["detected_headcount"]
 
             if sched_slot and headcount < 5:
-                # Ghost Booking Detected!
-                ghost_info = {
-                    "room_code": rm,
-                    "scheduled_section": sched_slot.get("section"),
-                    "scheduled_subject": sched_slot.get("subject"),
-                    "scheduled_faculty": sched_slot.get("faculty"),
-                    "room_capacity": cap,
-                    "detected_headcount": headcount,
-                    "anomaly_type": "GHOST_BOOKING",
-                    "action_recommended": "RECLAIM_ROOM_FOR_AD_HOC"
-                }
-                ghost_bookings.append(ghost_info)
-                anomalies.append(ghost_info)
+                # --- Laya IoT Ghost-Booking Confidence Gate (Laya_System1 §3, Integration Point 5) ---
+                # Replace flat threshold with contextual Laya reasoning. Considers elapsed time
+                # since period start and headcount to prevent false alarms (e.g., late instructor).
+                # Reclaims the room only if Laya confidence > 0.92.
+                elapsed_minutes = 15.0  # Default: assume mid-period in absence of real-time clock
+                laya_decision = None
+                try:
+                    from app.services.laya_service import laya_engine
+                    if laya_engine.is_available and sched_slot:
+                        laya_decision = laya_engine.evaluate_ghost_booking(
+                            room_code=rm,
+                            detected_headcount=headcount,
+                            room_capacity=cap,
+                            period_start_elapsed_minutes=elapsed_minutes,
+                            scheduled_section=str(sched_slot.get("section") or ""),
+                            scheduled_subject=str(sched_slot.get("subject") or ""),
+                        )
+                except Exception:
+                    pass  # Fall back to deterministic threshold
+
+                if laya_decision:
+                    should_reclaim = laya_decision.get("should_reclaim", False)
+                    reclaim_confidence = laya_decision.get("confidence", 0.0)
+                    reclaim_rationale = laya_decision.get("rationale", "Laya: ghost booking")
+                else:
+                    # Deterministic fallback: original < 5 rule
+                    should_reclaim = True
+                    reclaim_confidence = 1.0
+                    reclaim_rationale = "Fallback: headcount < 5"
+
+                if should_reclaim:
+                    # Ghost Booking Detected!
+                    ghost_info = {
+                        "room_code": rm,
+                        "scheduled_section": sched_slot.get("section"),
+                        "scheduled_subject": sched_slot.get("subject"),
+                        "scheduled_faculty": sched_slot.get("faculty"),
+                        "room_capacity": cap,
+                        "detected_headcount": headcount,
+                        "anomaly_type": "GHOST_BOOKING",
+                        "action_recommended": "RECLAIM_ROOM_FOR_AD_HOC",
+                        "laya_confidence": reclaim_confidence,
+                        "laya_rationale": reclaim_rationale,
+                    }
+                    ghost_bookings.append(ghost_info)
+                    anomalies.append(ghost_info)
+                else:
+                    # Low headcount but Laya says hold (possible late arrival)
+                    normal_rooms.append({
+                        "room_code": rm,
+                        "is_occupied": True,
+                        "scheduled_subject": sched_slot.get("subject") if sched_slot else "FREE",
+                        "room_capacity": cap,
+                        "detected_headcount": headcount,
+                        "laya_rationale": reclaim_rationale,
+                    })
             elif sched_slot and headcount > cap:
                 # Overcrowding Detected!
                 overflow_info = {

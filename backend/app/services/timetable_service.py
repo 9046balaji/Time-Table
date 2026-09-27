@@ -277,6 +277,32 @@ class TimetableService:
         await db.commit()
         await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
         await db.refresh(entry)
+
+        # GAP 11b: Trigger TargetedTimetableNotificationAgent on slot update
+        try:
+            from app.services.notifications.targeted_notification_agent import (
+                TargetedTimetableNotificationAgent,
+            )
+            TargetedTimetableNotificationAgent.spawn_background_task(
+                db=db,
+                before_entries=[{
+                    "section": getattr(entry.section, "name", "Section") if entry.section else "Section",
+                    "day": "MON",
+                    "period": orig_slot,
+                    "room": str(orig_room or ""),
+                }],
+                after_entries=[{
+                    "section": getattr(entry.section, "name", "Section") if entry.section else "Section",
+                    "day": "MON",
+                    "period": new_time_slot_id,
+                    "room": str(new_room_id or orig_room or ""),
+                }],
+                version_id=entry.timetable_version_id,
+                trigger="manual_slot_update",
+            )
+        except Exception as _ex:
+            logger.warning("Targeted notification spawn skipped: %s", _ex)
+
         return entry
 
     @staticmethod

@@ -15,6 +15,7 @@ from app.models.clash_report import ClashReport
 from app.models.audit_log import AuditLog
 from app.models.constraint_definition import ConstraintDefinition
 from app.models.agent import AgentSession, AgentEvent, AgentAction, AgentDecision, ApprovalRequest, AgentRun
+from app.models.notification import NotificationDispatch, NotificationRecipient, VenueStaffAssignment
 
 __all__ = [
     "BaseModel",
@@ -40,4 +41,7 @@ __all__ = [
     "AgentDecision",
     "ApprovalRequest",
     "AgentRun",
+    "NotificationDispatch",
+    "NotificationRecipient",
+    "VenueStaffAssignment",
 ]

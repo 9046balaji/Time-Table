@@ -56,6 +56,11 @@ class AgentService:
         instructor became Dr. S. Srikantha Reddy, and unparseable text silently ran
         a room-604 failure. An agent that acts confidently on a target the operator
         never named is worse than one that asks.
+
+        Enhanced with Laya System 1 intent classification (Laya_System1 §4.3):
+        Laya provides semantic understanding (e.g., "relocate the CV session because
+        the display is dead") that pure regex cannot handle. If Laya confidence >= 0.70,
+        its action classification is used; otherwise falls back to keyword matching.
         """
         from app.services.mission_simulator import MissionSimulator
         from app.services.tool_registry import ToolRegistry
@@ -65,6 +70,18 @@ class AgentService:
         text = raw.lower()
         if not raw:
             raise ValueError("Empty command")
+
+        # --- Laya System 1: Semantic Intent Classification (~33ms) ---
+        laya_action: str = ""
+        laya_confidence: float = 0.0
+        try:
+            from app.services.laya_service import laya_engine
+            if laya_engine.is_available:
+                laya_result = laya_engine.classify_intent(raw)
+                laya_action = laya_result.get("action", "")
+                laya_confidence = float(laya_result.get("confidence", 0.0))
+        except Exception:
+            pass  # Laya unavailable — continue with regex
 
         rooms = await ToolRegistry.get_rooms(db)
         faculty = await ToolRegistry.get_faculty(db)
@@ -97,31 +114,50 @@ class AgentService:
         wants_capacity = any(k in text for k in ["surge", "capacity", "crowded", "overflow", "too many", "strength"])
         wants_room = any(k in text for k in ["room", "lab", "closed", "maintenance", "failure", "outage", "unavailable", "down"])
 
-        if wants_faculty and matched_faculty:
-            scenario, target = "faculty_absence", str(matched_faculty["name"])
-        elif wants_capacity and matched_room:
-            scenario, target = "capacity_surge", str(matched_room["code"])
-        elif matched_room and (wants_room or not wants_faculty):
-            code = str(matched_room["code"])
-            is_gpu = "gpu" in text or code.upper().startswith("AFTF")
-            scenario = "gpu_lab_failure" if is_gpu else "room_failure"
-            target = code
-        elif wants_faculty and not matched_faculty:
-            raise ValueError(
-                "Could not identify that instructor. Name them as they appear in the "
-                "faculty list, for example: 'DR. P. Kalpana is on leave'."
-            )
-        elif wants_room and not matched_room:
-            raise ValueError(
-                "Could not identify that room. Use a room code that exists on campus, "
-                "for example: 'Room 611 is closed for maintenance'."
-            )
-        else:
-            raise ValueError(
-                "Could not interpret that directive. Name a room or an instructor, "
-                "for example: 'Room 604 is closed today' or "
-                "'DR. P. Kalpana is absent on Thursday'."
-            )
+        # --- Map Laya action to scenario when confidence is sufficient ---
+        if laya_confidence >= 0.70 and laya_action:
+            if laya_action == "DISPATCH_SUBSTITUTE" and matched_faculty:
+                scenario, target = "faculty_absence", str(matched_faculty["name"])
+            elif laya_action == "REPAIR_ROOM_FAILURE" and matched_room:
+                code = str(matched_room["code"])
+                is_gpu = "gpu" in text or code.upper().startswith("AFTF")
+                scenario = "gpu_lab_failure" if is_gpu else "room_failure"
+                target = code
+            elif laya_action == "RECLAIM_GHOST_ROOM" and matched_room:
+                scenario, target = "room_failure", str(matched_room["code"])
+            elif laya_action == "AUDIT_SCHEDULE":
+                scenario, target = "room_failure", str(matched_room["code"]) if matched_room else "ALL"
+            else:
+                # Laya identified action but no matching entity — fall through to regex
+                laya_action = ""
+
+        # --- Fallback regex entity matching ---
+        if not laya_action or laya_confidence < 0.70:
+            if wants_faculty and matched_faculty:
+                scenario, target = "faculty_absence", str(matched_faculty["name"])
+            elif wants_capacity and matched_room:
+                scenario, target = "capacity_surge", str(matched_room["code"])
+            elif matched_room and (wants_room or not wants_faculty):
+                code = str(matched_room["code"])
+                is_gpu = "gpu" in text or code.upper().startswith("AFTF")
+                scenario = "gpu_lab_failure" if is_gpu else "room_failure"
+                target = code
+            elif wants_faculty and not matched_faculty:
+                raise ValueError(
+                    "Could not identify that instructor. Name them as they appear in the "
+                    "faculty list, for example: 'DR. P. Kalpana is on leave'."
+                )
+            elif wants_room and not matched_room:
+                raise ValueError(
+                    "Could not identify that room. Use a room code that exists on campus, "
+                    "for example: 'Room 611 is closed for maintenance'."
+                )
+            else:
+                raise ValueError(
+                    "Could not interpret that directive. Name a room or an instructor, "
+                    "for example: 'Room 604 is closed today' or "
+                    "'DR. P. Kalpana is absent on Thursday'."
+                )
 
         result = await MissionSimulator.trigger_scenario(
             db,
@@ -132,6 +168,8 @@ class AgentService:
         )
         result["interpreted_command"] = raw
         result["resolved_target"] = target
+        result["laya_action"] = laya_action or "regex_fallback"
+        result["laya_confidence"] = laya_confidence
         return result
 
     @staticmethod

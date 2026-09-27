@@ -195,6 +195,28 @@ class SubstituteDispatcher:
         except Exception:
             candidates.sort(key=lambda c: (c["is_eligible"], c["suitability_score"]), reverse=True)
 
+        # --- Laya System 1: Contextual Final Candidate Selection (Laya_System1 §3) ---
+        # Mathematical pre-filtering above produces a ranked list; Laya selects the
+        # optimal winner from the top 4 using subject familiarity and fatigue reasoning (~33ms).
+        laya_selection: Optional[Dict[str, Any]] = None
+        try:
+            from app.services.laya_service import laya_engine
+            if laya_engine.is_available and candidates:
+                eligible_top4 = [c for c in candidates if c.get("is_eligible")][:4]
+                if eligible_top4:
+                    laya_result = laya_engine.select_best_substitute(
+                        absent_faculty=faculty_name,
+                        subject_name=norm_subj or subject_code or "Unknown Subject",
+                        candidates=eligible_top4,
+                    )
+                    if laya_result.get("selected_faculty_id"):
+                        laya_selection = laya_result
+        except Exception as _laya_exc:
+            import logging as _log
+            _log.getLogger(__name__).warning(
+                "[SubstituteDispatcher] Laya candidate selection skipped: %s", _laya_exc
+            )
+
         # Identify impacted timetable entry for absent faculty at target slot
         impacted_slot = None
         for e in all_entries:
@@ -222,6 +244,7 @@ class SubstituteDispatcher:
             "total_candidates": len(candidates),
             "eligible_candidates_count": sum(1 for c in candidates if c["is_eligible"]),
             "candidates": candidates,
+            "laya_selection": laya_selection,
             "execution_time_ms": elapsed_ms
         }
 
