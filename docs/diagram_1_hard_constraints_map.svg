@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620" width="100%" height="100%">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-weight: 800; font-size: 24px; fill: #0f172a; }
+      .section-label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-weight: 700; font-size: 13.5px; fill: #0f172a; }
+      .node-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-weight: 600; font-size: 12.5px; fill: #1e293b; }
+      .node-desc { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-weight: 400; font-size: 10px; fill: #64748b; }
+      .code-font { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10px; font-weight: 600; }
+    </style>
+    
+    <filter id="card-shadow" x="-5%" y="-8%" width="110%" height="120%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Background Canvas -->
+  <rect width="1000" height="620" fill="#ffffff" rx="16"/>
+
+  <!-- Title Header -->
+  <text x="500" y="38" text-anchor="middle" class="title">VFSTR Timetable Hard Constraints Map (HC-01 to HC-15)</text>
+  <line x1="465" y1="48" x2="535" y2="48" stroke="#cbd5e1" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- ================= CATEGORY 1: PHYSICAL & STRUCTURAL (5 RULES) ================= -->
+  <g transform="translate(30, 65)">
+    <rect width="940" height="155" rx="10" fill="#fafbfc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5 5" />
+    <text x="20" y="24" class="section-label" fill="#b91c1c">Group A: Physical &amp; Structural Exclusivity (Zero Tolerance)</text>
+
+    <!-- HC-01 -->
+    <g transform="translate(15, 36)">
+      <rect width="172" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-01: Room Exclusivity</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">&#8721; x[s,c,r,t] &#8804; 1</text>
+      <text x="12" y="52" class="node-desc">&#8226; Zero physical room clashes</text>
+      <text x="12" y="66" class="node-desc">&#8226; AddNoOverlap(venues)</text>
+      <text x="12" y="80" class="node-desc">&#8226; Solves 51 V5 Excel clashes</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-02 -->
+    <g transform="translate(197, 36)">
+      <rect width="172" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-02: Faculty Single Book</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">&#8721; x[s,c,r,t] &#8804; 1 (per fac)</text>
+      <text x="12" y="52" class="node-desc">&#8226; 0 faculty double bookings</text>
+      <text x="12" y="66" class="node-desc">&#8226; Multi-instructor support</text>
+      <text x="12" y="80" class="node-desc">&#8226; Lead + co-instructor sync</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-03 -->
+    <g transform="translate(379, 36)">
+      <rect width="172" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-03: Section Exclusivity</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">&#8721; x[s,c,r,t] &#8804; 1 (per sec)</text>
+      <text x="12" y="52" class="node-desc">&#8226; Section cannot split</text>
+      <text x="12" y="66" class="node-desc">&#8226; Exactly 1 event per slot</text>
+      <text x="12" y="80" class="node-desc">&#8226; 44 cohort calendars</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-05 -->
+    <g transform="translate(561, 36)">
+      <rect width="172" height="105" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#1e293b">HC-05: Capacity Fit</text>
+      <text x="12" y="36" class="code-font" fill="#0284c7">Cap(r) &#8805; Enrollment(s)</text>
+      <text x="12" y="52" class="node-desc">&#8226; Room seats &#8805; cohort size</text>
+      <text x="12" y="66" class="node-desc">&#8226; Big classes in 70+ rooms</text>
+      <text x="12" y="80" class="node-desc">&#8226; Joint cohorts checked</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#d97706">LAST RESORT RELAX</text>
+    </g>
+
+    <!-- HC-06 -->
+    <g transform="translate(743, 36)">
+      <rect width="180" height="105" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#1e293b">HC-06: Venue Type Match</text>
+      <text x="12" y="36" class="code-font" fill="#0284c7">Type(c) &#8594; Venue(r)</text>
+      <text x="12" y="52" class="node-desc">&#8226; Labs &#8594; 12 Computer Labs</text>
+      <text x="12" y="66" class="node-desc">&#8226; Theory &#8594; 24 Classrooms</text>
+      <text x="12" y="80" class="node-desc">&#8226; GPU &#8594; AFTF-12..14</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#d97706">LAST RESORT RELAX</text>
+    </g>
+  </g>
+
+  <!-- ================= CATEGORY 2: TEMPORAL & BREAK BOUNDARIES (5 RULES) ================= -->
+  <g transform="translate(30, 235)">
+    <rect width="940" height="155" rx="10" fill="#fafbfc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5 5" />
+    <text x="20" y="24" class="section-label" fill="#0369a1">Group B: Temporal, Breaks &amp; Lab Continuity</text>
+
+    <!-- HC-07 -->
+    <g transform="translate(15, 36)">
+      <rect width="172" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-07: Break / Lunch</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">Slots(Break, Lunch) == 0</text>
+      <text x="12" y="52" class="node-desc">&#8226; 09:55-10:10 (Tea Break)</text>
+      <text x="12" y="66" class="node-desc">&#8226; 12:40-13:40 (Lunch)</text>
+      <text x="12" y="80" class="node-desc">&#8226; Zero teaching allowed</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-08 -->
+    <g transform="translate(197, 36)">
+      <rect width="172" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-08: Lab Lunch Guard</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">Start(Lab3h) &#8712; {P3, P6}</text>
+      <text x="12" y="52" class="node-desc">&#8226; 3h labs MUST be contiguous</text>
+      <text x="12" y="66" class="node-desc">&#8226; Cannot start at Period 4</text>
+      <text x="12" y="80" class="node-desc">&#8226; Zero lunch splitting</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-09 -->
+    <g transform="translate(379, 36)">
+      <rect width="172" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-09: Minor / Honors</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">Locked: Wed/Thu P7-P8</text>
+      <text x="12" y="52" class="node-desc">&#8226; University-wide sync</text>
+      <text x="12" y="66" class="node-desc">&#8226; Cross-dept electives</text>
+      <text x="12" y="80" class="node-desc">&#8226; Regular subjects banned</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-10 -->
+    <g transform="translate(561, 36)">
+      <rect width="172" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-10: 4th Yr SL/EL</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">Locked: Mon-Sat P1-P2</text>
+      <text x="12" y="52" class="node-desc">&#8226; Self &amp; Experiential Learn</text>
+      <text x="12" y="66" class="node-desc">&#8226; Plus Sat afternoon P6-P8</text>
+      <text x="12" y="80" class="node-desc">&#8226; Regular classes banned</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-11 -->
+    <g transform="translate(743, 36)">
+      <rect width="180" height="105" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-11: Leadership Morning</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">P(Leadership, P1-P2) == 0%</text>
+      <text x="12" y="52" class="node-desc">&#8226; Deans &amp; HoDs 0% morning</text>
+      <text x="12" y="66" class="node-desc">&#8226; Executive sync 08:15-09:55</text>
+      <text x="12" y="80" class="node-desc">&#8226; Must teach &#8805; Period 3</text>
+      <text x="12" y="96" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+  </g>
+
+  <!-- ================= CATEGORY 3: ACADEMIC & INSTITUTIONAL (5 RULES) ================= -->
+  <g transform="translate(30, 405)">
+    <rect width="940" height="185" rx="10" fill="#fafbfc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5 5" />
+    <text x="20" y="24" class="section-label" fill="#7e22ce">Group C: Academic Quotas &amp; Cohort Bundling</text>
+
+    <!-- HC-12 -->
+    <g transform="translate(15, 36)">
+      <rect width="172" height="135" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-12: Section Quotas</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">&#8721; Slots == Weekly Cap</text>
+      <text x="12" y="52" class="node-desc">&#8226; Yr 2: exactly 36h (&#8804;6/day)</text>
+      <text x="12" y="66" class="node-desc">&#8226; Yr 3: exactly 45h (&#8804;8/day)</text>
+      <text x="12" y="80" class="node-desc">&#8226; Yr 4: exactly 39h (&#8804;7/day)</text>
+      <text x="12" y="94" class="node-desc">&#8226; Preserves credit balance</text>
+      <text x="12" y="118" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-13 -->
+    <g transform="translate(197, 36)">
+      <rect width="172" height="135" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-13: Combined Cohorts</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">x[c1,r,t] == x[c2,r,t]</text>
+      <text x="12" y="52" class="node-desc">&#8226; 26 Cross-branch cohorts</text>
+      <text x="12" y="66" class="node-desc">&#8226; e.g. II CSBS + II DS-A</text>
+      <text x="12" y="80" class="node-desc">&#8226; Shared assignment var</text>
+      <text x="12" y="94" class="node-desc">&#8226; Prevents false clashes</text>
+      <text x="12" y="118" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-14 -->
+    <g transform="translate(379, 36)">
+      <rect width="172" height="135" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-14: Mid-Week Library</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">Yr 2 Lib == 1 slot/wk</text>
+      <text x="12" y="52" class="node-desc">&#8226; Placed Wednesday 39.3%</text>
+      <text x="12" y="66" class="node-desc">&#8226; Mid-day (Periods 3, 4, 5)</text>
+      <text x="12" y="80" class="node-desc">&#8226; Yr 3 &amp; Yr 4: 0 Lib slots</text>
+      <text x="12" y="94" class="node-desc">&#8226; Strict section policy</text>
+      <text x="12" y="118" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-15 -->
+    <g transform="translate(561, 36)">
+      <rect width="172" height="135" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-15: Wed P5 Mentoring</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">Locked: Wed P5 (11:50)</text>
+      <text x="12" y="52" class="node-desc">&#8226; Universal student mentor</text>
+      <text x="12" y="66" class="node-desc">&#8226; Faculty counselling hour</text>
+      <text x="12" y="80" class="node-desc">&#8226; Regular classes banned</text>
+      <text x="12" y="94" class="node-desc">&#8226; University compliance</text>
+      <text x="12" y="118" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+
+    <!-- HC-04 -->
+    <g transform="translate(743, 36)">
+      <rect width="180" height="135" rx="8" fill="#fef2f2" stroke="#f87171" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <text x="12" y="20" font-size="11" font-weight="700" fill="#b91c1c">HC-04: Subject Frequency</text>
+      <text x="12" y="36" class="code-font" fill="#991b1b">&#8721; Slots == Needed(c)</text>
+      <text x="12" y="52" class="node-desc">&#8226; Every subject receives its</text>
+      <text x="12" y="66" class="node-desc">  prescribed credits/week</text>
+      <text x="12" y="80" class="node-desc">&#8226; Zero omitted courses</text>
+      <text x="12" y="94" class="node-desc">&#8226; Zero phantom classes</text>
+      <text x="12" y="118" font-size="9" font-weight="700" fill="#b91c1c">NEVER RELAX</text>
+    </g>
+  </g>
+</svg>
