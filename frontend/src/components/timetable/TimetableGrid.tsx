@@ -248,6 +248,62 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     return map;
   }, [entries]);
 
+  // Compute multi-period spans per day so labs render as one seamless wide cell (colSpan)
+  const daySpans = useMemo(() => {
+    const map = new Map<string, { span: number; skip: boolean }>();
+    const periodGroups = [
+      [1, 2],
+      [3, 4, 5],
+      [6, 7, 8],
+    ];
+
+    DAYS.forEach((d) => {
+      const day = d.code;
+      periodGroups.forEach((group) => {
+        let i = 0;
+        while (i < group.length) {
+          const pStart = group[i];
+          const entry = slotMap.get(`${day}_${pStart}`);
+
+          if (!entry) {
+            map.set(`${day}_${pStart}`, { span: 1, skip: false });
+            i++;
+            continue;
+          }
+
+          const isLab = entry.subjectType === "P" || entry.subjectCode?.includes("(P)");
+          const isTaP = entry.subjectCode?.includes("(T&P)");
+          const declaredSpan = entry.spanPeriods || 1;
+
+          let span = 1;
+          if (isLab || isTaP || declaredSpan > 1) {
+            while (i + span < group.length) {
+              const nextP = group[i + span];
+              const nextEntry = slotMap.get(`${day}_${nextP}`);
+              if (
+                nextEntry &&
+                nextEntry.subjectCode === entry.subjectCode &&
+                nextEntry.roomCode === entry.roomCode
+              ) {
+                span++;
+              } else {
+                break;
+              }
+            }
+          }
+
+          map.set(`${day}_${pStart}`, { span, skip: false });
+          for (let s = 1; s < span; s++) {
+            map.set(`${day}_${group[i + s]}`, { span: 1, skip: true });
+          }
+          i += span;
+        }
+      });
+    });
+
+    return map;
+  }, [slotMap]);
+
   // Extract all distinct subject codes for Quick-Highlight Pills
   const distinctSubjects = useMemo(() => {
     const set = new Set<string>();
@@ -381,7 +437,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     // Hard Clash
     if (entry.hasClash) {
       return {
-        cardStyle: "bg-rose-50/90 dark:bg-rose-950/80 border-2 border-rose-500 dark:border-rose-600 shadow-md ring-1 ring-rose-500/20 text-rose-950 dark:text-rose-100",
+        cardStyle: "bg-rose-50/90 dark:bg-rose-950/80 border-l-[4px] border-l-rose-600 ring-1 ring-inset ring-rose-500/30 text-rose-950 dark:text-rose-100",
         badgeStyle: "bg-rose-600 text-white font-bold",
         type: "CLASH",
         isDimmed: false,
@@ -393,7 +449,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     if (displayMode === "course_hue" && COURSE_PALETTE[cleanSubject]) {
       const p = COURSE_PALETTE[cleanSubject];
       return {
-        cardStyle: `${p.bg} border border-slate-200/90 dark:border-slate-700/80 shadow-xs`,
+        cardStyle: `${p.bg} border-l-[4px] ${p.border}`,
         badgeStyle: p.badge,
         type: "COURSE_HUE",
         isDimmed,
@@ -408,8 +464,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isLab) {
       return {
-        cardStyle: "bg-purple-50/70 dark:bg-purple-950/30 border-l-[3.5px] border-l-purple-600 dark:border-l-purple-400 border-t border-r border-b border-slate-300 dark:border-slate-700 shadow-2xs",
-        badgeStyle: "bg-purple-600 text-white font-black shadow-2xs",
+        cardStyle: "bg-purple-50/85 dark:bg-purple-950/40 border-l-[4px] border-l-purple-600 dark:border-l-purple-400 hover:bg-purple-100/90 dark:hover:bg-purple-900/40",
+        badgeStyle: "bg-purple-600 text-white font-black shadow-xs",
         type: "LAB",
         isDimmed,
         isHighlighted,
@@ -418,8 +474,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isTutorial) {
       return {
-        cardStyle: "bg-emerald-50/70 dark:bg-emerald-950/30 border-l-[3.5px] border-l-emerald-600 dark:border-l-emerald-400 border-t border-r border-b border-slate-300 dark:border-slate-700 shadow-2xs",
-        badgeStyle: "bg-emerald-600 text-white font-black shadow-2xs",
+        cardStyle: "bg-emerald-50/85 dark:bg-emerald-950/40 border-l-[4px] border-l-emerald-600 dark:border-l-emerald-400 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/40",
+        badgeStyle: "bg-emerald-600 text-white font-black shadow-xs",
         type: "TUTORIAL",
         isDimmed,
         isHighlighted,
@@ -428,8 +484,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isLibrary) {
       return {
-        cardStyle: "bg-amber-50/70 dark:bg-amber-950/30 border-l-[3.5px] border-l-amber-600 dark:border-l-amber-400 border-t border-r border-b border-slate-300 dark:border-slate-700 shadow-2xs",
-        badgeStyle: "bg-amber-600 text-white font-black shadow-2xs",
+        cardStyle: "bg-amber-50/85 dark:bg-amber-950/40 border-l-[4px] border-l-amber-500 dark:border-l-amber-400 hover:bg-amber-100/90 dark:hover:bg-amber-900/40",
+        badgeStyle: "bg-amber-600 text-white font-black shadow-xs",
         type: "LIBRARY",
         isDimmed,
         isHighlighted,
@@ -438,8 +494,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isSpecial) {
       return {
-        cardStyle: "bg-indigo-50/70 dark:bg-indigo-950/30 border-l-[3.5px] border-l-indigo-600 dark:border-l-indigo-400 border-t border-r border-b border-slate-300 dark:border-slate-700 shadow-2xs",
-        badgeStyle: "bg-indigo-600 text-white font-black shadow-2xs",
+        cardStyle: "bg-indigo-50/85 dark:bg-indigo-950/40 border-l-[4px] border-l-indigo-600 dark:border-l-indigo-400 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/40",
+        badgeStyle: "bg-indigo-600 text-white font-black shadow-xs",
         type: "SPECIAL",
         isDimmed,
       };
@@ -447,8 +503,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     // Standard Lecture
     return {
-      cardStyle: "bg-blue-50/60 dark:bg-blue-950/25 border-l-[3.5px] border-l-blue-600 dark:border-l-blue-400 border-t border-r border-b border-slate-300 dark:border-slate-700 shadow-2xs",
-      badgeStyle: "bg-blue-600 text-white font-black shadow-2xs",
+      cardStyle: "bg-blue-50/75 dark:bg-blue-950/30 border-l-[4px] border-l-blue-600 dark:border-l-blue-400 hover:bg-blue-100/80 dark:hover:bg-blue-900/40",
+      badgeStyle: "bg-blue-600 text-white font-black shadow-xs",
       type: "LECTURE",
       isDimmed,
       isHighlighted,
@@ -684,6 +740,9 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                     }
 
                     const periodId = p.id!;
+                    const spanInfo = daySpans.get(`${day}_${periodId}`) || { span: 1, skip: false };
+                    if (spanInfo.skip) return null;
+
                     const entry = slotMap.get(`${day}_${periodId}`);
                     const visuals = getSlotVisuals(entry);
                     const facShort = entry ? shortFacultyName(entry) : "";
@@ -698,6 +757,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                     return (
                       <td
                         key={pIdx}
+                        colSpan={spanInfo.span}
                         data-testid={`slot-cell-${day}-${periodId}`}
                         draggable={!!entry}
                         onDragStart={(ev) => entry && handleDragStart(ev, entry)}
@@ -721,42 +781,54 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             onCellClick?.(newSlot);
                           }
                         }}
-                        className={`border-r border-b border-slate-300 dark:border-slate-700 p-1 align-top relative select-none ${heightClass}`}
+                        className={`border-r border-b border-slate-200 dark:border-slate-800 p-0 align-top relative select-none ${heightClass}`}
                       >
                         {entry ? (
                           <div
                             title={`${subjFull} ${facFull ? `• ${facFull}` : ""} ${entry.roomCode ? `• Room ${entry.roomCode}` : ""}`}
-                            className={`w-full h-full min-h-[46px] rounded-lg p-1.5 flex flex-col justify-between transition-all duration-150 cursor-pointer ${
+                            className={`w-full h-full min-h-[50px] p-2 flex flex-col justify-between transition-colors duration-150 cursor-pointer ${
                               visuals.cardStyle
                             } ${
                               isSelected
-                                ? "ring-2 ring-slate-900 dark:ring-white shadow-md scale-[1.01] z-10"
-                                : "hover:shadow-xs hover:border-slate-500 dark:hover:border-slate-400"
+                                ? "ring-2 ring-inset ring-slate-900 dark:ring-white z-10"
+                                : ""
                             } ${visuals.isDimmed ? "opacity-25 grayscale" : "opacity-100"}`}
                           >
                             {/* Top Row: Subject Code & Compact Badge */}
                             <div className="flex items-center justify-between gap-1 w-full">
-                              <span className="font-black text-[11px] sm:text-xs tracking-tight text-slate-950 dark:text-white truncate">
-                                {entry.subjectCode}
-                              </span>
+                              <div className="flex items-center gap-1.5 truncate">
+                                <span className="font-black text-xs sm:text-sm tracking-tight text-slate-950 dark:text-white">
+                                  {entry.subjectCode}
+                                </span>
+                                {spanInfo.span > 1 && (
+                                  <span className="text-[10px] font-bold text-purple-700 dark:text-purple-300 shrink-0">
+                                    ({spanInfo.span}h Contiguous)
+                                  </span>
+                                )}
+                              </div>
 
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                {isLab ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.2 rounded bg-purple-600 text-white shadow-2xs">
+                              <div className="flex items-center gap-1 shrink-0">
+                                {spanInfo.span > 1 ? (
+                                  <span className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.5 rounded bg-purple-600 text-white shadow-xs">
+                                    <FlaskConical className="w-2.5 h-2.5 text-white" />
+                                    {spanInfo.span}H LAB
+                                  </span>
+                                ) : isLab ? (
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-purple-600 text-white shadow-xs">
                                     <FlaskConical className="w-2 h-2 text-white" />
                                     LAB
                                   </span>
                                 ) : entry.subjectType === "T" || entry.subjectCode?.includes("(T)") ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.2 rounded bg-emerald-600 text-white shadow-2xs">
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-emerald-600 text-white shadow-xs">
                                     <Bookmark className="w-2 h-2 text-white" />
                                     TUT
                                   </span>
                                 ) : entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.2 rounded bg-amber-600 text-white shadow-2xs">
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-amber-600 text-white shadow-xs">
                                     LIB
                                   </span>
                                 ) : (
-                                  <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded bg-blue-600 text-white shadow-2xs">
+                                  <span className="text-[8.5px] font-black px-1.5 py-0.5 rounded bg-blue-600 text-white shadow-xs">
                                     LEC
                                   </span>
                                 )}
@@ -771,14 +843,14 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             </div>
 
                             {/* Bottom Row: Room Code Badge & Faculty Name */}
-                            <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-slate-200/80 dark:border-slate-700/80 w-full text-[9.5px]">
+                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 w-full text-[9.5px]">
                               {entry.roomCode && entry.roomCode !== "VIRTUAL_LIBRARY" ? (
-                                <span className="inline-flex items-center gap-0.5 font-mono font-bold text-[9px] px-1 py-0.2 rounded bg-white/80 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 shadow-2xs shrink-0">
-                                  <Building2 className="w-2 h-2 text-slate-600 dark:text-slate-400" />
+                                <span className="inline-flex items-center gap-1 font-mono font-bold text-[9px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0">
+                                  <Building2 className="w-2.5 h-2.5 text-slate-500 dark:text-slate-400" />
                                   {entry.roomCode}
                                 </span>
                               ) : entry.roomCode === "VIRTUAL_LIBRARY" ? (
-                                <span className="font-bold text-slate-900 dark:text-slate-200 text-[9px] italic">
+                                <span className="font-bold text-slate-700 dark:text-slate-300 text-[9px] italic">
                                   Library
                                 </span>
                               ) : <span />}
@@ -786,7 +858,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               {mode === "faculty" ? (
                                 entry.sectionName && (
                                   <span
-                                    className="text-slate-900 dark:text-white font-bold text-[9px] truncate max-w-[85px] text-right bg-white/70 dark:bg-slate-800 px-1 py-0.2 rounded border border-slate-300 dark:border-slate-600"
+                                    className="text-slate-900 dark:text-white font-bold text-[9.5px] truncate max-w-[120px] text-right bg-white/70 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700"
                                     title={entry.sectionName}
                                   >
                                     {entry.sectionName}
@@ -795,7 +867,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               ) : (
                                 facShort && displayMode !== "faculty" && (
                                   <span
-                                    className="text-slate-900 dark:text-slate-200 font-bold text-[9.5px] truncate max-w-[85px] text-right"
+                                    className="text-slate-800 dark:text-slate-200 font-bold text-[9.5px] truncate max-w-[140px] text-right"
                                     title={facFull}
                                   >
                                     {facShort}
@@ -805,8 +877,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             </div>
                           </div>
                         ) : (
-                          <div className="w-full h-full min-h-[46px] rounded-lg flex items-center justify-center border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 text-slate-400 dark:text-slate-500 hover:border-indigo-400 hover:text-indigo-500 transition-all p-1 cursor-pointer">
-                            <span className="text-[9.5px] font-semibold tracking-wide">Free</span>
+                          <div className="w-full h-full min-h-[50px] flex items-center justify-center bg-slate-50/25 dark:bg-slate-900/15 text-slate-300 dark:text-slate-600 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/20 hover:text-indigo-500 transition-colors cursor-pointer">
+                            <span className="text-[10px] font-medium tracking-wider uppercase opacity-40">Free</span>
                           </div>
                         )}
                       </td>
