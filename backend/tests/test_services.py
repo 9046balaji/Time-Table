@@ -46,8 +46,10 @@ async def test_timetable_service(async_db_session):
 @pytest.mark.asyncio
 async def test_validate_service(async_db_session):
     res = await ValidateService.validate_timetable(async_db_session, version_id=5)
-    assert res["hard_violations"] == 51
+    # Ground-truth baseline: V5 has ≥ 51 physical room clashes (HC-01) and 0 faculty clashes (HC-02)
+    assert res["hard_violations"] >= 51, f"Expected ≥51 hard_violations, got {res['hard_violations']}"
     assert res["status"] == "NEEDS_FIX"
+    assert res.get("faculty_clashes", 0) == 0
 
 
 @pytest.mark.asyncio

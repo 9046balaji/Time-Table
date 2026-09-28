@@ -2,7 +2,7 @@ import re
 import os
 import json
 from datetime import time
-from typing import Dict
+from typing import Dict, List, Tuple, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -18,6 +18,7 @@ from app.models.timetable import TimetableVersion, TimetableEntry
 
 from parser.excel_parser import ExcelTimetableParser
 from backend.solver.conflict_checker import faculty_identity_key
+from backend.solver.combined_cohorts import get_section_anchor_room
 
 V5_FILE_PATH = "time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx"
 
@@ -177,7 +178,6 @@ class SeedService:
             label = (sname.split("-")[-1].strip() if "-" in sname else sname)[:10]
             brid = branch_map.get(bcode, list(branch_map.values())[0])
 
-            from backend.solver.combined_cohorts import get_section_anchor_room
             anchor_code = get_section_anchor_room(sname)
 
             sec = Section(
@@ -401,7 +401,7 @@ class SeedService:
 
         # Seed Institutional Slot Locks
         from app.models.institutional_slot_lock import InstitutionalSlotLock
-        locks_data = [
+        locks_data: List[Tuple[str, str, int, Optional[int], str]] = [
             ("COUNSELLING", "WED", 5, None, "Wednesday Period 5 locked for Student Mentoring & Counselling"),
             ("MINORS_HONORS", "WED", 7, None, "Wednesday Period 7 locked for Minors & Honors"),
             ("MINORS_HONORS", "WED", 8, None, "Wednesday Period 8 locked for Minors & Honors"),
