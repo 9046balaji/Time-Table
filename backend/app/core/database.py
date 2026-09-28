@@ -47,19 +47,28 @@ async def ensure_database() -> None:
             await conn.run_sync(Base.metadata.create_all)
             if conn.dialect.name == "postgresql":
                 from sqlalchemy import text
-                await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS iteration INTEGER DEFAULT 1 NOT NULL;"))
-                await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS total_iterations INTEGER DEFAULT 1 NOT NULL;"))
-                await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS approval_required BOOLEAN DEFAULT FALSE NOT NULL;"))
-                await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS approval_status VARCHAR(30) DEFAULT 'none' NOT NULL;"))
-                await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS completed_actions JSON DEFAULT '[]'::json NOT NULL;"))
-                await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS failed_actions JSON DEFAULT '[]'::json NOT NULL;"))
-                await conn.execute(text("ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS session_timeout_at TIMESTAMP WITHOUT TIME ZONE;"))
-                # Faculty cadre and relief columns
-                await conn.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS cadre VARCHAR(60);"))
-                await conn.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS admin_role VARCHAR(60);"))
-                await conn.execute(text("ALTER TABLE faculty ADD COLUMN IF NOT EXISTS relief_hours INTEGER DEFAULT 0 NOT NULL;"))
-                # Timetable performance indexes
-                await conn.execute(text("ALTER TABLE timetable_entries ADD COLUMN IF NOT EXISTS version_token INTEGER DEFAULT 1 NOT NULL;"))
+                await conn.execute(text("SET LOCAL lock_timeout = '2s';"))
+                
+                async def add_col_if_missing(table_name: str, col_name: str, col_def: str):
+                    res = await conn.execute(
+                        text("SELECT 1 FROM information_schema.columns WHERE table_name=:tbl AND column_name=:col"),
+                        {"tbl": table_name, "col": col_name}
+                    )
+                    if not res.fetchone():
+                        await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))
+
+                await add_col_if_missing("agent_sessions", "iteration", "INTEGER DEFAULT 1 NOT NULL")
+                await add_col_if_missing("agent_sessions", "total_iterations", "INTEGER DEFAULT 1 NOT NULL")
+                await add_col_if_missing("agent_sessions", "approval_required", "BOOLEAN DEFAULT FALSE NOT NULL")
+                await add_col_if_missing("agent_sessions", "approval_status", "VARCHAR(30) DEFAULT 'none' NOT NULL")
+                await add_col_if_missing("agent_sessions", "completed_actions", "JSON DEFAULT '[]'::json NOT NULL")
+                await add_col_if_missing("agent_sessions", "failed_actions", "JSON DEFAULT '[]'::json NOT NULL")
+                await add_col_if_missing("agent_sessions", "session_timeout_at", "TIMESTAMP WITHOUT TIME ZONE")
+                await add_col_if_missing("faculty", "cadre", "VARCHAR(60)")
+                await add_col_if_missing("faculty", "admin_role", "VARCHAR(60)")
+                await add_col_if_missing("faculty", "relief_hours", "INTEGER DEFAULT 0 NOT NULL")
+                await add_col_if_missing("timetable_entries", "version_token", "INTEGER DEFAULT 1 NOT NULL")
+
                 await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_slot ON timetable_entries (timetable_version_id, room_id, time_slot_id);"))
                 await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_version ON timetable_entries (timetable_version_id);"))
                 await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_time_slot ON timetable_entries (time_slot_id);"))

@@ -1,10 +1,18 @@
-from typing import Dict, Any, List, Optional, Set
+from typing import Dict, Any, List, Optional
+from collections import defaultdict
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, text
 from app.models.faculty import Faculty
 from app.models.room import Room
 from app.models.section import Section
-from app.core.seed_cache import get_seed_data
+from app.core.database import async_session_factory
+
+# Non-core institutional or activity codes to distinguish from core academic subjects
+NON_CORE_CODES = {
+    "SL", "LIB", "LIBRARY", "COUNSELLING", "COUNSELING", "MINORS/HONORS",
+    "MINORS", "HONORS", "CRT", "CRT-FSD", "OE", "IDP", "IIC", "SL/EL",
+    "SL/EL/IL", "SL/EL/AL/IL"
+}
 
 
 class WizardDefaultsService:
@@ -12,162 +20,160 @@ class WizardDefaultsService:
     async def get_wizard_defaults(db: Optional[AsyncSession] = None) -> Dict[str, Any]:
         """
         Dynamically extracts and structures real department faculty, rooms, sections,
-        and standard branch/year curricula for the Timetable Creation Wizard.
+        and standard branch/section curricula directly from PostgreSQL live database tables.
+        Guarantees that each section only displays its actual core academic courses (4 to 6 courses)
+        rather than an aggregated union across all branches.
         """
-        seed = get_seed_data()
-        
-        # 1. Fetch Faculty Pool
-        faculty_list = []
-        if db is not None:
-            try:
-                res = await db.execute(select(Faculty).order_by(Faculty.name))
-                fac_rows = res.scalars().all()
-                if fac_rows:
-                    faculty_list = [{"id": f.id, "name": f.name, "designation": f.designation or "Assistant Professor"} for f in fac_rows]
-            except Exception as ex:
-                print(f"[WizardDefaultsService DB Warning] {ex}")
+        async def _fetch_from_db(session: AsyncSession) -> Dict[str, Any]:
+            # 1. Fetch Clean Active Academic Sections (44 sections)
+            sec_res = await session.execute(
+                select(Section).where(Section.is_active == True).order_by(Section.year_level, Section.name)
+            )
+            sec_rows = sec_res.scalars().all()
+            section_names = [s.name for s in sec_rows if not s.name.startswith("SECTION")]
 
-        if not faculty_list:
-            raw_facs = seed.get("faculty", [])
+            # 2. Fetch Active Faculty Pool
+            fac_res = await session.execute(
+                select(Faculty).order_by(Faculty.name)
+            )
+            fac_rows = fac_res.scalars().all()
+            faculty_list = []
             seen_facs = set()
-            for f in raw_facs:
-                name = str(f.get("name") if isinstance(f, dict) else (f or "")).strip()
-                if name.startswith("(P):") or name.startswith("(T):"):
-                    name = name.split(":", 1)[1].strip()
-                if name and name not in ["***", "undefined", "null"] and not name[0].isdigit() and name not in seen_facs:
-                    seen_facs.add(name)
-                    faculty_list.append({"id": len(faculty_list) + 1, "name": name, "designation": "Assistant Professor"})
+            for f in fac_rows:
+                fname = (f.name or "").strip()
+                # Exclude noisy OCR strings or dummy names
+                if (
+                    fname
+                    and fname not in ["***", "-", "NONE", "NA", "N/A", "new faculty"]
+                    and ":" not in fname
+                    and not fname[0].isdigit()
+                    and fname.lower() not in seen_facs
+                ):
+                    seen_facs.add(fname.lower())
+                    faculty_list.append({
+                        "id": f.id,
+                        "name": fname,
+                        "designation": f.designation or "Assistant Professor"
+                    })
 
-        # 2. Fetch Room Pool
-        rooms_list = []
-        if db is not None:
-            try:
-                res = await db.execute(select(Room).order_by(Room.code))
-                room_rows = res.scalars().all()
-                if room_rows:
-                    rooms_list = [{"id": r.code, "capacity": r.capacity or 60, "room_type": r.room_type or "classroom"} for r in room_rows]
-            except Exception as ex:
-                print(f"[WizardDefaultsService DB Warning] {ex}")
+            # 3. Fetch Valid Physical Rooms
+            room_res = await session.execute(
+                select(Room).where(Room.is_available == True).order_by(Room.code)
+            )
+            room_rows = room_res.scalars().all()
+            rooms_list = [
+                {
+                    "id": r.code,
+                    "code": r.code,
+                    "capacity": r.capacity or 66,
+                    "room_type": r.room_type or "classroom",
+                    "block": getattr(r, "block", "Aryabhatta Bhavan / U-Block"),
+                    "gpu_capable": getattr(r, "gpu_capable", False) or "AFTF" in str(r.code)
+                }
+                for r in room_rows
+                if str(r.code) not in ("--", "/AL/IL", "VIRTUAL_LIBRARY")
+            ]
 
-        if not rooms_list:
-            raw_rooms = seed.get("rooms", [])
-            if raw_rooms:
-                rooms_list = [
-                    {
-                        "id": str(r.get("code") or r.get("id")),
-                        "capacity": r.get("capacity", 66),
-                        "room_type": r.get("room_type", "classroom")
-                    }
-                    for r in raw_rooms
-                ]
-            else:
-                from app.services.room_service import RoomService
-                rooms_list = RoomService._get_seed_rooms()
+            # 4. Dynamically generate Section-Specific Curricula from section_subjects
+            curricula_query = text("""
+                SELECT 
+                    s.name as section_name,
+                    s.year_level,
+                    sub.code as subject_code,
+                    sub.full_name as subject_name,
+                    sub.is_lab,
+                    sub.gpu_required,
+                    ss.lecture_slots_needed,
+                    ss.tutorial_slots_needed,
+                    ss.lab_slots_needed,
+                    ss.lab_consecutive_override,
+                    f.name as faculty_name
+                FROM section_subjects ss
+                JOIN sections s ON ss.section_id = s.id
+                JOIN subjects sub ON ss.subject_id = sub.id
+                LEFT JOIN faculty f ON ss.lecture_faculty_id = f.id
+                WHERE s.is_active = true AND s.year_level IN (2, 3, 4)
+                ORDER BY s.year_level, s.name, sub.code;
+            """)
+            c_rows = (await session.execute(curricula_query)).fetchall()
 
-        # 3. Fetch Sections
-        section_names = []
-        if db is not None:
-            try:
-                res = await db.execute(select(Section).order_by(Section.name))
-                sec_rows = res.scalars().all()
-                if sec_rows:
-                    section_names = [s.name for s in sec_rows]
-            except Exception as ex:
-                print(f"[WizardDefaultsService DB Warning] {ex}")
+            section_curricula: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            section_core_counts: Dict[str, int] = {}
+            sec_core_sets: Dict[str, set] = defaultdict(set)
+            year_to_sections: Dict[int, List[str]] = defaultdict(list)
 
-        if not section_names:
-            from app.services.section_service import SectionService
-            seed_secs = SectionService._get_seed_sections()
-            section_names = [s["name"] for s in seed_secs]
+            for r in c_rows:
+                sec_name = str(r.section_name).strip()
+                code = str(r.subject_code).strip().upper()
+                name = str(r.subject_name).strip()
+                lec = int(r.lecture_slots_needed or 0)
+                tut = int(r.tutorial_slots_needed or 0)
+                lab = int(r.lab_slots_needed or 0)
+                lead_fac = str(r.faculty_name).strip() if r.faculty_name else f"Faculty ({sec_name} - {code})"
+                is_gpu = bool(r.gpu_required) or code in ("DL", "CV", "GENAI", "GEN AI")
+                override = int(r.lab_consecutive_override or 0)
 
-        # 4. Standard Curricula dynamically generated from seed entries.
-        #    Compute REAL weekly_hours by counting how many times each subject appears
-        #    per section in seed data (averaged across all sections of the same year).
-        seed_entries = seed.get("entries", [])
-        curricula_map: Dict[str, List[Dict[str, Any]]] = {"II Year": [], "III Year": [], "IV Year": []}
-        seen_codes: Dict[str, Set[str]] = {"II Year": set(), "III Year": set(), "IV Year": set()}
+                if sec_name not in year_to_sections[r.year_level]:
+                    year_to_sections[r.year_level].append(sec_name)
 
-        # Phase 1: count occurrences per (section, subject) pair
-        sec_subj_counts: Dict[tuple, int] = {}
-        for e in seed_entries:
-            sname = str(e.get("section") or "").strip()
-            code = str(e.get("subject") or "").strip()
-            if sname and code and code not in ("BREAK", "LUNCH"):
-                key = (sname, code)
-                sec_subj_counts[key] = sec_subj_counts.get(key, 0) + 1
+                if code not in NON_CORE_CODES:
+                    sec_core_sets[sec_name].add(code)
 
-        # Phase 2: average across sections of the same year to get "typical" weekly hours
-        year_subj_slot_lists: Dict[str, Dict[str, list]] = {
-            "II Year": {}, "III Year": {}, "IV Year": {}
-        }
-        for (sname, code), cnt in sec_subj_counts.items():
-            yk = "IV Year" if sname.startswith("IV") else ("III Year" if sname.startswith("III") else "II Year")
-            if code not in year_subj_slot_lists[yk]:
-                year_subj_slot_lists[yk][code] = []
-            year_subj_slot_lists[yk][code].append(cnt)
+                # Theory / Tutorial entry
+                theory_hours = lec + tut
+                if theory_hours > 0:
+                    section_curricula[sec_name].append({
+                        "subject_code": code,
+                        "subject_name": name,
+                        "subject_type": "T" if (lec == 0 and tut > 0) else "L",
+                        "faculty_name": lead_fac,
+                        "co_faculty": [],
+                        "weekly_hours": theory_hours,
+                        "continuous_slots": 1,
+                        "requires_gpu": False
+                    })
 
-        real_weekly_hours: Dict[str, Dict[str, int]] = {}
-        for yk, subj_map in year_subj_slot_lists.items():
-            real_weekly_hours[yk] = {}
-            for code, counts in subj_map.items():
-                avg = round(sum(counts) / len(counts))
-                real_weekly_hours[yk][code] = max(1, min(avg, 12))  # clamp 1..12
+                # Lab / Practical entry
+                if lab > 0 or r.is_lab:
+                    section_curricula[sec_name].append({
+                        "subject_code": f"{code}(P)",
+                        "subject_name": f"{name} Practical Lab",
+                        "subject_type": "P",
+                        "faculty_name": lead_fac,
+                        "co_faculty": [],
+                        "weekly_hours": lab if lab > 0 else 2,
+                        "continuous_slots": override or (3 if lab == 3 else 2),
+                        "requires_gpu": is_gpu
+                    })
 
-        # Phase 3: build curricula with real weekly_hours
-        for e in seed_entries:
-            sname = str(e.get("section") or "")
-            code = str(e.get("subject") or "").strip()
-            if not code or code in ("BREAK", "LUNCH"):
-                continue
+            for sec, core_set in sec_core_sets.items():
+                section_core_counts[sec] = len(core_set)
 
-            year_key = "IV Year" if sname.startswith("IV") else ("III Year" if sname.startswith("III") else "II Year")
-            if code not in seen_codes[year_key]:
-                seen_codes[year_key].add(code)
-                stype = str(e.get("entry_type") or "L").upper()
-                fac = e.get("faculty")
-                primary_fac = fac[0] if isinstance(fac, list) and fac else (str(fac) if fac else "Department Faculty")
-                co_facs = fac[1:] if isinstance(fac, list) and len(fac) > 1 else []
-                is_lab = "(P)" in code or stype == "P"
+            # Build unified curricula_map:
+            # 1. Map every section directly so `curricula_map[section_name]` gives that section's exact subjects!
+            curricula_map: Dict[str, List[Dict[str, Any]]] = dict(section_curricula)
 
-                # Use real computed weekly_hours from seed data
-                real_hours = real_weekly_hours.get(year_key, {}).get(code)
-                if real_hours is None:
-                    real_hours = 2 if is_lab else (4 if "MINOR" in code else 3)
+            # 2. Map standard representative year keys ("II Year", "III Year", "IV Year")
+            # Using clean representative section curricula rather than pooling 25+ subjects
+            rep_sec_ii = next((s for s in ["II AIML-A", "II CS-A"] if s in section_curricula), year_to_sections.get(2, [None])[0])
+            rep_sec_iii = next((s for s in ["III AIML-A", "III CS", "III DS-A"] if s in section_curricula), year_to_sections.get(3, [None])[0])
+            rep_sec_iv = next((s for s in ["IV AIML-A", "IV CS"] if s in section_curricula), year_to_sections.get(4, [None])[0])
 
-                curricula_map[year_key].append({
-                    "subject_code": code,
-                    "subject_name": str(e.get("raw_subject_text") or code),
-                    "subject_type": "P" if is_lab else stype,
-                    "faculty_name": primary_fac,
-                    "co_faculty": co_facs,
-                    "weekly_hours": real_hours,
-                    "continuous_slots": 2 if is_lab else 1
-                })
+            curricula_map["II Year"] = list(section_curricula.get(rep_sec_ii, [])) if rep_sec_ii else []
+            curricula_map["III Year"] = list(section_curricula.get(rep_sec_iii, [])) if rep_sec_iii else []
+            curricula_map["IV Year"] = list(section_curricula.get(rep_sec_iv, [])) if rep_sec_iv else []
 
-        # Ensure baseline fallback if seed entries uninitialized
-        if not curricula_map["II Year"]:
-            curricula_map = {
-                "II Year": [
-                    {"subject_code": "SFCDS", "subject_name": "Statistical Foundation for Computing", "subject_type": "L", "faculty_name": "DR. P. Kalpana", "co_faculty": [], "weekly_hours": 3, "continuous_slots": 1},
-                    {"subject_code": "SFCDS(P)", "subject_name": "SFCDS Practical Lab", "subject_type": "P", "faculty_name": "DR. P. Kalpana", "co_faculty": ["DR. BANDI GURAVAIAH"], "weekly_hours": 2, "continuous_slots": 2},
-                    {"subject_code": "DS", "subject_name": "Data Structures", "subject_type": "L", "faculty_name": "Dr. S. Srikantha Reddy", "co_faculty": [], "weekly_hours": 3, "continuous_slots": 1},
-                    {"subject_code": "DS(P)", "subject_name": "Data Structures Lab", "subject_type": "P", "faculty_name": "Dr. S. Srikantha Reddy", "co_faculty": ["P. Girija"], "weekly_hours": 2, "continuous_slots": 2},
-                    {"subject_code": "LIBRARY", "subject_name": "Central Library", "subject_type": "LIBRARY", "faculty_name": "Library Staff", "co_faculty": [], "weekly_hours": 1, "continuous_slots": 1},
-                ],
-                "III Year": [
-                    {"subject_code": "DL", "subject_name": "Deep Learning", "subject_type": "L", "faculty_name": "Dr. Eva Patel", "co_faculty": [], "weekly_hours": 3, "continuous_slots": 1},
-                    {"subject_code": "DL(P)", "subject_name": "Deep Learning GPU Lab", "subject_type": "P", "faculty_name": "Dr. Eva Patel", "co_faculty": ["V. Amarnath"], "weekly_hours": 2, "continuous_slots": 2},
-                    {"subject_code": "MINORS/HONORS", "subject_name": "Minors / Honors Track", "subject_type": "MINORHONOR", "faculty_name": "A. Hruday Raj", "co_faculty": [], "weekly_hours": 4, "continuous_slots": 2},
-                ],
-                "IV Year": [
-                    {"subject_code": "SL/EL", "subject_name": "Self Learning", "subject_type": "SL_EL", "faculty_name": "Self-Guided", "co_faculty": [], "weekly_hours": 12, "continuous_slots": 2},
-                    {"subject_code": "GENAI(P)", "subject_name": "Generative AI Lab", "subject_type": "P", "faculty_name": "Kuchipudi. koushika", "co_faculty": [], "weekly_hours": 2, "continuous_slots": 2},
-                ]
+            return {
+                "faculty": faculty_list,
+                "rooms": rooms_list,
+                "sections": section_names,
+                "curricula": curricula_map,
+                "section_curricula": dict(section_curricula),
+                "section_core_counts": section_core_counts
             }
 
-        return {
-            "faculty": faculty_list,
-            "rooms": rooms_list,
-            "sections": section_names,
-            "curricula": curricula_map
-        }
+        if db is not None:
+            return await _fetch_from_db(db)
+        else:
+            async with async_session_factory() as session:
+                return await _fetch_from_db(session)

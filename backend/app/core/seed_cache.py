@@ -30,9 +30,12 @@ def get_seed_data() -> Dict[str, Any]:
 
     paths = [
         "data/seed/demo_timetable_seed.json",
+        "backend/data/seed/demo_timetable_seed.json",
         "../data/seed/demo_timetable_seed.json",
         "/app/data/seed/demo_timetable_seed.json",
-        "c:/Users/ggvfj/Downloads/All Projects/Time_Table/data/seed/demo_timetable_seed.json"
+        "/app/backend/data/seed/demo_timetable_seed.json",
+        "c:/Users/ggvfj/Downloads/All Projects/Time_Table/data/seed/demo_timetable_seed.json",
+        "c:/Users/ggvfj/Downloads/All Projects/Time_Table/backend/data/seed/demo_timetable_seed.json",
     ]
 
     raw_data = None

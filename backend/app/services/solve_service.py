@@ -287,8 +287,66 @@ class SolveService:
                     "entries_count": result.get("entries_count", 0)
                 })
 
-                # Save version and entries to DB using AsyncSessionLocal
+                # Run Multi-Agent Ecosystem Audit & Export Production Excel Workbook
                 if status_str == "COMPLETED":
+                    entries_list = result.get("entries", [])
+                    try:
+                        from app.services.multi_agent_scheduler import SectionCurriculumAgent
+                        critiques = SectionCurriculumAgent.audit(entries_list)
+                        hard_vetoes = [c for c in critiques if getattr(c, "severity", "") == "HARD_VETO"]
+                        cls._solver_runs_memory[run_id]["agent_audit"] = {
+                            "critiques_count": len(critiques),
+                            "hard_vetoes": len(hard_vetoes),
+                            "status": "APPROVED" if len(hard_vetoes) == 0 else "WARNED"
+                        }
+                    except Exception as _agent_exc:
+                        import logging as _log
+                        _log.getLogger(__name__).warning("[SolveService Agent Audit Warning] %s", _agent_exc)
+
+                    # Export Production Excel (.xlsx) file
+                    try:
+                        from parser.excel_exporter import ExcelTimetableExporter
+                        import os
+                        import datetime
+                        sec_names = list({str(e.get("section") or e.get("section_id")) for e in entries_list if e.get("section") or e.get("section_id")})
+                        exp_payload = {
+                            "sections": [{"name": sn} for sn in sec_names],
+                            "slots": [
+                                {
+                                    "section": str(e.get("section") or e.get("section_id")),
+                                    "day": e.get("day"),
+                                    "period": e.get("period"),
+                                    "subject": str(e.get("subject") or e.get("subject_code") or ""),
+                                    "room": str(e.get("room") or e.get("room_code") or ""),
+                                    "faculty": str(e.get("faculty") or e.get("faculty_name") or "")
+                                }
+                                for e in entries_list
+                            ]
+                        }
+                        exporter = ExcelTimetableExporter()
+                        excel_bytes = exporter.export_timetable(exp_payload)
+
+                        os.makedirs("time_table", exist_ok=True)
+                        os.makedirs(os.path.join("data", "test_outputs"), exist_ok=True)
+                        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+                        primary_path = os.path.join("time_table", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
+                        timestamped_path = os.path.join("time_table", f"VFSTR_ACSE_TIMETABLE_GENERATED_{timestamp}.xlsx")
+                        data_path = os.path.join("data", "test_outputs", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
+
+                        for p in [timestamped_path, primary_path, data_path]:
+                            try:
+                                with open(p, "wb") as f:
+                                    f.write(excel_bytes)
+                            except Exception:
+                                pass
+                        cls._solver_runs_memory[run_id]["excel_exported"] = True
+                        cls._solver_runs_memory[run_id]["excel_primary_path"] = primary_path
+                    except Exception as _exp_exc:
+                        import logging as _log
+                        _log.getLogger(__name__).warning("[SolveService Excel Export Warning] %s", _exp_exc)
+
+                    # Save version and entries to DB using AsyncSessionLocal
                     try:
                         from app.core.database import AsyncSessionLocal
                         from app.services.write_tools import publish_schedule
@@ -296,7 +354,7 @@ class SolveService:
                             await publish_schedule(
                                 db=session,
                                 session_id=1,
-                                entries=result.get("entries", []),
+                                entries=entries_list,
                                 version_label=f"SOLVER-{run_id.upper()}",
                                 notes=f"Auto-generated via {config.algorithm} engine"
                             )

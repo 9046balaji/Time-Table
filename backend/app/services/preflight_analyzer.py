@@ -52,14 +52,14 @@ class PreflightAnalyzer:
                 if co:
                     faculty_workload_hours[co] = faculty_workload_hours.get(co, 0) + slots
 
-        # Check Section Capacity Cap (Max 40 slots/week per section)
+        # Check Section Capacity Cap (Max 48 discrete slots/week per section)
         overloaded_sections = []
         for sec_id, total_slots in section_demand_hours.items():
-            if total_slots > 40:
-                overloaded_sections.append(f"Section {sec_id} ({total_slots} slots/week > 40 max cap)")
+            if total_slots > 48:
+                overloaded_sections.append(f"Section {sec_id} ({total_slots} slots/week > 48 max cap)")
 
         if overloaded_sections:
-            msg = f"Section Slot Allocation Deficit: {len(overloaded_sections)} sections exceed 40 slots/week max cap: {', '.join(overloaded_sections[:3])}"
+            msg = f"Section Slot Allocation Deficit: {len(overloaded_sections)} sections exceed 48 slots/week max cap: {', '.join(overloaded_sections[:3])}"
             warnings.append(msg)
             bottlenecks.append({"type": "SECTION_SLOT_DEFICIT", "message": msg, "sections": overloaded_sections})
 
