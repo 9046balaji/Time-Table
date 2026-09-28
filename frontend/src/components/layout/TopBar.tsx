@@ -1,8 +1,25 @@
 'use client';
 
-import React from 'react';
-import { Sparkles, PanelLeftClose, PanelLeftOpen, Sun, Moon, Search, HelpCircle, Menu } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import {
+  Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+  Moon,
+  Search,
+  HelpCircle,
+  Menu,
+  Bell,
+  ChevronDown,
+  UserCheck,
+  GraduationCap,
+  Briefcase,
+  Crown,
+} from 'lucide-react';
 import { useTheme } from '@/hooks/useTheme';
+import { NotificationDrawer } from '@/components/ui/NotificationDrawer';
+import { toast } from '@/hooks/useToast';
 
 interface TopBarProps {
   isSidebarCollapsed?: boolean;
@@ -12,6 +29,47 @@ interface TopBarProps {
   onToggleMobileMenu?: () => void;
 }
 
+export type StakeholderRole = 'coordinator' | 'hod' | 'faculty' | 'student';
+
+interface RoleOption {
+  id: StakeholderRole;
+  label: string;
+  badge: string;
+  sub: string;
+  icon: React.ReactNode;
+}
+
+const ROLES: RoleOption[] = [
+  {
+    id: 'coordinator',
+    label: 'Timetable Coordinator',
+    badge: 'Admin',
+    sub: 'Full Solver & Edit Access',
+    icon: <Crown className="w-3.5 h-3.5 text-amber-500" />,
+  },
+  {
+    id: 'hod',
+    label: 'Head of Department (HoD)',
+    badge: 'Executive',
+    sub: 'Workload & Quota Audit',
+    icon: <Briefcase className="w-3.5 h-3.5 text-blue-500" />,
+  },
+  {
+    id: 'faculty',
+    label: 'Faculty Instructor',
+    badge: 'Faculty',
+    sub: 'Personal Schedule & Leave',
+    icon: <UserCheck className="w-3.5 h-3.5 text-purple-500" />,
+  },
+  {
+    id: 'student',
+    label: 'Student Representative',
+    badge: 'Student',
+    sub: 'Read-Only Section View',
+    icon: <GraduationCap className="w-3.5 h-3.5 text-emerald-500" />,
+  },
+];
+
 export function TopBar({
   isSidebarCollapsed = false,
   onToggleSidebar,
@@ -20,96 +78,183 @@ export function TopBar({
   onToggleMobileMenu,
 }: TopBarProps) {
   const { resolvedTheme, toggleTheme } = useTheme();
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(3);
+  const [activeRole, setActiveRole] = useState<StakeholderRole>('coordinator');
+  const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      const storedRole = localStorage.getItem('vfstr_active_role') as StakeholderRole;
+      if (storedRole && ROLES.some((r) => r.id === storedRole)) {
+        setActiveRole(storedRole);
+      }
+    } catch (e) {}
+  }, []);
+
+  const handleRoleSelect = (role: StakeholderRole) => {
+    setActiveRole(role);
+    setIsRoleDropdownOpen(false);
+    try {
+      localStorage.setItem('vfstr_active_role', role);
+    } catch (e) {}
+    const roleObj = ROLES.find((r) => r.id === role);
+    toast.info(`Switched view persona to: ${roleObj?.label}`);
+  };
+
+  const currentRole = ROLES.find((r) => r.id === activeRole) || ROLES[0];
 
   return (
-    <header className="sticky top-0 z-20 h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 flex items-center justify-between transition-colors print:hidden shadow-xs">
-      <div className="flex items-center gap-3">
-        {/* Mobile drawer toggle */}
-        <button
-          onClick={onToggleMobileMenu}
-          className="p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl md:hidden cursor-pointer"
-          title="Toggle Navigation Menu"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
-
-        {/* Desktop Sidebar toggle */}
-        {onToggleSidebar && (
+    <>
+      <header className="sticky top-0 z-20 h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 flex items-center justify-between transition-colors print:hidden shadow-xs">
+        <div className="flex items-center gap-3">
+          {/* Mobile drawer toggle */}
           <button
-            onClick={onToggleSidebar}
-            className="hidden md:flex p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-            title={isSidebarCollapsed ? "Expand Navigation Sidebar" : "Collapse Navigation Sidebar"}
+            onClick={onToggleMobileMenu}
+            className="p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl md:hidden cursor-pointer"
+            title="Toggle Navigation Menu"
           >
-            {isSidebarCollapsed ? (
-              <PanelLeftOpen className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <PanelLeftClose className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {/* Desktop Sidebar toggle */}
+          {onToggleSidebar && (
+            <button
+              onClick={onToggleSidebar}
+              className="hidden md:flex p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+              title={isSidebarCollapsed ? 'Expand Navigation Sidebar' : 'Collapse Navigation Sidebar'}
+            >
+              {isSidebarCollapsed ? (
+                <PanelLeftOpen className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <PanelLeftClose className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+              )}
+            </button>
+          )}
+
+          <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
+            Department of ACSE Timetable Management
+          </h2>
+          <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-full border border-blue-200 dark:border-blue-800/60">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400"></span>
+            AY 2026-27 • Semester I
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          {/* Command Palette Trigger */}
+          <button
+            onClick={onOpenCommandPalette}
+            className="hidden sm:flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/90 dark:hover:bg-slate-700/90 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-all cursor-pointer shadow-2xs"
+            title="Search & Quick Actions (Ctrl + K)"
+          >
+            <Search className="w-3.5 h-3.5 text-slate-400" />
+            <span className="font-medium">Quick Search...</span>
+            <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300 font-bold shadow-xs">
+              Ctrl+K
+            </kbd>
+          </button>
+
+          {/* Engine Ready Badge */}
+          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 bg-purple-50 dark:bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-200/80 dark:border-purple-800/60 font-semibold">
+            <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+            <span>CP-SAT Engine Ready</span>
+          </div>
+
+          {/* Notification Bell with Badge */}
+          <button
+            onClick={() => setIsNotificationOpen(true)}
+            className="relative p-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+            title="Activity & Notifications"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 bg-red-600 text-white font-extrabold text-[9px] rounded-full flex items-center justify-center border-2 border-white dark:border-slate-900">
+                {unreadCount}
+              </span>
             )}
           </button>
-        )}
 
-        <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
-          Department of ACSE Timetable Management
-        </h2>
-        <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-full border border-blue-200 dark:border-blue-800/60">
-          <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400"></span>
-          AY 2026-27 • Semester I
-        </span>
-      </div>
+          {/* Theme Switcher */}
+          <button
+            onClick={toggleTheme}
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+            title={`Switch to ${resolvedTheme === 'dark' ? 'Light' : 'Dark'} Mode`}
+          >
+            {resolvedTheme === 'dark' ? (
+              <Sun className="w-4 h-4 text-amber-400" />
+            ) : (
+              <Moon className="w-4 h-4 text-slate-600" />
+            )}
+          </button>
 
-      <div className="flex items-center gap-2 sm:gap-3">
-        {/* Command Palette Trigger */}
-        <button
-          onClick={onOpenCommandPalette}
-          className="hidden sm:flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/90 dark:hover:bg-slate-700/90 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-all cursor-pointer shadow-2xs"
-          title="Search & Quick Actions (Ctrl + K)"
-        >
-          <Search className="w-3.5 h-3.5 text-slate-400" />
-          <span className="font-medium">Quick Search...</span>
-          <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300 font-bold shadow-xs">
-            Ctrl+K
-          </kbd>
-        </button>
+          {/* Help Modal Trigger */}
+          <button
+            onClick={onOpenHelp}
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+            title="Help & Hotkeys (?)"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
 
-        {/* Engine Ready Badge */}
-        <div className="hidden xl:flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 bg-purple-50 dark:bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-200/80 dark:border-purple-800/60 font-semibold">
-          <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-          <span>CP-SAT Engine Ready</span>
-        </div>
+          {/* Stakeholder Persona / Role Switcher */}
+          <div className="relative border-l border-slate-200 dark:border-slate-800 pl-2 sm:pl-3">
+            <button
+              onClick={() => setIsRoleDropdownOpen((prev) => !prev)}
+              className="flex items-center gap-2 p-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer text-left"
+              title="Switch Persona / Role View"
+            >
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-xs shadow-xs shrink-0">
+                {currentRole.badge.substring(0, 2).toUpperCase()}
+              </div>
+              <div className="text-xs hidden md:block">
+                <div className="flex items-center gap-1 font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                  <span className="truncate max-w-[110px]">{currentRole.label}</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                </div>
+                <div className="text-slate-500 dark:text-slate-400 text-[10px] font-medium">
+                  {currentRole.sub}
+                </div>
+              </div>
+            </button>
 
-        {/* Theme Switcher */}
-        <button
-          onClick={toggleTheme}
-          className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-          title={`Switch to ${resolvedTheme === 'dark' ? 'Light' : 'Dark'} Mode`}
-        >
-          {resolvedTheme === 'dark' ? (
-            <Sun className="w-4 h-4 text-amber-400" />
-          ) : (
-            <Moon className="w-4 h-4 text-slate-600" />
-          )}
-        </button>
-
-        {/* Help Modal Trigger */}
-        <button
-          onClick={onOpenHelp}
-          className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-          title="Help & Shortcuts (?)"
-        >
-          <HelpCircle className="w-4 h-4" />
-        </button>
-
-        {/* User Profile */}
-        <div className="flex items-center gap-2.5 border-l border-slate-200 dark:border-slate-800 pl-3">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-xs shadow-xs shrink-0">
-            AC
+            {/* Role Dropdown Menu */}
+            {isRoleDropdownOpen && (
+              <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-2 z-30 animate-in fade-in zoom-in-95 duration-100">
+                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  Switch Stakeholder Persona
+                </div>
+                {ROLES.map((role) => (
+                  <button
+                    key={role.id}
+                    onClick={() => handleRoleSelect(role.id)}
+                    className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                      activeRole === role.id
+                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+                      {role.icon}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold">{role.label}</div>
+                      <div className="text-[10px] text-slate-400 truncate">{role.sub}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="text-xs hidden md:block text-left">
-            <div className="font-extrabold text-slate-900 dark:text-slate-100 leading-tight">Coordinator</div>
-            <div className="text-slate-500 dark:text-slate-400 text-[10px] font-medium">ACSE Dept</div>
-          </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      {/* Slide-Out Notification Drawer */}
+      <NotificationDrawer
+        isOpen={isNotificationOpen}
+        onClose={() => setIsNotificationOpen(false)}
+        onUnreadCountChange={setUnreadCount}
+      />
+    </>
   );
 }

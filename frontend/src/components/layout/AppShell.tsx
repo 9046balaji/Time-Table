@@ -1,11 +1,14 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useRouter } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { ToastContainer } from '@/components/ui/ToastContainer';
 import { CommandPalette } from '@/components/ui/CommandPalette';
 import { HelpModal } from '@/components/ui/HelpModal';
+import { RouteProgressBar } from '@/components/ui/RouteProgressBar';
+import { NetworkStatusBar } from '@/components/ui/NetworkStatusBar';
 import { X } from 'lucide-react';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -17,26 +20,79 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const toggleSidebar = () => setIsSidebarCollapsed((prev) => !prev);
   const toggleMobileMenu = () => setIsMobileMenuOpen((prev) => !prev);
 
+  const router = useRouter();
+  const [keySequence, setKeySequence] = useState<string>('');
+
   useEffect(() => {
+    let timer: NodeJS.Timeout;
+
     const handleKeyDown = (e: KeyboardEvent) => {
+      const isInput = ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName);
+
       // Hotkey: Ctrl+K or Cmd+K
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
+        return;
       }
+
       // Hotkey: Shift + ?
-      if (e.key === '?' && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
+      if (e.key === '?' && !isInput) {
         e.preventDefault();
         setIsHelpModalOpen((prev) => !prev);
+        return;
+      }
+
+      // Hotkey: Esc
+      if (e.key === 'Escape') {
+        setIsCommandPaletteOpen(false);
+        setIsHelpModalOpen(false);
+        setIsMobileMenuOpen(false);
+        return;
+      }
+
+      // Two-key sequence navigation (e.g. g then d)
+      if (!isInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (keySequence === 'g') {
+          if (k === 'd') {
+            e.preventDefault();
+            router.push('/');
+          } else if (k === 's') {
+            e.preventDefault();
+            router.push('/schedule');
+          } else if (k === 't') {
+            e.preventDefault();
+            router.push('/telemetry');
+          } else if (k === 'c') {
+            e.preventDefault();
+            router.push('/configure');
+          } else if (k === 'a') {
+            e.preventDefault();
+            router.push('/ai-scheduler');
+          }
+          setKeySequence('');
+        } else if (k === 'g') {
+          setKeySequence('g');
+          clearTimeout(timer);
+          timer = setTimeout(() => setKeySequence(''), 1200);
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      clearTimeout(timer);
+    };
+  }, [keySequence, router]);
 
   return (
     <div className="flex min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      <Suspense fallback={null}>
+        <RouteProgressBar />
+      </Suspense>
+
       {/* Desktop Navigation Sidebar (Fixed/Sticky) */}
       <div className="hidden md:block sticky top-0 h-screen shrink-0 z-30 print:hidden">
         <Sidebar isCollapsed={isSidebarCollapsed} onToggle={toggleSidebar} />
@@ -68,6 +124,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main App Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
+        <NetworkStatusBar />
         <div className="sticky top-0 z-20 print:hidden">
           <TopBar
             isSidebarCollapsed={isSidebarCollapsed}
