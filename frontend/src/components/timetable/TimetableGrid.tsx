@@ -401,6 +401,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       };
     }
 
+    const isLab = entry ? (entry.subjectType === "P" || entry.subjectCode?.includes("(P)")) : false;
+    const isTutorial = entry ? (entry.subjectType === "T" || entry.subjectCode?.includes("(T)")) : false;
+    const isLibrary = entry ? (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")) : false;
+    const isSpecial = entry ? ["MINORS_HONORS", "SL_EL", "OE", "CRT", "IDP"].includes(entry.subjectType) : false;
+
     // Pure white background, high-contrast black text, clean neutral borders
     return {
       cardStyle: "bg-white dark:bg-slate-900 border border-slate-300/90 dark:border-slate-700 shadow-2xs hover:border-slate-900 dark:hover:border-white",
