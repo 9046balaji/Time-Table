@@ -25,7 +25,27 @@ class TimetableGenerationRequest(BaseModel):
     assignments: List[CourseAssignmentInput] = Field(default_factory=list)
     use_hierarchical: bool = Field(True, description="Enable hierarchical two-phase decomposition")
     linearization_level: int = Field(2, description="CP-SAT linearization level (0, 1, 2)")
-    enforce_lunch_lock: bool = Field(True, description="Lock slots 09:55-10:10 and 12:40-13:40")
+    enforce_ltp_bundling: bool = Field(True, description="Enforce 100% pedagogical L-T-P bundling")
+    p1_lab_priority: bool = Field(True, description="Prioritize 2-Hour Practical Labs in Period 1")
+    gpu_lab_routing: bool = Field(True, description="Route Deep Learning & Computer Vision to AFTF GPU Labs")
+    generation_mode: str = Field("incremental", description="'incremental' to check & lock existing sections, 'fresh' for isolated version")
+    is_incremental: bool = Field(True, description="Check and lock already generated sections in target version to prevent clashes")
+    target_version_id: Optional[int] = Field(None, description="Existing timetable version ID to build incrementally upon (defaults to latest active)")
+    branch_new_version: bool = Field(False, description="If True, branches to a new revision version; if False, updates target version in-place")
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class WorkingVersionSummary(BaseModel):
+    version_id: Optional[int] = None
+    version_label: str = "Draft"
+    total_sections: int = 0
+    scheduled_sections: List[Dict[str, Any]] = Field(default_factory=list)
+    available_sections: List[str] = Field(default_factory=list)
+    pending_sections: List[str] = Field(default_factory=list)
+    total_entries: int = 0
+    is_current: bool = False
+    notes: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -38,6 +58,15 @@ class WizardGenerationResponse(BaseModel):
     soft_violations: int
     message: str
     version_id: Optional[int] = None
+    generation_mode: str = Field("incremental", description="Generation mode used: 'incremental' or 'fresh'")
+    locked_sections_count: int = Field(0, description="Number of previously scheduled sections protected against clashes")
+    locked_sections: List[str] = Field(default_factory=list, description="Names of previously scheduled sections locked")
+    newly_scheduled_sections: List[str] = Field(default_factory=list, description="Sections newly scheduled in this run")
+    total_version_sections: int = Field(0, description="Total sections present in the updated timetable version")
+    laya_hints_count: Optional[int] = Field(None, description="Number of warm hints injected by Laya System 1 model")
+    agent_audit: Optional[Dict[str, Any]] = Field(None, description="15-Agent Consensus Audit summary")
+    excel_file_name: Optional[str] = Field(None, description="Generated production Excel file name")
+    executive_synthesis: Optional[Dict[str, Any]] = Field(None, description="Explainable AI executive synthesis fusing 7-agent consensus, diurnal rhythm, and compliance certification")
     entries: List[Dict[str, Any]]
 
     model_config = ConfigDict(from_attributes=True)
