@@ -47,6 +47,65 @@ const DEFAULT_ROOMS_LIST = [
   { code: "AFTF-14", room_type: "GPU Lab", capacity: 70, block: "AFTF Floor" },
 ];
 
+const KNOWN_LAB_ROOMS = new Set([
+  "604", "606", "611", "612", "622", "G04", "G05", "G06",
+  "AFTF-01", "AFTF-02", "AFTF-03", "AFTF-04", "AFTF-05", "AFTF-06",
+  "AFTF-12", "AFTF-13", "AFTF-14", "AFTF-15", "AFTF-16", "AFTF-17",
+  "AFTF01", "AFTF02", "AFTF03", "AFTF04", "AFTF05", "AFTF06",
+  "AFTF12", "AFTF13", "AFTF14", "AFTF15", "AFTF16", "AFTF17",
+  "NBL-1", "NBL-2", "NBL-3", "NBL-4", "NBL-5", "NBL-6",
+  "NBL1", "NBL2", "NBL3", "NBL4", "NBL5", "NBL6",
+]);
+
+export function isLabVenue(roomStr: string): boolean {
+  if (!roomStr) return false;
+  const norm = roomStr.trim().toUpperCase().replace(/[\s\-]/g, "");
+  if (KNOWN_LAB_ROOMS.has(roomStr.trim().toUpperCase()) || KNOWN_LAB_ROOMS.has(norm)) return true;
+  return norm.includes("AFTF") || norm.includes("NBL") || norm.includes("LAB");
+}
+
+/**
+ * Accurately determines subjectType and standardizes display code
+ */
+function resolveSlotTypeAndCode(
+  rawSlot: any,
+  rawSubj: string,
+  roomCode: string
+): { subType: SlotEntry['subjectType']; subjectCode: string; spanPeriods: number } {
+  const rawType = String(rawSlot.entry_type || rawSlot.type || rawSlot.subject_type || rawSlot.subjectType || rawSlot.entryType || "").trim().toUpperCase();
+  const subjUpper = rawSubj.trim().toUpperCase();
+  let cleanCode = rawSubj.trim() || "LECTURE";
+
+  let subType: SlotEntry['subjectType'] = "L";
+
+  if (rawType === "P" || rawType === "LAB" || rawSubj.includes("(P)") || subjUpper.includes("LAB")) {
+    subType = "P";
+  } else if (rawType === "T" || rawType === "TUT" || rawType === "TUTORIAL" || rawSubj.includes("(T)") || rawSubj.includes("(T&P)")) {
+    subType = "T";
+  } else if (rawType === "LIBRARY" || rawType === "LIB" || subjUpper.includes("LIBRARY") || subjUpper === "LIB") {
+    subType = "LIBRARY";
+  } else if (rawType === "COUNSEL" || rawType === "COUNSELLING" || rawType === "MENTOR" || subjUpper.includes("COUNSEL") || subjUpper.includes("MENTOR")) {
+    subType = "COUNSELLING";
+  } else if (rawType === "CRT" || rawType === "SKILL" || subjUpper.includes("CRT") || subjUpper === "CC" || subjUpper.startsWith("CC ") || subjUpper.endsWith(" CC")) {
+    subType = "CRT";
+  } else if (["MINORS_HONORS", "SL_EL", "OE", "IDP", "MINORHONOR"].includes(rawType) || subjUpper.includes("SL/EL") || subjUpper.includes("SELF LEARNING") || subjUpper.includes("MINOR") || subjUpper.includes("HONOR")) {
+    subType = (rawType === "MINORHONOR" ? "MINORS_HONORS" : rawType) as SlotEntry['subjectType'] || "SPECIAL";
+  } else if (isLabVenue(roomCode) && !subjUpper.includes("(T)") && !subjUpper.includes("TUT")) {
+    subType = "P";
+  }
+
+  // Standardize display subject code so (P) and (T) are explicit and unambiguous
+  if (subType === "P" && !cleanCode.includes("(P)") && !cleanCode.includes("LAB")) {
+    cleanCode = `${cleanCode} (P)`;
+  } else if (subType === "T" && !cleanCode.includes("(T)") && !cleanCode.includes("(T&P)") && !cleanCode.includes("TUT")) {
+    cleanCode = `${cleanCode} (T)`;
+  }
+
+  const span = Number(rawSlot.span_periods || rawSlot.spanPeriods || (subType === "P" ? 2 : 1)) || 1;
+
+  return { subType, subjectCode: cleanCode, spanPeriods: span };
+}
+
 /**
  * Maps raw backend slots into the standard SlotEntry interface.
  */
@@ -67,23 +126,21 @@ export function mapRawSlotsToSlotEntries(rawSlots: any[]): SlotEntry[] {
       : (facList.length > 0 ? facList.join(', ') : (s.facultyName || ''));
 
     const subjStr: string = String(s.subject || s.subject_code || 'LECTURE');
+    const roomStr: string = String(s.room || s.room_code || '');
 
-    let subType: SlotEntry['subjectType'] = 'L';
-    if (subjStr.includes('(P)')) subType = 'P';
-    else if (subjStr.includes('(T)')) subType = 'T';
-    else if (subjStr.includes('LIBRARY')) subType = 'LIBRARY';
+    const { subType, subjectCode, spanPeriods } = resolveSlotTypeAndCode(s, subjStr, roomStr);
 
     return {
       id: String(s.id || idx),
       day: s.day,
       period: Number(s.period),
-      subjectCode: subjStr,
-      roomCode: String(s.room || s.room_code || ''),
+      subjectCode,
+      roomCode: roomStr,
       facultyName: facStr,
       facultyNames: facList,
       sectionName: String(s.section || s.section_name || ''),
       subjectType: subType,
-      spanPeriods: subType === 'P' ? 2 : 1,
+      spanPeriods,
       hasClash: Boolean(s.has_clash),
       clashReason: String(s.clash_reason || ''),
     };
@@ -131,20 +188,17 @@ export function getFacultyGridEntries(
     const secStr = String(e.section || e.section_name || "");
     const facNameStr = activeFacultyObject?.name || facultyTimetableData?.faculty_name || "Faculty";
 
-    let subType: SlotEntry['subjectType'] = "L";
-    if (subjStr.includes("(P)")) subType = "P";
-    else if (subjStr.includes("(T)")) subType = "T";
-    else if (subjStr.includes("LIBRARY")) subType = "LIBRARY";
+    const { subType, subjectCode, spanPeriods } = resolveSlotTypeAndCode(e, subjStr, roomStr);
 
     return {
       id: String(e.id || `fac_${idx}`),
       day: e.day,
       period: Number(e.period),
-      subjectCode: subjStr,
+      subjectCode,
       roomCode: roomStr,
       sectionName: secStr,
       subjectType: subType,
-      spanPeriods: subType === "P" ? 2 : 1,
+      spanPeriods,
       facultyName: facNameStr,
     };
   });

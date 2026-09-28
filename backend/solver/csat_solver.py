@@ -232,6 +232,8 @@ class CPSATSolver:
         vars_by_fac_week: Dict[str, List[cp_model.IntVar]] = {}
         vars_by_sec_day_teaching: Dict[Tuple[Any, str], List[cp_model.IntVar]] = {}
         vars_by_sec_sub_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
+        vars_by_sec_theory_day_period: Dict[Tuple[Any, str, int], List[cp_model.IntVar]] = {}
+        vars_by_sec_self_directed_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
 
 
         # Build mapping of secondary section subjects in combined groups (HC-13)
@@ -478,6 +480,9 @@ class CPSATSolver:
                         # Micro-Pattern 3: Theory Day Spreading (at most 1 lecture/tutorial per day)
                         if not is_lab and not is_self_directed:
                             vars_by_sec_sub_day.setdefault((s_id, sub_id, t_day), []).append(var)
+                            vars_by_sec_theory_day_period.setdefault((s_id, t_day, t_p), []).append(var)
+                        elif is_self_directed:
+                            vars_by_sec_self_directed_day.setdefault((s_id, sub_id, t_day), []).append(var)
 
                         # G05 FIX: 3-hour labs can only start at P3 or P6 (HC-08)
                         # P4 start crosses Lunch break (P5→P6 boundary)
@@ -580,6 +585,27 @@ class CPSATSolver:
             if len(consec_pm) >= 3:
                 model.Add(sum(consec_pm) <= 2)
 
+        # Student Section Cognitive Fatigue Guard: Maximum 2 consecutive theory lecture hours without a break
+        # Prevents sections from being burdened with 3 continuous hours of theory lectures
+        for sec in sections:
+            s_id = sec["id"]
+            for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
+                # Morning Block: Periods 3, 4, 5 (10:10 to 12:40)
+                p3_vars = vars_by_sec_theory_day_period.get((s_id, day, 3), [])
+                p4_vars = vars_by_sec_theory_day_period.get((s_id, day, 4), [])
+                p5_vars = vars_by_sec_theory_day_period.get((s_id, day, 5), [])
+                consec_morn = p3_vars + p4_vars + p5_vars
+                if len(consec_morn) >= 3:
+                    model.Add(sum(consec_morn) <= 2)
+
+                # Afternoon Block: Periods 6, 7, 8 (01:40 to 04:05)
+                p6_vars = vars_by_sec_theory_day_period.get((s_id, day, 6), [])
+                p7_vars = vars_by_sec_theory_day_period.get((s_id, day, 7), [])
+                p8_vars = vars_by_sec_theory_day_period.get((s_id, day, 8), [])
+                consec_aft = p6_vars + p7_vars + p8_vars
+                if len(consec_aft) >= 3:
+                    model.Add(sum(consec_aft) <= 2)
+
         # HC-11: Leadership Morning Exclusion (Hard Model Constraint)
         # Deans, HoDs, Senior Professors must not teach in Period 1 and Period 2
         for (fname, day, p_num), f_p_vars in vars_by_fac_day_period.items():
@@ -604,8 +630,14 @@ class CPSATSolver:
         }
         for (s_id, sub_id, day), day_sub_vars in vars_by_sec_sub_day.items():
             needed = sec_sub_needed.get((s_id, sub_id), 1)
-            if len(day_sub_vars) > 1 and needed <= num_distinct_days:
-                model.Add(sum(day_sub_vars) <= 1)
+            if len(day_sub_vars) > 1:
+                max_daily_slots = 2 if needed > num_distinct_days else 1
+                model.Add(sum(day_sub_vars) <= max_daily_slots)
+
+        # Cap self-directed subjects (SL, LIB) to at most 2 slots per day per section
+        for (s_id, sub_id, day), sd_vars in vars_by_sec_self_directed_day.items():
+            if len(sd_vars) > 2:
+                model.Add(sum(sd_vars) <= 2)
 
 
 
@@ -1006,7 +1038,10 @@ class CPSATSolver:
                         "facultyName": fac_name,
                         "facultyNames": all_facs,
                         "type": sub_type,
+                        "entry_type": sub_type,
+                        "subject_type": sub_type,
                         "subjectType": sub_type,
+                        "span_periods": span,
                         "spanPeriods": span
                     })
 

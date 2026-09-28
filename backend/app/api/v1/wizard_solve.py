@@ -225,7 +225,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
                 needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
-                c_slots = getattr(assign, "continuous_slots", 3 if needed_slots == 3 else 2 if assign.subject_type == "P" else 1)
+                c_slots = getattr(assign, "continuous_slots", 3 if (assign.subject_type == "P" and needed_slots == 3) else 2 if assign.subject_type == "P" else 1)
                 fac_name = assign.faculty_name.strip() if assign.faculty_name else f"Faculty ({sec} - {assign.subject_code})"
 
                 section_subjects.append({
@@ -544,8 +544,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             subject_id=sub_map.get(sub_code),
                             room_id=room_map.get(room_code),
                             time_slot_id=ts_id,
-                            entry_type=e.get("subjectType", "L"),
-                            span_periods=e.get("spanPeriods", 1),
+                            entry_type=e.get("entry_type") or e.get("subjectType") or e.get("type") or "L",
+                            span_periods=e.get("span_periods") or e.get("spanPeriods") or 1,
                             raw_subject_text=sub_code,
                             raw_room_text=room_code,
                             faculty_ids=matched_ids if matched_ids else None

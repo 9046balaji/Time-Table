@@ -48,7 +48,7 @@ export interface SlotEntry {
   facultyName?: string;
   facultyNames?: string[];
   sectionName?: string;
-  subjectType: "L" | "P" | "T" | "LIBRARY" | "IDP" | "MINORS_HONORS" | "SL_EL" | "OE" | "CRT" | "QALR" | "BREAK" | "LUNCH";
+  subjectType: "L" | "P" | "T" | "LIBRARY" | "IDP" | "MINORS_HONORS" | "SL_EL" | "OE" | "CRT" | "QALR" | "BREAK" | "LUNCH" | "COUNSELLING";
   spanPeriods?: number;
   hasClash?: boolean;
   clashReason?: string;
@@ -142,18 +142,49 @@ const SUBJECT_NAMES: Record<string, string> = {
   CRT:         "Campus Recruitment Training",
 };
 
-// Course vibrant color palette for "Heatmap / Course Hue" mode
+// Course vibrant color palette for "Colors / Course Hue" mode
 const COURSE_PALETTE: Record<string, { bg: string; border: string; text: string; badge: string }> = {
-  DS:    { bg: "bg-blue-50 dark:bg-blue-950/60", border: "border-blue-500", text: "text-blue-900 dark:text-blue-200", badge: "bg-blue-600 text-white" },
-  DBMS:  { bg: "bg-cyan-50 dark:bg-cyan-950/60", border: "border-cyan-500", text: "text-cyan-900 dark:text-cyan-200", badge: "bg-cyan-600 text-white" },
-  AI:    { bg: "bg-purple-50 dark:bg-purple-950/60", border: "border-purple-500", text: "text-purple-900 dark:text-purple-200", badge: "bg-purple-600 text-white" },
-  OOPS:  { bg: "bg-indigo-50 dark:bg-indigo-950/60", border: "border-indigo-500", text: "text-indigo-900 dark:text-indigo-200", badge: "bg-indigo-600 text-white" },
-  SFCDS: { bg: "bg-emerald-50 dark:bg-emerald-950/60", border: "border-emerald-500", text: "text-emerald-900 dark:text-emerald-200", badge: "bg-emerald-600 text-white" },
-  DMS:   { bg: "bg-teal-50 dark:bg-teal-950/60", border: "border-teal-500", text: "text-teal-900 dark:text-teal-200", badge: "bg-teal-600 text-white" },
-  DL:    { bg: "bg-violet-50 dark:bg-violet-950/60", border: "border-violet-500", text: "text-violet-900 dark:text-violet-200", badge: "bg-violet-600 text-white" },
-  WT:    { bg: "bg-amber-50 dark:bg-amber-950/60", border: "border-amber-500", text: "text-amber-900 dark:text-amber-200", badge: "bg-amber-600 text-white" },
-  CV:    { bg: "bg-rose-50 dark:bg-rose-950/60", border: "border-rose-500", text: "text-rose-900 dark:text-rose-200", badge: "bg-rose-600 text-white" },
+  DS:          { bg: "bg-blue-50 dark:bg-blue-950/60", border: "border-blue-500", text: "text-blue-900 dark:text-blue-200", badge: "bg-blue-600 text-white" },
+  DBMS:        { bg: "bg-cyan-50 dark:bg-cyan-950/60", border: "border-cyan-500", text: "text-cyan-900 dark:text-cyan-200", badge: "bg-cyan-600 text-white" },
+  AI:          { bg: "bg-purple-50 dark:bg-purple-950/60", border: "border-purple-500", text: "text-purple-900 dark:text-purple-200", badge: "bg-purple-600 text-white" },
+  OOPS:        { bg: "bg-indigo-50 dark:bg-indigo-950/60", border: "border-indigo-500", text: "text-indigo-900 dark:text-indigo-200", badge: "bg-indigo-600 text-white" },
+  SFCDS:       { bg: "bg-emerald-50 dark:bg-emerald-950/60", border: "border-emerald-500", text: "text-emerald-900 dark:text-emerald-200", badge: "bg-emerald-600 text-white" },
+  DMS:         { bg: "bg-teal-50 dark:bg-teal-950/60", border: "border-teal-500", text: "text-teal-900 dark:text-teal-200", badge: "bg-teal-600 text-white" },
+  DEF:         { bg: "bg-amber-50 dark:bg-amber-950/60", border: "border-amber-500", text: "text-amber-900 dark:text-amber-200", badge: "bg-amber-600 text-white" },
+  CC:          { bg: "bg-sky-50 dark:bg-sky-950/60", border: "border-sky-500", text: "text-sky-900 dark:text-sky-200", badge: "bg-sky-600 text-white" },
+  DL:          { bg: "bg-violet-50 dark:bg-violet-950/60", border: "border-violet-500", text: "text-violet-900 dark:text-violet-200", badge: "bg-violet-600 text-white" },
+  WT:          { bg: "bg-orange-50 dark:bg-orange-950/60", border: "border-orange-500", text: "text-orange-900 dark:text-orange-200", badge: "bg-orange-600 text-white" },
+  CV:          { bg: "bg-rose-50 dark:bg-rose-950/60", border: "border-rose-500", text: "text-rose-900 dark:text-rose-200", badge: "bg-rose-600 text-white" },
+  COUNSELLING: { bg: "bg-pink-50 dark:bg-pink-950/60", border: "border-pink-500", text: "text-pink-900 dark:text-pink-200", badge: "bg-pink-500 text-white" },
+  LIBRARY:     { bg: "bg-yellow-50 dark:bg-yellow-950/60", border: "border-yellow-500", text: "text-yellow-900 dark:text-yellow-200", badge: "bg-yellow-600 text-white" },
+  CRT:         { bg: "bg-fuchsia-50 dark:bg-fuchsia-950/60", border: "border-fuchsia-500", text: "text-fuchsia-900 dark:text-fuchsia-200", badge: "bg-fuchsia-600 text-white" },
+  ADS:         { bg: "bg-lime-50 dark:bg-lime-950/60", border: "border-lime-500", text: "text-lime-900 dark:text-lime-200", badge: "bg-lime-600 text-white" },
+  MLOP:        { bg: "bg-red-50 dark:bg-red-950/60", border: "border-red-500", text: "text-red-900 dark:text-red-200", badge: "bg-red-600 text-white" },
 };
+
+const DYNAMIC_PALETTES = [
+  { bg: "bg-blue-50 dark:bg-blue-950/60", border: "border-blue-500", text: "text-blue-900 dark:text-blue-200", badge: "bg-blue-600 text-white" },
+  { bg: "bg-emerald-50 dark:bg-emerald-950/60", border: "border-emerald-500", text: "text-emerald-900 dark:text-emerald-200", badge: "bg-emerald-600 text-white" },
+  { bg: "bg-purple-50 dark:bg-purple-950/60", border: "border-purple-500", text: "text-purple-900 dark:text-purple-200", badge: "bg-purple-600 text-white" },
+  { bg: "bg-amber-50 dark:bg-amber-950/60", border: "border-amber-500", text: "text-amber-900 dark:text-amber-200", badge: "bg-amber-600 text-white" },
+  { bg: "bg-rose-50 dark:bg-rose-950/60", border: "border-rose-500", text: "text-rose-900 dark:text-rose-200", badge: "bg-rose-600 text-white" },
+  { bg: "bg-cyan-50 dark:bg-cyan-950/60", border: "border-cyan-500", text: "text-cyan-900 dark:text-cyan-200", badge: "bg-cyan-600 text-white" },
+  { bg: "bg-teal-50 dark:bg-teal-950/60", border: "border-teal-500", text: "text-teal-900 dark:text-teal-200", badge: "bg-teal-600 text-white" },
+  { bg: "bg-indigo-50 dark:bg-indigo-950/60", border: "border-indigo-500", text: "text-indigo-900 dark:text-indigo-200", badge: "bg-indigo-600 text-white" },
+  { bg: "bg-violet-50 dark:bg-violet-950/60", border: "border-violet-500", text: "text-violet-900 dark:text-violet-200", badge: "bg-violet-600 text-white" },
+  { bg: "bg-sky-50 dark:bg-sky-950/60", border: "border-sky-500", text: "text-sky-900 dark:text-sky-200", badge: "bg-sky-600 text-white" },
+];
+
+function getCourseHueStyle(cleanSubject: string) {
+  if (COURSE_PALETTE[cleanSubject]) return COURSE_PALETTE[cleanSubject];
+  let hash = 0;
+  for (let i = 0; i < cleanSubject.length; i++) {
+    hash = (hash << 5) - hash + cleanSubject.charCodeAt(i);
+    hash |= 0;
+  }
+  const idx = Math.abs(hash) % DYNAMIC_PALETTES.length;
+  return DYNAMIC_PALETTES[idx];
+}
 
 
 const SKIP_CODES = new Set(["BREAK", "LUNCH", "LIBRARY", "SL/EL", "IDP", "MINORS_HONORS", "CRT", "SL_EL"]);
@@ -445,11 +476,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       };
     }
 
-    // Display mode: Course Hue
-    if (displayMode === "course_hue" && COURSE_PALETTE[cleanSubject]) {
-      const p = COURSE_PALETTE[cleanSubject];
+    // Display mode: Course Hue / Colors
+    if (displayMode === "course_hue") {
+      const p = getCourseHueStyle(cleanSubject);
       return {
-        cardStyle: `${p.bg} border-l-[4px] ${p.border}`,
+        cardStyle: `${p.bg} border-l-[4px] ${p.border} ${p.text}`,
         badgeStyle: p.badge,
         type: "COURSE_HUE",
         isDimmed,
@@ -460,11 +491,13 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     const isLab = entry ? (entry.subjectType === "P" || entry.subjectCode?.includes("(P)")) : false;
     const isTutorial = entry ? (entry.subjectType === "T" || entry.subjectCode?.includes("(T)")) : false;
     const isLibrary = entry ? (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")) : false;
-    const isSpecial = entry ? ["MINORS_HONORS", "SL_EL", "OE", "CRT", "IDP"].includes(entry.subjectType) : false;
+    const isCounselling = entry ? (entry.subjectType === "COUNSELLING" || entry.subjectCode?.includes("COUNSEL") || entry.subjectCode?.includes("MENTOR")) : false;
+    const isSkillCrt = entry ? (entry.subjectType === "CRT" || entry.subjectCode === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT")) : false;
+    const isSpecial = entry ? ["MINORS_HONORS", "SL_EL", "OE", "IDP"].includes(entry.subjectType) : false;
 
     if (isLab) {
       return {
-        cardStyle: "bg-purple-50/85 dark:bg-purple-950/40 border-l-[4px] border-l-purple-600 dark:border-l-purple-400 hover:bg-purple-100/90 dark:hover:bg-purple-900/40",
+        cardStyle: "bg-purple-50/90 dark:bg-purple-950/45 border-l-[4px] border-l-purple-600 dark:border-l-purple-400 hover:bg-purple-100/95 dark:hover:bg-purple-900/50 text-purple-950 dark:text-purple-100",
         badgeStyle: "bg-purple-600 text-white font-black shadow-xs",
         type: "LAB",
         isDimmed,
@@ -474,7 +507,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isTutorial) {
       return {
-        cardStyle: "bg-emerald-50/85 dark:bg-emerald-950/40 border-l-[4px] border-l-emerald-600 dark:border-l-emerald-400 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/40",
+        cardStyle: "bg-emerald-50/90 dark:bg-emerald-950/45 border-l-[4px] border-l-emerald-600 dark:border-l-emerald-400 hover:bg-emerald-100/95 dark:hover:bg-emerald-900/50 text-emerald-950 dark:text-emerald-100",
         badgeStyle: "bg-emerald-600 text-white font-black shadow-xs",
         type: "TUTORIAL",
         isDimmed,
@@ -484,9 +517,29 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isLibrary) {
       return {
-        cardStyle: "bg-amber-50/85 dark:bg-amber-950/40 border-l-[4px] border-l-amber-500 dark:border-l-amber-400 hover:bg-amber-100/90 dark:hover:bg-amber-900/40",
-        badgeStyle: "bg-amber-600 text-white font-black shadow-xs",
+        cardStyle: "bg-amber-50/90 dark:bg-amber-950/45 border-l-[4px] border-l-amber-500 dark:border-l-amber-400 hover:bg-amber-100/95 dark:hover:bg-amber-900/50 text-amber-950 dark:text-amber-100",
+        badgeStyle: "bg-amber-500 text-white font-black shadow-xs",
         type: "LIBRARY",
+        isDimmed,
+        isHighlighted,
+      };
+    }
+
+    if (isCounselling) {
+      return {
+        cardStyle: "bg-rose-50/90 dark:bg-rose-950/45 border-l-[4px] border-l-rose-500 dark:border-l-rose-400 hover:bg-rose-100/95 dark:hover:bg-rose-900/50 text-rose-950 dark:text-rose-100",
+        badgeStyle: "bg-rose-500 text-white font-black shadow-xs",
+        type: "COUNSELLING",
+        isDimmed,
+        isHighlighted,
+      };
+    }
+
+    if (isSkillCrt) {
+      return {
+        cardStyle: "bg-sky-50/90 dark:bg-sky-950/45 border-l-[4px] border-l-sky-600 dark:border-l-sky-400 hover:bg-sky-100/95 dark:hover:bg-sky-900/50 text-sky-950 dark:text-sky-100",
+        badgeStyle: "bg-sky-600 text-white font-black shadow-xs",
+        type: "CRT",
         isDimmed,
         isHighlighted,
       };
@@ -494,16 +547,17 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isSpecial) {
       return {
-        cardStyle: "bg-indigo-50/85 dark:bg-indigo-950/40 border-l-[4px] border-l-indigo-600 dark:border-l-indigo-400 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/40",
+        cardStyle: "bg-indigo-50/85 dark:bg-indigo-950/40 border-l-[4px] border-l-indigo-600 dark:border-l-indigo-400 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/40 text-indigo-950 dark:text-indigo-100",
         badgeStyle: "bg-indigo-600 text-white font-black shadow-xs",
         type: "SPECIAL",
         isDimmed,
+        isHighlighted,
       };
     }
 
-    // Standard Lecture
+    // Standard Theory Lecture
     return {
-      cardStyle: "bg-blue-50/75 dark:bg-blue-950/30 border-l-[4px] border-l-blue-600 dark:border-l-blue-400 hover:bg-blue-100/80 dark:hover:bg-blue-900/40",
+      cardStyle: "bg-blue-50/75 dark:bg-blue-950/30 border-l-[4px] border-l-blue-600 dark:border-l-blue-400 hover:bg-blue-100/80 dark:hover:bg-blue-900/40 text-blue-950 dark:text-blue-100",
       badgeStyle: "bg-blue-600 text-white font-black shadow-xs",
       type: "LECTURE",
       isDimmed,
@@ -664,13 +718,13 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
               </th>
               <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 1</th>
               <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 2</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-amber-100/90 dark:bg-amber-950/50 text-[9px] text-amber-900 dark:text-amber-300 font-black uppercase tracking-widest">
+              <th className="py-1 px-1 border-x-2 border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/60 text-[9.5px] text-amber-900 dark:text-amber-200 font-black uppercase tracking-wider">
                 BREAK
               </th>
               <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 3</th>
               <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 4</th>
               <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 5</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-indigo-100/90 dark:bg-indigo-950/50 text-[9px] text-indigo-900 dark:text-indigo-300 font-black uppercase tracking-widest">
+              <th className="py-1 px-1 border-x-2 border-indigo-300 dark:border-indigo-700 bg-indigo-100 dark:bg-indigo-950/60 text-[9.5px] text-indigo-900 dark:text-indigo-200 font-black uppercase tracking-wider">
                 LUNCH
               </th>
               <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 6</th>
@@ -685,14 +739,14 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
               </th>
               <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">08:15–09:05</th>
               <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">09:05–09:55</th>
-              <th className="py-0.5 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-amber-50/80 dark:bg-amber-950/30 text-[8.5px] text-amber-800 dark:text-amber-400">
-                09:55
+              <th className="py-0.5 px-1 border-x-2 border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-[8.5px] text-amber-900 dark:text-amber-300 font-bold">
+                09:55–10:10
               </th>
               <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">10:10–11:00</th>
               <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:00–11:50</th>
               <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:50–12:40</th>
-              <th className="py-0.5 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-indigo-50/80 dark:bg-indigo-950/30 text-[8.5px] text-indigo-800 dark:text-indigo-400">
-                12:40
+              <th className="py-0.5 px-1 border-x-2 border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 text-[8.5px] text-indigo-900 dark:text-indigo-300 font-bold">
+                12:40–01:40
               </th>
               <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">01:40–02:30</th>
               <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">02:30–03:20</th>
@@ -723,15 +777,27 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                           <td
                             key={pIdx}
                             rowSpan={6}
-                            className={`border-r border-slate-300 dark:border-slate-700 text-center align-middle p-1 select-none ${
+                            className={`border-x-2 text-center align-middle p-1.5 select-none ${
                               isLunch
-                                ? "bg-slate-100/90 dark:bg-slate-900/90"
-                                : "bg-amber-50/70 dark:bg-amber-950/30"
+                                ? "border-indigo-300 dark:border-indigo-700 bg-indigo-50/90 dark:bg-indigo-950/40"
+                                : "border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40"
                             }`}
                           >
-                            <div className="flex flex-col items-center justify-center gap-1 font-bold tracking-wider text-[10px] [writing-mode:vertical-lr] rotate-180 py-4 uppercase">
-                              <span className={`font-black tracking-widest ${isLunch ? 'text-indigo-900 dark:text-indigo-300' : 'text-amber-900 dark:text-amber-400'}`}>{p.label}</span>
-                              <span className="text-[8.5px] font-mono opacity-80">{p.time?.split(" - ")[0]}</span>
+                            <div className={`flex flex-col items-center justify-center gap-1.5 rounded-full border py-6 px-1 shadow-2xs [writing-mode:vertical-lr] rotate-180 mx-auto ${
+                              isLunch
+                                ? "border-indigo-300 dark:border-indigo-700 bg-indigo-100/90 dark:bg-indigo-900/40"
+                                : "border-amber-300 dark:border-amber-700 bg-amber-100/90 dark:bg-amber-900/40"
+                            }`}>
+                              <span className={`font-black tracking-widest text-[10px] uppercase ${
+                                isLunch ? "text-indigo-900 dark:text-indigo-200" : "text-amber-900 dark:text-amber-200"
+                              }`}>
+                                {p.label}
+                              </span>
+                              <span className={`text-[8.5px] font-mono font-bold ${
+                                isLunch ? "text-indigo-700 dark:text-indigo-400" : "text-amber-700 dark:text-amber-400"
+                              }`}>
+                                {isLunch ? "12:40 - 01:40" : "09:55 - 10:10"}
+                              </span>
                             </div>
                           </td>
                         );
@@ -824,8 +890,20 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                                     TUT
                                   </span>
                                 ) : entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-amber-600 text-white shadow-xs">
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-amber-500 text-white shadow-xs">
                                     LIB
+                                  </span>
+                                ) : entry.subjectType === "COUNSELLING" || entry.subjectCode?.includes("COUNSEL") || entry.subjectCode?.includes("MENTOR") ? (
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-rose-500 text-white shadow-xs">
+                                    MENTOR
+                                  </span>
+                                ) : entry.subjectType === "CRT" || entry.subjectCode === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT") ? (
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-sky-600 text-white shadow-xs">
+                                    SKILL
+                                  </span>
+                                ) : ["MINORS_HONORS", "SL_EL", "OE", "IDP"].includes(entry.subjectType) ? (
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-indigo-600 text-white shadow-xs">
+                                    {entry.subjectType.replace("_", "/")}
                                   </span>
                                 ) : (
                                   <span className="text-[8.5px] font-black px-1.5 py-0.5 rounded bg-blue-600 text-white shadow-xs">
