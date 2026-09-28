@@ -42,8 +42,10 @@ class ConstraintRules:
     # Room codes to ignore during room clash detection (non-physical / global / virtual slots)
     IGNORED_ROOM_CODES: Set[str] = {
         "", "NONE", "LIBRARY", "BREAK", "LUNCH", "SL/EL", "MINORS/HONORS",
-        "MINOR/HONOR", "MINORS", "HONORS", "N/A", "NA", "-", "ONLINE"
+        "MINOR/HONOR", "MINORS", "HONORS", "N/A", "NA", "-", "ONLINE",
+        "VIRTUAL_LIBRARY", "VIRTUAL_ROOM", "VIRTUAL"
     }
+
 
     # Faculty names to ignore in faculty conflict audits (unassigned / generic / virtual placeholders)
     IGNORED_FACULTY_NAMES: Set[str] = {

@@ -74,14 +74,13 @@ class CPSATSolver:
     """
 
     SELF_DIRECTED_TYPES: FrozenSet[str] = frozenset({
-
-        "LIBRARY", "IIC", "SL_EL", "SL/EL", "OE", "CRT", "SPECIAL",
-        "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC"
+        "LIBRARY", "LIB", "IIC", "SL_EL", "SL/EL", "SL", "EL", "OE", "SPECIAL",
+        "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC", "M_H"
     })
     
     VIRTUAL_LIB_ROOM: Dict[str, Any] = {
         "id": "VIRTUAL_LIBRARY",
-        "code": "VIRTUAL_LIBRARY",
+        "code": "VIRTUAL",
         "room_type": "library",
         "capacity": 9999
     }
@@ -94,11 +93,15 @@ class CPSATSolver:
         """Reliably identifies whether a subject assignment is self-directed or virtual-venue-managed."""
         st = str(sub_type or "").strip().upper()
         sc = str(sub_code or "").strip().upper()
-        return (
-            st in cls.SELF_DIRECTED_TYPES
-            or sc in cls.SELF_DIRECTED_TYPES
-            or any(k in sc for k in ("MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "IIC"))
+        # CRT, CRT-FSD, COUNSELLING, MENTORING, and IDP are taught courses in physical classrooms/labs
+        if any(k in sc for k in ("CRT", "COUNSELL", "MENTOR", "IDP")) or any(k in st for k in ("CRT", "COUNSELL", "MENTOR", "IDP")):
+            return False
+        if st in cls.SELF_DIRECTED_TYPES or sc in cls.SELF_DIRECTED_TYPES:
+            return True
+        keywords = (
+            "MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE"
         )
+        return any(k in sc for k in keywords) or any(k in st for k in keywords) or sc in ("SL", "LIB", "EL")
 
     @staticmethod
     def _has_faculty(ss: Dict[str, Any]) -> bool:
@@ -158,7 +161,11 @@ class CPSATSolver:
                 config=self.config,
                 leadership_faculty_names=leadership_faculty_names,
                 faculty_subject_preferences=faculty_subject_preferences,
-                faculty_cadres=faculty_cadres
+                faculty_cadres=faculty_cadres,
+                blocked_room_slots=blocked_room_slots,
+                blocked_faculty_slots=blocked_faculty_slots,
+                max_classes_per_teacher_per_day=max_classes_per_teacher_per_day,
+                warm_start_hints=warm_start_hints,
             )
 
         model = cp_model.CpModel()
@@ -191,6 +198,25 @@ class CPSATSolver:
             t for t in time_slots
             if not t.get("is_blocked", False) and not ConstraintRules.is_break_slot(t.get("period", 0), t.get("slot_name", ""))
         ]
+        slot_by_day_p: Dict[Tuple[str, int], Any] = {
+            (str(t.get("day", "MON")).upper(), int(t.get("period", 1))): t["id"]
+            for t in usable_slots
+        }
+
+        # Normalized set of blocked room-slots and faculty-slots for cross-section clash prevention
+        norm_blocked_rooms: Set[Tuple[str, str]] = set()
+        if blocked_room_slots:
+            for r_k, t_k in blocked_room_slots:
+                norm_blocked_rooms.add((str(r_k).strip().upper(), str(t_k).strip().upper()))
+
+        norm_blocked_facs: Set[Tuple[str, str]] = set()
+        if blocked_faculty_slots:
+            for f_k, t_k in blocked_faculty_slots:
+                f_str = str(f_k).strip().upper()
+                norm_blocked_facs.add((f_str, str(t_k).strip().upper()))
+                norm_f = ConstraintRules.normalize_string(f_str)
+                if norm_f:
+                    norm_blocked_facs.add((norm_f, str(t_k).strip().upper()))
 
         # -----------------------------------------------------------------------
         # 2. Decision Variable Initialization & Fast Pre-indexing
@@ -351,17 +377,17 @@ class CPSATSolver:
                         if c_slots >= 3 and t_p in (1, 2):
                             continue
 
-                    # Domain Pruning 2: Minors/Honors Global Slot Protection
-                    # G02 FIX: Ground truth is MON P7-P8 + THU P7-P8 (NOT Wed)
-                    if ("MINOR" in sub_code or "HONOR" in sub_code):
-                        if not (t_day in ("MON", "THU") and t_p in (7, 8)):
+                    # Domain Pruning 2: Minors/Honors Global Slot Protection (HC-09: Strictly WED P7-P8 & THU P7-P8)
+                    is_minors_sub = ("MINOR" in sub_code or "HONOR" in sub_code or sub_code == "M_H" or sub_type == "M_H")
+                    if is_minors_sub:
+                        if not (t_day in ("WED", "THU") and t_p in (7, 8)):
                             continue
-                    elif has_minors_scope and (t_day in ("MON", "THU") and t_p in (7, 8)):
+                    elif has_minors_scope and (t_day in ("WED", "THU") and t_p in (7, 8)):
                         # Non-minors cannot displace global Minors cohort slots
                         continue
 
-                    # Domain Pruning 3: 4th Year SL/EL Fixed Block Protection
-                    is_slel = any(k in sub_code or k in sub_type for k in ("SL/EL", "SL_EL", "LEARNING"))
+                    # Domain Pruning 3: SL/EL Fixed Block Protection (HC-10 & Empirical V7 Diurnal Alignment)
+                    is_slel = any(k in sub_code or k in sub_type for k in ("SL/EL", "SL_EL", "LEARNING")) or sub_code == "SL"
                     if is_fourth_year:
                         if is_slel:
                             if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
@@ -369,6 +395,11 @@ class CPSATSolver:
                         else:
                             if t_p in (1, 2):
                                 continue
+                    elif is_slel:
+                        # For 2nd and 3rd year: SL is strictly an afternoon block (P5-P8)
+                        # Morning hours (P1-P4) are protected for core theory and laboratory sessions!
+                        if t_p in (1, 2, 3, 4):
+                            continue
 
                     # Domain Pruning 4: 2nd Year Teaching Slot Protection (no regular teaching P7-P8)
                     if is_second_year and not is_self_directed and t_p in (7, 8):
@@ -389,9 +420,10 @@ class CPSATSolver:
                             continue
 
                     # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
-                    # WED P5 is reserved globally for Student Mentoring — no regular teaching
-                    if t_day == "WED" and t_p == 5 and not is_self_directed:
+                    # WED P5 is reserved globally for Student Mentoring & Self-Learning
+                    if t_day == "WED" and t_p == 5 and not any(k in sub_code for k in ("COUNSELLING", "COUNSELING", "MENTORING", "SL", "LIB")):
                         continue
+
 
                     # Domain Pruning 7: Micro-Pattern 11 Tutorial Bookend — Period 8 Banned
                     if sub_type == "T" and t_p == 8:
@@ -400,30 +432,38 @@ class CPSATSolver:
                     # Domain Pruning 8: Micro-Pattern 6 Library Study Hours Architecture
                     is_library = any(k in sub_code for k in ("LIB", "LIBRARY")) or sub_type in ("LIB", "LIBRARY")
                     if is_library:
-                        # Year 3 and Year 4 receive 0 library hours
-                        if not is_second_year:
+                        # Saturday library forbidden for 2nd Year
+                        if is_second_year and t_day in ("SAT", "SATURDAY"):
                             continue
-                        # Saturday library forbidden
-                        if t_day in ("SAT", "SATURDAY"):
-                            continue
-                        # Period 1, 7, 8 forbidden (89.3% in P3-P5)
-                        if t_p in (1, 7, 8):
+                        # Period 1, 7, 8 forbidden for 2nd year (89.3% in P3-P5)
+                        if is_second_year and t_p in (1, 7, 8):
                             continue
 
                     # Domain Pruning 9: Micro-Pattern 12 Saturday Half-Day Shift
                     # Theory compressed into P1-P4; P6-P8 converted to CRT/Projects/SL/EL. Regular theory banned.
                     if t_day in ("SAT", "SATURDAY") and t_p in (6, 7, 8) and sub_type in ("L", "T"):
-                        is_sat_special = is_slel or any(k in sub_code for k in ("CRT", "PROJECT", "IDP", "TRAINING"))
+                        is_sat_special = is_slel or any(k in sub_code for k in ("CRT", "PROJECT", "IDP", "TRAINING", "SL"))
                         if not is_sat_special:
                             continue
 
                     is_combined_secondary = (s_id, sub_id) in combined_secondary_map
                     for r in room_pool:
                         r_id = r["id"]
-                        if blocked_room_slots and (str(r_id), t_id) in blocked_room_slots:
+                        r_u = str(r_id).strip().upper()
+                        t_u = str(t_id).strip().upper()
+                        r_code_u = str(r.get("code") or r_id).strip().upper()
+                        is_r_blocked = bool(norm_blocked_rooms and ((r_u, t_u) in norm_blocked_rooms or (r_code_u, t_u) in norm_blocked_rooms or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms))
+                        if not is_self_directed and is_r_blocked:
                             continue
-                        if blocked_faculty_slots and ss_facs and any((f, t_id) in blocked_faculty_slots for f in ss_facs):
-                            continue
+                        fac_blocked = False
+                        if not is_self_directed and norm_blocked_facs and ss_facs:
+                            for f in ss_facs:
+                                f_u = f.strip().upper()
+                                if (f_u, t_u) in norm_blocked_facs or (ConstraintRules.normalize_string(f_u), t_u) in norm_blocked_facs:
+                                    fac_blocked = True
+                                    break
+                            if fac_blocked:
+                                continue
                         var = model.NewBoolVar(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
 
@@ -450,7 +490,7 @@ class CPSATSolver:
                         if not is_self_directed:
                             vars_by_sec_day_teaching.setdefault((s_id, t_day), []).append(var)
 
-                        if not is_combined_secondary:
+                        if not is_self_directed and not is_combined_secondary:
                             for fname in ss_facs:
                                 vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
                                 vars_by_fac_day.setdefault((fname, t_day), []).append(var)
@@ -613,48 +653,50 @@ class CPSATSolver:
 
                 # 6.1 Exact frequency equality for ALL subjects (theory, lab, self-directed)
                 all_sub_vars = vars_by_sec_sub.get((s_id, sub_id), [])
+                if len(all_sub_vars) < needed:
+                    print(f"[Solver Alert] Insufficient candidate variables for subject {sub_id} ({sub_code}): has {len(all_sub_vars)}, needs {needed}!")
                 if all_sub_vars:
                     model.Add(sum(all_sub_vars) == needed)
 
                 # 6.2 Lab start period frequency and consecutiveness
                 if is_lab:
-                    c_slots = getattr(ss, "continuous_slots", 2) or 2
+                    c_slots = getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2
                     effective_c_slots = min(c_slots, needed)
                     num_sessions = max(1, needed // effective_c_slots)
 
-                    start_vars = vars_by_sec_sub_start.get((s_id, sub_id), [])
-                    if start_vars:
-                        model.Add(sum(start_vars) == num_sessions)
-
-                    # G05 FIX: Consecutive period implication in identical room (HC-08)
-                    # 2-hour labs: valid starts = {1, 3, 4, 6, 7}
-                    # 3-hour labs: valid starts = {3, 6} ONLY — P4 start crosses Lunch boundary
                     VALID_STARTS_2H = [1, 3, 4, 6, 7]
                     VALID_STARTS_3H = [3, 6]
                     valid_start_periods = VALID_STARTS_3H if effective_c_slots >= 3 else VALID_STARTS_2H
 
+                    session_start_vars = []
                     for lab_day in ["MON", "TUE", "WED", "THU", "FRI"]:
-                        day_start_vars = []
-                        for p1 in valid_start_periods:
+                        # On WED, P4 cannot start a 2h lab because P5 is locked for Counselling (HC-15)
+                        day_valid_starts = [p for p in valid_start_periods if not (lab_day == "WED" and p == 4)]
+                        for p1 in day_valid_starts:
                             p2 = p1 + 1
-                            t1_id = f"{lab_day}_{p1}"
-                            t2_id = f"{lab_day}_{p2}"
+                            t1_id = slot_by_day_p.get((lab_day, p1), f"{lab_day}_{p1}")
+                            t2_id = slot_by_day_p.get((lab_day, p2), f"{lab_day}_{p2}")
                             for r in rooms:
                                 r_id = r["id"]
                                 v1 = x.get((s_id, sub_id, r_id, t1_id))
                                 v2 = x.get((s_id, sub_id, r_id, t2_id))
                                 if v1 is not None and v2 is not None:
-                                    if effective_c_slots >= 2:
-                                        model.Add(v2 == 1).OnlyEnforceIf(v1)
-                                    day_start_vars.append(v1)
+                                    start_var = model.NewBoolVar(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
+                                    model.Add(v1 == 1).OnlyEnforceIf(start_var)
+                                    model.Add(v2 == 1).OnlyEnforceIf(start_var)
                                     if effective_c_slots >= 3:
-                                        t3_id = f"{lab_day}_{p1 + 2}"
+                                        t3_id = slot_by_day_p.get((lab_day, p1 + 2), f"{lab_day}_{p1 + 2}")
                                         v3 = x.get((s_id, sub_id, r_id, t3_id))
                                         if v3 is not None:
-                                            model.Add(v3 == 1).OnlyEnforceIf(v1)
+                                            model.Add(v3 == 1).OnlyEnforceIf(start_var)
+                                            session_start_vars.append(start_var)
+                                    else:
+                                        session_start_vars.append(start_var)
 
-                        if day_start_vars:
-                            model.Add(sum(day_start_vars) <= 1)
+                    if len(session_start_vars) < num_sessions:
+                        print(f"[Solver Alert] Insufficient session start vars for lab {sub_id} ({sub_code}): has {len(session_start_vars)}, needs {num_sessions}!")
+                    if session_start_vars:
+                        model.Add(sum(session_start_vars) == num_sessions)
 
 
         # -----------------------------------------------------------------------
@@ -678,14 +720,16 @@ class CPSATSolver:
         LAB_PERIOD_ROTATION = [1, 3, 6, 4, 7, 3, 1, 6]  # Cycle through valid starts
 
         spatial_matrix = CampusSpatialMatrix()
+        slot_by_id = {t["id"]: t for t in usable_slots}
         obj_terms = []
         for (s_id, sub_id, r_id, t_id), var in x.items():
+            t_meta = slot_by_id.get(t_id, {})
             try:
-                p_num = int(str(t_id).split("_")[-1])
+                p_num = int(t_meta.get("period") or (int(str(t_id).split("_")[-1]) if "_" in str(t_id) else 1))
             except Exception:
                 p_num = 1
 
-            t_day = str(t_id).split("_")[0] if "_" in str(t_id) else "MON"
+            t_day = str(t_meta.get("day") or (str(t_id).split("_")[0] if "_" in str(t_id) else "MON")).upper()
             sec_idx = sec_index_map.get(s_id, 0)
 
             r_meta = room_by_id.get(r_id, {})
@@ -844,9 +888,12 @@ class CPSATSolver:
             s_id = sec["id"]
             for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
                 for (p_start, p_end, p_hole) in ((3, 5, 4), (6, 8, 7)):
-                    v_start_list = vars_by_sec_slot.get((s_id, f"{day}_{p_start}"), [])
-                    v_end_list = vars_by_sec_slot.get((s_id, f"{day}_{p_end}"), [])
-                    v_hole_list = vars_by_sec_slot.get((s_id, f"{day}_{p_hole}"), [])
+                    t_start_id = slot_by_day_p.get((day, p_start), f"{day}_{p_start}")
+                    t_end_id = slot_by_day_p.get((day, p_end), f"{day}_{p_end}")
+                    t_hole_id = slot_by_day_p.get((day, p_hole), f"{day}_{p_hole}")
+                    v_start_list = vars_by_sec_slot.get((s_id, t_start_id), [])
+                    v_end_list = vars_by_sec_slot.get((s_id, t_end_id), [])
+                    v_hole_list = vars_by_sec_slot.get((s_id, t_hole_id), [])
 
                     if v_start_list and v_end_list and v_hole_list:
                         hole_active = model.NewBoolVar(f"swiss_hole_{s_id}_{day}_{p_hole}")
@@ -857,10 +904,10 @@ class CPSATSolver:
         if obj_terms:
             model.Minimize(sum(obj_terms))
 
-        # -----------------------------------------------------------------------
-        # 11. CP-SAT Solver Tuning Parameters
-        # -----------------------------------------------------------------------
-        # AddHint Warm Start support (Bottleneck 1.1 & Section 3.3)
+        # 11. CP-SAT Solver Tuning Parameters & Neuro-Symbolic Warm-Start Fusion
+        # Fuses Laya System 1 Neural Priors with DSatur Graph Coloring Feasibility Hints
+        hinted_slots: Set[Tuple[Any, Any]] = set()
+
         if warm_start_hints:
             for hint in warm_start_hints:
                 s_id = hint.get("section_id")
@@ -870,26 +917,29 @@ class CPSATSolver:
                 var = x.get((s_id, sub_id, r_id, t_id))
                 if var is not None:
                     model.AddHint(var, 1)
-        else:
-            # Automatic DSatur Graph Coloring Warm Start Hints (Section 3.3)
-            try:
-                try:
-                    from backend.solver.graph_feasibility import TimetableConflictGraph
-                except ImportError:
-                    from solver.graph_feasibility import TimetableConflictGraph
+                    hinted_slots.add((s_id, t_id))
 
-                conflict_graph = TimetableConflictGraph(sections, section_subjects, max_slots_per_week=len(usable_slots))
-                auto_hints = conflict_graph.generate_warm_start_hints(usable_slots, rooms)
-                for hint in auto_hints:
-                    s_id = hint.get("section_id")
+        # Supplement unhinted slots with DSatur Graph Coloring Chromatic Upper Bounds
+        try:
+            try:
+                from backend.solver.graph_feasibility import TimetableConflictGraph
+            except ImportError:
+                from solver.graph_feasibility import TimetableConflictGraph
+
+            conflict_graph = TimetableConflictGraph(sections, section_subjects, max_slots_per_week=len(usable_slots))
+            auto_hints = conflict_graph.generate_warm_start_hints(usable_slots, rooms)
+            for hint in auto_hints:
+                s_id = hint.get("section_id")
+                t_id = hint.get("time_slot_id")
+                if (s_id, t_id) not in hinted_slots:
                     sub_id = hint.get("subject_id")
                     r_id = hint.get("room_id")
-                    t_id = hint.get("time_slot_id")
                     var = x.get((s_id, sub_id, r_id, t_id))
                     if var is not None:
                         model.AddHint(var, 1)
-            except Exception:
-                pass
+                        hinted_slots.add((s_id, t_id))
+        except Exception:
+            pass
 
         solver = cp_model.CpSolver()
         params = solver.parameters
@@ -1237,10 +1287,6 @@ class CPSATSolver:
         Solves senior cohorts first with macro constraints, carries locked state,
         and solves junior cohorts, reducing search space from O(N^4) to O(3 * (N/3)^4).
         """
-        cfg = config or SolverConfig(algorithm="CP-SAT")
-        sub_cfg = cfg.model_copy(update={"algorithm": "CP-SAT", "use_hierarchical": False})
-        solver = cls(sub_cfg)
-
         def _get_year(s: Dict[str, Any]) -> int:
             name = str(s.get("name") or s.get("id") or "").upper()
             if "IV " in name or "YEAR-4" in name or "4TH" in name or s.get("year_level") == 4:
@@ -1253,8 +1299,37 @@ class CPSATSolver:
         for sec in sections:
             cohorts[_get_year(sec)].append(sec)
 
-        active_years = [y for y in [4, 3, 2] if cohorts[y]]
-        if len(active_years) <= 1:
+        cohort_stages: List[List[Dict[str, Any]]] = []
+        for yr in [4, 3, 2]:
+            yr_secs = cohorts[yr]
+            if not yr_secs:
+                continue
+            if len(yr_secs) <= 3:
+                cohort_stages.append(yr_secs)
+            else:
+                # Group by branch into natural batches of 2-3 sections
+                from collections import defaultdict
+                branch_map = defaultdict(list)
+                for s in yr_secs:
+                    s_name = str(s.get("name") or s.get("id") or "")
+                    parts = s_name.split()
+                    br = parts[1].split("-")[0] if len(parts) > 1 else "GEN"
+                    branch_map[br].append(s)
+                for br_list in branch_map.values():
+                    for i in range(0, len(br_list), 3):
+                        cohort_stages.append(br_list[i:i+3])
+
+        cfg = config or SolverConfig(algorithm="CP-SAT")
+        stage_time = max(20, min(35, (cfg.timeout_seconds or 120) // max(1, len(cohort_stages))))
+        sub_cfg = cfg.model_copy(update={"algorithm": "CP-SAT", "use_hierarchical": False, "timeout_seconds": stage_time})
+        solver = cls(sub_cfg)
+
+        init_blocked_rooms = kwargs.pop("blocked_room_slots", None)
+        init_blocked_facs = kwargs.pop("blocked_faculty_slots", None)
+        occupied_room_slots: Set[Tuple[Any, Any]] = set(init_blocked_rooms or [])
+        occupied_faculty_slots: Set[Tuple[Any, Any]] = set(init_blocked_facs or [])
+
+        if len(cohort_stages) <= 1:
             return solver.solve(
                 sections=sections,
                 section_subjects=section_subjects,
@@ -1263,25 +1338,24 @@ class CPSATSolver:
                 faculty_subject_map=faculty_subject_map,
                 combined_groups=combined_groups,
                 progress_callback=progress_callback,
+                blocked_room_slots=occupied_room_slots,
+                blocked_faculty_slots=occupied_faculty_slots,
                 **kwargs
             )
 
         all_entries: List[Dict[str, Any]] = []
         total_runtime = 0.0
-        occupied_room_slots: Set[Tuple[Any, Any]] = set()
-        occupied_faculty_slots: Set[Tuple[Any, Any]] = set()
 
-        for yr in active_years:
-            yr_secs = cohorts[yr]
-            yr_sec_ids = {str(s.get("id") or s.get("name")) for s in yr_secs}
-            yr_subjs = [
+        for stage_secs in cohort_stages:
+            stage_sec_ids = {str(s.get("id") or s.get("name")) for s in stage_secs}
+            stage_subjs = [
                 ss for ss in section_subjects
-                if str(ss.get("section_id") or ss.get("sectionId")) in yr_sec_ids
+                if str(ss.get("section_id") or ss.get("sectionId")) in stage_sec_ids
             ]
 
             stage_res = solver.solve(
-                sections=yr_secs,
-                section_subjects=yr_subjs,
+                sections=stage_secs,
+                section_subjects=stage_subjs,
                 rooms=rooms,
                 time_slots=time_slots,
                 faculty_subject_map=faculty_subject_map,
@@ -1317,13 +1391,10 @@ class CPSATSolver:
             "hard_violations": 0,
             "soft_violations": 0,
             "fitness_score": 0,
-            "decomposition_stages": len(active_years),
-            "solver_engine": "Hierarchical Domain Decomposer (Yr 4 -> 3 -> 2)"
+            "decomposition_stages": len(cohort_stages),
+            "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)"
         }
 
 
 # Module-level aliases
 CSATSolver = CPSATSolver
-
-
-

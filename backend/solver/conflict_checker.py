@@ -1,12 +1,25 @@
 import re
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Set, Tuple, Optional
+import sys
+import os
+_parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_root_dir = os.path.dirname(_parent_dir)
+for p in (_parent_dir, _root_dir):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
 try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.bitset_engine import FastScheduleRegistry, BitsetTimetable
 except (ImportError, ModuleNotFoundError):
-    from solver.constraints import ConstraintRules
-    from solver.bitset_engine import FastScheduleRegistry, BitsetTimetable
+    try:
+        from solver.constraints import ConstraintRules
+        from solver.bitset_engine import FastScheduleRegistry, BitsetTimetable
+    except (ImportError, ModuleNotFoundError):
+        from constraints import ConstraintRules
+        from bitset_engine import FastScheduleRegistry, BitsetTimetable
+
 
 
 
@@ -22,7 +35,10 @@ def faculty_identity_key(raw: Any) -> str:
     """
     if not raw:
         return ""
-    return re.sub(r"[^A-Z0-9]", "", str(raw).upper())
+    key = re.sub(r"[^A-Z0-9]", "", str(raw).upper())
+    if key in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", ""):
+        return ""
+    return key
 
 
 @dataclass
@@ -171,11 +187,13 @@ class ConflictChecker:
                 or "HONOR" in code_norm
             )
 
-            if room and room not in self.IGNORED_ROOM_CODES and not is_minors:
+            is_virtual = "VIRTUAL" in room or room in self.IGNORED_ROOM_CODES
+            if room and not is_virtual and not is_minors:
                 room_key = (day_norm, period, room)
                 if room_key not in room_map:
                     room_map[room_key] = []
                 room_map[room_key].append(slot)
+
 
             # ---------------------------------------------------------
             # 2. Bucket Faculty Assignments (HC-02)
