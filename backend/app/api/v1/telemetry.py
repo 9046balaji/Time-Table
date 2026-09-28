@@ -2,23 +2,58 @@ import os
 import sys
 import psutil  # type: ignore
 from typing import Dict, Any
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
+from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
 
 router = APIRouter()
 
-
 import time
 
-_DB_COUNTS_CACHE = {"expires_at": 0.0, "counts": (60, 116, 40, 3558)}
+_DB_COUNTS_CACHE = {"expires_at": 0.0, "counts": (44, 274, 58, 5004)}
+
+
+@router.websocket("/ws")
+async def websocket_telemetry_stream(websocket: WebSocket):
+    """
+    Real-time 1-Hz WebSocket streaming endpoint for live telemetry.
+    Streams system health, IoT classroom headcounts, CP-SAT convergence, and Laya cognitive metrics.
+    """
+    await telemetry_ws_manager.connect(websocket)
+    try:
+        # Immediately push current snapshot
+        first_frame = await TelemetryService.gather_full_telemetry()
+        await websocket.send_json(first_frame)
+        while True:
+            # Keep listener alive, handle heartbeats
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_text("pong")
+    except WebSocketDisconnect:
+        telemetry_ws_manager.disconnect(websocket)
+    except Exception:
+        telemetry_ws_manager.disconnect(websocket)
+
+
+@router.get("/live-full", response_model=Dict[str, Any])
+async def get_live_full_telemetry():
+    """
+    Returns complete real-time telemetry snapshot across all 5 operational domains:
+    1. System & Container Fleet
+    2. Database & Redis
+    3. Smart Campus IoT Venues & Environmental IAQ
+    4. CP-SAT Solver Dynamics
+    5. Neuro-Symbolic Agent Society
+    """
+    return await TelemetryService.gather_full_telemetry()
 
 
 @router.get("/metrics", response_model=Dict[str, Any])
 async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     """
     Returns real-time system telemetry metrics including memory usage, CPU load,
-    Redis status, database connection state, and Docker fleet status.
+    Redis status, database connection state, and Docker fleet status (legacy & dashboard compatible).
     """
     process = psutil.Process(os.getpid())
     memory_info = process.memory_info()
@@ -52,10 +87,10 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             row = res.first()
             if row:
                 total_sections, total_faculty, total_rooms, total_entries = (
-                    row[0] or 60,
-                    row[1] or 116,
-                    row[2] or 40,
-                    row[3] or 3558
+                    row[0] or 44,
+                    row[1] or 274,
+                    row[2] or 58,
+                    row[3] or 5004
                 )
                 _DB_COUNTS_CACHE["expires_at"] = now + 5.0
                 _DB_COUNTS_CACHE["counts"] = (total_sections, total_faculty, total_rooms, total_entries)
@@ -92,4 +127,3 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
         ],
         "python_version": sys.version.split()[0]
     }
-

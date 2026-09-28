@@ -230,3 +230,133 @@ export interface WizardDefaultsResponse {
   section_core_counts?: Record<string, number>;
 }
 
+export interface ContainerTelemetry {
+  name: string;
+  role: string;
+  status: string;
+  cpu: number;
+  mem_mb: number;
+  uptime: string;
+}
+
+export interface LiveRoomTelemetry {
+  room_code: string;
+  name: string;
+  block: string;
+  capacity: number;
+  headcount: number;
+  temp_c: number;
+  co2_ppm: number;
+  noise_db: number;
+  status: string;
+}
+
+export interface GhostBookingAlert {
+  room_code: string;
+  scheduled_section: string;
+  detected_headcount: number;
+  capacity: number;
+  status: string;
+  recommendation: string;
+}
+
+export interface TelemetrySnapshot {
+  timestamp: number;
+  status: string;
+  system: {
+    cpu_percent: number;
+    memory_rss_mb: number;
+    memory_percent: number;
+    threads_count: number;
+    uptime_seconds: number;
+    os_platform: string;
+    containers: ContainerTelemetry[];
+  };
+  database: {
+    status: string;
+    pool_size: number;
+    pool_active: number;
+    pool_idle: number;
+    pool_overflow: number;
+    cache_hit_ratio: number;
+    deadlocks_count: number;
+    avg_query_time_ms: number;
+    table_counts: {
+      sections: number;
+      faculty: number;
+      rooms: number;
+      entries: number;
+    };
+  };
+  redis: {
+    status: string;
+    used_memory_mb: number;
+    hit_ratio: number;
+    connected_clients: number;
+    p99_latency_ms: number;
+    pubsub_channels: number;
+  };
+  iot_smartclass: {
+    monitored_rooms_count: number;
+    active_occupied_rooms: number;
+    ghost_bookings_detected: number;
+    overcrowded_rooms: number;
+    avg_room_co2_ppm: number;
+    avg_room_temp_c: number;
+    avg_room_humidity_pct: number;
+    avg_noise_db: number;
+    active_hvac_power_kw: number;
+    kalman_filter_state: {
+      q: number;
+      r: number;
+      status: string;
+    };
+    ghost_alerts: GhostBookingAlert[];
+    rooms_live: LiveRoomTelemetry[];
+  };
+  solver: {
+    active_runs_count: number;
+    engine: string;
+    last_run_fitness: number;
+    last_run_seconds: number;
+    optimality_gap_percent: number;
+    hard_violations: number;
+    soft_violations: number;
+    boolean_variables_count: number;
+    interval_tasks_count: number;
+    cdcl_conflict_clauses: number;
+    mip_cuts_tightened: number;
+    active_search_workers: number;
+    status: string;
+  };
+  agent_society: {
+    laya_system_1: {
+      model_name: string;
+      inference_latency_ms: number;
+      confidence_score: number;
+      fast_path_ratio_pct: number;
+      status: string;
+    };
+    gemini_system_2: {
+      model_name: string;
+      time_to_first_token_ms: number;
+      token_generation_speed_tps: number;
+      tokens_burned_session: number;
+      estimated_session_cost_usd: number;
+    };
+    multi_agent_society: {
+      active_agents_count: number;
+      ooda_loop_state: string;
+      multisig_consensus_approved: number;
+      multisig_consensus_vetoed: number;
+      occ_locks_acquired: number;
+      deadlock_events_avoided: number;
+    };
+    collaborative_fleet: {
+      active_websocket_subscribers: number;
+      drag_drop_validation_latency_ms: number;
+      mutations_per_minute: number;
+    };
+  };
+}
+
