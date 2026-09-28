@@ -47,18 +47,29 @@ class SeedService:
         res_rm = await db.execute(select(func.count(Room.id)))
         room_count = res_rm.scalar() or 0
 
-        if sec_count >= 59 and fac_count >= 110 and room_count >= 40:
+        if sec_count >= 40 and fac_count >= 80 and room_count >= 30:
             print(f"[Auto-Seed] Database fully seeded ({sec_count} sections, {fac_count} faculty, {room_count} rooms). Skipping.")
             return False
 
         print(f"[Auto-Seed] Incomplete database detected ({sec_count} sections, {fac_count} faculty, {room_count} rooms). Re-seeding full master dataset...")
         
-        # Clean out incomplete old seed records if present
+        # Clean out incomplete old seed records in proper topological foreign-key order
         from sqlalchemy import delete
+        from app.models.timetable_entry_faculty import TimetableEntryFaculty
+        from app.models.section_subject import SectionSubject
+        from app.models.multi_faculty_assignment import MultiFacultyAssignment
+        from app.models.clash_report import ClashReport
+        from app.models.subject import Subject
+
+        await db.execute(delete(TimetableEntryFaculty))
         await db.execute(delete(TimetableEntry))
+        await db.execute(delete(SectionSubject))
+        await db.execute(delete(MultiFacultyAssignment))
+        await db.execute(delete(ClashReport))
         await db.execute(delete(Section))
         await db.execute(delete(Faculty))
         await db.execute(delete(Room))
+        await db.execute(delete(Subject))
         await db.commit()
 
 

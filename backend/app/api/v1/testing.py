@@ -5,7 +5,10 @@ import json
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse, JSONResponse
 from typing import Dict, Any, List, Optional, Tuple
-from backend.parser.excel_parser import ExcelTimetableParser, normalize_faculty_name
+try:
+    from backend.parser.excel_parser import ExcelTimetableParser, normalize_faculty_name, resolve_version_path, resolve_v5_path
+except ImportError:
+    from parser.excel_parser import ExcelTimetableParser, normalize_faculty_name, resolve_version_path, resolve_v5_path
 from backend.solver.conflict_checker import ConflictChecker
 
 router = APIRouter()
@@ -19,6 +22,8 @@ def get_root_dir() -> str:
         os.getcwd(),
     ]
     for c in candidates:
+        if os.path.exists(os.path.join(c, "data", "findings", "ACSE_TIMETABLE_V7.xlsx")):
+            return c
         v5_check = os.path.join(c, "time_table", "ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx")
         if os.path.exists(v5_check):
             return c
@@ -28,21 +33,21 @@ def get_root_dir() -> str:
 
 def get_source_filepath(dataset: str) -> str:
     root_dir = get_root_dir()
-    v5_path = os.path.join(root_dir, "time_table", "ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx")
+    master_path = resolve_version_path("V7")
     file_map = {
         "4th_year": os.path.join(root_dir, "time_table", "4th yr TT 17TH JULY.xlsx"),
         "e2e_test": os.path.join(root_dir, "data", "test_outputs", "Test3_Focused10Sections_Cohort.xlsx"),
-        "multi_branch_e2e": v5_path,
-        "multi_year_e2e": v5_path,
-        "test5_dept": v5_path,
-        "v5_baseline": v5_path,
-        "v5_ground_truth": v5_path,
+        "multi_branch_e2e": master_path,
+        "multi_year_e2e": master_path,
+        "test5_dept": master_path,
+        "v5_baseline": master_path,
+        "v5_ground_truth": master_path,
     }
 
-    file_path = file_map.get(dataset, file_map["v5_baseline"])
+    file_path = file_map.get(dataset, master_path)
     if not os.path.exists(file_path):
-        for alt in [file_map["4th_year"], v5_path, os.path.join(root_dir, "4th yr TT 17TH JULY.xlsx")]:
-            if os.path.exists(alt):
+        for alt in [master_path, resolve_version_path("V5"), resolve_v5_path()]:
+            if alt and os.path.exists(alt):
                 file_path = alt
                 break
     return file_path

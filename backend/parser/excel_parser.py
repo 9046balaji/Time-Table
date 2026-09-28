@@ -23,31 +23,41 @@ def resolve_v5_path(v_name: str = "V7") -> str:
 
 def resolve_version_path(v_name: str = "V7") -> str:
     norm = (v_name or "").upper().strip()
+    common_fallbacks = [
+        "data/findings/ACSE_TIMETABLE_V7.xlsx",
+        "../data/findings/ACSE_TIMETABLE_V7.xlsx",
+        "/app/data/findings/ACSE_TIMETABLE_V7.xlsx",
+        "data/ACSE_TIMETABLE_V7.xlsx",
+        "/app/data/ACSE_TIMETABLE_V7.xlsx",
+        "data/ACSE_TIMETABLE_V5.xlsx",
+        "/app/data/ACSE_TIMETABLE_V5.xlsx",
+        "time_table/VFSTR_ACSE_Timetable_V52.xlsx",
+        "time_table/VFSTR_ACSE_Timetable_V53.xlsx",
+        "time_table/VFSTR_ACSE_TIMETABLE_GENERATED.xlsx",
+    ]
+
     if norm in ("3", "V3"):
         candidates = [
             V3_FILE_PATH,
             "data/ACSE_TIMETABLE_V3.xlsx",
             "../time_table/ACSE TIMETABLE (V3)  - W.e.f 13-7-2026.xlsx",
-            "/app/time_table/ACSE TIMETABLE (V3)  - W.e.f 13-7-2026.xlsx"
-        ]
+            "/app/time_table/ACSE TIMETABLE (V3)  - W.e.f 13-7-2026.xlsx",
+        ] + common_fallbacks
     elif norm in ("5", "V5"):
         candidates = [
             V5_FILE_PATH,
             "data/ACSE_TIMETABLE_V5.xlsx",
             "../time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx",
-            "/app/time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx"
-        ]
+            "/app/time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx",
+        ] + common_fallbacks
     else:
         # Default to V7 (latest official)
         candidates = [
             V7_FILE_PATH,
-            "data/ACSE_TIMETABLE_V7.xlsx",
             "../time_table/ACSE TIMETABLE (V7)  - W.e.f 17-8-2026.xlsx",
             "/app/time_table/ACSE TIMETABLE (V7)  - W.e.f 17-8-2026.xlsx",
-            "/app/data/ACSE_TIMETABLE_V7.xlsx",
-            V5_FILE_PATH,
-            "data/ACSE_TIMETABLE_V5.xlsx"
-        ]
+        ] + common_fallbacks
+
     for c in candidates:
         if os.path.exists(c):
             return c

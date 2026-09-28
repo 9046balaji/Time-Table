@@ -13,6 +13,9 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 # V7 is the current official timetable — prioritise it as test baseline
 V7_CANDIDATES = [
+    os.path.join(ROOT_DIR, "data", "findings", "ACSE_TIMETABLE_V7.xlsx"),
+    "data/findings/ACSE_TIMETABLE_V7.xlsx",
+    "/app/data/findings/ACSE_TIMETABLE_V7.xlsx",
     "time_table/ACSE TIMETABLE (V7)  - W.e.f 17-8-2026.xlsx",
     "data/ACSE_TIMETABLE_V7.xlsx",
     os.path.join(ROOT_DIR, "time_table", "ACSE TIMETABLE (V7)  - W.e.f 17-8-2026.xlsx"),
