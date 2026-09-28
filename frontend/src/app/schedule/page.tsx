@@ -58,7 +58,6 @@ const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
 export default function SchedulePage() {
   const [selectedSection, setSelectedSection] = useState("II AIML-A");
   const [compareSection, setCompareSection] = useState("II AIML-B");
-  const [compareViewType, setCompareViewType] = useState<'interleaved' | 'sideBySide'>('interleaved');
   const [selectedCohort, setSelectedCohort] = useState("II_AIML");
   const [entries, setEntries] = useState<SlotEntry[]>([]);
   const [compareEntries, setCompareEntries] = useState<SlotEntry[]>([]);
@@ -796,8 +795,6 @@ export default function SchedulePage() {
           setCompareSection={setCompareSection}
           entries={activeEntries}
           compareEntries={activeCompareEntries}
-          compareViewType={compareViewType}
-          setCompareViewType={setCompareViewType}
           comparisonInsights={comparisonInsights}
           onCellClick={handleCellClick}
           versions={versions}

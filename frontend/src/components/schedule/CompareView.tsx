@@ -3,7 +3,6 @@
 import React from 'react';
 import {
   Columns,
-  LayoutList,
   Users,
   Building2,
   AlertTriangle,
@@ -36,8 +35,8 @@ export interface CompareViewProps {
   setCompareSection?: (sec: string) => void;
   entries: SlotEntry[];
   compareEntries: SlotEntry[];
-  compareViewType: 'interleaved' | 'sideBySide';
-  setCompareViewType: (type: 'interleaved' | 'sideBySide') => void;
+  compareViewType?: 'interleaved' | 'sideBySide';
+  setCompareViewType?: (type: 'interleaved' | 'sideBySide') => void;
   comparisonInsights: ComparisonInsights | null;
   onCellClick: (slot: SlotEntry) => void;
 
@@ -58,8 +57,6 @@ export interface CompareViewProps {
   onPrint?: () => void;
 }
 
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-
 export function CompareView({
   selectedSection,
   setSelectedSection,
@@ -67,8 +64,6 @@ export function CompareView({
   setCompareSection,
   entries,
   compareEntries,
-  compareViewType,
-  setCompareViewType,
   comparisonInsights,
   onCellClick,
   versions,
@@ -90,7 +85,7 @@ export function CompareView({
     <div className="space-y-6">
       {/* 1. Sleek Comparison Telemetry & Control Ribbon (Matching Single Grid & Faculty View) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 w-full">
-        {/* Card 1: Cohort Overview & Layout Selector */}
+        {/* Card 1: Cohort Overview */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -136,34 +131,6 @@ export function CompareView({
                 )}
               </div>
             )}
-          </div>
-
-          {/* View Mode Segmented Switcher */}
-          <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700/80 w-full text-xs">
-            <button
-              type="button"
-              onClick={() => setCompareViewType('interleaved')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
-                compareViewType === 'interleaved'
-                  ? 'bg-purple-600 text-white shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <LayoutList className="w-3.5 h-3.5" />
-              Day Diff
-            </button>
-            <button
-              type="button"
-              onClick={() => setCompareViewType('sideBySide')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
-                compareViewType === 'sideBySide'
-                  ? 'bg-purple-600 text-white shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Columns className="w-3.5 h-3.5" />
-              Dual Column
-            </button>
           </div>
         </div>
 
@@ -388,373 +355,50 @@ export function CompareView({
         </div>
       </div>
 
-      {/* VIEW TYPE 1: DAY-BY-DAY INTERLEAVED DIFF (FULL WIDTH) */}
-      {compareViewType === 'interleaved' && comparisonInsights && (
-        <div className="w-full overflow-x-auto rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-md">
-          <table className="w-full border-collapse text-xs table-fixed min-w-[1050px]">
-            <colgroup>
-              <col className="w-[110px]" />
-              <col className="w-[105px]" />
-              <col className="w-[105px]" />
-              <col className="w-[32px]" />
-              <col className="w-[105px]" />
-              <col className="w-[105px]" />
-              <col className="w-[105px]" />
-              <col className="w-[32px]" />
-              <col className="w-[105px]" />
-              <col className="w-[105px]" />
-              <col className="w-[105px]" />
-            </colgroup>
-            <thead>
-              <tr className="bg-slate-100 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-center font-black">
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700 bg-slate-200/90 dark:bg-slate-950 text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                  Day / Cohort
-                </th>
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700">
-                  Period 1<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">08:15–09:05</span>
-                </th>
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700">
-                  Period 2<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">09:05–09:55</span>
-                </th>
-                <th className="p-0.5 border-r border-slate-300 dark:border-slate-700 bg-amber-100/90 dark:bg-amber-950/50 text-[9px] text-amber-900 dark:text-amber-300 font-black">
-                  B
-                </th>
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700">
-                  Period 3<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">10:10–11:00</span>
-                </th>
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700">
-                  Period 4<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">11:00–11:50</span>
-                </th>
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700">
-                  Period 5<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">11:50–12:40</span>
-                </th>
-                <th className="p-0.5 border-r border-slate-300 dark:border-slate-700 bg-indigo-100/90 dark:bg-indigo-950/50 text-[9px] text-indigo-900 dark:text-indigo-300 font-black">
-                  L
-                </th>
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700">
-                  Period 6<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">01:40–02:30</span>
-                </th>
-                <th className="p-2 border-r border-slate-300 dark:border-slate-700">
-                  Period 7<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">02:30–03:20</span>
-                </th>
-                <th className="p-2">
-                  Period 8<br />
-                  <span className="text-[10px] font-mono text-slate-500 font-normal">03:20–04:05</span>
-                </th>
-              </tr>
-            </thead>
-
-            <tbody className="divide-y divide-slate-300 dark:divide-slate-700">
-              {DAYS.map((day) => {
-                const renderCell = (
-                  entry: SlotEntry | undefined,
-                  otherEntry: SlotEntry | undefined,
-                  cohortColor: 'blue' | 'purple',
-                  pId: number
-                ) => {
-                  const isRoomClash =
-                    entry &&
-                    otherEntry &&
-                    entry.roomCode &&
-                    otherEntry.roomCode &&
-                    entry.roomCode === otherEntry.roomCode &&
-                    entry.roomCode !== 'VIRTUAL_LIBRARY';
-                  const fA = entry?.facultyName || (entry?.facultyNames && entry.facultyNames[0]);
-                  const fB = otherEntry?.facultyName || (otherEntry?.facultyNames && otherEntry.facultyNames[0]);
-                  const isFacClash = fA && fB && fA === fB && fA !== 'Unassigned';
-                  const isClash = isRoomClash || isFacClash || entry?.hasClash;
-
-                  if (!entry) {
-                    return (
-                      <td
-                        key={pId}
-                        className="border-r border-slate-300 dark:border-slate-700 p-1.5 align-middle bg-slate-50/30 dark:bg-slate-900/20 text-center"
-                      >
-                        <div className="h-12 rounded-lg border border-dashed border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-600 text-[10.5px]">
-                          Free
-                        </div>
-                      </td>
-                    );
-                  }
-
-                  const isLab = entry.subjectType === 'P' || entry.subjectCode?.includes('(P)');
-                  const isTut = entry.subjectType === 'T' || entry.subjectCode?.includes('(T)');
-                  const borderLeftColor = isClash
-                    ? 'border-l-rose-600'
-                    : isLab
-                    ? 'border-l-purple-600'
-                    : isTut
-                    ? 'border-l-emerald-600'
-                    : 'border-l-blue-600';
-
-                  const bgColor = isClash
-                    ? 'bg-rose-50/80 dark:bg-rose-950/40'
-                    : isLab
-                    ? 'bg-purple-50/60 dark:bg-purple-950/25'
-                    : isTut
-                    ? 'bg-emerald-50/60 dark:bg-emerald-950/25'
-                    : 'bg-blue-50/60 dark:bg-blue-950/25';
-
-                  const facShort =
-                    entry.facultyName || (Array.isArray(entry.facultyNames) && entry.facultyNames[0]) || '';
-
-                  return (
-                    <td
-                      key={pId}
-                      onClick={() => onCellClick(entry)}
-                      className="border-r border-slate-300 dark:border-slate-700 p-1.5 align-middle cursor-pointer transition-all hover:scale-[1.01] hover:z-10"
-                    >
-                      <div
-                        className={`h-12 p-1.5 rounded-lg border-l-[3.5px] ${borderLeftColor} border-t border-r border-b border-slate-300 dark:border-slate-700 ${bgColor} flex flex-col justify-between shadow-2xs`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-black text-slate-950 dark:text-white text-xs truncate">
-                            {entry.subjectCode}
-                          </span>
-                          {isClash && (
-                            <span className="text-[8.5px] font-black px-1 rounded bg-rose-600 text-white animate-pulse">
-                              {isRoomClash ? `CLASH R:${entry.roomCode}` : 'FAC CLASH'}
-                            </span>
-                          )}
-                          {isLab && !isClash && (
-                            <span className="text-[8.5px] font-black px-1 rounded bg-purple-200 dark:bg-purple-900 text-purple-900 dark:text-purple-200">
-                              LAB
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                          {entry.roomCode ? (
-                            <span className="font-bold px-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-mono">
-                              {entry.roomCode}
-                            </span>
-                          ) : (
-                            <span />
-                          )}
-                          {facShort && (
-                            <span className="text-slate-600 dark:text-slate-400 font-semibold truncate max-w-[65px] text-right">
-                              {facShort}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                  );
-                };
-
-                return (
-                  <React.Fragment key={day}>
-                    {/* Day Header Row */}
-                    <tr className="bg-slate-100/90 dark:bg-slate-800/90 border-t-2 border-b border-slate-300 dark:border-slate-700">
-                      <td
-                        colSpan={11}
-                        className="py-2 px-3 font-black text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                          {day} • Dual Cohort Period Alignment
-                        </span>
-                      </td>
-                    </tr>
-
-                    {/* Row 1: Section A */}
-                    <tr className="hover:bg-blue-50/20 dark:hover:bg-blue-950/10 transition-colors">
-                      <td className="p-2 border-r border-slate-300 dark:border-slate-700 bg-blue-50/60 dark:bg-blue-950/30 text-center align-middle">
-                        <span
-                          className="font-black text-xs text-blue-900 dark:text-blue-200 block truncate"
-                          title={selectedSection}
-                        >
-                          {selectedSection}
-                        </span>
-                        <span className="text-[9.5px] font-mono text-blue-600 dark:text-blue-400 font-bold block">
-                          Section A
-                        </span>
-                      </td>
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_1`),
-                        comparisonInsights.slotMapB.get(`${day}_1`),
-                        'blue',
-                        1
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_2`),
-                        comparisonInsights.slotMapB.get(`${day}_2`),
-                        'blue',
-                        2
-                      )}
-                      <td className="border-r border-slate-300 dark:border-slate-700 bg-amber-50/70 dark:bg-amber-950/30 text-center font-bold text-[9px] text-amber-900 dark:text-amber-400 p-0.5">
-                        B
-                      </td>
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_3`),
-                        comparisonInsights.slotMapB.get(`${day}_3`),
-                        'blue',
-                        3
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_4`),
-                        comparisonInsights.slotMapB.get(`${day}_4`),
-                        'blue',
-                        4
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_5`),
-                        comparisonInsights.slotMapB.get(`${day}_5`),
-                        'blue',
-                        5
-                      )}
-                      <td className="border-r border-slate-300 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-900/90 text-center font-bold text-[9px] text-indigo-900 dark:text-indigo-300 p-0.5">
-                        L
-                      </td>
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_6`),
-                        comparisonInsights.slotMapB.get(`${day}_6`),
-                        'blue',
-                        6
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_7`),
-                        comparisonInsights.slotMapB.get(`${day}_7`),
-                        'blue',
-                        7
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapA.get(`${day}_8`),
-                        comparisonInsights.slotMapB.get(`${day}_8`),
-                        'blue',
-                        8
-                      )}
-                    </tr>
-
-                    {/* Row 2: Section B */}
-                    <tr className="border-b border-slate-300 dark:border-slate-700 hover:bg-purple-50/20 dark:hover:bg-purple-950/10 transition-colors">
-                      <td className="p-2 border-r border-slate-300 dark:border-slate-700 bg-purple-50/60 dark:bg-purple-950/30 text-center align-middle">
-                        <span
-                          className="font-black text-xs text-purple-900 dark:text-purple-200 block truncate"
-                          title={compareSection}
-                        >
-                          {compareSection}
-                        </span>
-                        <span className="text-[9.5px] font-mono text-purple-600 dark:text-purple-400 font-bold block">
-                          Section B
-                        </span>
-                      </td>
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_1`),
-                        comparisonInsights.slotMapA.get(`${day}_1`),
-                        'purple',
-                        1
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_2`),
-                        comparisonInsights.slotMapA.get(`${day}_2`),
-                        'purple',
-                        2
-                      )}
-                      <td className="border-r border-slate-300 dark:border-slate-700 bg-amber-50/70 dark:bg-amber-950/30 text-center font-bold text-[9px] text-amber-900 dark:text-amber-400 p-0.5">
-                        B
-                      </td>
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_3`),
-                        comparisonInsights.slotMapA.get(`${day}_3`),
-                        'purple',
-                        3
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_4`),
-                        comparisonInsights.slotMapA.get(`${day}_4`),
-                        'purple',
-                        4
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_5`),
-                        comparisonInsights.slotMapA.get(`${day}_5`),
-                        'purple',
-                        5
-                      )}
-                      <td className="border-r border-slate-300 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-900/90 text-center font-bold text-[9px] text-indigo-900 dark:text-indigo-300 p-0.5">
-                        L
-                      </td>
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_6`),
-                        comparisonInsights.slotMapA.get(`${day}_6`),
-                        'purple',
-                        6
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_7`),
-                        comparisonInsights.slotMapA.get(`${day}_7`),
-                        'purple',
-                        7
-                      )}
-                      {renderCell(
-                        comparisonInsights.slotMapB.get(`${day}_8`),
-                        comparisonInsights.slotMapA.get(`${day}_8`),
-                        'purple',
-                        8
-                      )}
-                    </tr>
-                  </React.Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* VIEW TYPE 2: SYNCHRONIZED DUAL COLUMN */}
-      {compareViewType === 'sideBySide' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 rounded-2xl border border-blue-200 dark:border-blue-800 shadow-xs">
-              <div className="flex items-center gap-2">
-                <Grid className="w-4 h-4 text-blue-600" />
-                <h3 className="font-black text-sm text-blue-900 dark:text-blue-100">{selectedSection}</h3>
-              </div>
-              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/80 text-blue-800 dark:text-blue-200">
-                {entries.length} Slots
-              </span>
+      {/* DUAL COLUMN SIDE-BY-SIDE COMPARISON */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 rounded-2xl border border-blue-200 dark:border-blue-800 shadow-xs">
+            <div className="flex items-center gap-2">
+              <Grid className="w-4 h-4 text-blue-600" />
+              <h3 className="font-black text-sm text-blue-900 dark:text-blue-100">{selectedSection}</h3>
             </div>
-            <TimetableGrid
-              sectionName={selectedSection}
-              entries={entries}
-              onCellClick={onCellClick}
-              hideHeader={true}
-              hideToolbar={true}
-              hideRoster={true}
-              compact={true}
-            />
+            <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/80 text-blue-800 dark:text-blue-200">
+              {entries.length} Slots
+            </span>
           </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between px-4 py-2.5 bg-purple-50 dark:bg-purple-950/60 rounded-2xl border border-purple-200 dark:border-purple-800 shadow-xs">
-              <div className="flex items-center gap-2">
-                <Grid className="w-4 h-4 text-purple-600" />
-                <h3 className="font-black text-sm text-purple-900 dark:text-purple-100">{compareSection}</h3>
-              </div>
-              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/80 text-purple-800 dark:text-purple-200">
-                {compareEntries.length} Slots
-              </span>
-            </div>
-            <TimetableGrid
-              sectionName={compareSection}
-              entries={compareEntries}
-              onCellClick={onCellClick}
-              hideHeader={true}
-              hideToolbar={true}
-              hideRoster={true}
-              compact={true}
-            />
-          </div>
+          <TimetableGrid
+            sectionName={selectedSection}
+            entries={entries}
+            onCellClick={onCellClick}
+            hideHeader={true}
+            hideToolbar={true}
+            hideRoster={true}
+            compact={true}
+          />
         </div>
-      )}
+
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-4 py-2.5 bg-purple-50 dark:bg-purple-950/60 rounded-2xl border border-purple-200 dark:border-purple-800 shadow-xs">
+            <div className="flex items-center gap-2">
+              <Grid className="w-4 h-4 text-purple-600" />
+              <h3 className="font-black text-sm text-purple-900 dark:text-purple-100">{compareSection}</h3>
+            </div>
+            <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/80 text-purple-800 dark:text-purple-200">
+              {compareEntries.length} Slots
+            </span>
+          </div>
+          <TimetableGrid
+            sectionName={compareSection}
+            entries={compareEntries}
+            onCellClick={onCellClick}
+            hideHeader={true}
+            hideToolbar={true}
+            hideRoster={true}
+            compact={true}
+          />
+        </div>
+      </div>
     </div>
   );
 }
