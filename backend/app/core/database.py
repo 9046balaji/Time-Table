@@ -68,6 +68,10 @@ async def ensure_database() -> None:
                 await add_col_if_missing("faculty", "admin_role", "VARCHAR(60)")
                 await add_col_if_missing("faculty", "relief_hours", "INTEGER DEFAULT 0 NOT NULL")
                 await add_col_if_missing("timetable_entries", "version_token", "INTEGER DEFAULT 1 NOT NULL")
+                await add_col_if_missing("sections", "anchor_room_id", "INTEGER")
+                await add_col_if_missing("sections", "anchor_room_code", "VARCHAR(20)")
+                await add_col_if_missing("rooms", "aliases", "JSON")
+                await add_col_if_missing("subjects", "title_aliases", "JSON")
 
                 await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_slot ON timetable_entries (timetable_version_id, room_id, time_slot_id);"))
                 await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_version ON timetable_entries (timetable_version_id);"))

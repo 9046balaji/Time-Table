@@ -89,6 +89,11 @@ _TRANSIT_COST: Dict[Tuple[str, str], int] = {
 }
 
 
+_DEFAULT_ROOM_TO_BLOCK = _ROOM_TO_BLOCK
+_DEFAULT_ROOM_TO_FLOOR = _ROOM_TO_FLOOR
+_DEFAULT_TRANSIT_COST = _TRANSIT_COST
+
+
 class NumPyCampusSpatialMatrix:
     """
     Contiguous NumPy 2D uint16 Distance Matrix (Section 5.6 & Implementation 4).
@@ -137,7 +142,6 @@ class NumPyCampusSpatialMatrix:
 class CampusSpatialMatrix:
     """
     Pre-computed O(1) campus transit cost lookup.
-    
     Initialise once at startup. Query via get_transit_cost() on every
     adjacent-period room-pair in the objective function.
     """
@@ -145,11 +149,20 @@ class CampusSpatialMatrix:
     def __init__(self) -> None:
         self._room_block: Dict[str, str] = {}
         self._room_floor: Dict[str, int] = {}
-        # Copy base assignments and normalize to uppercase
-        for room, block in _ROOM_TO_BLOCK.items():
-            self._room_block[room.upper()] = block
-        for room, floor in _ROOM_TO_FLOOR.items():
-            self._room_floor[room.upper()] = floor
+        # 1. Attempt dynamic load from PostgreSQL
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            db_blocks = ConstraintContextService.get_room_to_block()
+            db_floors = ConstraintContextService.get_room_to_floor()
+            for room, block in db_blocks.items():
+                self._room_block[room.upper()] = block
+            for room, floor in db_floors.items():
+                self._room_floor[room.upper()] = floor
+        except Exception:
+            for room, block in _ROOM_TO_BLOCK.items():
+                self._room_block[room.upper()] = block
+            for room, floor in _ROOM_TO_FLOOR.items():
+                self._room_floor[room.upper()] = floor
         self._numpy_matrix: NumPyCampusSpatialMatrix = NumPyCampusSpatialMatrix()
 
     def register_room(self, room_code: str, block: str) -> None:

@@ -19,7 +19,11 @@ class Section(BaseModel):
         UniqueConstraint('branch_id', 'year_level', 'label', 'academic_year_id', name='uq_section_branch_year_label'),
     )
 
+    anchor_room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True)
+    anchor_room_code = Column(String(20), nullable=True)
+
     branch = relationship("Branch", back_populates="sections")
     academic_year = relationship("AcademicYear", back_populates="sections")
     section_subjects = relationship("SectionSubject", back_populates="section")
     timetable_entries = relationship("TimetableEntry", back_populates="section")
+    anchor_room = relationship("Room", foreign_keys=[anchor_room_id])

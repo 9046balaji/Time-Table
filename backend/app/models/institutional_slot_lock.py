@@ -1,0 +1,13 @@
+from sqlalchemy import Column, String, Integer, Boolean
+from app.models.base import BaseModel
+
+
+class InstitutionalSlotLock(BaseModel):
+    __tablename__ = "institutional_slot_locks"
+
+    lock_type = Column(String(50), nullable=False, index=True)  # "MINORS_HONORS", "SL_EL", "COUNSELLING", "MAINTENANCE"
+    day = Column(String(10), nullable=False)  # "MON", "WED", "THU", etc.
+    period = Column(Integer, nullable=False)  # 1..8
+    target_year_level = Column(Integer, nullable=True)  # 4 for SL/EL, None for all years
+    description = Column(String(200), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)

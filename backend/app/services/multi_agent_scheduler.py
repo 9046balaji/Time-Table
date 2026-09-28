@@ -258,24 +258,27 @@ class VenueBlockAgent:
                 room_time_map.setdefault((day, period, room), []).append(sec)
 
                 # Room Type Match (HC-06)
-                if is_lab and not any(k in room for k in ["604", "605", "606", "611", "612", "615", "616", "617", "AFTF", "AFF"]):
+                lab_rooms = ConstraintRules.get_lab_rooms()
+                is_lab_venue = (room in lab_rooms) or any(k in room for k in ["AFTF", "AFF", "NBL", "LAB", "604", "605", "606", "611", "612", "615", "616", "617"])
+                if is_lab and not is_lab_venue:
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
                         rule_id="HC-06_ROOM_TYPE",
                         severity="HARD_VETO",
                         message=f"Lab session {subj} for {sec} placed in non-lab classroom {room}.",
-                        suggested_action="Move to a designated computer lab (604-617) or GPU lab (AFTF-12..14)."
+                        suggested_action="Move to a designated computer lab or GPU lab."
                     ))
 
                 # GPU Lab Priority Check
                 is_gpu_subj = any(g in subj.upper() for g in ConstraintRules.GPU_PRIORITY_SUBJECTS)
-                if is_gpu_subj and "AFTF" not in room:
+                gpu_rooms = ConstraintRules.get_gpu_lab_rooms()
+                if is_gpu_subj and room not in gpu_rooms and "AFTF" not in room:
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
                         rule_id="SC-06_GPU_PRIORITY",
                         severity="SOFT_PENALTY",
                         message=f"Compute-intensive subject {subj} in {sec} allocated to standard lab {room} instead of high-capacity GPU lab (AFTF).",
-                        suggested_action="Prioritize AFTF-12, AFTF-13, or AFTF-14 for Deep Learning / Computer Vision."
+                        suggested_action="Prioritize high-capacity GPU labs (AFTF-12..14) for Deep Learning / Computer Vision."
                     ))
 
         # Room Collision (HC-01)
@@ -569,6 +572,13 @@ class MasterArbiterAgent:
         """
         start_time = time.time()
         self._log_event(self.AGENT_NAME, "ALL", "INITIALIZATION", f"Initiating Autonomous Multi-Agent Synthesis for Version {target_version_id} (Scope: {scope}).")
+
+        # Dynamically refresh PostgreSQL domain constraint context
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            await ConstraintContextService.refresh_if_needed(self.db)
+        except Exception:
+            pass
 
         if user_directive:
             self._log_event("USER", self.AGENT_NAME, "DIRECTIVE", f"Operator directive: '{user_directive}' (Scope: {scope})")

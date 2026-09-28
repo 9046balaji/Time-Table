@@ -150,7 +150,7 @@ class ConflictChecker:
             if check_extended_rules:
                 room_code = ConstraintRules.normalize_string(self._get_attr(slot, "room", ""))
                 # HC-06 Room Type: Lab in classroom
-                if (subject_type in ("P", "LAB") or code_norm in ConstraintRules.LAB_SUBJECTS) and room_code in ConstraintRules.CLASSROOM_ROOMS:
+                if (subject_type in ("P", "LAB") or code_norm in ConstraintRules.LAB_SUBJECTS) and room_code in ConstraintRules.get_classroom_rooms():
                     report.room_type_clashes += 1
                     report.details.append(
                         ClashDetail(

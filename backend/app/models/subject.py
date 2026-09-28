@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey
+from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -17,6 +17,7 @@ class Subject(BaseModel):
     slot_type = Column(String(20), default="L", nullable=False)
     # Values: "L", "T", "P", "LIBRARY", "IIC", "SL_EL", "OE", "CRT", "IDP", "M_H"
     requires_consecutive = Column(Integer, nullable=True)
+    title_aliases = Column(JSON, nullable=True)
 
     department = relationship("Department", back_populates="subjects")
     section_subjects = relationship("SectionSubject", back_populates="subject")

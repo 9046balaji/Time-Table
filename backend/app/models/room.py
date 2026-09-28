@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, ForeignKey
+from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, JSON
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -15,6 +15,7 @@ class Room(BaseModel):
     block = Column(String(30), default="U-Block", nullable=False)
     gpu_capable = Column(Boolean, default=False, nullable=False)
     is_available = Column(Boolean, default=True, nullable=False)
+    aliases = Column(JSON, nullable=True)  # e.g. ["607", "NB607"]
 
     department = relationship("Department", back_populates="rooms")
     timetable_entries = relationship("TimetableEntry", back_populates="room")

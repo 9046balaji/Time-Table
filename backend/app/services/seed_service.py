@@ -53,19 +53,24 @@ class SeedService:
 
         print(f"[Auto-Seed] Incomplete database detected ({sec_count} sections, {fac_count} faculty, {room_count} rooms). Re-seeding full master dataset...")
         
-        # Clean out incomplete old seed records in proper topological foreign-key order
         from sqlalchemy import delete
         from app.models.timetable_entry_faculty import TimetableEntryFaculty
         from app.models.section_subject import SectionSubject
         from app.models.multi_faculty_assignment import MultiFacultyAssignment
         from app.models.clash_report import ClashReport
         from app.models.subject import Subject
+        from app.models.combined_cohort import CombinedCohort
+        from app.models.block_transit_cost import BlockTransitCost
+        from app.models.institutional_slot_lock import InstitutionalSlotLock
 
         await db.execute(delete(TimetableEntryFaculty))
         await db.execute(delete(TimetableEntry))
         await db.execute(delete(SectionSubject))
         await db.execute(delete(MultiFacultyAssignment))
         await db.execute(delete(ClashReport))
+        await db.execute(delete(CombinedCohort))
+        await db.execute(delete(BlockTransitCost))
+        await db.execute(delete(InstitutionalSlotLock))
         await db.execute(delete(Section))
         await db.execute(delete(Faculty))
         await db.execute(delete(Room))
@@ -172,6 +177,9 @@ class SeedService:
             label = (sname.split("-")[-1].strip() if "-" in sname else sname)[:10]
             brid = branch_map.get(bcode, list(branch_map.values())[0])
 
+            from backend.solver.combined_cohorts import get_section_anchor_room
+            anchor_code = get_section_anchor_room(sname)
+
             sec = Section(
                 name=sname,
                 label=label,
@@ -179,6 +187,7 @@ class SeedService:
                 strength=60,
                 branch_id=brid,
                 academic_year_id=ay.id,
+                anchor_room_code=anchor_code,
                 is_active=True
             )
             db.add(sec)
@@ -193,6 +202,7 @@ class SeedService:
                 yr4_parsed = parser.parse_file(yr4_path)
                 for sname in yr4_parsed.sections.keys():
                     if sname not in section_map:
+                        anchor_code = get_section_anchor_room(sname)
                         sec = Section(
                             name=sname,
                             label=sname[:10],
@@ -200,10 +210,9 @@ class SeedService:
                             strength=60,
                             branch_id=branch_map.get("CS", list(branch_map.values())[0]),
                             academic_year_id=ay.id,
+                            anchor_room_code=anchor_code,
                             is_active=True
                         )
-
-
                         db.add(sec)
                         await db.commit()
                         await db.refresh(sec)
@@ -322,6 +331,14 @@ class SeedService:
         ]
 
         for rcode, rtype, rcap, rfloor, rblock, rgpu in all_rooms:
+            r_aliases = []
+            if rcode.isdigit():
+                r_aliases.append(f"NB{rcode}")
+            elif rcode.startswith("NB") and rcode[2:].isdigit():
+                r_aliases.append(rcode[2:])
+            elif "-" in rcode:
+                r_aliases.append(rcode.replace("-", ""))
+
             room = Room(
                 dept_id=dept.id,
                 code=rcode,
@@ -330,12 +347,91 @@ class SeedService:
                 floor=rfloor,
                 block=rblock,
                 gpu_capable=rgpu,
+                aliases=r_aliases,
                 is_available=True
             )
             db.add(room)
             await db.commit()
             await db.refresh(room)
             room_map[rcode] = room.id
+
+        # Link Section.anchor_room_id now that rooms are committed
+        for sname, sec_id in section_map.items():
+            anchor_c = get_section_anchor_room(sname)
+            if anchor_c and anchor_c in room_map:
+                sec_obj = await db.get(Section, sec_id)
+                if sec_obj:
+                    sec_obj.anchor_room_id = room_map[anchor_c]
+        await db.commit()
+
+        # Seed Combined Cohorts (The 26 Directives)
+        from app.models.combined_cohort import CombinedCohort
+        from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES
+        for d in OFFICIAL_COMBINED_COHORT_DIRECTIVES:
+            p_sec_id = section_map.get(d["primary_section"])
+            d_rm_id = room_map.get(d.get("designated_room"))
+            cc = CombinedCohort(
+                code=d["id"],
+                primary_section_id=p_sec_id,
+                primary_section_name=d["primary_section"],
+                secondary_section_names=d["secondary_sections"],
+                subject_code=d["subject_code"],
+                subject_name=d.get("subject_name", ""),
+                designated_room_id=d_rm_id,
+                designated_room_code=d.get("designated_room"),
+                room_capacity_needed=d.get("room_capacity_needed", 72),
+                is_active=True
+            )
+            db.add(cc)
+        await db.commit()
+
+        # Seed Campus Block Transit Costs
+        from app.models.block_transit_cost import BlockTransitCost
+        from backend.solver.campus_spatial_matrix import _TRANSIT_COST
+        for (b_from, b_to), penalty in _TRANSIT_COST.items():
+            walk_min = 8 if penalty >= 40 else 0
+            tc = BlockTransitCost(
+                from_block=b_from,
+                to_block=b_to,
+                penalty_cost=penalty,
+                walking_minutes=walk_min
+            )
+            db.add(tc)
+        await db.commit()
+
+        # Seed Institutional Slot Locks
+        from app.models.institutional_slot_lock import InstitutionalSlotLock
+        locks_data = [
+            ("COUNSELLING", "WED", 5, None, "Wednesday Period 5 locked for Student Mentoring & Counselling"),
+            ("MINORS_HONORS", "WED", 7, None, "Wednesday Period 7 locked for Minors & Honors"),
+            ("MINORS_HONORS", "WED", 8, None, "Wednesday Period 8 locked for Minors & Honors"),
+            ("MINORS_HONORS", "THU", 7, None, "Thursday Period 7 locked for Minors & Honors"),
+            ("MINORS_HONORS", "THU", 8, None, "Thursday Period 8 locked for Minors & Honors"),
+            ("MAINTENANCE", "SAT", 7, None, "Saturday Period 7 GPU Lab Maintenance Window"),
+            ("MAINTENANCE", "SAT", 8, None, "Saturday Period 8 GPU Lab Maintenance Window"),
+        ]
+        for day_str in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]:
+            locks_data.append(("SL_EL", day_str, 1, 4, f"Year 4 {day_str} Period 1 Self Learning / Experiential Learning"))
+            locks_data.append(("SL_EL", day_str, 2, 4, f"Year 4 {day_str} Period 2 Self Learning / Experiential Learning"))
+
+        for ltype, lday, lper, lyr, ldesc in locks_data:
+            sl = InstitutionalSlotLock(
+                lock_type=ltype,
+                day=lday,
+                period=lper,
+                target_year_level=lyr,
+                description=ldesc,
+                is_active=True
+            )
+            db.add(sl)
+        await db.commit()
+
+        # Invalidate constraint context cache so it refreshes with freshly seeded data
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            ConstraintContextService.invalidate_cache()
+        except Exception:
+            pass
 
         # 8. Seed Default Time Slots (MON-SAT, Periods 1-8 + Breaks)
         slot_map = {}

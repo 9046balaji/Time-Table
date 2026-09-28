@@ -16,6 +16,9 @@ from app.models.audit_log import AuditLog
 from app.models.constraint_definition import ConstraintDefinition
 from app.models.agent import AgentSession, AgentEvent, AgentAction, AgentDecision, ApprovalRequest, AgentRun
 from app.models.notification import NotificationDispatch, NotificationRecipient, VenueStaffAssignment
+from app.models.combined_cohort import CombinedCohort
+from app.models.block_transit_cost import BlockTransitCost
+from app.models.institutional_slot_lock import InstitutionalSlotLock
 
 __all__ = [
     "BaseModel",
@@ -44,4 +47,7 @@ __all__ = [
     "NotificationDispatch",
     "NotificationRecipient",
     "VenueStaffAssignment",
+    "CombinedCohort",
+    "BlockTransitCost",
+    "InstitutionalSlotLock",
 ]

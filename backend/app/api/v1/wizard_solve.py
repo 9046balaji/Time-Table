@@ -298,6 +298,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 "is_blocked": False
             })
 
+    # 4.5 Refresh Dynamic PostgreSQL Constraint Context
+    try:
+        from app.services.constraint_context_service import ConstraintContextService
+        await ConstraintContextService.refresh_if_needed()
+    except Exception:
+        pass
+
     # 5. Run Pre-Flight Capacity & Workload Diagnostics
     from app.services.preflight_analyzer import PreflightAnalyzer
     preflight = PreflightAnalyzer.analyze_request(sections_list, section_subjects, rooms_list, time_slots)

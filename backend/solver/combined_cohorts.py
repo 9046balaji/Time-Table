@@ -339,14 +339,45 @@ SECTION_ANCHOR_ROOMS: Dict[str, str] = {
 }
 
 
+_DEFAULT_SECTION_ANCHOR_ROOMS: Dict[str, str] = SECTION_ANCHOR_ROOMS
+_DEFAULT_COMBINED_COHORTS: List[Dict[str, Any]] = OFFICIAL_COMBINED_COHORT_DIRECTIVES
+
+
+def get_official_combined_cohort_directives() -> List[Dict[str, Any]]:
+    """Fetches combined cohort directives dynamically from PostgreSQL context, falling back to defaults."""
+    try:
+        from app.services.constraint_context_service import ConstraintContextService
+        cohorts = ConstraintContextService.get_combined_cohorts()
+        if cohorts:
+            return cohorts
+    except Exception:
+        pass
+    return OFFICIAL_COMBINED_COHORT_DIRECTIVES
+
+
 def get_section_anchor_room(section_name: str) -> Optional[str]:
     """
     Returns the designated primary anchor classroom for a section.
-    Matches normalized section names or standard acronyms.
+    Checks dynamic PostgreSQL Section records first, then standard aliases.
     """
     if not section_name:
         return None
     sec_norm = section_name.strip().upper()
+
+    # 1. Query dynamic PostgreSQL context
+    try:
+        from app.services.constraint_context_service import ConstraintContextService
+        anchors = ConstraintContextService.get_section_anchor_rooms()
+        if sec_norm in anchors:
+            return anchors[sec_norm]
+        cleaned = sec_norm.replace(" ", "").replace("_", "-")
+        for k, v in anchors.items():
+            if k.replace(" ", "").replace("_", "-") == cleaned:
+                return v
+    except Exception:
+        pass
+
+    # 2. Fallback to default catalog
     if sec_norm in SECTION_ANCHOR_ROOMS:
         return SECTION_ANCHOR_ROOMS[sec_norm]
 

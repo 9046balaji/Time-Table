@@ -19,12 +19,14 @@ class ConstraintRules:
         "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
         "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
     }
-    CLASSROOM_ROOMS: Set[str] = {
+    _DEFAULT_CLASSROOM_ROOMS: Set[str] = {
         "NB607", "NB614", "NB618", "NB514-A", "NB514-B", "NB518", "NB418", "NB218",
         "NB402", "NB502", "NB602", "NB619", "607", "614", "618", "514A", "514B",
         "518", "418", "218", "402", "502", "602", "619", "NB514A", "NB514B"
     }
-    LAB_ROOMS: Set[str] = {
+    CLASSROOM_ROOMS: Set[str] = _DEFAULT_CLASSROOM_ROOMS
+
+    _DEFAULT_LAB_ROOMS: Set[str] = {
         "AFTF-12", "AFTF-13", "AFTF-14", "AFTF-15", "AFTF-16", "AFTF-17",
         "AFTF-01", "AFTF-02", "AFTF-03", "AFTF-04", "AFTF-05", "AFTF-06",
         "AFTF12", "AFTF13", "AFTF14", "AFTF15", "AFTF16", "AFTF17",
@@ -33,6 +35,42 @@ class ConstraintRules:
         "NBL1", "NBL2", "NBL3", "NBL4", "NBL5", "NBL6",
         "NBL-01", "NBL-02", "NBL-03", "NBL-04", "NBL-05", "NBL-06",
     }
+    LAB_ROOMS: Set[str] = _DEFAULT_LAB_ROOMS
+
+    @classmethod
+    def get_classroom_rooms(cls) -> Set[str]:
+        """Fetches classroom room codes from PostgreSQL context or fallback catalog."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            db_classrooms = ConstraintContextService.get_classroom_rooms()
+            if db_classrooms:
+                return db_classrooms
+        except Exception:
+            pass
+        return cls._DEFAULT_CLASSROOM_ROOMS
+
+    @classmethod
+    def get_lab_rooms(cls) -> Set[str]:
+        """Fetches lab room codes from PostgreSQL context or fallback catalog."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            db_labs = ConstraintContextService.get_lab_rooms()
+            if db_labs:
+                return db_labs
+        except Exception:
+            pass
+        return cls._DEFAULT_LAB_ROOMS
+
+    @classmethod
+    def get_gpu_lab_rooms(cls) -> Set[str]:
+        """Fetches GPU-capable lab room codes from PostgreSQL context or fallback catalog."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            if ConstraintContextService._gpu_lab_rooms:
+                return ConstraintContextService._gpu_lab_rooms
+        except Exception:
+            pass
+        return {"AFTF-12", "AFTF-13", "AFTF-14", "AFTF12", "AFTF13", "AFTF14"}
 
     # Special slots that cannot have normal subject classes
     BLOCKED_SLOT_TIMES: Set[str] = {
@@ -548,12 +586,25 @@ class ConstraintRules:
         "PROF. P. L. N. VARMA", "P. L. N. VARMA", "P L N VARMA", "VARMA", "PLN VARMA"
     }
 
+    _DEFAULT_LEADERSHIP_FACULTY_NAMES: Set[str] = LEADERSHIP_FACULTY_NAMES
+
     @classmethod
     def is_leadership_faculty(cls, faculty_name_or_role: Optional[str]) -> bool:
         """Determines if a faculty member belongs to the senior leadership cadre."""
         if not faculty_name_or_role:
             return False
         name_upper = cls.normalize_string(faculty_name_or_role)
+
+        # 1. Check dynamic PostgreSQL leadership faculty context
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            db_leaders = ConstraintContextService.get_leadership_faculty()
+            if any(l in name_upper for l in db_leaders):
+                return True
+        except Exception:
+            pass
+
+        # 2. Check fallback names & keywords
         if any(leader in name_upper for leader in cls.LEADERSHIP_FACULTY_NAMES):
             return True
         return any(k in name_upper for k in cls.LEADERSHIP_ROLE_KEYWORDS)
