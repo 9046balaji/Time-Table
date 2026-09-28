@@ -216,8 +216,19 @@ class ExcelTimetableExporter:
                         for step in range(span):
                             merged_cell_coords.add((r_num, period_mapping[p_idx + step][1]))
 
-                    if "LIBRARY" in subj.upper():
+                    subj_upper = subj.upper().strip()
+                    is_virtual_room = str(room).strip().upper() in ("VIRTUAL_LIBRARY", "VIRTUAL_ROOM", "VIRTUAL", "NONE", "--", "")
+                    
+                    if "LIBRARY" in subj_upper or subj_upper == "LIB":
                         cell.value = "LIBRARY"
+                    elif subj_upper in ("SL", "SL/EL", "SL_EL", "SELF LEARNING", "LEARNING"):
+                        cell.value = "SL(SELF LEARNING)"
+                    elif "MINORS" in subj_upper or "HONORS" in subj_upper:
+                        cell.value = "MINORS/HONORS"
+                    elif subj_upper == "OE" or "OPEN ELECTIVE" in subj_upper:
+                        cell.value = "OE"
+                    elif is_virtual_room:
+                        cell.value = subj
                     else:
                         cell.value = f"{subj}\n{room}" if room else subj
                     cell.font = subj_font

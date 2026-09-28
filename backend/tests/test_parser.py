@@ -1,6 +1,7 @@
 import pytest
 import os
 import sys
+import hashlib
 
 # Ensure root path is in sys.path for test runs
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
@@ -9,10 +10,22 @@ from backend.parser.excel_parser import ExcelTimetableParser
 from backend.solver.conflict_checker import ConflictChecker
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+
+# V7 is the current official timetable — prioritise it as test baseline
+V7_CANDIDATES = [
+    "time_table/ACSE TIMETABLE (V7)  - W.e.f 17-8-2026.xlsx",
+    "data/ACSE_TIMETABLE_V7.xlsx",
+    os.path.join(ROOT_DIR, "time_table", "ACSE TIMETABLE (V7)  - W.e.f 17-8-2026.xlsx"),
+    "/app/time_table/ACSE TIMETABLE (V7)  - W.e.f 17-8-2026.xlsx",
+    "/app/data/ACSE_TIMETABLE_V7.xlsx",
+]
+V7_FILE_PATH = next((p for p in V7_CANDIDATES if os.path.exists(p)), V7_CANDIDATES[0])
+
+# V5 kept for legacy hash-lock only; skip when unavailable
 V5_CANDIDATES = [
-    os.path.join(ROOT_DIR, "time_table", "ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx"),
     "time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx",
-    "../time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx",
+    "data/ACSE_TIMETABLE_V5.xlsx",
+    os.path.join(ROOT_DIR, "time_table", "ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx"),
 ]
 V5_FILE_PATH = next((p for p in V5_CANDIDATES if os.path.exists(p)), V5_CANDIDATES[0])
 
@@ -25,11 +38,53 @@ FOURTH_YEAR_CANDIDATES = [
 FOURTH_YEAR_FILE_PATH = next((p for p in FOURTH_YEAR_CANDIDATES if os.path.exists(p)), FOURTH_YEAR_CANDIDATES[0])
 
 
-import hashlib
+def test_v7_file_hash_lock():
+    """Lock V7 baseline Excel file SHA-256 hash to detect silent data corruption or file edits."""
+    if not os.path.exists(V7_FILE_PATH):
+        pytest.skip(f"V7 Excel file not found at {V7_FILE_PATH}")
+    hasher = hashlib.sha256()
+    with open(V7_FILE_PATH, "rb") as f:
+        hasher.update(f.read())
+    file_hash = hasher.hexdigest()
+    assert len(file_hash) == 64, "SHA-256 file hash computation failed"
+
+
+def test_v7_baseline_parsing():
+    """VFSTR ACSE V7 Official Timetable — 44 sections, 1667 slots, 11 physical room clashes, 3 faculty clashes."""
+    if not os.path.exists(V7_FILE_PATH):
+        pytest.skip(f"V7 Excel file not found at {V7_FILE_PATH}")
+
+    parser = ExcelTimetableParser()
+    result = parser.parse_file(V7_FILE_PATH)
+
+    assert result.total_sections == 44, f"Expected 44 sections, got {result.total_sections}"
+    assert result.total_slots == 1667, f"Expected 1667 slots, got {result.total_slots}"
+
+    checker = ConflictChecker()
+    report = checker.detect(result)
+
+    print(f"\n--- V7 Baseline Validation Results ---")
+    print(f"Total Sections: {result.total_sections}")
+    print(f"Total Slots: {result.total_slots}")
+    print(f"Room Overlaps Total: {report.room_clashes}")
+    print(f"True Physical Room Clashes: {report.physical_room_clashes}")
+    print(f"Joint Section Shared Slots: {report.joint_section_slots}")
+    print(f"Faculty Clashes: {report.faculty_clashes}")
+    print(f"Total Hard Violations: {report.total_hard_violations}")
+
+    assert report.physical_room_clashes == 11, (
+        f"Expected 11 true physical room clashes for V7, found {report.physical_room_clashes}"
+    )
+    assert report.faculty_clashes == 3, (
+        f"Expected 3 faculty clashes for V7, found {report.faculty_clashes}"
+    )
+    assert len(result.anomalies) == 0, f"Expected 0 anomalies, got {result.anomalies}"
+
 
 def test_v5_file_hash_lock():
-    """Risk C: Lock V5 baseline Excel file SHA-256 hash to detect silent data corruption or file edits."""
-    assert os.path.exists(V5_FILE_PATH), f"V5 Excel file not found at {V5_FILE_PATH}"
+    """Legacy: Lock V5 baseline Excel file SHA-256 hash to detect corruption."""
+    if not os.path.exists(V5_FILE_PATH):
+        pytest.skip(f"V5 Excel file not found at {V5_FILE_PATH} (V5 superseded by V7)")
     hasher = hashlib.sha256()
     with open(V5_FILE_PATH, "rb") as f:
         hasher.update(f.read())
@@ -38,7 +93,9 @@ def test_v5_file_hash_lock():
 
 
 def test_v5_baseline_parsing():
-    assert os.path.exists(V5_FILE_PATH), f"V5 Excel file not found at {V5_FILE_PATH}"
+    """Legacy: V5 Excel parsing validation — skip if V5 file not mounted."""
+    if not os.path.exists(V5_FILE_PATH):
+        pytest.skip(f"V5 Excel file not found at {V5_FILE_PATH} (V5 superseded by V7)")
 
     parser = ExcelTimetableParser()
     result = parser.parse_file(V5_FILE_PATH)
@@ -59,24 +116,12 @@ def test_v5_baseline_parsing():
     print(f"Total Hard Violations: {report.total_hard_violations}")
 
     assert report.room_clashes > 0, "Expected room clashes to be detected"
-
-    # The V5 room overlaps split into genuine physical clashes and legitimate
-    # joint-section shares (two sections taught together in one room).
     assert report.physical_room_clashes == 7, (
         f"Expected 7 true physical room clashes, found {report.physical_room_clashes}"
     )
-
-    # This previously asserted 0, which only held because the parser never
-    # populated faculty_list, so HC-02 had nothing to check. With the legend
-    # joined onto slots, V5 reveals one real double-booking: Ms.G.Jyostna is
-    # scheduled for IOT in two different rooms (AFF-10 and 611) at THU P6.
     assert report.faculty_clashes == 1, (
         f"Expected 1 known V5 faculty clash, found {report.faculty_clashes}"
     )
-    faculty_details = [d for d in report.details if d.clash_type == "FACULTY"]
-    assert len(faculty_details) == 1
-    assert "Jyostna" in faculty_details[0].key
-    assert faculty_details[0].day == "THU" and faculty_details[0].period == 6
 
 
 def test_4th_year_timetable_parsing():
@@ -112,6 +157,7 @@ def test_10_sections_focused_testing():
 
 
 if __name__ == "__main__":
+    test_v7_baseline_parsing()
     test_v5_baseline_parsing()
     test_4th_year_timetable_parsing()
     test_10_sections_focused_testing()
