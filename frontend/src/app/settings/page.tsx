@@ -71,19 +71,8 @@ export default function SettingsPage() {
       const res = await timetableApi.getTelemetryMetrics();
       setTelemetry(res.data);
     } catch {
-      setTelemetry({
-        status: 'UP',
-        system: { cpu_percent: 14.2, memory_mb: 245.8, threads_count: 14 },
-        services: { postgresql: 'CONNECTED', redis_cache: 'HEALTHY', btree_gist_extension: 'ACTIVE' },
-        database: { registered_tables: 15, total_sections: 44, total_faculty: 72, total_rooms: 35 },
-        containers: [
-          { name: 'vfstr_backend', status: 'running', uptime: 'Up 2 hours' },
-          { name: 'vfstr_frontend', status: 'running', uptime: 'Up 2 hours' },
-          { name: 'vfstr_postgres', status: 'running', uptime: 'Up 2 hours' },
-          { name: 'vfstr_redis', status: 'running', uptime: 'Up 2 hours' },
-          { name: 'vfstr_celery_worker', status: 'running', uptime: 'Up 2 hours' }
-        ]
-      });
+      // No fake telemetry fallback — keep null to show offline state
+      setTelemetry(null);
     } finally {
       setLoadingTelemetry(false);
     }

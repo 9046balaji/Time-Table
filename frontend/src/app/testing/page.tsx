@@ -114,64 +114,10 @@ export default function TestingLabPage() {
       console.warn("Backend API offline, loading multi-branch dataset...", e);
     }
 
-    // Multi-Branch Fallback Dataset (AIML, CSE Core, DS, CS)
-    const branches = ["CSE (AIML)", "CSE (Core)", "CSE (Data Science)", "CSE (Cyber Security)"];
-    const fallbackSections: SectionData[] = Array.from({ length: 10 }, (_, idx) => {
-      const bName = branches[idx % branches.length];
-      const secName = idx < 3 ? `II AIML-${chr(65+idx)}` : idx < 6 ? `II CSE-${chr(65+idx-3)}` : idx < 8 ? `II DS-${chr(65+idx-6)}` : `II CS-${chr(65+idx-8)}`;
-      const allSlots: SlotDetail[] = [];
-      
-      const subjectsPool = [
-        { code: "PID [L]", title: "Privacy Preserving & Intrusion Detection", type: "L" as const, room: "N-301", fac: "Mr. U. Venkateswara Rao", phone: "9966258482" },
-        { code: "BDA [P]", title: "Big Data Analytics Practical", type: "P" as const, room: "N-315", fac: "Mr. Jani Shaik", phone: "8247840320", co: [{ name: "Mrs. G. Parimala", phone: "9177649711" }] },
-        { code: "CC [L]", title: "Cloud Computing", type: "L" as const, room: "N-407", fac: "Mr. Kanna Hareesh", phone: "9948723118" },
-        { code: "MLOps [P]", title: "Machine Learning Operations Lab", type: "P" as const, room: "N-304", fac: "Mr. Kiran Kumar Kaveti", phone: "8019419813", co: [{ name: "SK. Karishma" }] },
-        { code: "NLP [L]", title: "Natural Language Processing", type: "L" as const, room: "N-301", fac: "Mrs. K. Jyostna", phone: "7337373032" },
-        { code: "AI(N-313)", title: "Artificial Intelligence (Combined Block)", type: "SPECIAL" as const, room: "N-313", fac: "Dr. Simhadri Chinna Gopi", phone: "9700330708", combined: true },
-        { code: "CE(N-110)", title: "Campus Recruitment Training", type: "SPECIAL" as const, room: "N-110 SEMINAR HALL", fac: "CRT Training Team", combined: true },
-        { code: "EXPERIENTIAL LEARNING", title: "Project & Self Learning Block", type: "PROJECT" as const, room: "N-407", fac: "Dr. Simhadri Chinna Gopi", phone: "9700330708" }
-      ];
-
-      function chr(n: number) { return String.fromCharCode(n); }
-
-      DAYS.forEach((day, dIdx) => {
-        PERIOD_HEADERS.forEach((h, pIdx) => {
-          const sObj = subjectsPool[(dIdx + pIdx + idx) % subjectsPool.length];
-          allSlots.push({
-            id: `${secName}_${day}_${h.p}`,
-            day: day,
-            period: h.p,
-            time_window: h.label.split("(")[1]?.replace(")", "") || "10:50-11:40",
-            subject_code: sObj.code,
-            subject_title: sObj.title,
-            subject_type: sObj.type,
-            room_code: sObj.room,
-            is_inherited_room: (pIdx % 2 === 0),
-            primary_faculty: sObj.fac,
-            primary_phone: sObj.phone,
-            co_faculty: sObj.co || [],
-            is_combined: sObj.combined || false,
-            combined_sections: sObj.combined ? [secName, `II AIML-B`] : []
-          });
-        });
-      });
-
-      return {
-        id: `sec_${idx + 1}`,
-        name: secName,
-        year_level: "II Year",
-        branch: bName,
-        class_teacher: {
-          name: `Dr. ClassTeacher_${idx + 1}`,
-          phone: `970033070${idx}`
-        },
-        slots: allSlots
-      };
-    });
-
-    setSectionsData(fallbackSections);
-    setSelectedSecId(fallbackSections[0].id);
-    setMetaStats({ totalSlots: 360, roomClashes: 0, facultyClashes: 0 });
+    // No hardcoded fallback data — show empty state if API is offline or returns no sections
+    setSectionsData([]);
+    setSelectedSecId("");
+    setMetaStats({ totalSlots: 0, roomClashes: 0, facultyClashes: 0 });
     setIsLoading(false);
   };
 

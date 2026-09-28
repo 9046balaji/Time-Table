@@ -86,8 +86,22 @@ export default function AgentConsolePage() {
       setSession(sessionData);
       setError(null);
 
+      // Dynamically resolve active version from DB
+      let vId = 0;
+      try {
+        const vRes = await fetch(`${apiBase}/api/v1/timetable/versions`);
+        if (vRes.ok) {
+          const vList = await vRes.json();
+          if (Array.isArray(vList) && vList.length > 0) {
+            const cur = vList.find((v: any) => v.is_active) || vList[0];
+            vId = cur.id;
+          }
+        }
+      } catch {}
+
       // Load initial baseline entries for diff view
-      const ttRes = await fetch(`${apiBase}/api/v1/timetable?version_id=5&section_name=ALL`);
+      const ttParam = vId ? `version_id=${vId}&` : '';
+      const ttRes = await fetch(`${apiBase}/api/v1/timetable?${ttParam}section_name=ALL`);
       if (ttRes.ok) {
         const ttData = await ttRes.json();
         setOriginalEntries(ttData.entries || []);

@@ -101,22 +101,8 @@ export function VenueInspectorView({
       }
     });
 
-    const sourceRooms = roomList.length > 0 ? roomList : [
-      { code: "601", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-      { code: "602", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-      { code: "603", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-      { code: "604", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-      { code: "605", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-      { code: "606", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-      { code: "607", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-      { code: "608", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-      { code: "609", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-      { code: "611", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-      { code: "612", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-      { code: "AFTF-12", room_type: "GPU Lab", capacity: 70, block: "AFTF Floor" },
-      { code: "AFTF-13", room_type: "GPU Lab", capacity: 70, block: "AFTF Floor" },
-      { code: "AFTF-14", room_type: "GPU Lab", capacity: 70, block: "AFTF Floor" },
-    ];
+    // 100% DB-driven rooms list
+    const sourceRooms = roomList;
 
     const vacant: any[] = [];
     const occupied: any[] = [];
@@ -423,22 +409,7 @@ export function VenueInspectorView({
                 className="bg-transparent text-emerald-950 dark:text-emerald-100 font-black text-xs outline-none cursor-pointer max-w-[180px] truncate"
                 title="Select Target Venue"
               >
-                {(roomList.length > 0 ? roomList : [
-                  { code: "601", room_type: "Classroom" },
-                  { code: "602", room_type: "Classroom" },
-                  { code: "603", room_type: "Classroom" },
-                  { code: "604", room_type: "Computer Lab" },
-                  { code: "605", room_type: "Computer Lab" },
-                  { code: "606", room_type: "Computer Lab" },
-                  { code: "607", room_type: "Classroom" },
-                  { code: "608", room_type: "Classroom" },
-                  { code: "609", room_type: "Classroom" },
-                  { code: "611", room_type: "Computer Lab" },
-                  { code: "612", room_type: "Computer Lab" },
-                  { code: "AFTF-12", room_type: "GPU Lab" },
-                  { code: "AFTF-13", room_type: "GPU Lab" },
-                  { code: "AFTF-14", room_type: "GPU Lab" },
-                ]).map((rm: any) => {
+                {roomList.map((rm: any) => {
                   const c = String(rm.code || rm.room_code || rm);
                   const t = rm.room_type || rm.type || '';
                   return (

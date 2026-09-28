@@ -30,22 +30,6 @@ export interface FreeVenueResult {
   occupiedRoomsCount: number;
 }
 
-const DEFAULT_ROOMS_LIST = [
-  { code: "601", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-  { code: "602", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-  { code: "603", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-  { code: "604", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-  { code: "605", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-  { code: "606", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-  { code: "607", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-  { code: "608", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-  { code: "609", room_type: "Classroom", capacity: 60, block: "Block-VI" },
-  { code: "611", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-  { code: "612", room_type: "Computer Lab", capacity: 60, block: "Block-VI" },
-  { code: "AFTF-12", room_type: "GPU Lab", capacity: 70, block: "AFTF Floor" },
-  { code: "AFTF-13", room_type: "GPU Lab", capacity: 70, block: "AFTF Floor" },
-  { code: "AFTF-14", room_type: "GPU Lab", capacity: 70, block: "AFTF Floor" },
-];
 
 const KNOWN_LAB_ROOMS = new Set([
   "604", "606", "611", "612", "622", "G04", "G05", "G06",
@@ -313,7 +297,7 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
     }
   });
 
-  const sourceRooms = roomList.length > 0 ? roomList : DEFAULT_ROOMS_LIST;
+  const sourceRooms = roomList;
 
   let baseVacant = sourceRooms.filter((rm: any) => {
     const code = String(rm.code || rm.room_code || rm);

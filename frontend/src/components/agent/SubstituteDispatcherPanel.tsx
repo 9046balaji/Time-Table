@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { UserCheck, AlertTriangle, ShieldCheck, UserX, Clock, BookOpen, CheckCircle, ArrowRight } from 'lucide-react';
-import { getApiBaseUrl } from '@/lib/api';
+import { getApiBaseUrl, timetableApi } from '@/lib/api';
 
 export const SubstituteDispatcherPanel: React.FC = () => {
-  const [facultyName, setFacultyName] = useState('Dr. S. Srikantha Reddy');
+  const [facultyName, setFacultyName] = useState('');
+  const [facultyList, setFacultyList] = useState<any[]>([]);
+  const [activeVersionId, setActiveVersionId] = useState<number>(0);
   const [day, setDay] = useState('MON');
   const [period, setPeriod] = useState(1);
   const [subject, setSubject] = useState('DS');
@@ -16,6 +18,26 @@ export const SubstituteDispatcherPanel: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const apiBase = getApiBaseUrl();
+
+  useEffect(() => {
+    // Fetch live faculty members from DB
+    timetableApi.getFaculty().then((res) => {
+      const facs = Array.isArray(res.data) ? res.data : [];
+      setFacultyList(facs);
+      if (facs.length > 0) {
+        setFacultyName(facs[0].name);
+      }
+    }).catch(() => {});
+
+    // Fetch active version from DB
+    timetableApi.getVersions().then((res) => {
+      const vList = Array.isArray(res.data) ? res.data : [];
+      if (vList.length > 0) {
+        const cur = vList.find((v: any) => v.is_active) || vList[0];
+        setActiveVersionId(cur.id);
+      }
+    }).catch(() => {});
+  }, []);
 
   const handleSearch = async () => {
     setLoading(true);
@@ -30,7 +52,7 @@ export const SubstituteDispatcherPanel: React.FC = () => {
           day,
           period: Number(period),
           subject,
-          version_id: 5
+          version_id: activeVersionId || 46
         })
       });
       if (!res.ok) {
@@ -95,10 +117,19 @@ export const SubstituteDispatcherPanel: React.FC = () => {
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Absent Faculty</label>
           <input
             type="text"
+            list="db-faculty-options"
+            placeholder="Type or select faculty name..."
             className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
             value={facultyName}
             onChange={(e) => setFacultyName(e.target.value)}
           />
+          <datalist id="db-faculty-options">
+            {facultyList.map((f: any) => (
+              <option key={f.id || f.name} value={f.name}>
+                {f.name} {f.designation ? `(${f.designation})` : ''}
+              </option>
+            ))}
+          </datalist>
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Day</label>

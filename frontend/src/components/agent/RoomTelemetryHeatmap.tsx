@@ -12,12 +12,28 @@ export const RoomTelemetryHeatmap: React.FC = () => {
   const [reclaiming, setReclaiming] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  const [activeVersionId, setActiveVersionId] = useState<number>(0);
+
   const apiBase = getApiBaseUrl();
+
+  useEffect(() => {
+    fetch(`${apiBase}/api/v1/timetable/versions`)
+      .then(res => res.json())
+      .then(data => {
+        const vList = Array.isArray(data) ? data : [];
+        if (vList.length > 0) {
+          const cur = vList.find((v: any) => v.is_active) || vList[0];
+          setActiveVersionId(cur.id);
+        }
+      })
+      .catch(() => {});
+  }, [apiBase]);
 
   const fetchTelemetry = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/telemetry/audit?day=${day}&period=${period}&version_id=5`);
+      const vParam = activeVersionId ? `&version_id=${activeVersionId}` : '';
+      const res = await fetch(`${apiBase}/api/v1/agent/telemetry/audit?day=${day}&period=${period}${vParam}`);
       if (res.ok) {
         const data = await res.json();
         setTelemetryAudit(data);
@@ -26,7 +42,7 @@ export const RoomTelemetryHeatmap: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [apiBase, day, period]);
+  }, [apiBase, day, period, activeVersionId]);
 
   useEffect(() => {
     fetchTelemetry();

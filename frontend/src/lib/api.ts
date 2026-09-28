@@ -125,8 +125,8 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/sections');
     return api.delete(`/api/v1/configure/sections/${id}`);
   },
-  getSectionTimetable: (sectionName: string, versionId: number = 46) =>
-    api.get(`/api/v1/timetable/version/${versionId}`, { params: { section_name: sectionName } }),
+  getSectionTimetable: (sectionName: string, versionId?: number) =>
+    api.get(`/api/v1/timetable${versionId ? `/version/${versionId}` : ''}`, { params: { section_name: sectionName } }),
   getFaculty: () => cachedGet<Faculty[]>('/api/v1/configure/faculty'),
   getRooms: () => cachedGet<Room[]>('/api/v1/configure/rooms'),
   getSubjects: () => cachedGet<Subject[]>('/api/v1/configure/subjects'),

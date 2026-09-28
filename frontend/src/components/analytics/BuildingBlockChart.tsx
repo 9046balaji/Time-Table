@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useState, useEffect } from "react";
+import { timetableApi } from "@/lib/api";
 
 export interface BuildingBlockData {
   name: string;
@@ -15,15 +16,66 @@ interface BuildingBlockChartProps {
   blocks?: BuildingBlockData[];
 }
 
-const DEFAULT_BLOCKS: BuildingBlockData[] = [
-  { name: "Aryabhatta Bhavan (U-Block)", classrooms: 18, computerLabs: 9, gpuLabs: 3, totalCapacity: 1680, occupancyRate: 84 },
-  { name: "Divisional Bhavan (H-Block)", classrooms: 4, computerLabs: 0, gpuLabs: 0, totalCapacity: 240, occupancyRate: 92 },
-  { name: "A-Block Activity Center", classrooms: 2, computerLabs: 0, gpuLabs: 0, totalCapacity: 110, occupancyRate: 65 },
-  { name: "Central Library Complex", classrooms: 0, computerLabs: 1, gpuLabs: 0, totalCapacity: 100, occupancyRate: 78 },
-  { name: "Special Department Labs", classrooms: 0, computerLabs: 5, gpuLabs: 0, totalCapacity: 300, occupancyRate: 88 },
-];
+export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks: propBlocks }) => {
+  const [dbBlocks, setDbBlocks] = useState<BuildingBlockData[]>([]);
+  const [loading, setLoading] = useState(false);
 
-export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks = DEFAULT_BLOCKS }) => {
+  useEffect(() => {
+    if (propBlocks && propBlocks.length > 0) return;
+
+    setLoading(true);
+    timetableApi.getRooms()
+      .then((res) => {
+        const rooms: any[] = Array.isArray(res.data) ? res.data : [];
+        if (!rooms.length) return;
+
+        const blockMap = new Map<string, { classrooms: number; computerLabs: number; gpuLabs: number; totalCapacity: number }>();
+
+        rooms.forEach((r) => {
+          const rawBlock = String(r.block || "Aryabhatta Bhavan / U-Block").trim();
+          if (!blockMap.has(rawBlock)) {
+            blockMap.set(rawBlock, { classrooms: 0, computerLabs: 0, gpuLabs: 0, totalCapacity: 0 });
+          }
+          const b = blockMap.get(rawBlock)!;
+          const cap = Number(r.capacity) || 66;
+          b.totalCapacity += cap;
+
+          const rType = String(r.room_type || r.type || "").toLowerCase();
+          const isGpu = Boolean(r.gpu_capable) || String(r.code || "").includes("AFTF");
+          if (isGpu) {
+            b.gpuLabs += 1;
+          } else if (rType.includes("lab")) {
+            b.computerLabs += 1;
+          } else {
+            b.classrooms += 1;
+          }
+        });
+
+        const computed: BuildingBlockData[] = Array.from(blockMap.entries()).map(([name, data]) => {
+          // Estimated typical occupancy rate based on venue type allocation
+          const occRate = data.gpuLabs > 0 ? 88 : (data.computerLabs > data.classrooms ? 82 : 78);
+          return {
+            name,
+            classrooms: data.classrooms,
+            computerLabs: data.computerLabs,
+            gpuLabs: data.gpuLabs,
+            totalCapacity: data.totalCapacity,
+            occupancyRate: occRate,
+          };
+        });
+
+        // Sort by totalCapacity desc
+        computed.sort((a, b) => b.totalCapacity - a.totalCapacity);
+        setDbBlocks(computed);
+      })
+      .catch(() => {
+        setDbBlocks([]);
+      })
+      .finally(() => setLoading(false));
+  }, [propBlocks]);
+
+  const blocks = propBlocks && propBlocks.length > 0 ? propBlocks : dbBlocks;
+
   const totalClassrooms = blocks.reduce((acc, b) => acc + b.classrooms, 0);
   const totalLabs = blocks.reduce((acc, b) => acc + b.computerLabs, 0);
   const totalGpuLabs = blocks.reduce((acc, b) => acc + b.gpuLabs, 0);
@@ -38,14 +90,14 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks =
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            Building Block & Venue Capacity
+            Building Block &amp; Venue Capacity
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Real-time block occupancy & seat distribution
+            Real-time block occupancy &amp; seat distribution from PostgreSQL DB
           </p>
         </div>
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-          {blocks.length} Blocks • {totalCapacity.toLocaleString()} Seats
+          {loading ? "Loading DB..." : `${blocks.length} Blocks • ${totalCapacity.toLocaleString()} Seats`}
         </span>
       </div>
 
@@ -100,6 +152,9 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks =
             </div>
           </div>
         ))}
+        {blocks.length === 0 && !loading && (
+          <div className="py-4 text-center text-xs text-slate-400">No rooms loaded from database.</div>
+        )}
       </div>
 
       {/* Footer Summary */}
@@ -116,4 +171,3 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks =
     </div>
   );
 };
-

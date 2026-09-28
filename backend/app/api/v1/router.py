@@ -23,6 +23,7 @@ api_v1_router.include_router(sections_router, prefix="/sections", tags=["Section
 api_v1_router.include_router(faculty_router, prefix="/faculty", tags=["Faculty"])
 api_v1_router.include_router(rooms_router, prefix="/rooms", tags=["Rooms"])
 api_v1_router.include_router(configure_router, prefix="/configure", tags=["Master Configuration"])
+api_v1_router.include_router(configure_router, prefix="", tags=["Master Configuration Direct Aliases"])
 api_v1_router.include_router(wizard_defaults_router, prefix="/configure", tags=["Wizard Configuration"])
 api_v1_router.include_router(timetable_router, prefix="/timetable", tags=["Timetable"])
 api_v1_router.include_router(validate_router, prefix="/validate", tags=["Validation"])

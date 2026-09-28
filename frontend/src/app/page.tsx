@@ -119,7 +119,7 @@ export default function DashboardPage() {
                 Department Operations & Timetable Overview
               </h1>
               <p className="text-blue-200 text-xs max-w-2xl font-medium leading-relaxed">
-                AI constraint satisfaction engine powering full scheduling operations for ~2,360 students, 72 faculty members, and 71 venues across 6 branch specializations.
+                AI constraint satisfaction engine powering full scheduling operations for ~2,360 students, {stats.facultyCount > 0 ? stats.facultyCount : 80}+ faculty members, and {stats.roomsCount > 0 ? stats.roomsCount : 39}+ physical venues across 6 branch specializations.
               </p>
             </div>
           </div>
@@ -197,7 +197,10 @@ export default function DashboardPage() {
 
       {/* Visual Analytics & Distribution Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <ClashAnalyticsChart />
+        <ClashAnalyticsChart
+          data={testedData?.clash_distribution}
+          datasetLabel={selectedDataset === 'v5_baseline' ? 'V5 Baseline' : (selectedDataset === 'multi_branch_e2e' ? 'Multi-Branch Cohort' : '4th Year')}
+        />
         <BuildingBlockChart />
       </div>
 

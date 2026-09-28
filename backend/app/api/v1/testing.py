@@ -172,6 +172,21 @@ async def get_tested_timetable_data(
             "slots": slot_list
         })
 
+    clash_dist = {d: {"day": d, "roomClashes": 0, "facultyClashes": 0, "sectionClashes": 0, "total": 0} for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]}
+    for c in getattr(report, "details", []):
+        if hasattr(c, "is_violation") and not c.is_violation:
+            continue
+        c_day = str(getattr(c, "day", "")).upper()[:3]
+        if c_day in clash_dist:
+            clash_dist[c_day]["total"] += 1
+            c_type = str(getattr(c, "clash_type", "")).upper()
+            if "ROOM" in c_type:
+                clash_dist[c_day]["roomClashes"] += 1
+            elif "FACULTY" in c_type:
+                clash_dist[c_day]["facultyClashes"] += 1
+            elif "STUDENT" in c_type or "SECTION" in c_type:
+                clash_dist[c_day]["sectionClashes"] += 1
+
     result_payload = {
         "dataset": dataset,
         "file_parsed": os.path.basename(file_path),
@@ -180,6 +195,7 @@ async def get_tested_timetable_data(
         "hard_violations": report.total_hard_violations,
         "room_clashes": report.room_clashes,
         "faculty_clashes": report.faculty_clashes,
+        "clash_distribution": list(clash_dist.values()),
         "sections": sections_list
     }
     _TESTED_DATA_CACHE[cache_key] = result_payload

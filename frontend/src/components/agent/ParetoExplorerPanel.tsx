@@ -5,13 +5,26 @@ import { Sliders, CheckCircle2, Award, Zap, Compass, Activity } from 'lucide-rea
 import { getApiBaseUrl } from '@/lib/api';
 
 export const ParetoExplorerPanel: React.FC = () => {
-  const [versionId, setVersionId] = useState(5);
+  const [versionId, setVersionId] = useState(0);
   const [loading, setLoading] = useState(false);
   const [paretoData, setParetoData] = useState<any | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<string>('BALANCED_CONSENSUS');
   const [error, setError] = useState<string | null>(null);
 
   const apiBase = getApiBaseUrl();
+
+  useEffect(() => {
+    fetch(`${apiBase}/api/v1/timetable/versions`)
+      .then(res => res.json())
+      .then(data => {
+        const vList = Array.isArray(data) ? data : [];
+        if (vList.length > 0) {
+          const cur = vList.find((v: any) => v.is_active) || vList[0];
+          setVersionId(cur.id);
+        }
+      })
+      .catch(() => {});
+  }, [apiBase]);
 
   const handleEvaluate = useCallback(async () => {
     setLoading(true);
