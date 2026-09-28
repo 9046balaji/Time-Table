@@ -546,8 +546,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       )}
 
       {/* 3. TIMETABLE MATRIX HIGH-VISIBILITY GRID */}
-      <div className="w-full overflow-x-auto relative bg-white dark:bg-slate-950">
-        <table className="w-full border-collapse text-xs table-fixed min-w-[860px]">
+      <div className="w-full overflow-x-auto relative bg-white rounded-xl border border-slate-200">
+        <table className="w-full border-collapse text-xs table-fixed min-w-[860px] bg-white">
           <colgroup>
             <col className="w-[5.5%] min-w-[48px]" />
             <col className="w-[11.2%] min-w-[76px]" />
@@ -563,56 +563,56 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           </colgroup>
           <thead>
             {/* Period Header Row */}
-            <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-700 text-slate-950 dark:text-white text-center font-bold">
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] uppercase tracking-wider text-slate-900 dark:text-white font-black">
+            <tr className="bg-white border-b border-slate-200 text-slate-950 text-center font-bold">
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-[11px] uppercase tracking-wider text-slate-900 font-black">
                 DAY
               </th>
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P1</th>
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P2</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[9px] text-slate-800 dark:text-slate-200 font-black uppercase tracking-widest">
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-xs font-black text-slate-950">P1</th>
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-xs font-black text-slate-950">P2</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-slate-50 text-[9px] text-slate-700 font-black uppercase tracking-widest">
                 BRK
               </th>
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P3</th>
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P4</th>
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P5</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[9px] text-slate-800 dark:text-slate-200 font-black uppercase tracking-widest">
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-xs font-black text-slate-950">P3</th>
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-xs font-black text-slate-950">P4</th>
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-xs font-black text-slate-950">P5</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-slate-50 text-[9px] text-slate-700 font-black uppercase tracking-widest">
                 LUNCH
               </th>
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P6</th>
-              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P7</th>
-              <th className="py-2 px-1 text-xs font-black text-slate-950 dark:text-white">P8</th>
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-xs font-black text-slate-950">P6</th>
+              <th className="py-2 px-1 border-r border-slate-200 bg-white text-xs font-black text-slate-950">P7</th>
+              <th className="py-2 px-1 bg-white text-xs font-black text-slate-950">P8</th>
             </tr>
 
             {/* Time Breakdown Subheader */}
-            <tr className="bg-white dark:bg-slate-900/60 border-b border-slate-300 dark:border-slate-700 text-[9px] font-mono text-slate-600 dark:text-slate-400 text-center">
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 font-bold">
+            <tr className="bg-white border-b border-slate-200 text-[9px] font-mono text-slate-600 text-center">
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white text-slate-700 font-bold">
                 TIME
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">08:15–09:05</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">09:05–09:55</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[8px] text-slate-600 dark:text-slate-400">
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white">08:15–09:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white">09:05–09:55</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-slate-50 text-[8px] text-slate-500">
                 09:55
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">10:10–11:00</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:00–11:50</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:50–12:40</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[8px] text-slate-600 dark:text-slate-400">
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white">10:10–11:00</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white">11:00–11:50</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white">11:50–12:40</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-slate-50 text-[8px] text-slate-500">
                 12:40
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">01:40–02:30</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">02:30–03:20</th>
-              <th className="py-1 px-0.5">03:20–04:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white">01:40–02:30</th>
+              <th className="py-1 px-0.5 border-r border-slate-200 bg-white">02:30–03:20</th>
+              <th className="py-1 px-0.5 bg-white">03:20–04:05</th>
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+          <tbody className="divide-y divide-slate-200 bg-white">
             {DAYS.map((dayObj) => {
               const day = dayObj.code;
               return (
-                <tr key={day} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
+                <tr key={day} className="border-b border-slate-200 bg-white hover:bg-slate-50/60 transition-colors">
                   
                   {/* Leftmost Day Column - Short name only (MON, TUE, WED, etc.) */}
-                  <td className="p-1.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-950 dark:text-white text-center font-black">
+                  <td className="p-1.5 border-r border-slate-200 bg-white text-slate-950 text-center font-black">
                     <span className="text-xs font-black tracking-tight">{day}</span>
                   </td>
 
@@ -622,10 +622,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                       return (
                         <td
                           key={pIdx}
-                          className="border-r border-b border-slate-200 dark:border-slate-800 text-center align-middle p-0 select-none bg-slate-50/60 dark:bg-slate-900/30"
+                          className="border-r border-b border-slate-200 text-center align-middle p-0 select-none bg-slate-50"
                         >
                           <div className="h-full min-h-[46px] flex items-center justify-center">
-                            <span className="w-1 h-3 rounded-full bg-slate-300 dark:bg-slate-700" />
+                            <span className="w-1 h-3 rounded-full bg-slate-300" />
                           </div>
                         </td>
                       );
