@@ -43,7 +43,6 @@ import { FacultyScheduleView } from "@/components/schedule/FacultyScheduleView";
 import { FreeVenueInspector } from "@/components/schedule/FreeVenueInspector";
 import { VenueInspectorView } from "@/components/schedule/VenueInspectorView";
 import { ScheduleToolbar } from "@/components/schedule/ScheduleToolbar";
-import { SectionSolverRibbon } from "@/components/schedule/SectionSolverRibbon";
 import { StackScheduleView } from "@/components/schedule/StackScheduleView";
 import {
   mapRawSlotsToSlotEntries,
@@ -749,13 +748,7 @@ export default function SchedulePage() {
 
       {/* MODE 1: SINGLE SECTION MATRIX GRID — FULL 100% WIDTH */}
       {mode === 'matrix' && (
-        <div className="space-y-5 w-full">
-          <SectionSolverRibbon
-            selectedSection={selectedSection}
-            entries={activeEntries}
-            solverState={solverState}
-            onRunSolver={startSolver}
-          />
+        <div className="space-y-4 w-full">
 
           {/* Full-Width Master Timetable Matrix */}
           <div className="w-full">
