@@ -29,12 +29,13 @@ venv/
 
 # Project Data (track data/seed/ and institutional files, ignore test outputs only)
 data/test_outputs/
-
+backend/scripts
 # Temporary scratch and archive docs
 scratch/
 bin/
 files/
-
+time_table
+data/findings
 # Node / Next.js
 frontend/node_modules/
 frontend/.next/
