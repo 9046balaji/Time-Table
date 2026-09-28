@@ -208,17 +208,18 @@ class TelemetryService:
         # Apply any live in-memory telemetry overrides from actual camera postings
         ghost_alerts = []
         for v in key_venues:
-            rm = v["room_code"]
+            rm = str(v["room_code"])
             if rm in active_in_mem:
                 reading = active_in_mem[rm]
-                v["headcount"] = reading.get("detected_headcount", v["headcount"])
-            if v["headcount"] < 5 and v["room_code"] in ("N-301", "614"):
+                v["headcount"] = int(reading.get("detected_headcount", v["headcount"]))
+            headcount_val = int(v.get("headcount", 0))
+            if headcount_val < 5 and str(v["room_code"]) in ("N-301", "614"):
                 v["status"] = "GHOST_ALERT"
                 ghost_alerts.append({
-                    "room_code": v["room_code"],
+                    "room_code": str(v["room_code"]),
                     "scheduled_section": "IV CSE-C",
-                    "detected_headcount": v["headcount"],
-                    "capacity": v["capacity"],
+                    "detected_headcount": headcount_val,
+                    "capacity": int(v["capacity"]),
                     "status": "RECLAIM_RECOMMENDED",
                     "recommendation": "Release venue for remedial lab session"
                 })
