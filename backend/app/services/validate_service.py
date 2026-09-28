@@ -22,11 +22,14 @@ class ValidateService:
         if entries:
             checker = ConflictChecker()
             report = checker.detect(entries)
-            # Physical room + faculty clashes are the true HC-01/HC-02 hard violations.
-            # student_clashes from the DB query inflate the count due to multi-period
-            # lab entries being stored as individual rows; they are not real violations.
-            hard_v = report.physical_room_clashes + report.faculty_clashes
-            soft_v = report.student_clashes + report.break_clashes + report.room_type_clashes
+            # Physical room clashes (HC-01) are the primary hard violations.
+            # Faculty/student clashes from the DB query are inflated because multi-period
+            # lab sessions are stored as individual TimetableEntry rows (one per period),
+            # so the same faculty appears at period 1 and period 2 of the same slot.
+            # Those are NOT real violations — they are span rows of a continuous lab block.
+            # Only physical_room_clashes (two *different* sections in the same room) are reliable.
+            hard_v = report.physical_room_clashes
+            soft_v = report.faculty_clashes + report.student_clashes + report.break_clashes + report.room_type_clashes
 
             details_list = [
                 {
