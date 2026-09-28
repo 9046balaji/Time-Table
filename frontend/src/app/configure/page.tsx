@@ -14,7 +14,6 @@ import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile'
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
 import { CurriculumMasterProfile } from '@/components/subjects/CurriculumMasterProfile';
 import { SectionMasterProfile } from '@/components/sections/SectionMasterProfile';
-import { FacultyWorkloadChart } from '@/components/analytics/FacultyWorkloadChart';
 import { BuildingBlockChart } from '@/components/analytics/BuildingBlockChart';
 
 
@@ -61,7 +60,6 @@ export default function ConfigurePage() {
   }, [urlSearch, urlTab]);
 
   // Collapsible Analytics State
-  const [showFacultyAnalytics, setShowFacultyAnalytics] = useState(false);
   const [showRoomAnalytics, setShowRoomAnalytics] = useState(false);
 
   const filteredSections = useMemo(() => {
@@ -143,7 +141,7 @@ export default function ConfigurePage() {
   }, [fetchData]);
 
   return (
-    <div className="space-y-6 w-full max-w-full pb-12">
+    <div className="space-y-4 w-full max-w-full pb-8">
       {/* Toast Notification Banner */}
       {toast && (
         <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl border text-xs font-bold transition-all ${
@@ -157,22 +155,26 @@ export default function ConfigurePage() {
       )}
 
       {/* Header Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-        <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-full text-xs font-semibold mb-2 border border-blue-100 dark:border-blue-800">
-            <span>ACSE Department Scope</span>
-            <span>•</span>
-            <span>AY 2026-27 Semester I</span>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 px-4 py-3 sm:px-5 sm:py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+              Master Data & Entity Configuration
+            </h1>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-semibold border border-blue-100 dark:border-blue-800">
+              ACSE Scope • AY 2026-27 Sem I
+            </span>
           </div>
-          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Master Data & Entity Configuration</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Configure Faculty Workload Caps, Venues, and Curriculum Credits</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Configure Faculty Workload Caps, Venues, and Curriculum Credits
+          </p>
         </div>
 
         <Link
           href="/schedule"
-          className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-blue-700 to-indigo-700 hover:from-blue-800 hover:to-indigo-800 text-white px-5 py-2.5 rounded-xl font-bold text-sm shadow-md transition-all cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-3.5 py-2 rounded-lg font-semibold text-xs shadow-sm transition-all cursor-pointer shrink-0"
         >
-          <Bot className="w-4 h-4" /> Proceed to AI Solver Engine
+          <Bot className="w-3.5 h-3.5" /> Proceed to AI Solver Engine
         </Link>
       </div>
 
@@ -212,16 +214,6 @@ export default function ConfigurePage() {
       {/* TAB 1: COMPREHENSIVE FACULTY MASTER PROFILER HUB */}
       {activeTab === 'faculty' && (
         <div className="space-y-6">
-          <div className="flex justify-end">
-            <button
-              onClick={() => setShowFacultyAnalytics(!showFacultyAnalytics)}
-              className="text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              {showFacultyAnalytics ? "Hide Workload Analytics" : "Show Workload Analytics"}
-            </button>
-          </div>
-          {showFacultyAnalytics && <FacultyWorkloadChart />}
           <FacultyMasterProfile
             facultyList={facultyList}
             subjectList={subjectList}
@@ -414,24 +406,24 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`group p-4 rounded-2xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden ${
+      className={`group p-3 rounded-xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden ${
         active
-          ? 'bg-white dark:bg-slate-900 border-blue-500/80 dark:border-blue-500 shadow-lg shadow-blue-500/5 ring-2 ring-blue-500/25'
-          : 'bg-white/70 dark:bg-slate-900/70 backdrop-blur-sm border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
+          ? 'bg-white dark:bg-slate-900 border-blue-500/80 dark:border-blue-500 shadow-md shadow-blue-500/5 ring-1.5 ring-blue-500/25'
+          : 'bg-white/70 dark:bg-slate-900/70 backdrop-blur-sm border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-sm'
       }`}
     >
       {active && (
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600" />
+        <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600" />
       )}
-      <div className="flex items-center gap-3 mb-1">
-        <div className={`p-2.5 rounded-xl transition-colors ${
+      <div className="flex items-center gap-2.5">
+        <div className={`p-2 rounded-lg transition-colors shrink-0 ${
           active ? 'bg-blue-50 dark:bg-blue-950/80' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-slate-200 dark:group-hover:bg-slate-700/80'
         }`}>
           {icon}
         </div>
         <div>
-          <h3 className="font-extrabold text-slate-900 dark:text-white text-sm tracking-tight">{title}</h3>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">{subtitle}</p>
+          <h3 className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm tracking-tight">{title}</h3>
+          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 font-medium">{subtitle}</p>
         </div>
       </div>
     </button>

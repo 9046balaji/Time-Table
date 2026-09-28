@@ -228,7 +228,23 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
   const slotMap = useMemo(() => {
     const map = new Map<string, SlotEntry>();
-    entries.forEach((e) => map.set(`${e.day}_${e.period}`, e));
+    entries.forEach((e) => {
+      map.set(`${e.day}_${e.period}`, e);
+      const span = e.spanPeriods || (e.subjectType === "P" || e.subjectCode?.includes("(P)") ? 2 : 1);
+      if (span > 1) {
+        for (let s = 1; s < span; s++) {
+          const targetP = e.period + s;
+          if (!map.has(`${e.day}_${targetP}`)) {
+            map.set(`${e.day}_${targetP}`, {
+              ...e,
+              id: `${e.id || "slot"}_p${targetP}`,
+              period: targetP,
+              spanPeriods: 1,
+            });
+          }
+        }
+      }
+    });
     return map;
   }, [entries]);
 
@@ -365,8 +381,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     // Hard Clash
     if (entry.hasClash) {
       return {
-        cardStyle: "bg-rose-50 dark:bg-rose-950/70 border-l-[3.5px] border-l-red-600 border-t border-r border-b border-red-400 dark:border-red-600 shadow-sm",
-        badgeStyle: "bg-red-600 text-white font-black",
+        cardStyle: "bg-rose-50/90 dark:bg-rose-950/80 border-2 border-rose-500 dark:border-rose-600 shadow-md ring-1 ring-rose-500/20 text-rose-950 dark:text-rose-100",
+        badgeStyle: "bg-rose-600 text-white font-bold",
         type: "CLASH",
         isDimmed: false,
         isHighlighted: true,
@@ -377,7 +393,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     if (displayMode === "course_hue" && COURSE_PALETTE[cleanSubject]) {
       const p = COURSE_PALETTE[cleanSubject];
       return {
-        cardStyle: `${p.bg} border-l-[3.5px] ${p.border} border-t border-r border-b border-slate-300 dark:border-slate-700 shadow-2xs`,
+        cardStyle: `${p.bg} border border-slate-200/90 dark:border-slate-700/80 shadow-xs`,
         badgeStyle: p.badge,
         type: "COURSE_HUE",
         isDimmed,
@@ -385,10 +401,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       };
     }
 
-    const isLab = entry.subjectType === "P" || entry.subjectCode?.includes("(P)");
-    const isTutorial = entry.subjectType === "T" || entry.subjectCode?.includes("(T)");
-    const isLibrary = entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY");
-    const isSpecial = ["MINORS_HONORS", "SL_EL", "OE", "CRT", "IDP"].includes(entry.subjectType);
+    const isLab = entry ? (entry.subjectType === "P" || entry.subjectCode?.includes("(P)")) : false;
+    const isTutorial = entry ? (entry.subjectType === "T" || entry.subjectCode?.includes("(T)")) : false;
+    const isLibrary = entry ? (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")) : false;
+    const isSpecial = entry ? ["MINORS_HONORS", "SL_EL", "OE", "CRT", "IDP"].includes(entry.subjectType) : false;
 
     if (isLab) {
       return {
@@ -441,25 +457,25 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
   const effectiveDensity = compact ? "compact" : density;
   const heightClass =
-    effectiveDensity === "compact" ? "min-h-[56px]" : effectiveDensity === "spacious" ? "min-h-[96px]" : "min-h-[76px]";
+    effectiveDensity === "compact" ? "min-h-[44px]" : effectiveDensity === "spacious" ? "min-h-[68px]" : "min-h-[50px]";
 
   return (
-    <div className="w-full rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-2xl overflow-hidden transition-all print:shadow-none print:border-none">
+    <div className="w-full rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-xl overflow-hidden transition-all print:shadow-none print:border-none">
       
       {/* 1. EXECUTIVE INSTITUTIONAL BANNER */}
       {!hideHeader && (
-        <div className="p-4 sm:p-6 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white border-b border-indigo-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-5 relative overflow-hidden">
+        <div className="p-3 sm:p-4 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white border-b border-indigo-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3 relative overflow-hidden">
           {/* Subtle Ambient Background Glow */}
           <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
 
           {/* Left: Brand Identity, Insignia & Section Metadata */}
-          <div className="flex items-center gap-4 relative z-10">
-            <div className="p-2 bg-white/10 backdrop-blur-md rounded-2xl border border-white/20 shadow-lg shrink-0">
-              <VfstrLogo size={46} />
+          <div className="flex items-center gap-3 relative z-10">
+            <div className="p-1.5 bg-white/10 backdrop-blur-md rounded-xl border border-white/20 shadow-md shrink-0">
+              <VfstrLogo size={36} />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10.5px] font-black uppercase tracking-wider text-indigo-300 bg-indigo-900/70 px-2.5 py-0.5 rounded-md border border-indigo-700/70">
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 bg-indigo-900/70 px-2 py-0.5 rounded border border-indigo-700/70">
                   VFSTR ACSE • Sem I 2026-27
                 </span>
                 <span className="text-slate-500 text-xs">•</span>
@@ -468,75 +484,54 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                 </span>
               </div>
 
-              <div className="mt-1 flex flex-wrap items-center gap-3">
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
+              <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
+                <h1 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-2">
                   {sectionName}
                 </h1>
-                <span className="text-xs font-mono px-3 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5 shadow-xs">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  ACTIVE LIVE WORKING
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5 shadow-2xs">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  ACTIVE
                 </span>
               </div>
             </div>
           </div>
 
           {/* Right: High-Visibility Summary KPI Chips */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto relative z-10">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-xs">
-              <div className="p-1 rounded-md bg-blue-500/30 text-blue-300">
-                <BookOpen className="w-3.5 h-3.5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Lectures</span>
-                <span className="font-black text-white text-xs">{stats.lectures} Slots</span>
-              </div>
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto relative z-10">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+              <BookOpen className="w-3 h-3 text-blue-300" />
+              <span className="text-slate-400 text-[10px] uppercase font-bold">Lec:</span>
+              <span className="font-black text-white text-xs">{stats.lectures}</span>
             </div>
 
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-xs">
-              <div className="p-1 rounded-md bg-purple-500/30 text-purple-300">
-                <FlaskConical className="w-3.5 h-3.5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Labs</span>
-                <span className="font-black text-white text-xs">{stats.labs} Sessions</span>
-              </div>
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+              <FlaskConical className="w-3 h-3 text-purple-300" />
+              <span className="text-slate-400 text-[10px] uppercase font-bold">Lab:</span>
+              <span className="font-black text-white text-xs">{stats.labs}</span>
             </div>
 
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-xs">
-              <div className="p-1 rounded-md bg-emerald-500/30 text-emerald-300">
-                <Bookmark className="w-3.5 h-3.5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Tutorials</span>
-                <span className="font-black text-white text-xs">{stats.tutorials} Slots</span>
-              </div>
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+              <Bookmark className="w-3 h-3 text-emerald-300" />
+              <span className="text-slate-400 text-[10px] uppercase font-bold">Tut:</span>
+              <span className="font-black text-white text-xs">{stats.tutorials}</span>
             </div>
 
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-xs">
-              <div className="p-1 rounded-md bg-indigo-500/30 text-indigo-300">
-                <Users className="w-3.5 h-3.5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Instructors</span>
-                <span className="font-black text-white text-xs">{stats.facultiesCount} Active</span>
-              </div>
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+              <Users className="w-3 h-3 text-indigo-300" />
+              <span className="text-slate-400 text-[10px] uppercase font-bold">Faculty:</span>
+              <span className="font-black text-white text-xs">{stats.facultiesCount}</span>
             </div>
 
             {/* Clash Badge */}
             <div
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
                 stats.clashes > 0
                   ? "bg-rose-600/30 text-rose-200 border-rose-500/60 shadow-lg shadow-rose-500/20 animate-pulse"
                   : "bg-emerald-600/20 text-emerald-200 border-emerald-500/40"
               }`}
             >
-              <div className={`p-1 rounded-md ${stats.clashes > 0 ? "bg-rose-500 text-white" : "bg-emerald-500/30 text-emerald-300"}`}>
-                {stats.clashes > 0 ? <AlertTriangle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold block opacity-80">Integrity</span>
-                <span className="font-black text-xs">{stats.clashes > 0 ? `${stats.clashes} Clashes Detected` : "0 Clashes • Verified"}</span>
-              </div>
+              {stats.clashes > 0 ? <AlertTriangle className="w-3 h-3 text-rose-400" /> : <CheckCircle2 className="w-3 h-3 text-emerald-300" />}
+              <span className="font-black text-xs">{stats.clashes > 0 ? `${stats.clashes} Clashes` : "0 Clashes"}</span>
             </div>
           </div>
         </div>
@@ -591,76 +586,75 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
       {/* 3. TIMETABLE MATRIX HIGH-VISIBILITY GRID */}
       <div className="w-full overflow-x-auto relative">
-        <table className="w-full border-collapse text-xs table-fixed min-w-[900px] border border-slate-300 dark:border-slate-700">
+        <table className="w-full border-collapse text-xs table-fixed min-w-[880px] border border-slate-300 dark:border-slate-700">
           <colgroup>
-            <col className="w-[7.5%] min-w-[65px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
-            <col className="w-[2.5%] min-w-[28px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
-            <col className="w-[2.5%] min-w-[28px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
-            <col className="w-[10.875%] min-w-[85px]" />
+            <col className="w-[6%] min-w-[50px]" />
+            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[2.5%] min-w-[22px]" />
+            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[2.5%] min-w-[22px]" />
+            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[11%] min-w-[76px]" />
           </colgroup>
           <thead>
             {/* Period Header Row */}
             <tr className="bg-slate-100 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-center font-black">
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 bg-slate-200/90 dark:bg-slate-950 font-black text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200 truncate">
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 bg-slate-200/90 dark:bg-slate-950 font-black text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200 truncate">
                 Day / Hr
               </th>
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 text-sm">Period 1</th>
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 text-sm">Period 2</th>
-              <th className="p-0.5 border-r border-slate-300 dark:border-slate-700 bg-amber-100/90 dark:bg-amber-950/50 text-[9px] text-amber-900 dark:text-amber-300 font-black">
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 1</th>
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 2</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-amber-100/90 dark:bg-amber-950/50 text-[9px] text-amber-900 dark:text-amber-300 font-black uppercase tracking-widest">
                 BREAK
               </th>
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 text-sm">Period 3</th>
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 text-sm">Period 4</th>
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 text-sm">Period 5</th>
-              <th className="p-0.5 border-r border-slate-300 dark:border-slate-700 bg-indigo-100/90 dark:bg-indigo-950/50 text-[9px] text-indigo-900 dark:text-indigo-300 font-black">
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 3</th>
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 4</th>
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 5</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-indigo-100/90 dark:bg-indigo-950/50 text-[9px] text-indigo-900 dark:text-indigo-300 font-black uppercase tracking-widest">
                 LUNCH
               </th>
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 text-sm">Period 6</th>
-              <th className="p-2.5 border-r border-slate-300 dark:border-slate-700 text-sm">Period 7</th>
-              <th className="p-2.5 text-sm">Period 8</th>
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 6</th>
+              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 7</th>
+              <th className="py-2.5 px-1 text-xs sm:text-sm font-black">Period 8</th>
             </tr>
 
             {/* Time Breakdown Subheader */}
-            <tr className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-300 dark:border-slate-700 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-400 text-center">
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400">
+            <tr className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-300 dark:border-slate-700 text-[9.5px] font-mono font-bold text-slate-600 dark:text-slate-400 text-center">
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400">
                 TIMINGS
               </th>
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700">08:15–09:05</th>
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700">09:05–09:55</th>
-              <th className="p-0.5 border-r border-slate-300 dark:border-slate-700 bg-amber-50/80 dark:bg-amber-950/30 text-[8.5px] text-amber-800 dark:text-amber-400">
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">08:15–09:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">09:05–09:55</th>
+              <th className="py-0.5 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-amber-50/80 dark:bg-amber-950/30 text-[8.5px] text-amber-800 dark:text-amber-400">
                 09:55
               </th>
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700">10:10–11:00</th>
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700">11:00–11:50</th>
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700">11:50–12:40</th>
-              <th className="p-0.5 border-r border-slate-300 dark:border-slate-700 bg-indigo-50/80 dark:bg-indigo-950/30 text-[8.5px] text-indigo-800 dark:text-indigo-400">
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">10:10–11:00</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:00–11:50</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:50–12:40</th>
+              <th className="py-0.5 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-indigo-50/80 dark:bg-indigo-950/30 text-[8.5px] text-indigo-800 dark:text-indigo-400">
                 12:40
               </th>
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700">01:40–02:30</th>
-              <th className="p-1 border-r border-slate-300 dark:border-slate-700">02:30–03:20</th>
-              <th className="p-1">03:20–04:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">01:40–02:30</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">02:30–03:20</th>
+              <th className="py-1 px-0.5">03:20–04:05</th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-slate-300 dark:divide-slate-700">
             {DAYS.map((dayObj, dIdx) => {
               const day = dayObj.code;
-              let skipPeriods = 0;
               return (
                 <tr key={day} className="border-b border-slate-300 dark:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
                   
                   {/* Leftmost Day Column */}
-                  <td className="p-2.5 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-white text-center font-black">
+                  <td className="p-2 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-white text-center font-black">
                     <div className="flex flex-col items-center">
-                      <span className="text-base font-black tracking-tight">{day}</span>
-                      <span className="text-[10px] font-mono text-slate-500 font-bold">{dayObj.name}</span>
+                      <span className="text-sm sm:text-base font-black tracking-tight">{day}</span>
+                      <span className="text-[9.5px] font-mono text-slate-500 font-bold">{dayObj.name}</span>
                     </div>
                   </td>
 
@@ -689,16 +683,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                       return null;
                     }
 
-                    if (skipPeriods > 0) {
-                      skipPeriods--;
-                      return null;
-                    }
-
                     const periodId = p.id!;
                     const entry = slotMap.get(`${day}_${periodId}`);
-                    const colSpan = entry?.spanPeriods && entry.spanPeriods > 1 ? entry.spanPeriods : 1;
-                    if (colSpan > 1) skipPeriods = colSpan - 1;
-
                     const visuals = getSlotVisuals(entry);
                     const facShort = entry ? shortFacultyName(entry) : "";
                     const facFull  = entry ? fullFacultyNames(entry) : "";
@@ -707,11 +693,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                       : "";
 
                     const isSelected = selectedSlot?.id && entry?.id && selectedSlot.id === entry.id;
+                    const isLab = entry ? (entry.subjectType === "P" || entry.subjectCode?.includes("(P)")) : false;
 
                     return (
                       <td
                         key={pIdx}
-                        colSpan={colSpan}
                         data-testid={`slot-cell-${day}-${periodId}`}
                         draggable={!!entry}
                         onDragStart={(ev) => entry && handleDragStart(ev, entry)}
@@ -735,67 +721,64 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             onCellClick?.(newSlot);
                           }
                         }}
-                        className={`border-r border-slate-300 dark:border-slate-700 text-center transition-all cursor-pointer ${heightClass} align-middle p-1.5 relative select-none ${
-                          visuals.cardStyle
-                        } ${visuals.isDimmed ? "opacity-25 grayscale" : "opacity-100"} ${
-                          isSelected ? "ring-4 ring-indigo-500 z-30 scale-[1.02] shadow-xl" : ""
-                        } hover:scale-[1.015] hover:z-20 hover:shadow-xl`}
+                        className={`border-r border-b border-slate-300 dark:border-slate-700 p-1 align-top relative select-none ${heightClass}`}
                       >
                         {entry ? (
-                          <div className="flex flex-col items-center justify-between h-full p-1 gap-1">
-                            
-                            {/* Top Badge: Subject Code & Continuous Lab Tag */}
-                            <div className="w-full flex items-center justify-between gap-1">
-                              
-                              {/* Subject Code */}
-                              <span className="font-black text-slate-950 dark:text-white text-xs sm:text-[13px] tracking-tight truncate flex items-center gap-1">
+                          <div
+                            title={`${subjFull} ${facFull ? `• ${facFull}` : ""} ${entry.roomCode ? `• Room ${entry.roomCode}` : ""}`}
+                            className={`w-full h-full min-h-[46px] rounded-lg p-1.5 flex flex-col justify-between transition-all duration-150 cursor-pointer ${
+                              visuals.cardStyle
+                            } ${
+                              isSelected
+                                ? "ring-2 ring-slate-900 dark:ring-white shadow-md scale-[1.01] z-10"
+                                : "hover:shadow-xs hover:border-slate-500 dark:hover:border-slate-400"
+                            } ${visuals.isDimmed ? "opacity-25 grayscale" : "opacity-100"}`}
+                          >
+                            {/* Top Row: Subject Code & Compact Badge */}
+                            <div className="flex items-center justify-between gap-1 w-full">
+                              <span className="font-black text-[11px] sm:text-xs tracking-tight text-slate-950 dark:text-white truncate">
                                 {entry.subjectCode}
                               </span>
 
-                              {/* Lab Span Tag */}
-                              {colSpan > 1 && (
-                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-violet-200 dark:bg-violet-900/90 text-violet-950 dark:text-violet-100 font-mono shadow-2xs flex items-center gap-0.5">
-                                  <FlaskConical className="w-2.5 h-2.5" />
-                                  {colSpan}H LAB
-                                </span>
-                              )}
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                {isLab ? (
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.2 rounded bg-purple-600 text-white shadow-2xs">
+                                    <FlaskConical className="w-2 h-2 text-white" />
+                                    LAB
+                                  </span>
+                                ) : entry.subjectType === "T" || entry.subjectCode?.includes("(T)") ? (
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.2 rounded bg-emerald-600 text-white shadow-2xs">
+                                    <Bookmark className="w-2 h-2 text-white" />
+                                    TUT
+                                  </span>
+                                ) : entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY") ? (
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.2 rounded bg-amber-600 text-white shadow-2xs">
+                                    LIB
+                                  </span>
+                                ) : (
+                                  <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded bg-blue-600 text-white shadow-2xs">
+                                    LEC
+                                  </span>
+                                )}
 
-                              {/* Clash Beacon */}
-                              {entry.hasClash && (
-                                <span className="flex h-2.5 w-2.5 relative">
-                                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
-                                </span>
-                              )}
+                                {entry.hasClash && (
+                                  <span className="flex h-2 w-2 relative">
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-red-600"></span>
+                                  </span>
+                                )}
+                              </div>
                             </div>
 
-                            {/* Center Content: View Mode dependent rendering */}
-                            {displayMode === "faculty" ? (
-                              <div className="w-full py-0.5 px-1 bg-indigo-100/90 dark:bg-indigo-950/80 rounded border border-indigo-200 dark:border-indigo-800 font-black text-indigo-950 dark:text-indigo-200 text-[10px] truncate">
-                                {mode === "faculty" ? `🎓 ${entry.sectionName || "Section"}` : `👨‍🏫 ${facShort || "Unassigned"}`}
-                              </div>
-                            ) : displayMode === "venue" ? (
-                              <div className="w-full py-0.5 px-1 bg-amber-100/90 dark:bg-amber-950/80 rounded border border-amber-200 dark:border-amber-800 font-black text-amber-950 dark:text-amber-200 text-[10px] truncate">
-                                🏢 Room {entry.roomCode || "TBD"}
-                              </div>
-                            ) : (
-                              /* Standard View: Section / Multi-Room Badge if cross-assigned */
-                              entry.sectionName && entry.sectionName !== sectionName ? (
-                                <div className="text-purple-900 dark:text-purple-200 font-black text-[9.5px] leading-none bg-purple-200/90 dark:bg-purple-950/90 px-1.5 py-0.5 rounded border border-purple-300 dark:border-purple-800 truncate max-w-full">
-                                  {entry.sectionName}
-                                </div>
-                              ) : null
-                            )}
-
-                            {/* Bottom Row: Room Code Badge + Faculty Subtext */}
-                            <div className="w-full flex items-center justify-between gap-1 text-[10px]">
+                            {/* Bottom Row: Room Code Badge & Faculty Name */}
+                            <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-slate-200/80 dark:border-slate-700/80 w-full text-[9.5px]">
                               {entry.roomCode && entry.roomCode !== "VIRTUAL_LIBRARY" ? (
-                                <span className="font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[10px] font-mono tracking-tight shadow-2xs flex items-center gap-0.5">
-                                  <Building2 className="w-2.5 h-2.5 text-slate-500" />
+                                <span className="inline-flex items-center gap-0.5 font-mono font-bold text-[9px] px-1 py-0.2 rounded bg-white/80 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 shadow-2xs shrink-0">
+                                  <Building2 className="w-2 h-2 text-slate-600 dark:text-slate-400" />
                                   {entry.roomCode}
                                 </span>
                               ) : entry.roomCode === "VIRTUAL_LIBRARY" ? (
-                                <span className="font-bold text-amber-700 dark:text-amber-300 text-[10px] italic">
+                                <span className="font-bold text-slate-900 dark:text-slate-200 text-[9px] italic">
                                   Library
                                 </span>
                               ) : <span />}
@@ -803,7 +786,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               {mode === "faculty" ? (
                                 entry.sectionName && (
                                   <span
-                                    className="text-indigo-700 dark:text-indigo-300 font-extrabold text-[10px] truncate max-w-[95px] text-right bg-indigo-50 dark:bg-indigo-950/60 px-1 py-0.5 rounded border border-indigo-200 dark:border-indigo-800"
+                                    className="text-slate-900 dark:text-white font-bold text-[9px] truncate max-w-[85px] text-right bg-white/70 dark:bg-slate-800 px-1 py-0.2 rounded border border-slate-300 dark:border-slate-600"
                                     title={entry.sectionName}
                                   >
                                     {entry.sectionName}
@@ -812,7 +795,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               ) : (
                                 facShort && displayMode !== "faculty" && (
                                   <span
-                                    className="text-slate-700 dark:text-slate-300 font-bold text-[10px] truncate max-w-[95px] text-right"
+                                    className="text-slate-900 dark:text-slate-200 font-bold text-[9.5px] truncate max-w-[85px] text-right"
                                     title={facFull}
                                   >
                                     {facShort}
@@ -822,8 +805,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             </div>
                           </div>
                         ) : (
-                          <div className="flex items-center justify-center h-full min-h-[44px] text-slate-400 dark:text-slate-500 hover:text-indigo-500 transition-colors bg-slate-50/50 dark:bg-slate-900/30 rounded-md border border-dashed border-slate-200 dark:border-slate-800 m-0.5">
-                            <span className="text-[11px] font-semibold">Free</span>
+                          <div className="w-full h-full min-h-[46px] rounded-lg flex items-center justify-center border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 text-slate-400 dark:text-slate-500 hover:border-indigo-400 hover:text-indigo-500 transition-all p-1 cursor-pointer">
+                            <span className="text-[9.5px] font-semibold tracking-wide">Free</span>
                           </div>
                         )}
                       </td>

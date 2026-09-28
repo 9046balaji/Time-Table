@@ -40,7 +40,6 @@ import {
 } from "lucide-react";
 import { Faculty, Subject, Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
-import { FacultyWorkloadStats } from "./FacultyWorkloadStats";
 import { FacultyDetailModal } from "./FacultyDetailModal";
 import { FacultyEditModal } from "./FacultyEditModal";
 
@@ -165,16 +164,6 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     return filteredFaculty[selectedFacultyIndex];
   }, [selectedFacultyIndex, filteredFaculty]);
 
-  // Executive KPI stats
-  const kpiStats = useMemo(() => {
-    const total = facultyList.length;
-    const profs = facultyList.filter(f => f.designation === "Professor").length;
-    const assoc = facultyList.filter(f => f.designation === "Associate Professor").length;
-    const asst = facultyList.filter(f => f.designation === "Assistant Professor").length;
-    const totalHours = facultyList.reduce((acc, f) => acc + (f.current_weekly_hours ?? f.hours_this_week ?? 12), 0);
-    const avgLoad = total > 0 ? (totalHours / total).toFixed(1) : "0";
-    return { total, profs, assoc, asst, avgLoad };
-  }, [facultyList]);
 
   // Fetch teaching schedule whenever selectedFaculty changes
   useEffect(() => {
@@ -345,8 +334,6 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   return (
     <div className="space-y-6">
 
-      {/* 1. EXECUTIVE HERO KPI BANNER */}
-      <FacultyWorkloadStats kpiStats={kpiStats} />
 
       {/* 2. HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -453,7 +440,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
       {/* 3. PRESENTATION LAYER (GRID CARDS OR MATRIX TABLE) */}
       {viewMode === "GRID" ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedFaculty.map((fac) => {
             const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
             const curHours = fac.current_weekly_hours ?? fac.hours_this_week ?? 12;
@@ -473,15 +460,15 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   const globalIdx = filteredFaculty.findIndex(f => f.id === fac.id);
                   setSelectedFacultyIndex(globalIdx !== -1 ? globalIdx : 0);
                 }}
-                className="group bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/60 dark:hover:border-blue-500/60 hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between"
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/60 dark:hover:border-blue-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between"
               >
                 <div>
-                  <div className="flex justify-between items-start mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/80 px-2.5 py-0.5 rounded-lg border border-blue-200 dark:border-blue-800 font-mono">
+                  <div className="flex justify-between items-start mb-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/80 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800 font-mono">
                         {empId}
                       </span>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400 font-medium">
                         {fac.designation}
                       </span>
                     </div>
@@ -492,35 +479,35 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                         handleOpenEditModal(fac);
                       }}
                       title="Quick Edit Profile"
-                      className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-all cursor-pointer"
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-all cursor-pointer"
                     >
-                      <Edit className="w-3.5 h-3.5" />
+                      <Edit className="w-3 h-3" />
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-3 mb-2">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0">
+                  <div className="flex items-center gap-2.5 mb-2">
+                    <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-[11px] flex items-center justify-center shadow-xs shrink-0">
                       {fac.name.slice(0, 2).toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <h3 className="font-bold text-slate-900 dark:text-white text-base group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
+                      <h3 className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
                         {fac.name}
                       </h3>
-                      <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                      <p className="text-[10.5px] text-slate-400 dark:text-slate-500 truncate">
                         {fac.email || "Department of ACSE"}
                       </p>
                     </div>
                   </div>
 
-                  <div className="mt-4 space-y-1.5">
-                    <div className="flex justify-between text-xs font-bold">
+                  <div className="mt-2.5 space-y-1">
+                    <div className="flex justify-between text-[11px] font-semibold">
                       <span className="text-slate-500 dark:text-slate-400">Weekly Workload</span>
-                      <span className={isOverloaded ? "text-red-600 dark:text-red-400 font-black" : isNearCap ? "text-amber-600 dark:text-amber-400 font-black" : "text-slate-800 dark:text-slate-200"}>
+                      <span className={isOverloaded ? "text-red-600 dark:text-red-400 font-bold" : isNearCap ? "text-amber-600 dark:text-amber-400 font-bold" : "text-slate-800 dark:text-slate-200 font-medium"}>
                         {curHours} / {maxHours}h ({loadPercentage}%)
                       </span>
                     </div>
 
-                    <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden p-0.5 border border-slate-200 dark:border-slate-700">
+                    <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden border border-slate-200/70 dark:border-slate-700/70">
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${
                           isOverloaded ? "bg-red-500" : isNearCap ? "bg-amber-500" : "bg-blue-600"
@@ -530,23 +517,23 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap gap-1.5">
+                  <div className="mt-2.5 flex flex-wrap gap-1">
                     {coursesList.slice(0, 4).map((course, cIdx) => (
-                      <span key={cIdx} className="text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg font-bold border border-slate-200 dark:border-slate-700">
+                      <span key={cIdx} className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold border border-slate-200/80 dark:border-slate-700/80">
                         {course}
                       </span>
                     ))}
                     {coursesList.length > 4 && (
-                      <span className="text-[11px] bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2 py-1 rounded-lg font-bold">
-                        +{coursesList.length - 4} more
+                      <span className="text-[10px] bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 rounded-md font-semibold">
+                        +{coursesList.length - 4}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-blue-600 dark:text-blue-400 font-bold group-hover:translate-x-0.5 transition-transform">
+                <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-blue-600 dark:text-blue-400 font-semibold group-hover:translate-x-0.5 transition-transform">
                   <span>Inspect Schedule Dossier</span>
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </div>
               </div>
             );

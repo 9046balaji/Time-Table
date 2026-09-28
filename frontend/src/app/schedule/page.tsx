@@ -43,7 +43,6 @@ import { FacultyScheduleView } from "@/components/schedule/FacultyScheduleView";
 import { FreeVenueInspector } from "@/components/schedule/FreeVenueInspector";
 import { VenueInspectorView } from "@/components/schedule/VenueInspectorView";
 import { ScheduleToolbar } from "@/components/schedule/ScheduleToolbar";
-import { SectionSolverRibbon } from "@/components/schedule/SectionSolverRibbon";
 import { StackScheduleView } from "@/components/schedule/StackScheduleView";
 import {
   mapRawSlotsToSlotEntries,
@@ -59,7 +58,6 @@ const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
 export default function SchedulePage() {
   const [selectedSection, setSelectedSection] = useState("II AIML-A");
   const [compareSection, setCompareSection] = useState("II AIML-B");
-  const [compareViewType, setCompareViewType] = useState<'interleaved' | 'sideBySide'>('interleaved');
   const [selectedCohort, setSelectedCohort] = useState("II_AIML");
   const [entries, setEntries] = useState<SlotEntry[]>([]);
   const [compareEntries, setCompareEntries] = useState<SlotEntry[]>([]);
@@ -749,13 +747,7 @@ export default function SchedulePage() {
 
       {/* MODE 1: SINGLE SECTION MATRIX GRID — FULL 100% WIDTH */}
       {mode === 'matrix' && (
-        <div className="space-y-5 w-full">
-          <SectionSolverRibbon
-            selectedSection={selectedSection}
-            entries={activeEntries}
-            solverState={solverState}
-            onRunSolver={startSolver}
-          />
+        <div className="space-y-4 w-full">
 
           {/* Full-Width Master Timetable Matrix */}
           <div className="w-full">
@@ -803,8 +795,6 @@ export default function SchedulePage() {
           setCompareSection={setCompareSection}
           entries={activeEntries}
           compareEntries={activeCompareEntries}
-          compareViewType={compareViewType}
-          setCompareViewType={setCompareViewType}
           comparisonInsights={comparisonInsights}
           onCellClick={handleCellClick}
           versions={versions}
