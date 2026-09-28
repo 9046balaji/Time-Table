@@ -401,56 +401,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       };
     }
 
-    const isLab = entry.subjectType === "P" || entry.subjectCode?.includes("(P)");
-    const isTutorial = entry.subjectType === "T" || entry.subjectCode?.includes("(T)");
-    const isLibrary = entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY");
-    const isSpecial = ["MINORS_HONORS", "SL_EL", "OE", "CRT", "IDP"].includes(entry.subjectType);
-
-    if (isLab) {
-      return {
-        cardStyle: "bg-indigo-50/40 dark:bg-indigo-950/25 border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700",
-        badgeStyle: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/80 font-bold",
-        type: "LAB",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isTutorial) {
-      return {
-        cardStyle: "bg-teal-50/40 dark:bg-teal-950/25 border border-teal-200/80 dark:border-teal-800/60 shadow-2xs hover:border-teal-300 dark:hover:border-teal-700",
-        badgeStyle: "bg-teal-100 text-teal-700 dark:bg-teal-950/80 dark:text-teal-300 border border-teal-200/80 dark:border-teal-800/80 font-bold",
-        type: "TUTORIAL",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isLibrary) {
-      return {
-        cardStyle: "bg-amber-50/40 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 shadow-2xs hover:border-amber-300 dark:hover:border-amber-700",
-        badgeStyle: "bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/80 font-bold",
-        type: "LIBRARY",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isSpecial) {
-      return {
-        cardStyle: "bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 shadow-2xs hover:border-slate-300",
-        badgeStyle: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold",
-        type: "SPECIAL",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    // Standard Theory Lecture (LEC) - Crisp Clean Card & Sky Blue Badge
+    // Pure white background, high-contrast black text, clean neutral borders
     return {
-      cardStyle: "bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700",
-      badgeStyle: "bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/60 font-bold",
-      type: "LECTURE",
+      cardStyle: "bg-white dark:bg-slate-900 border border-slate-300/90 dark:border-slate-700 shadow-2xs hover:border-slate-900 dark:hover:border-white",
+      badgeStyle: "bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white border border-slate-300 dark:border-slate-600 font-bold",
+      type: isLab ? "LAB" : isTutorial ? "TUTORIAL" : isLibrary ? "LIBRARY" : isSpecial ? "SPECIAL" : "LECTURE",
       isDimmed,
       isHighlighted,
     };
@@ -603,44 +558,44 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           </colgroup>
           <thead>
             {/* Period Header Row */}
-            <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-center font-bold">
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-400 font-extrabold">
+            <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-700 text-slate-950 dark:text-white text-center font-bold">
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] uppercase tracking-wider text-slate-900 dark:text-white font-black">
                 DAY
               </th>
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 text-xs font-black">P1</th>
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 text-xs font-black">P2</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800 bg-amber-50/70 dark:bg-amber-950/20 text-[9px] text-amber-700 dark:text-amber-400 font-bold uppercase tracking-widest">
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P1</th>
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P2</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[9px] text-slate-800 dark:text-slate-200 font-black uppercase tracking-widest">
                 BRK
               </th>
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 text-xs font-black">P3</th>
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 text-xs font-black">P4</th>
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 text-xs font-black">P5</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800 bg-indigo-50/70 dark:bg-indigo-950/20 text-[9px] text-indigo-700 dark:text-indigo-400 font-bold uppercase tracking-widest">
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P3</th>
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P4</th>
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P5</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[9px] text-slate-800 dark:text-slate-200 font-black uppercase tracking-widest">
                 LUNCH
               </th>
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 text-xs font-black">P6</th>
-              <th className="py-2 px-1 border-r border-slate-200 dark:border-slate-800 text-xs font-black">P7</th>
-              <th className="py-2 px-1 text-xs font-black">P8</th>
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P6</th>
+              <th className="py-2 px-1 border-r border-slate-300 dark:border-slate-700 text-xs font-black text-slate-950 dark:text-white">P7</th>
+              <th className="py-2 px-1 text-xs font-black text-slate-950 dark:text-white">P8</th>
             </tr>
 
             {/* Time Breakdown Subheader */}
-            <tr className="bg-slate-100/50 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800 text-[9px] font-mono text-slate-400 dark:text-slate-500 text-center">
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-400 font-medium">
+            <tr className="bg-white dark:bg-slate-900/60 border-b border-slate-300 dark:border-slate-700 text-[9px] font-mono text-slate-600 dark:text-slate-400 text-center">
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 font-bold">
                 TIME
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800">08:15–09:05</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800">09:05–09:55</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800 bg-amber-50/40 dark:bg-amber-950/10 text-[8px] text-amber-600 dark:text-amber-400">
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">08:15–09:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">09:05–09:55</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[8px] text-slate-600 dark:text-slate-400">
                 09:55
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800">10:10–11:00</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800">11:00–11:50</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800">11:50–12:40</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800 bg-indigo-50/40 dark:bg-indigo-950/10 text-[8px] text-indigo-600 dark:text-indigo-400">
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">10:10–11:00</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:00–11:50</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:50–12:40</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[8px] text-slate-600 dark:text-slate-400">
                 12:40
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800">01:40–02:30</th>
-              <th className="py-1 px-0.5 border-r border-slate-200 dark:border-slate-800">02:30–03:20</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">01:40–02:30</th>
+              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">02:30–03:20</th>
               <th className="py-1 px-0.5">03:20–04:05</th>
             </tr>
           </thead>
@@ -648,32 +603,24 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
             {DAYS.map((dayObj) => {
               const day = dayObj.code;
-              let skipPeriods = 0;
               return (
-                <tr key={day} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50/40 dark:hover:bg-slate-900/20 transition-colors">
+                <tr key={day} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
                   
                   {/* Leftmost Day Column - Short name only (MON, TUE, WED, etc.) */}
-                  <td className="p-1.5 border-r border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 text-center font-black">
+                  <td className="p-1.5 border-r border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-950 dark:text-white text-center font-black">
                     <span className="text-xs font-black tracking-tight">{day}</span>
                   </td>
 
                   {PERIODS.map((p, pIdx) => {
                     // Spanning Break & Lunch Columns - Clean minimal separator
                     if ("isBreak" in p && p.isBreak) {
-                      const isLunch = p.label === "LUNCH";
                       return (
                         <td
                           key={pIdx}
-                          className={`border-r border-b border-slate-200 dark:border-slate-800 text-center align-middle p-0 select-none ${
-                            isLunch
-                              ? "bg-indigo-50/40 dark:bg-indigo-950/20"
-                              : "bg-amber-50/40 dark:bg-amber-950/20"
-                          }`}
+                          className="border-r border-b border-slate-200 dark:border-slate-800 text-center align-middle p-0 select-none bg-slate-50/60 dark:bg-slate-900/30"
                         >
                           <div className="h-full min-h-[46px] flex items-center justify-center">
-                            <span className={`w-1 h-3 rounded-full ${
-                              isLunch ? "bg-indigo-300 dark:bg-indigo-800" : "bg-amber-300 dark:bg-amber-800"
-                            }`} />
+                            <span className="w-1 h-3 rounded-full bg-slate-300 dark:bg-slate-700" />
                           </div>
                         </td>
                       );
@@ -717,7 +664,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             onCellClick?.(newSlot);
                           }
                         }}
-                        className={`border-r border-b border-slate-200/90 dark:border-slate-800/90 p-1 align-top bg-slate-50/20 dark:bg-slate-950/40 relative select-none ${heightClass}`}
+                        className={`border-r border-b border-slate-200 dark:border-slate-800 p-1 align-top bg-white dark:bg-slate-950 relative select-none ${heightClass}`}
                       >
                         {entry ? (
                           <div
@@ -726,33 +673,33 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               visuals.cardStyle
                             } ${
                               isSelected
-                                ? "ring-2 ring-blue-500 shadow-md scale-[1.01] z-10"
-                                : "hover:shadow-sm hover:border-blue-400 dark:hover:border-blue-500"
+                                ? "ring-2 ring-slate-900 dark:ring-white shadow-md scale-[1.01] z-10"
+                                : "hover:shadow-xs hover:border-slate-500 dark:hover:border-slate-400"
                             } ${visuals.isDimmed ? "opacity-25 grayscale" : "opacity-100"}`}
                           >
                             {/* Top Row: Subject Code & Compact Badge */}
                             <div className="flex items-center justify-between gap-1 w-full">
-                              <span className="font-black text-[11px] sm:text-xs tracking-tight text-slate-900 dark:text-white truncate">
+                              <span className="font-black text-[11px] sm:text-xs tracking-tight text-slate-950 dark:text-white truncate">
                                 {entry.subjectCode}
                               </span>
 
                               <div className="flex items-center gap-0.5 shrink-0">
                                 {isLab ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/80">
-                                    <FlaskConical className="w-2 h-2 text-indigo-600 dark:text-indigo-400" />
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600">
+                                    <FlaskConical className="w-2 h-2 text-slate-700 dark:text-slate-300" />
                                     LAB
                                   </span>
                                 ) : entry.subjectType === "T" || entry.subjectCode?.includes("(T)") ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1 py-0.2 rounded bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200/80 dark:border-teal-800/60">
-                                    <Bookmark className="w-2 h-2 text-teal-600 dark:text-teal-400" />
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600">
+                                    <Bookmark className="w-2 h-2 text-slate-700 dark:text-slate-300" />
                                     TUT
                                   </span>
                                 ) : entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-bold px-1 py-0.2 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60">
+                                  <span className="inline-flex items-center text-[8.5px] font-bold px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600">
                                     LIB
                                   </span>
                                 ) : (
-                                  <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/60">
+                                  <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600">
                                     LEC
                                   </span>
                                 )}
@@ -767,14 +714,14 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             </div>
 
                             {/* Bottom Row: Room Code Badge & Faculty Name */}
-                            <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-slate-200/40 dark:border-slate-800/40 w-full text-[9.5px]">
+                            <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-slate-200 dark:border-slate-700 w-full text-[9.5px]">
                               {entry.roomCode && entry.roomCode !== "VIRTUAL_LIBRARY" ? (
-                                <span className="inline-flex items-center gap-0.5 font-mono font-bold text-[9px] px-1 py-0.2 rounded bg-white/90 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 shadow-2xs shrink-0">
-                                  <Building2 className="w-2 h-2 text-slate-400" />
+                                <span className="inline-flex items-center gap-0.5 font-mono font-bold text-[9px] px-1 py-0.2 rounded bg-slate-50 dark:bg-slate-800 text-slate-950 dark:text-white border border-slate-300 dark:border-slate-600 shadow-2xs shrink-0">
+                                  <Building2 className="w-2 h-2 text-slate-600 dark:text-slate-400" />
                                   {entry.roomCode}
                                 </span>
                               ) : entry.roomCode === "VIRTUAL_LIBRARY" ? (
-                                <span className="font-bold text-amber-600 dark:text-amber-400 text-[9px] italic">
+                                <span className="font-bold text-slate-900 dark:text-slate-200 text-[9px] italic">
                                   Library
                                 </span>
                               ) : <span />}
@@ -782,7 +729,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               {mode === "faculty" ? (
                                 entry.sectionName && (
                                   <span
-                                    className="text-indigo-700 dark:text-indigo-300 font-bold text-[9px] truncate max-w-[85px] text-right bg-indigo-50 dark:bg-indigo-950/60 px-1 py-0.2 rounded border border-indigo-200 dark:border-indigo-800"
+                                    className="text-slate-900 dark:text-white font-bold text-[9px] truncate max-w-[85px] text-right bg-slate-100 dark:bg-slate-800 px-1 py-0.2 rounded border border-slate-300 dark:border-slate-600"
                                     title={entry.sectionName}
                                   >
                                     {entry.sectionName}
@@ -791,7 +738,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               ) : (
                                 facShort && displayMode !== "faculty" && (
                                   <span
-                                    className="text-slate-600 dark:text-slate-300 font-semibold text-[9.5px] truncate max-w-[85px] text-right"
+                                    className="text-slate-900 dark:text-slate-200 font-bold text-[9.5px] truncate max-w-[85px] text-right"
                                     title={facFull}
                                   >
                                     {facShort}
@@ -801,7 +748,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             </div>
                           </div>
                         ) : (
-                          <div className="w-full h-full min-h-[46px] rounded-lg flex items-center justify-center border border-dashed border-slate-200 dark:border-slate-800/70 bg-slate-50/30 dark:bg-slate-900/20 text-slate-400 dark:text-slate-500 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 hover:border-blue-300 dark:hover:border-blue-700 hover:text-blue-600 dark:hover:text-blue-400 transition-all p-1 cursor-pointer">
+                          <div className="w-full h-full min-h-[46px] rounded-lg flex items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 hover:border-slate-600 transition-all p-1 cursor-pointer">
                             <span className="text-[9.5px] font-medium tracking-wide">Free</span>
                           </div>
                         )}
