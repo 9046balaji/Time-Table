@@ -134,6 +134,22 @@ export interface CourseAssignmentInput {
   continuous_slots?: number;
 }
 
+export interface WorkingVersionSummary {
+  version_id?: number | null;
+  version_label?: string | null;
+  total_sections: number;
+  scheduled_sections: Array<{
+    name: string;
+    slots_count?: number;
+    slots?: number;
+  }>;
+  available_sections: string[];
+  pending_sections: string[];
+  total_entries: number;
+  is_current?: boolean;
+  notes?: string | null;
+}
+
 export interface TimetableGenerationRequest {
   branch: string;
   year_level: string;
@@ -145,6 +161,11 @@ export interface TimetableGenerationRequest {
   p1_lab_priority?: boolean;
   gpu_lab_routing?: boolean;
   assignments: CourseAssignmentInput[];
+  // Incremental generation controls
+  generation_mode?: "incremental" | "fresh";
+  is_incremental?: boolean;
+  target_version_id?: number | null;
+  branch_new_version?: boolean;
 }
 
 export interface WizardGenerationResponse {
@@ -156,6 +177,11 @@ export interface WizardGenerationResponse {
   message: string;
   version_id?: number;
   laya_hints_count?: number;
+  generation_mode?: string;
+  locked_sections_count?: number;
+  locked_sections?: string[];
+  newly_scheduled_sections?: string[];
+  total_version_sections?: number;
   agent_audit?: {
     critiques_count: number;
     hard_vetoes: number;
@@ -164,6 +190,7 @@ export interface WizardGenerationResponse {
     consensus?: string;
   };
   excel_file_name?: string;
+  executive_synthesis?: Record<string, any>;
   entries: Array<{
     section_id: string;
     subject_id: string;
@@ -199,4 +226,7 @@ export interface WizardDefaultsResponse {
   sections: Array<string | Section>;
   rooms: Room[];
   curricula: Record<string, CourseAssignmentInput[]>;
+  section_curricula?: Record<string, CourseAssignmentInput[]>;
+  section_core_counts?: Record<string, number>;
 }
+

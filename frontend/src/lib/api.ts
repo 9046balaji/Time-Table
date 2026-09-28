@@ -12,7 +12,8 @@ import {
   ValidationMoveResult,
   TimetableVersionInfo,
   CohortGroupInfo,
-  WizardDefaultsResponse
+  WizardDefaultsResponse,
+  WorkingVersionSummary
 } from './types';
 
 export function getApiBaseUrl(): string {
@@ -210,6 +211,8 @@ export const timetableApi = {
     invalidateApiCache();
     return api.post<WizardGenerationResponse>('/api/v1/solve/generate-from-wizard', payload);
   },
+  getWorkingVersionSummary: () =>
+    cachedGet<WorkingVersionSummary>('/api/v1/solve/working-version-summary', 3000),
   exportExcel: (versionId: number = 46) =>
     api.post(`/api/v1/export/excel?version_id=${versionId}`, {}, { responseType: 'blob' }),
   getCohortGroups: () =>
