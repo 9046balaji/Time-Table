@@ -408,8 +408,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isLab) {
       return {
-        cardStyle: "bg-gradient-to-br from-purple-500/10 via-fuchsia-500/5 to-slate-900/5 dark:from-purple-950/60 dark:via-slate-900 dark:to-fuchsia-950/30 border border-purple-200/90 dark:border-purple-800/70 shadow-xs",
-        badgeStyle: "bg-purple-600 text-white font-bold shadow-xs",
+        cardStyle: "bg-indigo-50/40 dark:bg-indigo-950/25 border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700",
+        badgeStyle: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/80 font-bold",
         type: "LAB",
         isDimmed,
         isHighlighted,
@@ -418,8 +418,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isTutorial) {
       return {
-        cardStyle: "bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-slate-900/5 dark:from-emerald-950/60 dark:via-slate-900 dark:to-teal-950/30 border border-emerald-200/90 dark:border-emerald-800/70 shadow-xs",
-        badgeStyle: "bg-emerald-600 text-white font-bold shadow-xs",
+        cardStyle: "bg-teal-50/40 dark:bg-teal-950/25 border border-teal-200/80 dark:border-teal-800/60 shadow-2xs hover:border-teal-300 dark:hover:border-teal-700",
+        badgeStyle: "bg-teal-100 text-teal-700 dark:bg-teal-950/80 dark:text-teal-300 border border-teal-200/80 dark:border-teal-800/80 font-bold",
         type: "TUTORIAL",
         isDimmed,
         isHighlighted,
@@ -428,8 +428,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isLibrary) {
       return {
-        cardStyle: "bg-gradient-to-br from-amber-500/10 via-orange-500/5 to-slate-900/5 dark:from-amber-950/60 dark:via-slate-900 dark:to-orange-950/30 border border-amber-200/90 dark:border-amber-800/70 shadow-xs",
-        badgeStyle: "bg-amber-600 text-white font-bold shadow-xs",
+        cardStyle: "bg-amber-50/40 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 shadow-2xs hover:border-amber-300 dark:hover:border-amber-700",
+        badgeStyle: "bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/80 font-bold",
         type: "LIBRARY",
         isDimmed,
         isHighlighted,
@@ -438,18 +438,18 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     if (isSpecial) {
       return {
-        cardStyle: "bg-gradient-to-br from-indigo-500/10 via-sky-500/5 to-slate-900/5 dark:from-indigo-950/60 dark:via-slate-900 dark:to-sky-950/30 border border-indigo-200/90 dark:border-indigo-800/70 shadow-xs",
-        badgeStyle: "bg-indigo-600 text-white font-bold shadow-xs",
+        cardStyle: "bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 shadow-2xs hover:border-slate-300",
+        badgeStyle: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold",
         type: "SPECIAL",
         isDimmed,
         isHighlighted,
       };
     }
 
-    // Standard Theory Lecture
+    // Standard Theory Lecture (LEC) - Crisp Clean Card & Sky Blue Badge
     return {
-      cardStyle: "bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-slate-900/5 dark:from-blue-950/60 dark:via-slate-900 dark:to-indigo-950/30 border border-blue-200/90 dark:border-blue-800/70 shadow-xs",
-      badgeStyle: "bg-blue-600 text-white font-bold shadow-xs",
+      cardStyle: "bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700",
+      badgeStyle: "bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/60 font-bold",
       type: "LECTURE",
       isDimmed,
       isHighlighted,
@@ -738,21 +738,21 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
                               <div className="flex items-center gap-0.5 shrink-0">
                                 {isLab ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-purple-600 text-white shadow-2xs">
-                                    <FlaskConical className="w-2 h-2" />
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/80">
+                                    <FlaskConical className="w-2 h-2 text-indigo-600 dark:text-indigo-400" />
                                     LAB
                                   </span>
                                 ) : entry.subjectType === "T" || entry.subjectCode?.includes("(T)") ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1 py-0.2 rounded bg-emerald-600 text-white">
-                                    <Bookmark className="w-2 h-2" />
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1 py-0.2 rounded bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200/80 dark:border-teal-800/60">
+                                    <Bookmark className="w-2 h-2 text-teal-600 dark:text-teal-400" />
                                     TUT
                                   </span>
                                 ) : entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-bold px-1 py-0.2 rounded bg-amber-600 text-white">
+                                  <span className="inline-flex items-center text-[8.5px] font-bold px-1 py-0.2 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60">
                                     LIB
                                   </span>
                                 ) : (
-                                  <span className="text-[8.5px] font-bold px-1 py-0.2 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300">
+                                  <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/60">
                                     LEC
                                   </span>
                                 )}
