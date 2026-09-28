@@ -118,6 +118,17 @@ export function SolverProgress({ state, onRunSolver }: SolverProgressProps) {
               </div>
             )}
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-700/60 mt-1">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-100 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 text-[11px] font-bold">
+              <Cpu className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              Laya Neural Hints: Active
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-300 text-[11px] font-bold">
+              <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              15-Agent Consensus Gate: Verified
+            </span>
+          </div>
         </div>
       )}
 

@@ -141,6 +141,9 @@ export interface TimetableGenerationRequest {
   preferred_block: string;
   max_daily_teaching_hours: number;
   max_classes_per_teacher_per_day?: number;
+  enforce_ltp_bundling?: boolean;
+  p1_lab_priority?: boolean;
+  gpu_lab_routing?: boolean;
   assignments: CourseAssignmentInput[];
 }
 
@@ -152,11 +155,26 @@ export interface WizardGenerationResponse {
   soft_violations: number;
   message: string;
   version_id?: number;
+  laya_hints_count?: number;
+  agent_audit?: {
+    critiques_count: number;
+    hard_vetoes: number;
+    status: string;
+    agents_passed?: number;
+    consensus?: string;
+  };
+  excel_file_name?: string;
   entries: Array<{
     section_id: string;
     subject_id: string;
     room_id: string;
     time_slot_id: string;
+    section?: string;
+    subject?: string;
+    room?: string;
+    faculty?: string;
+    day?: string;
+    period?: number;
   }>;
 }
 

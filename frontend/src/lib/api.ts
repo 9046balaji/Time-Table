@@ -25,7 +25,7 @@ export function getApiBaseUrl(): string {
     }
     return window.location.origin;
   }
-  return 'http://127.0.0.1:8000';
+  return process.env.INTERNAL_BACKEND_URL || 'http://backend:8000';
 }
 
 export function getWsBaseUrl(): string {
@@ -39,7 +39,7 @@ export function getWsBaseUrl(): string {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${protocol}//${window.location.host}`;
   }
-  return 'ws://127.0.0.1:8000';
+  return process.env.INTERNAL_WS_URL || 'ws://backend:8000';
 }
 
 const api = axios.create({
@@ -124,7 +124,7 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/sections');
     return api.delete(`/api/v1/configure/sections/${id}`);
   },
-  getSectionTimetable: (sectionName: string, versionId: number = 5) =>
+  getSectionTimetable: (sectionName: string, versionId: number = 46) =>
     api.get(`/api/v1/timetable/version/${versionId}`, { params: { section_name: sectionName } }),
   getFaculty: () => cachedGet<Faculty[]>('/api/v1/configure/faculty'),
   getRooms: () => cachedGet<Room[]>('/api/v1/configure/rooms'),
@@ -185,16 +185,16 @@ export const timetableApi = {
   },
 
   getVersions: () => cachedGet<TimetableVersionInfo[]>('/api/v1/timetable/versions', 10000),
-  getTimetable: (versionId: number = 5, sectionName?: string) =>
+  getTimetable: (versionId: number = 46, sectionName?: string) =>
     api.get(`/api/v1/timetable/version/${versionId}`, { params: { section_name: sectionName } }),
-  validate: (versionId: number = 5) => api.get<ValidationReport>(`/api/v1/validate/${versionId}`),
+  validate: (versionId: number = 46) => api.get<ValidationReport>(`/api/v1/validate/${versionId}`),
   validateSlotMove: (req: DragDropSwapRequest) =>
     api.post<ValidationMoveResult>('/api/v1/timetable/validate-move', req),
   updateSlotAssignment: (entryId: string | number, newTimeSlotId: number, newRoomId?: number) => {
     invalidateApiCache('/api/v1/timetable');
     return api.post('/api/v1/timetable/update-slot', { entry_id: entryId, time_slot_id: newTimeSlotId, room_id: newRoomId });
   },
-  deleteSlot: (entryId: string | number, versionId: number = 5) => {
+  deleteSlot: (entryId: string | number, versionId: number = 46) => {
     invalidateApiCache('/api/v1/timetable');
     return api.delete(`/api/v1/timetable/slot/${entryId}?version_id=${versionId}`);
   },
@@ -210,41 +210,41 @@ export const timetableApi = {
     invalidateApiCache();
     return api.post<WizardGenerationResponse>('/api/v1/solve/generate-from-wizard', payload);
   },
-  exportExcel: (versionId: number = 5) =>
+  exportExcel: (versionId: number = 46) =>
     api.post(`/api/v1/export/excel?version_id=${versionId}`, {}, { responseType: 'blob' }),
   getCohortGroups: () =>
     cachedGet<CohortGroupInfo[]>('/api/v1/export/excel/cohorts', 60000),
-  exportCohortExcel: (cohortKey: string, versionId: number = 5) =>
+  exportCohortExcel: (cohortKey: string, versionId: number = 46) =>
     api.post(`/api/v1/export/excel/cohort/${cohortKey}?version_id=${versionId}`, {}, { responseType: 'blob' }),
-  exportMinorsHonorsExcel: (versionId: number = 5) =>
+  exportMinorsHonorsExcel: (versionId: number = 46) =>
     api.post(`/api/v1/export/excel/minors-honors?version_id=${versionId}`, {}, { responseType: 'blob' }),
-  exportSectionPdfs: (versionId: number = 5) =>
+  exportSectionPdfs: (versionId: number = 46) =>
     api.post(`/api/v1/export/pdf/sections?version_id=${versionId}`, {}, { responseType: 'blob' }),
-  exportFacultyPdfs: (versionId: number = 5) =>
+  exportFacultyPdfs: (versionId: number = 46) =>
     api.post(`/api/v1/export/pdf/faculty?version_id=${versionId}`, {}, { responseType: 'blob' }),
-  exportFacultyPdf: (versionId: number = 5) =>
+  exportFacultyPdf: (versionId: number = 46) =>
     api.post(`/api/v1/export/pdf/faculty?version_id=${versionId}`, {}, { responseType: 'blob' }),
-  getFacultyTimetable: (facultyId: number, versionId: number = 5) =>
+  getFacultyTimetable: (facultyId: number, versionId: number = 46) =>
     api.get(`/api/v1/timetable/faculty/${facultyId}`, { params: { version_id: versionId } }),
-  getRoomTimetable: (roomCode: string, versionId: number = 5) =>
+  getRoomTimetable: (roomCode: string, versionId: number = 46) =>
     api.get(`/api/v1/timetable/room/${roomCode}`, { params: { version_id: versionId } }),
-  exportSingleFacultyPdf: (facultyId: number, versionId: number = 5) =>
+  exportSingleFacultyPdf: (facultyId: number, versionId: number = 46) =>
     api.get(`/api/v1/export/pdf/faculty/${facultyId}`, { params: { version_id: versionId }, responseType: 'blob' }),
   syncSmartClass: () => api.post('/api/v1/timetable/sync-master'),
   updateSlot: (data: unknown) => {
     invalidateApiCache('/api/v1/timetable');
     return api.post('/api/v1/timetable/update-slot', data);
   },
-  exportJson: (versionId: number = 5) => api.get(`/api/v1/export/json?version_id=${versionId}`),
-  exportRoomUtilization: (versionId: number = 5) =>
+  exportJson: (versionId: number = 46) => api.get(`/api/v1/export/json?version_id=${versionId}`),
+  exportRoomUtilization: (versionId: number = 46) =>
     api.get(`/api/v1/export/room-utilization?version_id=${versionId}`, { responseType: 'blob' }),
-  exportMasterIcal: (versionId: number = 5) =>
+  exportMasterIcal: (versionId: number = 46) =>
     api.get(`/api/v1/export/ical/master`, { params: { version_id: versionId }, responseType: 'blob' }),
-  exportCohortIcal: (cohortKey: string, versionId: number = 5) =>
+  exportCohortIcal: (cohortKey: string, versionId: number = 46) =>
     api.get(`/api/v1/export/ical/cohort/${cohortKey}`, { params: { version_id: versionId }, responseType: 'blob' }),
-  exportSectionIcal: (sectionIdentifier: string, versionId: number = 5) =>
+  exportSectionIcal: (sectionIdentifier: string, versionId: number = 46) =>
     api.get(`/api/v1/export/ical/section/${sectionIdentifier}`, { params: { version_id: versionId }, responseType: 'blob' }),
-  exportFacultyIcal: (facultyId: number, versionId: number = 5) =>
+  exportFacultyIcal: (facultyId: number, versionId: number = 46) =>
     api.get(`/api/v1/export/ical/faculty/${facultyId}`, { params: { version_id: versionId }, responseType: 'blob' }),
   getTelemetryMetrics: () => api.get('/api/v1/telemetry/metrics'),
 };

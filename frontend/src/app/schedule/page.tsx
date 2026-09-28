@@ -149,16 +149,19 @@ export default function SchedulePage() {
     timetableApi.getVersions()
       .then(res => {
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [
-          { id: 12, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline imported from V5 Excel dataset' },
-          { id: 13, version_label: 'V3', effective_date: '13-07-2026', hard_violations_count: 64, notes: 'Previous revision imported from V3 Excel dataset' }
+          { id: 46, version_label: 'V7', effective_date: '17-08-2026', hard_violations_count: 14, notes: 'Official VFSTR ACSE Timetable Version 7 (W.e.f 17-08-2026)', slots_count: 1667 }
         ];
 
-        // Sort versions so primary full baselines (V5, V3) or versions with most slots appear first
+        // Sort versions: V7 first (latest official), then V5, V3, then by slot count desc
         const sortedVersions = [...vList].sort((a: any, b: any) => {
-          if (a.version_label === 'V5' || a.id === 12) return -1;
-          if (b.version_label === 'V5' || b.id === 12) return 1;
-          if (a.version_label === 'V3' || a.id === 13) return -1;
-          if (b.version_label === 'V3' || b.id === 13) return 1;
+          if (a.version_label === 'V7') return -1;
+          if (b.version_label === 'V7') return 1;
+          if (a.is_active && !b.is_active) return -1;
+          if (!a.is_active && b.is_active) return 1;
+          if (a.version_label === 'V5') return -1;
+          if (b.version_label === 'V5') return 1;
+          if (a.version_label === 'V3') return -1;
+          if (b.version_label === 'V3') return 1;
           return (b.slots_count || 0) - (a.slots_count || 0);
         });
         setVersions(sortedVersions);
@@ -170,14 +173,15 @@ export default function SchedulePage() {
             return;
           }
         }
-        const v5 = sortedVersions.find((v: any) => v.version_label === 'V5' || v.id === 12);
-        setSelectedVersionId(v5 ? v5.id : sortedVersions[0].id);
+        // Default: V7 (latest official), or first active version with most slots
+        const v7 = sortedVersions.find((v: any) => v.version_label === 'V7' || v.is_active);
+        setSelectedVersionId(v7 ? v7.id : sortedVersions[0].id);
       })
       .catch(() => {
         setVersions([
-          { id: 12, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline' }
+          { id: 46, version_label: 'V7', effective_date: '17-08-2026', hard_violations_count: 14, notes: 'Official VFSTR ACSE Timetable V7', slots_count: 1667 }
         ]);
-        setSelectedVersionId(12);
+        setSelectedVersionId(46);
       });
 
     timetableApi.getFaculty().then(res => {
