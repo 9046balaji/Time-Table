@@ -19,9 +19,9 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set) => ({
-  selectedSection: 'II AIML-A',
-  selectedCohort: 'II_AIML',
-  selectedVersionId: 5,
+  selectedSection: '',        // populated on mount from /api/v1/sections
+  selectedCohort: '',         // populated on mount from /api/v1/sections
+  selectedVersionId: 0,       // populated on mount from /api/v1/versions
   viewMode: 'matrix',
   selectedFacultyId: null,
 

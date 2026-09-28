@@ -142,18 +142,9 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     },
   ], [navigateTo]);
 
-  // Dynamic Section items
+  // Dynamic Section items — 100% from DB via props, no hardcoded fallback
   const sectionItems: CommandItem[] = useMemo(() => {
-    const defaultSecs = [
-      { name: "II AIML-A", year: "II Year", branch: "AIML" },
-      { name: "II AIML-B", year: "II Year", branch: "AIML" },
-      { name: "III AIML-A", year: "III Year", branch: "AIML" },
-      { name: "IV AIML-A", year: "IV Year", branch: "AIML" },
-      { name: "II CS-A", year: "II Year", branch: "CS" },
-      { name: "II DS-A", year: "II Year", branch: "DS" },
-    ];
-    const source = sections.length > 0 ? sections : defaultSecs;
-    return source.slice(0, 15).map((s: any, idx: number) => {
+    return sections.slice(0, 15).map((s: any, idx: number) => {
       const sName = typeof s === 'string' ? s : (s.name || s.section_name || `Section ${idx+1}`);
       return {
         id: `sec-${idx}`,

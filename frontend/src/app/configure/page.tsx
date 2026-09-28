@@ -98,39 +98,14 @@ export default function ConfigurePage() {
       const rawSubjs = Array.isArray(subRes.data) ? subRes.data : (subRes.data as any)?.items || [];
       const rawSecs = Array.isArray(secRes.data) ? secRes.data : (secRes.data as any)?.items || [];
 
-      const initialFaculty: Faculty[] = rawFacs.length > 0 ? rawFacs : [
-        { id: 1, name: "Dr. S. Srikantha Reddy", employee_id: "FAC-101", designation: "Associate Professor", max_hours_per_week: 14, max_daily_classes: 5, is_external: false, availability: {} },
-        { id: 2, name: "DR. ANKAMMA RAO MALLELA", employee_id: "FAC-102", designation: "Professor", max_hours_per_week: 12, max_daily_classes: 4, is_external: false, availability: {} },
-        { id: 3, name: "DR. P. Kalpana", employee_id: "FAC-103", designation: "Professor", max_hours_per_week: 12, max_daily_classes: 4, is_external: false, availability: {} },
-        { id: 4, name: "Dr. B. Sudha Rani", employee_id: "FAC-104", designation: "Professor", max_hours_per_week: 12, max_daily_classes: 4, is_external: false, availability: {} },
-        { id: 5, name: "Ms. P. Seetha Lakshmi", employee_id: "FAC-105", designation: "Assistant Professor", max_hours_per_week: 16, max_daily_classes: 5, is_external: false, availability: {} },
-      ];
-
-      const initialRooms: Room[] = rawRooms.length > 0 ? rawRooms : [
-        { id: 1, code: "601", room_type: "classroom", capacity: 66, floor: "6", block: "Aryabhatta Bhavan / U-Block", gpu_capable: false, is_available: true },
-        { id: 2, code: "604", room_type: "computer_lab", capacity: 60, floor: "6", block: "Aryabhatta Bhavan / U-Block", gpu_capable: false, is_available: true },
-        { id: 3, code: "AFTF-12", room_type: "gpu_lab", capacity: 72, floor: "AFTF", block: "Aryabhatta Bhavan / U-Block", gpu_capable: true, is_available: true },
-      ];
-
-      const initialSubjects: Subject[] = rawSubjs.length > 0 ? rawSubjs : [
-        { id: 1, code: "DS", full_name: "Data Structures", lecture_hours: 3, tutorial_hours: 1, lab_hours: 0, is_lab: false, gpu_required: false, slot_type: "L" },
-        { id: 2, code: "DS(P)", full_name: "Data Structures Lab", lecture_hours: 0, tutorial_hours: 0, lab_hours: 2, is_lab: true, gpu_required: false, slot_type: "P", requires_consecutive: 2 },
-        { id: 3, code: "AI", full_name: "Artificial Intelligence", lecture_hours: 3, tutorial_hours: 0, lab_hours: 0, is_lab: false, gpu_required: false, slot_type: "L" },
-      ];
-
-      const sectionsData: Section[] = rawSecs.length > 0 ? rawSecs : [
-        { id: 1, name: "II AIML-A", label: "A", year_level: 2, strength: 66, is_active: true },
-        { id: 2, name: "II AIML-B", label: "B", year_level: 2, strength: 66, is_active: true },
-        { id: 3, name: "III AIML-A", label: "A", year_level: 3, strength: 66, is_active: true },
-      ];
-
-      setFacultyList(initialFaculty);
-      setRoomList(initialRooms);
-      setSubjectList(initialSubjects);
-      setSectionList(sectionsData);
+      // No hardcoded fallback data — use only what the DB returns
+      setFacultyList(rawFacs);
+      setRoomList(rawRooms);
+      setSubjectList(rawSubjs);
+      setSectionList(rawSecs);
     } catch (err) {
       console.error(err);
-      showToast("Loaded offline fallback master configuration data.", "info");
+      showToast('Backend API is offline — no master data available. Please start the backend server.', 'error');
     } finally {
       setLoading(false);
     }

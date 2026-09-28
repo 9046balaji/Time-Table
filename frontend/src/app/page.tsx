@@ -35,17 +35,17 @@ export default function DashboardPage() {
   const [selectedDataset, setSelectedDataset] = useState<'4th_year' | 'multi_branch_e2e' | 'v5_baseline'>('4th_year');
 
   const [stats, setStats] = useState({
-    sectionsCount: 44,
-    facultyCount: 80,
-    roomsCount: 35,
-    subjectsCount: 22,
-    totalSlots: 1000,
-    hardViolations: 51,
-    roomClashes: 51,
+    sectionsCount: 0,
+    facultyCount: 0,
+    roomsCount: 0,
+    subjectsCount: 0,
+    totalSlots: 0,
+    hardViolations: 0,
+    roomClashes: 0,
     facultyClashes: 0,
     loading: true,
   });
-
+  const [branchCounts, setBranchCounts] = useState<Record<string,number>>({});
   const [testedData, setTestedData] = useState<any>(null);
 
   useEffect(() => {
@@ -57,12 +57,15 @@ export default function DashboardPage() {
         const dbStats = data.database || {};
         setStats(prev => ({
           ...prev,
-          sectionsCount: dbStats.total_sections || 60,
-          facultyCount: dbStats.total_faculty || 162,
-          roomsCount: dbStats.total_rooms || 45,
-          totalSlots: dbStats.total_entries || 2785,
+          sectionsCount: dbStats.total_sections ?? 0,
+          facultyCount: dbStats.total_faculty ?? 0,
+          roomsCount: dbStats.total_rooms ?? 0,
+          subjectsCount: dbStats.total_subjects ?? 0,
+          totalSlots: dbStats.total_entries ?? 0,
           loading: false,
         }));
+        // Build branch distribution from live counts
+        if (dbStats.sections_by_branch) setBranchCounts(dbStats.sections_by_branch);
       })
       .catch(() => {
         setStats(prev => ({ ...prev, loading: false }));
@@ -89,14 +92,8 @@ export default function DashboardPage() {
         }
       })
       .catch(() => {
-        // Fallback dataset metrics
-        if (selectedDataset === 'multi_branch_e2e') {
-          setStats(prev => ({ ...prev, hardViolations: 0, roomClashes: 0, facultyClashes: 0, totalSlots: 360 }));
-        } else if (selectedDataset === 'v5_baseline') {
-          setStats(prev => ({ ...prev, hardViolations: 51, roomClashes: 51, facultyClashes: 0, totalSlots: 1000 }));
-        } else {
-          setStats(prev => ({ ...prev, hardViolations: 0, roomClashes: 0, facultyClashes: 0, totalSlots: 576 }));
-        }
+        // No hardcoded fallback metrics — show zeros if API fails
+        setTestedData(null);
       });
   }, [selectedDataset]);
 
@@ -183,16 +180,18 @@ export default function DashboardPage() {
             <Layers className="w-4 h-4 text-blue-600" />
             <h3 className="text-xs font-extrabold uppercase text-slate-400 tracking-wider">Multi-Branch Cohort Distribution</h3>
           </div>
-          <span className="text-xs font-bold text-slate-500">59 Total Sections in PostgreSQL DB</span>
+          <span className="text-xs font-bold text-slate-500">
+            {stats.loading ? 'Loading...' : `${stats.sectionsCount} Total Sections`} in PostgreSQL DB
+          </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-          <BranchPill code="CSE-AIML" label="CSE (AI & ML)" count="23 Sec" color="bg-blue-50 text-blue-800 border-blue-200" />
-          <BranchPill code="4TH-YEAR" label="4th Year Cohort" count="19 Sec" color="bg-amber-50 text-amber-800 border-amber-200" />
-          <BranchPill code="CSE-CORE" label="CSE (Core)" count="12 Sec" color="bg-indigo-50 text-indigo-800 border-indigo-200" />
-          <BranchPill code="CSE-DS" label="CSE (Data Science)" count="8 Sec" color="bg-purple-50 text-purple-800 border-purple-200" />
-          <BranchPill code="CSE-CS" label="CSE (Cyber Sec)" count="6 Sec" color="bg-rose-50 text-rose-800 border-rose-200" />
-          <BranchPill code="OTHER" label="CSBS & IoT" count="4 Sec" color="bg-emerald-50 text-emerald-800 border-emerald-200" />
+          <BranchPill code="CSE-AIML" label="CSE (AI & ML)" count={branchCounts['AIML'] ? `${branchCounts['AIML']} Sec` : (stats.loading ? '…' : '—')} color="bg-blue-50 text-blue-800 border-blue-200" />
+          <BranchPill code="4TH-YEAR" label="4th Year Cohort" count={branchCounts['IV'] ? `${branchCounts['IV']} Sec` : (stats.loading ? '…' : '—')} color="bg-amber-50 text-amber-800 border-amber-200" />
+          <BranchPill code="CSE-CORE" label="CSE (Core)" count={branchCounts['CSE'] ? `${branchCounts['CSE']} Sec` : (stats.loading ? '…' : '—')} color="bg-indigo-50 text-indigo-800 border-indigo-200" />
+          <BranchPill code="CSE-DS" label="CSE (Data Science)" count={branchCounts['DS'] ? `${branchCounts['DS']} Sec` : (stats.loading ? '…' : '—')} color="bg-purple-50 text-purple-800 border-purple-200" />
+          <BranchPill code="CSE-CS" label="CSE (Cyber Sec)" count={branchCounts['CS'] ? `${branchCounts['CS']} Sec` : (stats.loading ? '…' : '—')} color="bg-rose-50 text-rose-800 border-rose-200" />
+          <BranchPill code="OTHER" label="CSBS & IoT" count={branchCounts['CSBS'] ? `${branchCounts['CSBS']} Sec` : (stats.loading ? '…' : '—')} color="bg-emerald-50 text-emerald-800 border-emerald-200" />
         </div>
       </div>
 

@@ -56,9 +56,9 @@ const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
 
 export default function SchedulePage() {
-  const [selectedSection, setSelectedSection] = useState("II AIML-A");
-  const [compareSection, setCompareSection] = useState("II AIML-B");
-  const [selectedCohort, setSelectedCohort] = useState("II_AIML");
+  const [selectedSection, setSelectedSection] = useState(""); // auto-set from DB on mount
+  const [compareSection, setCompareSection] = useState(""); // auto-set from DB on mount
+  const [selectedCohort, setSelectedCohort] = useState(""); // auto-set from DB on mount
   const [entries, setEntries] = useState<SlotEntry[]>([]);
   const [compareEntries, setCompareEntries] = useState<SlotEntry[]>([]);
   const [cohortAllSlots, setCohortAllSlots] = useState<any[]>([]);
@@ -73,7 +73,7 @@ export default function SchedulePage() {
 
   // Versions tracking
   const [versions, setVersions] = useState<any[]>([]);
-  const [selectedVersionId, setSelectedVersionId] = useState<number>(12);
+  const [selectedVersionId, setSelectedVersionId] = useState<number>(0); // 0 = not yet loaded from DB
 
   // View modes: matrix | stack | faculty | compare | inspector
   const [mode, setMode] = useState<'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector'>('matrix');
@@ -140,15 +140,27 @@ export default function SchedulePage() {
     timetableApi.getSections().then(res => {
       const secs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setDbSectionsList(secs);
+      // Auto-select first section from DB if none selected yet
+      if (secs.length > 0 && !selectedSection) {
+        const firstName: string = secs[0].name || secs[0].section_name || '';
+        setSelectedSection(firstName);
+        setCompareSection(secs[1]?.name || secs[1]?.section_name || firstName);
+        // Derive cohort key from first section name
+        const branch = firstName.includes('AIML') ? 'AIML' :
+          firstName.includes('CSBS') ? 'CSBS' :
+          firstName.includes('DS') ? 'DS' :
+          firstName.includes('IOT') ? 'IOT' : 'CS';
+        const year = firstName.startsWith('II ') ? 'II' : firstName.startsWith('III ') ? 'III' : 'IV';
+        setSelectedCohort(`${year}_${branch}`);
+      }
     }).catch(() => {
       setDbSectionsList([]);
     });
 
     timetableApi.getVersions()
       .then(res => {
-        const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [
-          { id: 46, version_label: 'V7', effective_date: '17-08-2026', hard_violations_count: 14, notes: 'Official VFSTR ACSE Timetable Version 7 (W.e.f 17-08-2026)', slots_count: 1667 }
-        ];
+        const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
+        if (!vList.length) { setVersions([]); return; }
 
         // Sort versions: V7 first (latest official), then V5, V3, then by slot count desc
         const sortedVersions = [...vList].sort((a: any, b: any) => {
@@ -176,18 +188,16 @@ export default function SchedulePage() {
         setSelectedVersionId(v7 ? v7.id : sortedVersions[0].id);
       })
       .catch(() => {
-        setVersions([
-          { id: 46, version_label: 'V7', effective_date: '17-08-2026', hard_violations_count: 14, notes: 'Official VFSTR ACSE Timetable V7', slots_count: 1667 }
-        ]);
-        setSelectedVersionId(46);
+        // No hardcoded fallback — show empty state when API fails
+        setVersions([]);
       });
 
     timetableApi.getFaculty().then(res => {
       const facs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setFacultyList(facs);
       if (facs.length > 0) {
-        const topFac = facs.find((f: any) => f.name.includes("Srikantha") || f.name.includes("Srinivasa") || f.name.includes("Sudha")) || facs[0];
-        setSelectedFacultyId(topFac.id);
+        // Auto-select first faculty from DB — no hardcoded name lookup
+        setSelectedFacultyId(facs[0].id);
       }
     });
 
@@ -214,73 +224,10 @@ export default function SchedulePage() {
     }
   }, [selectedVersionId]);
 
-  // Filtered & Sorted Sections List
+  // Filtered & Sorted Sections List — 100% DB driven, no hardcoded fallback
   const filteredAndSortedSections = useMemo(() => {
-    const defaultCatalog = [
-      { id: 1, name: "II AIML-A", year: "II", branch: "AIML" },
-      { id: 2, name: "II AIML-B", year: "II", branch: "AIML" },
-      { id: 3, name: "II AIML-C", year: "II", branch: "AIML" },
-      { id: 4, name: "II AIML-D", year: "II", branch: "AIML" },
-      { id: 5, name: "II AIML-E", year: "II", branch: "AIML" },
-      { id: 6, name: "II AIML-F", year: "II", branch: "AIML" },
-      { id: 7, name: "II AIML-G", year: "II", branch: "AIML" },
-      { id: 8, name: "II AIML-H", year: "II", branch: "AIML" },
-      { id: 9, name: "II AIML-I", year: "II", branch: "AIML" },
-      { id: 10, name: "II AIML-J", year: "II", branch: "AIML" },
-      { id: 11, name: "II AIML-K", year: "II", branch: "AIML" },
-      { id: 12, name: "II AIML-L", year: "II", branch: "AIML" },
-      { id: 13, name: "III AIML-A", year: "III", branch: "AIML" },
-      { id: 14, name: "III AIML-B", year: "III", branch: "AIML" },
-      { id: 15, name: "III AIML-C", year: "III", branch: "AIML" },
-      { id: 16, name: "III AIML-D", year: "III", branch: "AIML" },
-      { id: 17, name: "III AIML-E", year: "III", branch: "AIML" },
-      { id: 18, name: "III AIML-F", year: "III", branch: "AIML" },
-      { id: 19, name: "III AIML-G", year: "III", branch: "AIML" },
-      { id: 20, name: "IV AIML-A", year: "IV", branch: "AIML" },
-      { id: 21, name: "IV AIML-B", year: "IV", branch: "AIML" },
-      { id: 22, name: "IV AIML-C", year: "IV", branch: "AIML" },
-      { id: 23, name: "IV AIML-D", year: "IV", branch: "AIML" },
-      { id: 24, name: "IV AIML-E", year: "IV", branch: "AIML" },
-      { id: 25, name: "II BS(DS)", year: "II", branch: "BS(DS)" },
-      { id: 26, name: "III BS(DS)", year: "III", branch: "BS(DS)" },
-      { id: 27, name: "II CS-A", year: "II", branch: "CS" },
-      { id: 28, name: "II CS-B", year: "II", branch: "CS" },
-      { id: 29, name: "III CS", year: "III", branch: "CS" },
-      { id: 30, name: "IV CS", year: "IV", branch: "CS" },
-      { id: 31, name: "II CSBS", year: "II", branch: "CSBS" },
-      { id: 32, name: "III CSBS", year: "III", branch: "CSBS" },
-      { id: 33, name: "IV - CSBS", year: "IV", branch: "CSBS" },
-      { id: 34, name: "II DS-A", year: "II", branch: "DS" },
-      { id: 35, name: "II DS-B", year: "II", branch: "DS" },
-      { id: 36, name: "III DS-A", year: "III", branch: "DS" },
-      { id: 37, name: "III DS-B", year: "III", branch: "DS" },
-      { id: 38, name: "IV DS", year: "IV", branch: "DS" },
-      { id: 39, name: "II IOT", year: "II", branch: "IOT" },
-      { id: 40, name: "III IOT", year: "III", branch: "IOT" },
-      { id: 41, name: "II MSC (DS)", year: "II", branch: "MSC(DS)" },
-      { id: 42, name: "sec1", year: "IV", branch: "CS" },
-      { id: 43, name: "sec2", year: "IV", branch: "CS" },
-      { id: 44, name: "sec3", year: "IV", branch: "CS" },
-      { id: 45, name: "sec4", year: "IV", branch: "CS" },
-      { id: 46, name: "sec5", year: "IV", branch: "CS" },
-      { id: 47, name: "sec6", year: "IV", branch: "CS" },
-      { id: 48, name: "sec7", year: "IV", branch: "CS" },
-      { id: 49, name: "sec8", year: "IV", branch: "CS" },
-      { id: 50, name: "sec9", year: "IV", branch: "CS" },
-      { id: 51, name: "sec10", year: "IV", branch: "CS" },
-      { id: 52, name: "sec11", year: "IV", branch: "CS" },
-      { id: 53, name: "sec12", year: "IV", branch: "CS" },
-      { id: 54, name: "sec13", year: "IV", branch: "CS" },
-      { id: 55, name: "sec14", year: "IV", branch: "CS" },
-      { id: 56, name: "sec15", year: "IV", branch: "CS" },
-      { id: 57, name: "sec16", year: "IV", branch: "CS" },
-      { id: 58, name: "sec17", year: "IV", branch: "CS" },
-      { id: 59, name: "sec18", year: "IV", branch: "CS" },
-      { id: 60, name: "sec19", year: "IV", branch: "CS" },
-    ];
-
-
-    let rawList = dbSectionsList.length > 0 ? dbSectionsList : defaultCatalog;
+    // If sections haven't loaded yet, return empty — show loading state in UI
+    let rawList = dbSectionsList;
 
     let filtered = rawList.filter((s) => {
       const sName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
@@ -319,7 +266,7 @@ export default function SchedulePage() {
     }
 
     if (filtered.length === 0) {
-      filtered = defaultCatalog;
+      filtered = rawList; // show all DB sections if filters return nothing
     }
 
     return filtered.sort((a, b) => {
@@ -689,14 +636,30 @@ export default function SchedulePage() {
     }
   };
 
-  const cohortSectionsMap: Record<string, string[]> = {
-    "II_AIML": ["II AIML-A", "II AIML-B", "II AIML-C", "II AIML-D", "II AIML-E", "II AIML-F", "II AIML-G", "II AIML-H", "II AIML-I", "II AIML-J"],
-    "III_AIML": ["III AIML-A", "III AIML-B", "III AIML-C", "III AIML-D", "III AIML-E", "III AIML-F", "III AIML-G"],
-    "IV_AIML": ["IV AIML-A", "IV AIML-B", "IV AIML-C", "IV AIML-D", "IV AIML-E"],
-    "OTHER": ["II CS-A", "II CS-B", "III CS", "IV CS", "II DS-A", "II DS-B", "III DS-A", "III DS-B", "IV DS"]
-  };
+  // Cohort→Sections map built dynamically from DB sections list — no hardcoded section names
+  const cohortSectionsMap = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    dbSectionsList.forEach((s: any) => {
+      const sName: string = s.name || s.section_name || '';
+      const yearLevel: string = s.year_level ? String(s.year_level) : '';
+      const branch: string = s.branch || (
+        sName.includes('AIML') ? 'AIML' :
+        sName.includes('CSBS') ? 'CSBS' :
+        sName.includes('DS)') ? 'BS(DS)' :
+        sName.includes('DS') ? 'DS' :
+        sName.includes('IOT') ? 'IOT' :
+        sName.includes('CS') ? 'CS' : 'OTHER'
+      );
+      const year: string = yearLevel === '2' ? 'II' : yearLevel === '3' ? 'III' : yearLevel === '4' ? 'IV' :
+        sName.startsWith('II ') ? 'II' : sName.startsWith('III ') ? 'III' : sName.startsWith('IV ') ? 'IV' : 'II';
+      const key = `${year}_${branch}`;
+      if (!map[key]) map[key] = [];
+      map[key].push(sName);
+    });
+    return map;
+  }, [dbSectionsList]);
 
-  const stackSections = cohortSectionsMap[selectedCohort] || cohortSectionsMap["II_AIML"];
+  const stackSections = cohortSectionsMap[selectedCohort] || Object.values(cohortSectionsMap)[0] || [];
 
   return (
     <div className="space-y-6 w-full max-w-full pb-12">

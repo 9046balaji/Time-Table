@@ -85,31 +85,19 @@ export default function ExportPage() {
         if (initial.length > 0) setSelectedCohortKey(initial[0].key);
       })
       .catch(() => {
-        setCohortGroups([
-          { key: "II_AIML", label: "B.Tech II Year AIML (12 Sections)", sections_count: 12 },
-          { key: "III_AIML", label: "B.Tech III Year AIML (7 Sections)", sections_count: 7 },
-          { key: "IV_AIML", label: "B.Tech IV Year AIML (5 Sections)", sections_count: 5 },
-          { key: "CS_DS", label: "B.Tech CS & DS (All Years)", sections_count: 9 }
-        ]);
-        setSelectedCohortKey("II_AIML");
+        // No hardcoded fallback — show empty state if API fails
+        setCohortGroups([]);
       });
 
     timetableApi.getFaculty()
       .then(res => {
         const facs = Array.isArray(res.data) ? res.data : [];
-        const initial = facs.length > 0 ? facs : [
-          { id: 1, name: "Dr. S. Srikantha Reddy", designation: "Associate Professor" },
-          { id: 2, name: "DR. ANKAMMA RAO MALLELA", designation: "Professor" },
-          { id: 3, name: "DR. P. Kalpana", designation: "Professor" }
-        ];
-        setFacultyList(initial as Faculty[]);
-        if (initial.length > 0) setSelectedFacultyId(initial[0].id);
+        setFacultyList(facs as Faculty[]);
+        if (facs.length > 0) setSelectedFacultyId(facs[0].id);
       })
       .catch(() => {
-        setFacultyList([
-          { id: 1, name: "Dr. S. Srikantha Reddy", designation: "Associate Professor" }
-        ] as Faculty[]);
-        setSelectedFacultyId(1);
+        // No hardcoded fallback — show empty faculty list if API fails
+        setFacultyList([]);
       });
 
     timetableApi.getSections()
