@@ -175,14 +175,6 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         action: () => navigateTo('/configure', 'Data Management'),
       },
       {
-        id: 'nav-testing',
-        category: 'Navigation',
-        title: 'Multi-Branch Tested Cohorts Hub',
-        description: 'Audit 10-section multi-branch cohorts (AIML, Core, DS, CS) with 0 clashes',
-        icon: <ShieldCheck className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />,
-        action: () => navigateTo('/testing', 'Tested Cohorts Hub'),
-      },
-      {
         id: 'nav-import',
         category: 'Navigation',
         title: 'Excel Import Wizard',
