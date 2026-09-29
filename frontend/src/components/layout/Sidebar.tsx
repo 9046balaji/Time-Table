@@ -8,13 +8,13 @@ import { VfstrLogo } from '@/components/ui/VfstrLogo';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/analytics', label: 'Analytics Observatory', icon: BarChart3 },
+  { href: '/schedule', label: 'Schedule Workbench', icon: Calendar },
   { href: '/ai-scheduler', label: 'AI Draft Generator', icon: Sparkles },
   { href: '/agent', label: '7-Agent Policy Studio', icon: Bot },
-  { href: '/schedule', label: 'Schedule Workbench', icon: Calendar },
-  { href: '/import', label: 'Import Excel', icon: Upload },
   { href: '/configure', label: 'Data Management', icon: Settings },
+  { href: '/import', label: 'Import Excel', icon: Upload },
   { href: '/export', label: 'Export Options', icon: Download },
+  { href: '/analytics', label: 'Analytics Observatory', icon: BarChart3 },
   { href: '/settings', label: 'System Settings', icon: User },
 ];
 
@@ -60,8 +60,8 @@ export function Sidebar({ isCollapsed = false }: SidebarProps) {
                 href={item.href}
                 title={isCollapsed ? item.label : undefined}
                 className={`group flex items-center ${isCollapsed ? 'justify-center px-0 py-3 rounded-xl' : 'gap-3 px-3.5 py-2.5 rounded-xl'} text-xs font-bold transition-all relative ${isActive
-                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 font-extrabold'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/90'
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 font-extrabold'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/90'
                   }`}
               >
                 {isActive && !isCollapsed && (
