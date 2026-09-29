@@ -231,116 +231,99 @@ export function VenueInspectorView({
   };
 
   return (
-    <div className="space-y-5 w-full">
-      {/* 1. Executive Telemetry Ribbon (Matching Single Grid, Compare & Faculty View) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 w-full">
-        {/* Card 1: Slot Identity & View Mode Switcher */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md shadow-emerald-500/20 shrink-0">
-                <Building2 className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
-                    Free Venue &amp; Resource Inspector
-                  </h3>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-800">
-                    REAL-TIME
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  <span>Slot: <strong className="text-slate-800 dark:text-slate-200">{inspectDay} Period {inspectPeriod}</strong></span>
-                  <span>•</span>
-                  <span><strong>{vacantRooms.length}</strong> Vacant / <strong>{occupiedRoomsList.length}</strong> Occupied</span>
-                </div>
-              </div>
-            </div>
+    <div className="w-full rounded-2xl border-2 border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-xl overflow-hidden transition-all print:shadow-none print:border-none">
+      {/* 1. EXECUTIVE INSTITUTIONAL BANNER (Matching Section Grid Pattern) */}
+      <div className="py-3 px-4 bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950 text-white border-b border-emerald-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3 relative overflow-hidden">
+        {/* Ambient Glow */}
+        <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
 
-            <div className="px-2.5 py-1 rounded-xl text-xs font-black border flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 border-emerald-200 dark:border-emerald-800 shrink-0">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-              <span>{vacantRooms.length} Available</span>
+        {/* Left: Brand Identity, Title & Mode Selector */}
+        <div className="flex flex-col md:flex-row md:items-center gap-3 relative z-10">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-emerald-500/20 backdrop-blur-md rounded-xl border border-emerald-500/30 text-emerald-400 shadow-md shrink-0">
+              <Building2 className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-900/70 px-2 py-0.5 rounded border border-emerald-700/70">
+                  VFSTR ACSE • REAL-TIME VENUE & RESOURCE INSPECTOR
+                </span>
+                <span className="text-slate-500 text-xs">•</span>
+                <span className="text-xs font-semibold text-slate-300">
+                  Slot: {inspectDay} Period {inspectPeriod}
+                </span>
+              </div>
+
+              <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
+                <h1 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-2">
+                  Free Venues &amp; Available Resources
+                </h1>
+                <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5 shadow-2xs">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  {vacantRooms.length} Available
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* Segmented View Switcher: Slot Availability vs Weekly Room Matrix */}
-          <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700/80 w-full text-xs">
+          {/* View Submode Switcher Pills */}
+          <div className="flex items-center gap-1 bg-white/10 backdrop-blur-md p-1 rounded-xl border border-white/15 shrink-0">
             <button
-              type="button"
               onClick={() => setViewSubMode('availability')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 viewSubMode === 'availability'
                   ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              Slot Availability
+              <span>Slot Availability</span>
             </button>
             <button
-              type="button"
               onClick={() => setViewSubMode('matrix')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 viewSubMode === 'matrix'
                   ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
               }`}
             >
               <Calendar className="w-3.5 h-3.5" />
-              Weekly Room Matrix
+              <span>Weekly Room Matrix</span>
             </button>
           </div>
         </div>
 
-        {/* Card 2: 4-Stat Telemetry Mini-Grid */}
-        <div className="lg:col-span-2 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 border border-indigo-800/40 rounded-2xl p-4 shadow-md text-white flex flex-col justify-center">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 w-full">
-            {/* Free Classrooms */}
-            <div className="flex flex-col">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Free Classrooms</span>
-              <span className="font-black text-sm text-white flex items-center gap-1.5 mt-0.5">
-                <Building2 className="w-4 h-4 text-emerald-400" />
-                {freeClassrooms.length} Rooms
-              </span>
-              <span className="text-[10px] text-slate-400 mt-1">Theory ready</span>
-            </div>
+        {/* Right: High-Visibility Summary KPI Chips */}
+        <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto relative z-10">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+            <Building2 className="w-3.5 h-3.5 text-emerald-300" />
+            <span className="text-slate-400 text-[10px] uppercase font-bold">Classrooms:</span>
+            <span className="font-black text-white text-xs">{freeClassrooms.length}</span>
+          </div>
 
-            {/* Free Labs */}
-            <div className="flex flex-col">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Free Computer Labs</span>
-              <span className="font-black text-sm text-white flex items-center gap-1.5 mt-0.5">
-                <FlaskConical className="w-4 h-4 text-blue-400" />
-                {freeLabs.length} Labs
-              </span>
-              <span className="text-[10px] text-slate-400 mt-1">General computing</span>
-            </div>
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+            <FlaskConical className="w-3.5 h-3.5 text-blue-300" />
+            <span className="text-slate-400 text-[10px] uppercase font-bold">Labs:</span>
+            <span className="font-black text-white text-xs">{freeLabs.length}</span>
+          </div>
 
-            {/* Free GPU Venues */}
-            <div className="flex flex-col">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Free GPU Venues</span>
-              <span className="font-black text-sm text-white flex items-center gap-1.5 mt-0.5">
-                <Sparkles className="w-4 h-4 text-purple-400" />
-                {freeGpuLabs.length} GPU Labs
-              </span>
-              <span className="text-[10px] text-slate-400 mt-1">AI / DL ready</span>
-            </div>
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+            <Sparkles className="w-3.5 h-3.5 text-purple-300" />
+            <span className="text-slate-400 text-[10px] uppercase font-bold">GPU Labs:</span>
+            <span className="font-black text-white text-xs">{freeGpuLabs.length}</span>
+          </div>
 
-            {/* Available Faculty */}
-            <div className="flex flex-col">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Available Faculty</span>
-              <span className="font-black text-sm text-white flex items-center gap-1.5 mt-0.5">
-                <Users className="w-4 h-4 text-amber-400" />
-                {availableFaculty.length} Instructors
-              </span>
-              <span className="text-[10px] text-slate-400 mt-1">Free for substitution</span>
-            </div>
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+            <Users className="w-3.5 h-3.5 text-amber-300" />
+            <span className="text-slate-400 text-[10px] uppercase font-bold">Faculty:</span>
+            <span className="font-black text-white text-xs">{availableFaculty.length}</span>
           </div>
         </div>
       </div>
 
-      {/* 2. Unified Command & Scope Toolbar (Matching Single Grid, Compare & Faculty View Pattern) */}
-      <div className="px-4 sm:px-6 py-2.5 bg-slate-50/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 rounded-2xl shadow-xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5 text-xs">
+      {/* 2. Unified Command & Scope Toolbar (Matching Single Grid Pattern) */}
+      <div className="px-3 sm:px-4 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5 text-xs">
+
         {/* Left: Scope & Time Selectors */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {/* Version Selector */}
@@ -477,10 +460,11 @@ export function VenueInspectorView({
       </div>
 
       {/* 3. BODY CONTENT: Slot Availability vs Weekly Room Matrix */}
-      {viewSubMode === 'availability' ? (
-        <div className="space-y-4">
-          {/* Category Filter Pills with Live Badges */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+      <div className="p-4 sm:p-5 space-y-4">
+        {viewSubMode === 'availability' ? (
+          <div className="space-y-4">
+            {/* Category Filter Pills with Live Badges */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
             <button
               onClick={() => setCategoryFilter('ALL')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
@@ -741,6 +725,7 @@ export function VenueInspectorView({
           />
         </div>
       )}
+      </div>
     </div>
   );
 }

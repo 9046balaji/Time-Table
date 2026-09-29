@@ -569,11 +569,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 bg-indigo-900/70 px-2 py-0.5 rounded border border-indigo-700/70">
-                  VFSTR ACSE • Sem I 2026-27
+                  VFSTR ACSE • {mode === 'faculty' ? 'FACULTY MASTER SCHEDULE' : 'Sem I 2026-27'}
                 </span>
                 <span className="text-slate-500 text-xs">•</span>
                 <span className="text-xs font-semibold text-slate-300">
-                  Timetable Matrix — {sectionName}
+                  {mode === 'faculty' ? 'Faculty Schedule Matrix' : `Timetable Matrix — ${sectionName}`}
                 </span>
               </div>
 
@@ -610,9 +610,9 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
-              <Users className="w-3 h-3 text-indigo-300" />
-              <span className="text-slate-400 text-[10px] uppercase font-bold">Faculty:</span>
-              <span className="font-black text-white text-xs">{stats.facultiesCount}</span>
+              {mode === 'faculty' ? <Building2 className="w-3 h-3 text-amber-300" /> : <Users className="w-3 h-3 text-indigo-300" />}
+              <span className="text-slate-400 text-[10px] uppercase font-bold">{mode === 'faculty' ? 'Rooms:' : 'Faculty:'}</span>
+              <span className="font-black text-white text-xs">{mode === 'faculty' ? stats.roomsCount : stats.facultiesCount}</span>
             </div>
 
             {/* Clash Badge */}
