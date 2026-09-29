@@ -60,7 +60,8 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 py-0.5">
         <div>
           <h1 className="text-xl font-black text-slate-900 dark:text-slate-100 tracking-tight">Timetable Schedule Workbench</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Interactive Section Grids, Side-by-Side Comparison &amp; Free Venue Inspector</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Interactive Section Grids, Side-by-Side Comparison &amp; Faculty Schedules</p>
+
         </div>
 
         {/* Mode Selector */}
