@@ -677,8 +677,13 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         />
       )}
 
-      {/* 3. OFFICIAL INSTITUTIONAL LAVENDER SECTION HEADER BAR */}
-      <div className="w-full bg-[#B4A2CD] text-black font-extrabold text-sm sm:text-base py-1 px-4 text-center tracking-wide border-b-2 border-slate-900 dark:border-slate-700 uppercase select-none">
+      {/* 3. OFFICIAL INSTITUTIONAL LAVENDER SECTION HEADER BAR (Displayed in print or when executive banner is hidden) */}
+      {hideHeader && (
+        <div className="w-full bg-[#B4A2CD] text-black font-extrabold text-sm sm:text-base py-1 px-4 text-center tracking-wide border-b-2 border-slate-900 dark:border-slate-700 uppercase select-none">
+          {sectionName || "II AIML-D"}
+        </div>
+      )}
+      <div className="hidden print:block w-full bg-[#B4A2CD] text-black font-extrabold text-sm py-1 px-4 text-center tracking-wide border-b-2 border-slate-900 uppercase select-none">
         {sectionName || "II AIML-D"}
       </div>
 

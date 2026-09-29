@@ -95,37 +95,37 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
   ];
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
       {cards.map((card, idx) => (
         <div
           key={idx}
-          className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-xs relative overflow-hidden flex flex-col justify-between"
+          className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-3 shadow-2xs relative overflow-hidden flex flex-col justify-between"
         >
-          <div className={`absolute top-0 right-0 w-24 h-24 bg-gradient-to-bl ${card.color} rounded-bl-full pointer-events-none`} />
+          <div className={`absolute top-0 right-0 w-20 h-20 bg-gradient-to-bl ${card.color} rounded-bl-full pointer-events-none`} />
 
           <div className="flex items-center justify-between z-10">
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               {card.label}
             </span>
-            <div className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <div className="p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               {card.icon}
             </div>
           </div>
 
-          <div className="my-2 z-10">
-            <div className={`text-2xl font-black tracking-tight text-slate-900 dark:text-white ${card.highlight || ''}`}>
+          <div className="my-1.5 z-10">
+            <div className={`text-xl font-black tracking-tight text-slate-900 dark:text-white ${card.highlight || ''}`}>
               {card.value}
             </div>
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+            <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 truncate">
               {card.sub}
             </div>
           </div>
 
-          <div className="z-10 flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 pt-2">
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+          <div className="z-10 flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 pt-1.5">
+            <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               {card.badge}
             </span>
-            <span className="text-[10px] text-slate-400">Live</span>
+            <span className="text-[9.5px] text-slate-400 font-medium">Live</span>
           </div>
         </div>
       ))}

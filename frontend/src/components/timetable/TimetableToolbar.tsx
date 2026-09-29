@@ -118,19 +118,19 @@ export function TimetableToolbar({
   return (
     <div className="px-3 sm:px-4 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-1.5 text-xs">
       
-      {/* 1. TIER 1: Scope Selectors (Left) & Search + Global Actions (Right) */}
+      {/* 1. TIER 1: Scope Selectors (Left) & Search + Sort + Global Actions (Right) */}
       {hasDropdowns && (
-        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200/90 dark:border-slate-800">
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 pb-1 border-b border-slate-200/90 dark:border-slate-800">
           {/* Left: Scope Selectors */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
             {/* Version Selector */}
             {versions && versions.length > 0 && onSelectVersionId && (
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-0.5 rounded-xl shadow-2xs">
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-0.5 rounded-xl shadow-2xs shrink-0">
                 <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                 <select
                   value={selectedVersionId}
                   onChange={(e) => onSelectVersionId(Number(e.target.value))}
-                  className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[140px] truncate"
+                  className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[125px] truncate"
                   title="Select Timetable Version Track"
                 >
                   {versions.map((v) => (
@@ -142,7 +142,7 @@ export function TimetableToolbar({
               </div>
             )}
 
-            {/* FACULTY MODE: Cadre, Department, Faculty Select, Sort & Count */}
+            {/* FACULTY MODE: Cadre, Department, Faculty Select */}
             {isFacultyMode ? (
               <>
                 {/* Cadre Filter */}
@@ -150,7 +150,7 @@ export function TimetableToolbar({
                   <select
                     value={facultyCadreFilter || "ALL"}
                     onChange={(e) => onSelectCadreFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[105px] truncate shrink-0"
                     title="Filter by Academic Cadre"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Cadres</option>
@@ -166,10 +166,10 @@ export function TimetableToolbar({
                   <select
                     value={facultyDeptFilter || "ALL"}
                     onChange={(e) => onSelectDeptFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[110px] truncate shrink-0"
                     title="Filter by Department"
                   >
-                    <option value="ALL" className="bg-white dark:bg-slate-900">All Departments</option>
+                    <option value="ALL" className="bg-white dark:bg-slate-900">All Depts</option>
                     <option value="ACSE" className="bg-white dark:bg-slate-900">ACSE</option>
                     <option value="AIML" className="bg-white dark:bg-slate-900">AIML</option>
                     <option value="DS" className="bg-white dark:bg-slate-900">DS</option>
@@ -179,13 +179,13 @@ export function TimetableToolbar({
 
                 {/* Faculty Selector with Embedded Count */}
                 {onSelectFacultyId && processedFacultyList && (
-                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
+                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2 py-0.5 rounded-xl shadow-2xs shrink-0">
                     <Users className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300 hidden sm:inline">Faculty:</span>
                     <select
                       value={selectedFacultyId || ""}
                       onChange={(e) => onSelectFacultyId(Number(e.target.value))}
-                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer max-w-[180px] truncate"
+                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer max-w-[150px] sm:max-w-[170px] truncate"
                       title="Select Target Faculty"
                     >
                       {processedFacultyList.map((f) => (
@@ -199,31 +199,16 @@ export function TimetableToolbar({
                     </span>
                   </div>
                 )}
-
-                {/* Faculty Sort */}
-                {onSelectFacultySortBy && (
-                  <select
-                    value={facultySortBy || "NAME_ASC"}
-                    onChange={(e) => onSelectFacultySortBy(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                    title="Sort Faculty Order"
-                  >
-                    <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
-                    <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
-                    <option value="HOURS_DESC" className="bg-white dark:bg-slate-900">Hours (High→Low)</option>
-                    <option value="HOURS_ASC" className="bg-white dark:bg-slate-900">Hours (Low→High)</option>
-                  </select>
-                )}
               </>
             ) : (
-              /* SECTION MODE: Year, Branch, Section Select, Sort & Count */
+              /* SECTION MODE: Year, Branch, Section Select */
               <>
                 {/* Academic Year Filter */}
                 {onSelectYearFilter && (
                   <select
                     value={sectionYearFilter || "ALL"}
                     onChange={(e) => onSelectYearFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[95px] truncate shrink-0"
                     title="Filter by Academic Year"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Years</option>
@@ -238,7 +223,7 @@ export function TimetableToolbar({
                   <select
                     value={sectionBranchFilter || "ALL"}
                     onChange={(e) => onSelectBranchFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[105px] truncate shrink-0"
                     title="Filter by Branch"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Branches</option>
@@ -256,13 +241,13 @@ export function TimetableToolbar({
 
                 {/* Section Selector with Embedded Count */}
                 {onSelectSection && filteredAndSortedSections && (
-                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
+                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2 py-0.5 rounded-xl shadow-2xs shrink-0">
                     <Grid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300 hidden sm:inline">Section:</span>
                     <select
                       value={selectedSection}
                       onChange={(e) => onSelectSection(e.target.value)}
-                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer"
+                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer max-w-[140px] truncate"
                       title="Select Target Student Section"
                     >
                       {filteredAndSortedSections.map((s, idx) => {
@@ -279,24 +264,11 @@ export function TimetableToolbar({
                     </span>
                   </div>
                 )}
-
-                {/* Section Sort */}
-                {onSelectSortBy && (
-                  <select
-                    value={sectionSortBy || "NAME_ASC"}
-                    onChange={(e) => onSelectSortBy(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                    title="Sort Sections Order"
-                  >
-                    <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
-                    <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
-                  </select>
-                )}
               </>
             )}
           </div>
 
-          {/* Right: Search Input & Actions Cluster */}
+          {/* Right: Search Input & Sort & Actions Cluster */}
           <div className="flex items-center gap-1.5 shrink-0">
             {/* Quick Search */}
             <div className="relative">
@@ -306,7 +278,7 @@ export function TimetableToolbar({
                 placeholder="Find Subject / Room / Faculty..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-7 pr-3 py-1 w-36 sm:w-44 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs outline-none focus:ring-1 focus:ring-indigo-500 font-semibold placeholder:text-slate-400 shadow-2xs"
+                className="pl-7 pr-3 py-1 w-32 sm:w-40 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs outline-none focus:ring-1 focus:ring-indigo-500 font-semibold placeholder:text-slate-400 shadow-2xs"
               />
               {searchQuery && (
                 <button
@@ -317,6 +289,33 @@ export function TimetableToolbar({
                 </button>
               )}
             </div>
+
+            {/* Contextual Sort: Faculty Sort in Faculty Mode, Section Sort in Section Mode */}
+            {isFacultyMode && onSelectFacultySortBy && (
+              <select
+                value={facultySortBy || "NAME_ASC"}
+                onChange={(e) => onSelectFacultySortBy(e.target.value)}
+                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[105px] truncate shrink-0"
+                title="Sort Faculty Order"
+              >
+                <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
+                <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
+                <option value="HOURS_DESC" className="bg-white dark:bg-slate-900">Hours (High→Low)</option>
+                <option value="HOURS_ASC" className="bg-white dark:bg-slate-900">Hours (Low→High)</option>
+              </select>
+            )}
+
+            {!isFacultyMode && onSelectSortBy && (
+              <select
+                value={sectionSortBy || "NAME_ASC"}
+                onChange={(e) => onSelectSortBy(e.target.value)}
+                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[100px] truncate shrink-0"
+                title="Sort Sections Order"
+              >
+                <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
+                <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
+              </select>
+            )}
 
             {onExportICal && (
               <button

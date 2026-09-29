@@ -147,7 +147,8 @@ export default function AnalyticsPage() {
       )}
 
       {/* Primary Operational Metric Ribbon */}
-      <div className="mb-6">
+      {/* Primary Operational Metric Ribbon */}
+      <div className="mb-3.5">
         <MetricRibbon data={overviewData || {}} loading={loading} />
       </div>
 
@@ -155,34 +156,34 @@ export default function AnalyticsPage() {
 
       {/* 1. OVERVIEW TAB */}
       {activeTab === 'overview' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* Key Analytical Ratio Cards */}
           {overviewData?.key_ratios && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
-                <span className="text-[11px] text-slate-500 font-medium">Student-Faculty Ratio</span>
-                <div className="text-xl font-black text-slate-900 dark:text-slate-100 mt-1">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Student-Faculty Ratio</span>
+                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.student_faculty_ratio}
                 </div>
                 <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">AICTE Benchmark: ≤15:1</div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
-                <span className="text-[11px] text-slate-500 font-medium">Avg Seat Fit Efficiency</span>
-                <div className="text-xl font-black text-slate-900 dark:text-slate-100 mt-1">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Avg Seat Fit Efficiency</span>
+                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.avg_seat_utilization}
                 </div>
                 <div className="text-[10px] text-blue-600 font-semibold mt-0.5">Corridor: 80% - 120%</div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
-                <span className="text-[11px] text-slate-500 font-medium">Weekly Total Periods</span>
-                <div className="text-xl font-black text-slate-900 dark:text-slate-100 mt-1">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Weekly Total Periods</span>
+                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.weekly_total_periods}
                 </div>
                 <div className="text-[10px] text-indigo-600 font-semibold mt-0.5">Across 44 Sections</div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
-                <span className="text-[11px] text-slate-500 font-medium">4th-Yr Protected SL/EL</span>
-                <div className="text-xl font-black text-slate-900 dark:text-slate-100 mt-1">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
+                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.sl_el_protected_hours} hrs
                 </div>
                 <div className="text-[10px] text-amber-600 font-semibold mt-0.5">100% Locked P1-P2</div>
@@ -191,7 +192,7 @@ export default function AnalyticsPage() {
           )}
 
           {/* Row 1: Solver Resolution & Constraint Radar */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <RevisionClashTrajectory data={solverData?.revision_trajectory || []} />
             <ConstraintRadarChart data={solverData?.constraint_radar || []} />
           </div>
