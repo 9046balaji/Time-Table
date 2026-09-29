@@ -174,3 +174,16 @@ class CSVImportResult(BaseModel):
     imported_count: int
     errors: List[str] = Field(default_factory=list)
     message: str
+
+
+class SystemSettingsPayload(BaseModel):
+    profile: Optional[Dict[str, Any]] = Field(default=None, description="Coordinator profile settings")
+    academic_policies: Optional[Dict[str, Any]] = Field(default=None, description="Academic workload policies")
+    solver_config: Optional[Dict[str, Any]] = Field(default=None, description="CP-SAT solver engine defaults")
+    soft_constraint_weights: Optional[Dict[str, int]] = Field(default=None, description="Soft constraint weights SC-01..12")
+    webhooks: Optional[Dict[str, Any]] = Field(default=None, description="Outbound system webhooks")
+    whatsapp: Optional[Dict[str, Any]] = Field(default=None, description="Automated WhatsApp substitute dispatch settings")
+    exam: Optional[Dict[str, Any]] = Field(default=None, description="Exam timetabling shift & seating rules")
+    maintenance: Optional[Dict[str, Any]] = Field(default=None, description="IoT room blackout & noise thresholds")
+    theme: Optional[Dict[str, Any]] = Field(default=None, description="Visual branding & PDF watermark controls")
+

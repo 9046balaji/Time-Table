@@ -13,7 +13,7 @@ from app.schemas.configure import (
     SubjectCreate, SubjectUpdate, SubjectResponse,
     SectionCreate, SectionUpdate, SectionResponse,
     SectionSubjectMapRequest, SectionSubjectMapResponse,
-    CSVImportResult
+    CSVImportResult, SystemSettingsPayload
 )
 
 router = APIRouter()
@@ -305,5 +305,31 @@ async def map_section_subject(
     service: ConfigureService = Depends(get_configure_service)
 ):
     return await service.batch_assign_section_subject(payload)
+
+
+@router.get(
+    "/settings",
+    response_model=Dict[str, Any],
+    summary="Get system settings and parameters",
+    description="Retrieve system configurations across profile, workload policies, constraint weights, webhooks, WhatsApp, exam rules, and theme."
+)
+async def get_system_settings(
+    service: ConfigureService = Depends(get_configure_service)
+):
+    return await service.get_system_settings()
+
+
+@router.post(
+    "/settings",
+    response_model=Dict[str, Any],
+    summary="Update system settings and parameters",
+    description="Update system parameters including soft constraint weights, outbound webhooks, WhatsApp dispatch thresholds, exam rules, and coordinator profile."
+)
+async def update_system_settings(
+    payload: SystemSettingsPayload,
+    service: ConfigureService = Depends(get_configure_service)
+):
+    return await service.save_system_settings(payload.model_dump(exclude_unset=True))
+
 
 

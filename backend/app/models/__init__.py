@@ -19,6 +19,7 @@ from app.models.notification import NotificationDispatch, NotificationRecipient,
 from app.models.combined_cohort import CombinedCohort
 from app.models.block_transit_cost import BlockTransitCost
 from app.models.institutional_slot_lock import InstitutionalSlotLock
+from app.models.system_setting import SystemSetting
 
 __all__ = [
     "BaseModel",
@@ -50,4 +51,6 @@ __all__ = [
     "CombinedCohort",
     "BlockTransitCost",
     "InstitutionalSlotLock",
+    "SystemSetting",
 ]
+

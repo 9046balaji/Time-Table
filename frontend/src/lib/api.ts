@@ -250,7 +250,15 @@ export const timetableApi = {
   exportFacultyIcal: (facultyId: number, versionId: number = 46) =>
     api.get(`/api/v1/export/ical/faculty/${facultyId}`, { params: { version_id: versionId }, responseType: 'blob' }),
   getTelemetryMetrics: () => api.get('/api/v1/telemetry/metrics'),
+  getSettings: () => api.get('/api/v1/configure/settings'),
+  updateSettings: (data: unknown) => api.post('/api/v1/configure/settings', data),
+  simulateScenario: (data: unknown) => api.post('/api/v1/scenario/simulate', data),
+  logAbsence: (data: unknown) => api.post('/api/v1/substitute/absence', data),
+  getDispatches: () => api.get('/api/v1/substitute/dispatches'),
+  getFacultyICalFeedUrl: (id: string | number) => `${getApiBaseUrl()}/api/v1/calendar/faculty/${id}.ics`,
+  getSectionICalFeedUrl: (name: string) => `${getApiBaseUrl()}/api/v1/calendar/section/${encodeURIComponent(name)}.ics`,
 };
+
 
 export const analyticsApi = {
   getOverview: (versionId?: number) =>

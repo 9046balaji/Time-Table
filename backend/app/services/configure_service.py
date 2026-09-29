@@ -28,6 +28,9 @@ from app.schemas.configure import (
 )
 
 
+from app.models.system_setting import SystemSetting
+
+
 class ConfigureService:
     """Service layer orchestrating business logic and transaction boundaries for entity configuration."""
     def __init__(self, db: AsyncSession):
@@ -36,6 +39,7 @@ class ConfigureService:
         self.room_repo = RoomRepository(db)
         self.subject_repo = SubjectRepository(db)
         self.section_repo = SectionRepository(db)
+
 
     # ---------------------------------------------------------
     # FACULTY SERVICES
@@ -370,3 +374,117 @@ class ConfigureService:
             errors=errors,
             message=f"Successfully imported {imported_count} {entity_type} records from CSV."
         )
+
+    # ---------------------------------------------------------
+    # SYSTEM SETTINGS & PARAMETERS SERVICE
+    # ---------------------------------------------------------
+    _SETTINGS_CACHE: Dict[str, Any] = {
+        "profile": {
+            "name": "Dr. Konda Balaji Rao",
+            "employee_id": "VF-ACSE-001",
+            "designation": "Lead Timetable Coordinator",
+            "department": "Department of ACSE",
+            "email": "coordinator.acse@vignan.ac.in",
+            "phone": "+91 98765 43210",
+            "office_location": "Aryabhatta Bhavan, Room 615",
+            "role": "COORDINATOR",
+        },
+        "academic_policies": {
+            "academic_year": "AY 2026-27 (Semester I)",
+            "max_prof_hours": 12,
+            "max_assoc_prof_hours": 14,
+            "max_asst_prof_hours": 16,
+            "max_daily_classes": 5,
+            "max_section_slots": 40,
+        },
+        "solver_config": {
+            "algorithm": "CP-SAT",
+            "timeout_seconds": 120,
+            "num_search_workers": 8,
+            "enable_preflight_barrier": True,
+            "hard_penalty_weight": 10000,
+            "laya_confidence_threshold": 0.70,
+            "preset": "balanced",
+        },
+        "soft_constraint_weights": {
+            "SC-01 Workload Equity": 50,
+            "SC-02 Daily Faculty Fatigue": 30,
+            "SC-04 Theory Day Spreading": 20,
+            "SC-06 GPU Lab Match": 35,
+            "SC-07 Campus Block Locality": 40,
+            "SC-11 Student Compactness": 20,
+        },
+        "webhooks": {
+            "enabled": True,
+            "slack_webhook_url": "https://hooks.slack.com/services/VFSTR/ACSE/SCHEDULER",
+            "erp_endpoint": "https://erp.vignan.ac.in/api/v1/schedule-sync",
+            "events": ["SCHEDULE_MUTATION", "HARD_VIOLATION_DETECTED", "FACULTY_ABSENCE_LOGGED", "SOLVER_COMPLETED"],
+        },
+        "whatsapp": {
+            "enabled": True,
+            "account_sid": "AC_VFSTR_TWILIO_SECRET",
+            "sender_phone": "+14155238886",
+            "auto_cascade_timeout_mins": 15,
+            "max_substitute_duties_per_week": 2,
+        },
+        "exam": {
+            "morning_shift": "09:30 - 12:30",
+            "afternoon_shift": "14:00 - 17:00",
+            "seating_density_ratio": 50,
+            "max_exam_per_cohort_per_day": 1,
+            "max_invigilation_duties_per_fac": 4,
+        },
+        "maintenance": {
+            "kalman_q_variance": 0.1,
+            "kalman_r_variance": 5.0,
+            "ghost_reclaim_timeout_mins": 15,
+            "gpu_lab_maintenance_window": "WED_P7_P8",
+        },
+        "theme": {
+            "theme_mode": "slate",
+            "watermark_text": "VFSTR ACSE OFFICIAL TIMETABLE 2026-27",
+        }
+    }
+
+    async def get_system_settings(self) -> Dict[str, Any]:
+        try:
+            stmt = select(SystemSetting).where(SystemSetting.key == "global_settings")
+            res = await self.db.execute(stmt)
+            db_setting = res.scalar_one_or_none()
+            if db_setting and isinstance(db_setting.value, dict):
+                for k, v in db_setting.value.items():
+                    if isinstance(v, dict) and k in self._SETTINGS_CACHE and isinstance(self._SETTINGS_CACHE[k], dict):
+                        self._SETTINGS_CACHE[k].update(v)
+                    else:
+                        self._SETTINGS_CACHE[k] = v
+        except Exception as ex:
+            import logging
+            logging.getLogger(__name__).warning("[SystemSettings DB Fetch Warning] %s", ex)
+        return self._SETTINGS_CACHE
+
+    async def save_system_settings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        for key in ["profile", "academic_policies", "solver_config", "soft_constraint_weights", "webhooks", "whatsapp", "exam", "maintenance", "theme"]:
+            if key in payload and payload[key] is not None:
+                if isinstance(payload[key], dict) and key in self._SETTINGS_CACHE:
+                    self._SETTINGS_CACHE[key].update(payload[key])
+                else:
+                    self._SETTINGS_CACHE[key] = payload[key]
+
+        try:
+            stmt = select(SystemSetting).where(SystemSetting.key == "global_settings")
+            res = await self.db.execute(stmt)
+            db_setting = res.scalar_one_or_none()
+            if db_setting:
+                db_setting.value = self._SETTINGS_CACHE
+            else:
+                db_setting = SystemSetting(key="global_settings", value=self._SETTINGS_CACHE)
+                self.db.add(db_setting)
+            await self.db.commit()
+        except Exception as ex:
+            import logging
+            logging.getLogger(__name__).warning("[SystemSettings DB Save Warning] %s", ex)
+            await self.db.rollback()
+
+        return self._SETTINGS_CACHE
+
+
