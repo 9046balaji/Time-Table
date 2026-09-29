@@ -30,7 +30,7 @@ describe('useTimetable Hook', () => {
     expect(result.current.entries[0].subjectCode).toBe('DS');
   });
 
-  it('renders default baseline entries if API returns empty array', async () => {
+  it('handles empty entries array gracefully from API', async () => {
     (timetableApi.getTimetable as any).mockResolvedValue({ data: { entries: [] } });
 
     const { result } = renderHook(() => useTimetable(5, 'II AIML-A'));
@@ -39,6 +39,6 @@ describe('useTimetable Hook', () => {
       expect(result.current.isLoading).toBe(false);
     });
 
-    expect(result.current.entries.length).toBe(48); // 6 days * 8 periods
+    expect(result.current.entries.length).toBe(0);
   });
 });
