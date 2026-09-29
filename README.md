@@ -269,17 +269,17 @@ To eliminate latency bottlenecks and token-waste from traditional generative LLM
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│                         Full-Stack Web Interface                        │
+│                         Full-Stack Web Interface                         │
 ├──────────────────┬──────────────────┬──────────────────┬─────────────────┤
 │  Dashboard (/)   │ Schedule Viewer  │ Agent Console    │ Setup Wizard    │
 │  • KPI Metrics   │ (/schedule)      │ (/agent)         │ (/ai-scheduler) │
 │  • Clash Alerts  │ • 6x8 Grid       │ • Disruption Sim │ • 3-Step Flow   │
 │  • Version Cards │ • Drag & Drop    │ • Consensus UI   │ • Seed Caching  │
 ├──────────────────┼──────────────────┼──────────────────┼─────────────────┤
-│ Master Configure │ Export Hub       │ Testing Lab      │ System Settings │
-│ (/configure)     │ (/export)        │ (/testing)       │ (/settings)     │
-│ • 5 CRUD Tabs    │ • Excel, PDF, ZIP│ • Benchmarking   │ • Telemetry     │
-│ • Workload Bars  │ • iCal & Displays│ • Dataset Switch │ • DB Monitors   │
+│ Master Configure │ Export Hub       │ Telemetry Hub    │ System Settings │
+│ (/configure)     │ (/export)        │ (/telemetry)     │ (/settings)     │
+│ • 5 CRUD Tabs    │ • Excel, PDF, ZIP│ • IoT Cameras    │ • System Health │
+│ • Workload Bars  │ • iCal & Displays│ • Kalman Filters │ • DB Monitors   │
 └──────────────────┴──────────────────┴──────────────────┴─────────────────┘
 ```
 
@@ -322,9 +322,9 @@ Five comprehensive management tabs backed by `ConfigureService`:
 * Mission simulator interface to trigger emergency room shutdowns or instructor absences and observe real-time rerouting.
 * Substitute instructor finder recommending available colleagues with matching subject competencies and low fatigue scores.
 
-### 7. Testing Lab & Validation Arena (`/testing`)
-* Test sandbox allowing developers and coordinators to benchmark solver performance against multiple test datasets (`v5_baseline`, `4th_year`, `multi_branch_e2e`).
-* Real-time constraint evaluation displaying compliance badges for every individual academic section.
+### 7. Telemetry & Hardware Hub (`/telemetry`)
+* Real-time SmartClass IoT venue telemetry with 1D Discrete Kalman Filter ($Q=0.1, R=5.0$) edge occupancy estimation.
+* Live venue load monitors identifying ghost bookings and under-utilized classrooms.
 
 ### 8. System Settings & DevOps Telemetry (`/settings`)
 * Real-time host telemetry reporting CPU utilization, memory consumption, active thread counts, and container uptimes.

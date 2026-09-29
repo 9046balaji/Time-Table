@@ -36,7 +36,7 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
     timestamp: 'Just now',
     type: 'critical',
     read: false,
-    link: '/testing',
+    link: '/schedule',
   },
   {
     id: 'notif-2',

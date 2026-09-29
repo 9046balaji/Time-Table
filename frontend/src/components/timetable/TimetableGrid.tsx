@@ -436,7 +436,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   const getSlotVisuals = (entry: SlotEntry | undefined) => {
     if (!entry) {
       return {
-        cardStyle: "bg-slate-50/50 dark:bg-slate-900/40 border-dashed border-slate-200 dark:border-slate-800 hover:border-indigo-400 hover:bg-indigo-50/20",
+        cardStyle: "bg-slate-50/40 dark:bg-slate-900/25 border border-dashed border-slate-200 dark:border-slate-800/80 hover:border-indigo-400 hover:bg-indigo-50/20 dark:hover:bg-indigo-950/20",
         badgeStyle: "bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500",
         type: "EMPTY",
         isDimmed: false,
@@ -465,10 +465,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     const isDimmed = !(matchesFilter && matchesSearch && matchesHighlight);
     const isHighlighted = (highlightSubject && cleanSubject === highlightSubject) || (searchQuery.trim().length > 0 && matchesSearch);
 
-    // Hard Clash
+    // 1. Hard Clash
     if (entry.hasClash) {
       return {
-        cardStyle: "bg-rose-50/90 dark:bg-rose-950/80 border-l-[4px] border-l-rose-600 ring-1 ring-inset ring-rose-500/30 text-rose-950 dark:text-rose-100",
+        cardStyle: "bg-rose-50/95 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-800 border-l-[4px] border-l-rose-600 ring-1 ring-inset ring-rose-500/40 text-rose-950 dark:text-rose-100 shadow-sm",
         badgeStyle: "bg-rose-600 text-white font-bold",
         type: "CLASH",
         isDimmed: false,
@@ -476,90 +476,72 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       };
     }
 
-    // Display mode: Course Hue / Colors
+    // 2. Course Hue View Mode
     if (displayMode === "course_hue") {
-      const p = getCourseHueStyle(cleanSubject);
+      const hue = getCourseHueStyle(cleanSubject);
       return {
-        cardStyle: `${p.bg} border-l-[4px] ${p.border} ${p.text}`,
-        badgeStyle: p.badge,
-        type: "COURSE_HUE",
+        cardStyle: `${hue.bg} border ${hue.border} border-l-[3.5px] hover:brightness-95 dark:hover:brightness-110 ${hue.text} shadow-2xs transition-all`,
+        badgeStyle: hue.badge,
+        type: "SLOT",
         isDimmed,
         isHighlighted,
       };
     }
 
-    const isLab = entry ? (entry.subjectType === "P" || entry.subjectCode?.includes("(P)")) : false;
-    const isTutorial = entry ? (entry.subjectType === "T" || entry.subjectCode?.includes("(T)")) : false;
-    const isLibrary = entry ? (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")) : false;
-    const isCounselling = entry ? (entry.subjectType === "COUNSELLING" || entry.subjectCode?.includes("COUNSEL") || entry.subjectCode?.includes("MENTOR")) : false;
-    const isSkillCrt = entry ? (entry.subjectType === "CRT" || entry.subjectCode === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT")) : false;
-    const isSpecial = entry ? ["MINORS_HONORS", "SL_EL", "OE", "IDP"].includes(entry.subjectType) : false;
-
-    if (isLab) {
+    // 3. Faculty / Venue View Modes (Dynamic Color by Hash)
+    if (displayMode === "faculty" && (entry.facultyName || (entry.facultyNames && entry.facultyNames.length > 0))) {
+      const facKey = shortFacultyName(entry) || "FAC";
+      const hue = getCourseHueStyle(facKey);
       return {
-        cardStyle: "bg-purple-50/90 dark:bg-purple-950/45 border-l-[4px] border-l-purple-600 dark:border-l-purple-400 hover:bg-purple-100/95 dark:hover:bg-purple-900/50 text-purple-950 dark:text-purple-100",
-        badgeStyle: "bg-purple-600 text-white font-black shadow-xs",
-        type: "LAB",
+        cardStyle: `${hue.bg} border ${hue.border} border-l-[3.5px] hover:brightness-95 dark:hover:brightness-110 ${hue.text} shadow-2xs transition-all`,
+        badgeStyle: hue.badge,
+        type: "SLOT",
         isDimmed,
         isHighlighted,
       };
     }
 
-    if (isTutorial) {
+    if (displayMode === "venue" && entry.roomCode) {
+      const hue = getCourseHueStyle(entry.roomCode);
       return {
-        cardStyle: "bg-emerald-50/90 dark:bg-emerald-950/45 border-l-[4px] border-l-emerald-600 dark:border-l-emerald-400 hover:bg-emerald-100/95 dark:hover:bg-emerald-900/50 text-emerald-950 dark:text-emerald-100",
-        badgeStyle: "bg-emerald-600 text-white font-black shadow-xs",
-        type: "TUTORIAL",
+        cardStyle: `${hue.bg} border ${hue.border} border-l-[3.5px] hover:brightness-95 dark:hover:brightness-110 ${hue.text} shadow-2xs transition-all`,
+        badgeStyle: hue.badge,
+        type: "SLOT",
         isDimmed,
         isHighlighted,
       };
     }
 
-    if (isLibrary) {
+    // 4. Standard / Institutional Excel Mode
+    const isSkillCrt = entry.subjectType === "CRT" || cleanSubject === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT");
+
+    if (displayMode === "standard") {
+      if (isSkillCrt || cleanSubject === "CC") {
+        return {
+          cardStyle: "bg-[#FFFF54] dark:bg-yellow-400 text-black border-slate-900/60 dark:border-slate-600 font-extrabold shadow-2xs hover:brightness-95",
+          badgeStyle: "bg-yellow-500 text-black font-extrabold",
+          type: "SLOT",
+          isDimmed,
+          isHighlighted,
+        };
+      }
+
       return {
-        cardStyle: "bg-amber-50/90 dark:bg-amber-950/45 border-l-[4px] border-l-amber-500 dark:border-l-amber-400 hover:bg-amber-100/95 dark:hover:bg-amber-900/50 text-amber-950 dark:text-amber-100",
-        badgeStyle: "bg-amber-500 text-white font-black shadow-xs",
-        type: "LIBRARY",
+        cardStyle: "bg-white dark:bg-slate-900 text-black dark:text-white border-slate-900/40 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all",
+        badgeStyle: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold",
+        type: "SLOT",
         isDimmed,
         isHighlighted,
       };
     }
 
-    if (isCounselling) {
-      return {
-        cardStyle: "bg-rose-50/90 dark:bg-rose-950/45 border-l-[4px] border-l-rose-500 dark:border-l-rose-400 hover:bg-rose-100/95 dark:hover:bg-rose-900/50 text-rose-950 dark:text-rose-100",
-        badgeStyle: "bg-rose-500 text-white font-black shadow-xs",
-        type: "COUNSELLING",
-        isDimmed,
-        isHighlighted,
-      };
-    }
+    const cardStyle = "bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 shadow-2xs transition-all";
+    const badgeStyle = "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold";
 
-    if (isSkillCrt) {
-      return {
-        cardStyle: "bg-sky-50/90 dark:bg-sky-950/45 border-l-[4px] border-l-sky-600 dark:border-l-sky-400 hover:bg-sky-100/95 dark:hover:bg-sky-900/50 text-sky-950 dark:text-sky-100",
-        badgeStyle: "bg-sky-600 text-white font-black shadow-xs",
-        type: "CRT",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isSpecial) {
-      return {
-        cardStyle: "bg-indigo-50/85 dark:bg-indigo-950/40 border-l-[4px] border-l-indigo-600 dark:border-l-indigo-400 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/40 text-indigo-950 dark:text-indigo-100",
-        badgeStyle: "bg-indigo-600 text-white font-black shadow-xs",
-        type: "SPECIAL",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    // Standard Theory Lecture
     return {
-      cardStyle: "bg-blue-50/75 dark:bg-blue-950/30 border-l-[4px] border-l-blue-600 dark:border-l-blue-400 hover:bg-blue-100/80 dark:hover:bg-blue-900/40 text-blue-950 dark:text-blue-100",
-      badgeStyle: "bg-blue-600 text-white font-black shadow-xs",
-      type: "LECTURE",
+      cardStyle,
+      badgeStyle,
+      type: "SLOT",
       isDimmed,
       isHighlighted,
     };
@@ -567,10 +549,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
   const effectiveDensity = compact ? "compact" : density;
   const heightClass =
-    effectiveDensity === "compact" ? "min-h-[44px]" : effectiveDensity === "spacious" ? "min-h-[68px]" : "min-h-[50px]";
+    effectiveDensity === "compact" ? "min-h-[44px]" : effectiveDensity === "spacious" ? "min-h-[68px]" : "min-h-[52px]";
 
   return (
-    <div className="w-full rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-xl overflow-hidden transition-all print:shadow-none print:border-none">
+    <div className="w-full rounded-2xl border-2 border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-xl overflow-hidden transition-all print:shadow-none print:border-none">
       
       {/* 1. EXECUTIVE INSTITUTIONAL BANNER */}
       {!hideHeader && (
@@ -694,82 +676,80 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         />
       )}
 
-      {/* 3. TIMETABLE MATRIX HIGH-VISIBILITY GRID */}
-      <div className="w-full overflow-x-auto relative">
-        <table className="w-full border-collapse text-xs table-fixed min-w-[880px] border border-slate-300 dark:border-slate-700">
+      {/* 3. OFFICIAL INSTITUTIONAL LAVENDER SECTION HEADER BAR */}
+      <div className="w-full bg-[#B4A2CD] text-black font-extrabold text-sm sm:text-base py-1 px-4 text-center tracking-wide border-b-2 border-slate-900 dark:border-slate-700 uppercase select-none">
+        {sectionName || "II AIML-D"}
+      </div>
+
+      {/* 4. TIMETABLE MATRIX HIGH-VISIBILITY GRID */}
+      <div className="w-full overflow-x-auto relative bg-white dark:bg-slate-950">
+        <table className="w-full border-collapse text-xs table-fixed min-w-[880px] border-2 border-slate-900 dark:border-slate-700">
           <colgroup>
-            <col className="w-[6%] min-w-[50px]" />
-            <col className="w-[11%] min-w-[76px]" />
-            <col className="w-[11%] min-w-[76px]" />
-            <col className="w-[2.5%] min-w-[22px]" />
-            <col className="w-[11%] min-w-[76px]" />
-            <col className="w-[11%] min-w-[76px]" />
-            <col className="w-[11%] min-w-[76px]" />
-            <col className="w-[2.5%] min-w-[22px]" />
-            <col className="w-[11%] min-w-[76px]" />
-            <col className="w-[11%] min-w-[76px]" />
-            <col className="w-[11%] min-w-[76px]" />
+            <col className="w-[8%] min-w-[65px]" />
+            <col className="w-[10.5%] min-w-[76px]" />
+            <col className="w-[10.5%] min-w-[76px]" />
+            <col className="w-[3.5%] min-w-[30px]" />
+            <col className="w-[10.5%] min-w-[76px]" />
+            <col className="w-[10.5%] min-w-[76px]" />
+            <col className="w-[10.5%] min-w-[76px]" />
+            <col className="w-[3.5%] min-w-[30px]" />
+            <col className="w-[10.5%] min-w-[76px]" />
+            <col className="w-[10.5%] min-w-[76px]" />
+            <col className="w-[11.5%] min-w-[80px]" />
           </colgroup>
           <thead>
-            {/* Period Header Row */}
-            <tr className="bg-slate-100 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-center font-black">
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 bg-slate-200/90 dark:bg-slate-950 font-black text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200 truncate">
-                Day / Hr
+            {/* Row 1: Period Header Numbers & Spanning Break/Lunch Headers */}
+            <tr className="bg-white dark:bg-slate-900 border-b border-slate-900 dark:border-slate-700 text-black dark:text-white text-center font-extrabold">
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 font-extrabold text-xs uppercase tracking-wider text-black dark:text-white">
+                Period
               </th>
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 1</th>
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 2</th>
-              <th className="py-1 px-1 border-x-2 border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/60 text-[9.5px] text-amber-900 dark:text-amber-200 font-black uppercase tracking-wider">
-                BREAK
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">1</th>
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">2</th>
+              <th rowSpan={2} className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-extrabold">
+                09:55 - 10:10
               </th>
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 3</th>
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 4</th>
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 5</th>
-              <th className="py-1 px-1 border-x-2 border-indigo-300 dark:border-indigo-700 bg-indigo-100 dark:bg-indigo-950/60 text-[9.5px] text-indigo-900 dark:text-indigo-200 font-black uppercase tracking-wider">
-                LUNCH
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">3</th>
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">4</th>
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">5</th>
+              <th rowSpan={2} className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-extrabold">
+                12:40 - 1:30
               </th>
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 6</th>
-              <th className="py-2.5 px-1 border-r border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-black">Period 7</th>
-              <th className="py-2.5 px-1 text-xs sm:text-sm font-black">Period 8</th>
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">6</th>
+              <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">7</th>
+              <th className="py-2 px-1 text-xs sm:text-sm font-extrabold">8</th>
             </tr>
 
-            {/* Time Breakdown Subheader */}
-            <tr className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-300 dark:border-slate-700 text-[9.5px] font-mono font-bold text-slate-600 dark:text-slate-400 text-center">
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400">
-                TIMINGS
+            {/* Row 2: Day/Hour Subheader & Specific Timings */}
+            <tr className="bg-white dark:bg-slate-900 border-b-2 border-slate-900 dark:border-slate-700 text-[10px] sm:text-[11px] font-bold text-black dark:text-white text-center">
+              <th className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 font-extrabold text-xs text-black dark:text-white">
+                Day/Hour
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">08:15–09:05</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">09:05–09:55</th>
-              <th className="py-0.5 px-1 border-x-2 border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-[8.5px] text-amber-900 dark:text-amber-300 font-bold">
-                09:55–10:10
-              </th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">10:10–11:00</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:00–11:50</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">11:50–12:40</th>
-              <th className="py-0.5 px-1 border-x-2 border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 text-[8.5px] text-indigo-900 dark:text-indigo-300 font-bold">
-                12:40–01:40
-              </th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">01:40–02:30</th>
-              <th className="py-1 px-0.5 border-r border-slate-300 dark:border-slate-700">02:30–03:20</th>
-              <th className="py-1 px-0.5">03:20–04:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">8:15-9:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">9:05-09:55</th>
+              {/* Break header rowSpan=2 */}
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">10:10-11:00</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">11:00-11:50</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">11:50-12:40</th>
+              {/* Lunch header rowSpan=2 */}
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">1:40-2:30</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">2:30-3:20</th>
+              <th className="py-1 px-0.5">3:20-4:05</th>
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-slate-300 dark:divide-slate-700">
+          <tbody className="divide-y border-b border-slate-900 dark:border-slate-700">
             {DAYS.map((dayObj, dIdx) => {
               const day = dayObj.code;
               return (
-                <tr key={day} className="border-b border-slate-300 dark:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
+                <tr key={day} className="border-b border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900">
                   
                   {/* Leftmost Day Column */}
-                  <td className="p-2 border-r border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-white text-center font-black">
-                    <div className="flex flex-col items-center">
-                      <span className="text-sm sm:text-base font-black tracking-tight">{day}</span>
-                      <span className="text-[9.5px] font-mono text-slate-500 font-bold">{dayObj.name}</span>
-                    </div>
+                  <td className="p-2 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-black dark:text-white text-center font-extrabold text-xs sm:text-sm">
+                    {day}
                   </td>
 
                   {PERIODS.map((p, pIdx) => {
-                    // Spanning Break & Lunch Columns
+                    // Spanning Break & Lunch Columns (Vertical Letter Stack)
                     if ("isBreak" in p && p.isBreak) {
                       if (dIdx === 0) {
                         const isLunch = p.label === "LUNCH";
@@ -777,27 +757,26 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                           <td
                             key={pIdx}
                             rowSpan={6}
-                            className={`border-x-2 text-center align-middle p-1.5 select-none ${
-                              isLunch
-                                ? "border-indigo-300 dark:border-indigo-700 bg-indigo-50/90 dark:bg-indigo-950/40"
-                                : "border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40"
-                            }`}
+                            className="border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-center align-middle p-1 select-none"
                           >
-                            <div className={`flex flex-col items-center justify-center gap-1.5 rounded-full border py-6 px-1 shadow-2xs [writing-mode:vertical-lr] rotate-180 mx-auto ${
-                              isLunch
-                                ? "border-indigo-300 dark:border-indigo-700 bg-indigo-100/90 dark:bg-indigo-900/40"
-                                : "border-amber-300 dark:border-amber-700 bg-amber-100/90 dark:bg-amber-900/40"
-                            }`}>
-                              <span className={`font-black tracking-widest text-[10px] uppercase ${
-                                isLunch ? "text-indigo-900 dark:text-indigo-200" : "text-amber-900 dark:text-amber-200"
-                              }`}>
-                                {p.label}
-                              </span>
-                              <span className={`text-[8.5px] font-mono font-bold ${
-                                isLunch ? "text-indigo-700 dark:text-indigo-400" : "text-amber-700 dark:text-amber-400"
-                              }`}>
-                                {isLunch ? "12:40 - 01:40" : "09:55 - 10:10"}
-                              </span>
+                            <div className="flex flex-col items-center justify-center font-black text-xs text-black dark:text-white tracking-widest gap-2.5 sm:gap-3 py-4">
+                              {isLunch ? (
+                                <>
+                                  <span>L</span>
+                                  <span>U</span>
+                                  <span>N</span>
+                                  <span>C</span>
+                                  <span>H</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>B</span>
+                                  <span>R</span>
+                                  <span>E</span>
+                                  <span>A</span>
+                                  <span>K</span>
+                                </>
+                              )}
                             </div>
                           </td>
                         );
@@ -818,7 +797,6 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                       : "";
 
                     const isSelected = selectedSlot?.id && entry?.id && selectedSlot.id === entry.id;
-                    const isLab = entry ? (entry.subjectType === "P" || entry.subjectCode?.includes("(P)")) : false;
 
                     return (
                       <td
@@ -847,116 +825,52 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             onCellClick?.(newSlot);
                           }
                         }}
-                        className={`border-r border-b border-slate-200 dark:border-slate-800 p-0 align-top relative select-none ${heightClass}`}
+                        className={`border-r border-slate-900 dark:border-slate-700 p-0 align-middle text-center relative select-none ${heightClass}`}
                       >
                         {entry ? (
                           <div
                             title={`${subjFull} ${facFull ? `• ${facFull}` : ""} ${entry.roomCode ? `• Room ${entry.roomCode}` : ""}`}
-                            className={`w-full h-full min-h-[50px] p-2 flex flex-col justify-between transition-colors duration-150 cursor-pointer ${
+                            className={`w-full h-full min-h-[50px] p-1.5 sm:p-2 flex flex-col items-center justify-center transition-colors duration-150 cursor-pointer ${
                               visuals.cardStyle
                             } ${
                               isSelected
-                                ? "ring-2 ring-inset ring-slate-900 dark:ring-white z-10"
+                                ? "ring-2 ring-inset ring-blue-600 z-10"
                                 : ""
                             } ${visuals.isDimmed ? "opacity-25 grayscale" : "opacity-100"}`}
                           >
-                            {/* Top Row: Subject Code & Compact Badge */}
-                            <div className="flex items-center justify-between gap-1 w-full">
-                              <div className="flex items-center gap-1.5 truncate">
-                                <span className="font-black text-xs sm:text-sm tracking-tight text-slate-950 dark:text-white">
-                                  {entry.subjectCode}
-                                </span>
-                                {spanInfo.span > 1 && (
-                                  <span className="text-[10px] font-bold text-purple-700 dark:text-purple-300 shrink-0">
-                                    ({spanInfo.span}h Contiguous)
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                {spanInfo.span > 1 ? (
-                                  <span className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.5 rounded bg-purple-600 text-white shadow-xs">
-                                    <FlaskConical className="w-2.5 h-2.5 text-white" />
-                                    {spanInfo.span}H LAB
-                                  </span>
-                                ) : isLab ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-purple-600 text-white shadow-xs">
-                                    <FlaskConical className="w-2 h-2 text-white" />
-                                    LAB
-                                  </span>
-                                ) : entry.subjectType === "T" || entry.subjectCode?.includes("(T)") ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-emerald-600 text-white shadow-xs">
-                                    <Bookmark className="w-2 h-2 text-white" />
-                                    TUT
-                                  </span>
-                                ) : entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-amber-500 text-white shadow-xs">
-                                    LIB
-                                  </span>
-                                ) : entry.subjectType === "COUNSELLING" || entry.subjectCode?.includes("COUNSEL") || entry.subjectCode?.includes("MENTOR") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-rose-500 text-white shadow-xs">
-                                    MENTOR
-                                  </span>
-                                ) : entry.subjectType === "CRT" || entry.subjectCode === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-sky-600 text-white shadow-xs">
-                                    SKILL
-                                  </span>
-                                ) : ["MINORS_HONORS", "SL_EL", "OE", "IDP"].includes(entry.subjectType) ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-indigo-600 text-white shadow-xs">
-                                    {entry.subjectType.replace("_", "/")}
-                                  </span>
-                                ) : (
-                                  <span className="text-[8.5px] font-black px-1.5 py-0.5 rounded bg-blue-600 text-white shadow-xs">
-                                    LEC
-                                  </span>
-                                )}
-
-                                {entry.hasClash && (
-                                  <span className="flex h-2 w-2 relative">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-red-600"></span>
-                                  </span>
-                                )}
-                              </div>
+                            {/* Subject Code (Centered, Bold Black Text) */}
+                            <div className="font-extrabold text-xs sm:text-[13px] text-black dark:text-white tracking-tight leading-tight text-center">
+                              {entry.subjectCode}
                             </div>
 
-                            {/* Bottom Row: Room Code Badge & Faculty Name */}
-                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 w-full text-[9.5px]">
-                              {entry.roomCode && entry.roomCode !== "VIRTUAL_LIBRARY" ? (
-                                <span className="inline-flex items-center gap-1 font-mono font-bold text-[9px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0">
-                                  <Building2 className="w-2.5 h-2.5 text-slate-500 dark:text-slate-400" />
-                                  {entry.roomCode}
-                                </span>
-                              ) : entry.roomCode === "VIRTUAL_LIBRARY" ? (
-                                <span className="font-bold text-slate-700 dark:text-slate-300 text-[9px] italic">
-                                  Library
-                                </span>
-                              ) : <span />}
+                            {/* Room Number (Centered, Bright Red Text) */}
+                            {entry.roomCode && entry.roomCode !== "VIRTUAL_LIBRARY" ? (
+                              <div className="font-bold text-xs sm:text-[12px] text-[#DC2626] dark:text-red-400 leading-tight mt-0.5 text-center">
+                                {entry.roomCode}
+                              </div>
+                            ) : entry.roomCode === "VIRTUAL_LIBRARY" ? (
+                              <div className="font-bold text-[10px] text-slate-700 dark:text-slate-300 italic text-center mt-0.5">
+                                Library
+                              </div>
+                            ) : null}
 
-                              {mode === "faculty" ? (
-                                entry.sectionName && (
-                                  <span
-                                    className="text-slate-900 dark:text-white font-bold text-[9.5px] truncate max-w-[120px] text-right bg-white/70 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700"
-                                    title={entry.sectionName}
-                                  >
-                                    {entry.sectionName}
-                                  </span>
-                                )
-                              ) : (
-                                facShort && displayMode !== "faculty" && (
-                                  <span
-                                    className="text-slate-800 dark:text-slate-200 font-bold text-[9.5px] truncate max-w-[140px] text-right"
-                                    title={facFull}
-                                  >
-                                    {facShort}
-                                  </span>
-                                )
-                              )}
-                            </div>
+                            {/* Faculty name in faculty display mode */}
+                            {mode === "faculty" && entry.sectionName ? (
+                              <div className="text-[9px] font-bold text-slate-700 dark:text-slate-300 text-center mt-0.5 truncate max-w-full">
+                                {entry.sectionName}
+                              </div>
+                            ) : null}
+
+                            {entry.hasClash && (
+                              <span className="absolute top-1 right-1 flex h-2 w-2">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-red-600"></span>
+                              </span>
+                            )}
                           </div>
                         ) : (
-                          <div className="w-full h-full min-h-[50px] flex items-center justify-center bg-slate-50/25 dark:bg-slate-900/15 text-slate-300 dark:text-slate-600 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/20 hover:text-indigo-500 transition-colors cursor-pointer">
-                            <span className="text-[10px] font-medium tracking-wider uppercase opacity-40">Free</span>
+                          <div className="w-full h-full min-h-[50px] flex items-center justify-center bg-white dark:bg-slate-900 transition-colors cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                            <span className="text-[10px] font-medium opacity-0 hover:opacity-40">Free</span>
                           </div>
                         )}
                       </td>

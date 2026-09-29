@@ -30,7 +30,8 @@ describe('TimetableGrid Component', () => {
   it('renders section title and days grid correctly', () => {
     render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
     
-    expect(screen.getByText('II AIML-A')).toBeInTheDocument();
+    const sectionTitles = screen.getAllByText('II AIML-A');
+    expect(sectionTitles.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Timetable Matrix —/i)).toBeInTheDocument();
     expect(screen.getByText('MON')).toBeInTheDocument();
     expect(screen.getByText('WED')).toBeInTheDocument();

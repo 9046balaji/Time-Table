@@ -60,17 +60,37 @@
 
 .slot-cell--lecture {
   background-color: var(--slot-lecture);
-  border-left: 3px solid var(--color-primary);
+  border-left: 3.5px solid var(--color-primary-light);
 }
 
 .slot-cell--lab {
   background-color: var(--slot-lab);
-  border-left: 3px solid var(--color-secondary);
+  border-left: 3.5px solid var(--color-secondary);
 }
 
 .slot-cell--tutorial {
   background-color: var(--slot-tutorial);
-  border-left: 3px solid var(--color-success);
+  border-left: 3.5px solid var(--color-success);
+}
+
+.slot-cell--library {
+  background-color: var(--slot-library);
+  border-left: 3.5px solid var(--color-warning);
+}
+
+.slot-cell--counselling {
+  background-color: var(--slot-counselling);
+  border-left: 3.5px solid #F43F5E;
+}
+
+.slot-cell--skill {
+  background-color: var(--slot-skill);
+  border-left: 3.5px solid #0284C7;
+}
+
+.slot-cell--special {
+  background-color: var(--slot-special);
+  border-left: 3.5px solid #6366F1;
 }
 
 /* Ultra Smooth Scrollbars */

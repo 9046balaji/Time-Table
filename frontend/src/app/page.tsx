@@ -32,7 +32,7 @@ import { VfstrLogo } from '@/components/ui/VfstrLogo';
 
 
 export default function DashboardPage() {
-  const [selectedDataset, setSelectedDataset] = useState<'4th_year' | 'multi_branch_e2e' | 'v5_baseline'>('4th_year');
+  const [selectedVersion, setSelectedVersion] = useState<number>(5);
 
   const [stats, setStats] = useState({
     sectionsCount: 0,
@@ -73,11 +73,10 @@ export default function DashboardPage() {
   }, []);
 
 
-  // Fetch benchmark dataset statistics when dataset changes
+  // Fetch timetable version conflict statistics when selected version changes
   useEffect(() => {
     const apiBase = getApiBaseUrl();
-    fetch(`${apiBase}/api/v1/testing/tested-data?dataset=${selectedDataset}`)
-
+    fetch(`${apiBase}/api/v1/validate/report/${selectedVersion}`)
       .then(res => res.json())
       .then(data => {
         setTestedData(data);
@@ -87,15 +86,14 @@ export default function DashboardPage() {
             hardViolations: data.hard_violations ?? 0,
             roomClashes: data.room_clashes ?? 0,
             facultyClashes: data.faculty_clashes ?? 0,
-            totalSlots: data.total_slots ?? 1000,
           }));
         }
       })
       .catch(() => {
-        // No hardcoded fallback metrics — show zeros if API fails
+        // Fallback zeros if API is offline
         setTestedData(null);
       });
-  }, [selectedDataset]);
+  }, [selectedVersion]);
 
   return (
     <div className="space-y-4 w-full max-w-full pb-10">
@@ -199,7 +197,7 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ClashAnalyticsChart
           data={testedData?.clash_distribution}
-          datasetLabel={selectedDataset === 'v5_baseline' ? 'V5 Baseline' : (selectedDataset === 'multi_branch_e2e' ? 'Multi-Branch Cohort' : '4th Year')}
+          datasetLabel={selectedVersion === 5 ? 'V5 Baseline' : `Version ${selectedVersion}`}
         />
         <BuildingBlockChart />
       </div>
@@ -219,36 +217,28 @@ export default function DashboardPage() {
                   {stats.hardViolations > 0 ? <AlertTriangle className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Active Timetable Conflict & Benchmark Audit</h3>
-                  <p className="text-xs text-slate-500">Live constraint evaluation on selected dataset</p>
+                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Active Timetable Conflict & Integrity Audit</h3>
+                  <p className="text-xs text-slate-500">Live constraint evaluation on selected timetable version</p>
                 </div>
               </div>
 
               {/* Dataset Selector Tabs */}
               <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl shrink-0">
                 <button
-                  onClick={() => setSelectedDataset('4th_year')}
+                  onClick={() => setSelectedVersion(5)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
-                    selectedDataset === '4th_year' ? 'bg-white dark:bg-slate-900 text-blue-600 shadow-sm' : 'text-slate-500'
+                    selectedVersion === 5 ? 'bg-white dark:bg-slate-900 text-red-600 shadow-sm' : 'text-slate-500'
                   }`}
                 >
-                  4th Year TT
+                  V5 Baseline (51 Clashes)
                 </button>
                 <button
-                  onClick={() => setSelectedDataset('multi_branch_e2e')}
+                  onClick={() => setSelectedVersion(1)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
-                    selectedDataset === 'multi_branch_e2e' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'
+                    selectedVersion === 1 ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'
                   }`}
                 >
-                  Multi-Branch Cohort
-                </button>
-                <button
-                  onClick={() => setSelectedDataset('v5_baseline')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
-                    selectedDataset === 'v5_baseline' ? 'bg-white dark:bg-slate-900 text-red-600 shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  V5 Baseline
+                  Active Solved Draft
                 </button>
               </div>
             </div>
@@ -281,7 +271,7 @@ export default function DashboardPage() {
             {stats.hardViolations === 0 ? (
               <div className="bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 p-3.5 rounded-xl flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Selected dataset is 100% clash-free! All HC-01 through HC-10 hard constraints satisfied cleanly.</span>
+                <span>Selected schedule is 100% clash-free! All HC-01 through HC-15 hard constraints satisfied cleanly.</span>
               </div>
             ) : (
               <div className="bg-red-100 dark:bg-red-950/60 border border-red-300 dark:border-red-800 p-3.5 rounded-xl flex items-center gap-2 text-xs font-bold text-red-900 dark:text-red-200">
@@ -296,13 +286,13 @@ export default function DashboardPage() {
               href="/schedule"
               className="flex-1 inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition-colors shadow-md"
             >
-              <Bot className="w-4 h-4" /> Run CP-SAT Solver on Schedule
+              <Bot className="w-4 h-4" /> Open Schedule Workbench
             </Link>
             <Link
-              href="/testing"
+              href="/ai-scheduler"
               className="inline-flex items-center justify-center gap-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
             >
-              <BarChart3 className="w-4 h-4" /> Open Testing Hub
+              <Sparkles className="w-4 h-4 text-purple-600" /> Launch AI Scheduler
             </Link>
           </div>
         </div>
@@ -317,7 +307,7 @@ export default function DashboardPage() {
               <QuickActionButton href="/ai-scheduler" icon={<Sparkles className="w-4 h-4 text-purple-600" />} title="AI Auto-Scheduler" desc="Autonomous 0-clash timetable generator" highlight />
               <QuickActionButton href="/schedule" icon={<Bot className="w-4 h-4 text-blue-600" />} title="Timetable Grid Workbench" desc="Interactive grid & free venue inspector" />
               <QuickActionButton href="/configure" icon={<Settings className="w-4 h-4 text-slate-600" />} title="Master Data Configuration" desc="Faculty, Rooms, & Subjects" />
-              <QuickActionButton href="/testing" icon={<Activity className="w-4 h-4 text-emerald-600" />} title="Multi-Branch Testing Hub" desc="Benchmark multi-year cohorts" />
+              <QuickActionButton href="/telemetry" icon={<Activity className="w-4 h-4 text-emerald-600" />} title="Live Telemetry Hub" desc="IoT sensors & venue load monitoring" />
               <QuickActionButton href="/import" icon={<Upload className="w-4 h-4 text-amber-600" />} title="Excel Import Wizard" desc="Upload new XLSX revision" />
               <QuickActionButton href="/export" icon={<Download className="w-4 h-4 text-indigo-600" />} title="Multi-Format Export" desc="Generate Excel, PDF, & iCal feeds" />
             </div>

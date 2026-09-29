@@ -18,13 +18,17 @@
   --color-text-muted:     #64748B;
 
   /* Timetable Slot Type Palette */
-  --slot-lecture:     #DBEAFE;   /* Soft lecture blue */
-  --slot-lab:         #EDE9FE;   /* Practical lab violet */
-  --slot-tutorial:    #D1FAE5;   /* Tutorial mint green */
-  --slot-library:     #FEF3C7;   /* Library amber fill */
-  --slot-break:       #F1F5F9;   /* Break/lunch slate fill */
-  --slot-clash:       #FEE2E2;   /* Clash highlight red fill */
-  --slot-empty:       #FFFFFF;
+  --slot-lecture:     #EFF6FF;   /* Soft lecture blue (50) */
+  --slot-lab:         #FAF5FF;   /* Practical lab violet (50) */
+  --slot-tutorial:    #ECFDF5;   /* Tutorial mint green (50) */
+  --slot-library:     #FFFBEB;   /* Library amber fill (50) */
+  --slot-counselling: #FFF1F2;   /* Mentoring/counselling rose fill (50) */
+  --slot-skill:       #F0F9FF;   /* CRT/Skill sky fill (50) */
+  --slot-special:     #EEF2FF;   /* Minors/Honors/SL/EL indigo fill (50) */
+  --slot-break:       #FFFBEB;   /* Break amber fill */
+  --slot-lunch:       #EEF2FF;   /* Lunch indigo fill */
+  --slot-clash:       #FEF2F2;   /* Clash highlight red fill (50) */
+  --slot-empty:       #F8FAFC;
 
   /* Typography */
   --font-sans:  'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -60,16 +64,21 @@
 [data-theme="dark"] {
   --color-surface:        #0B0F19;
   --color-card:           #111827;
-  --color-border:         #1F2937;
+  --color-border:         #1E293B;
   --color-border-subtle:  #161E2E;
   --color-text-primary:   #F8FAFC;
   --color-text-muted:     #94A3B8;
 
-  --slot-lecture:     #1E3A8A;
-  --slot-lab:         #4C1D95;
-  --slot-tutorial:    #065F46;
-  --slot-library:     #78350F;
-  --slot-break:       #1E293B;
-  --slot-clash:       #7F1D1D;
-  --slot-empty:       #111827;
+  --slot-lecture:     #172554;
+  --slot-lab:         #2E1065;
+  --slot-tutorial:    #022C22;
+  --slot-library:     #451A03;
+  --slot-counselling: #4C0519;
+  --slot-skill:       #082F49;
+  --slot-special:     #1E1B4B;
+  --slot-break:       #451A03;
+  --slot-lunch:       #1E1B4B;
+  --slot-clash:       #450A0A;
+  --slot-empty:       #0E1626;
 }
+
