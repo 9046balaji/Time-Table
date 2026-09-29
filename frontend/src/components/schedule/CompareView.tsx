@@ -84,7 +84,7 @@ export function CompareView({
   return (
     <div className="w-full rounded-2xl border-2 border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-xl overflow-hidden transition-all print:shadow-none print:border-none">
       {/* 1. EXECUTIVE INSTITUTIONAL BANNER (Matching Section Grid Pattern) */}
-      <div className="py-3 px-4 bg-gradient-to-r from-slate-950 via-slate-900 to-purple-950 text-white border-b border-purple-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3 relative overflow-hidden">
+      <div className="py-2 px-3 sm:px-4 bg-gradient-to-r from-slate-950 via-slate-900 to-purple-950 text-white border-b border-purple-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-2.5 relative overflow-hidden">
         {/* Ambient Glow */}
         <div className="absolute top-0 right-0 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
 
@@ -166,12 +166,12 @@ export function CompareView({
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {/* Version Selector */}
           {versions && versions.length > 0 && onSelectVersionId && (
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-0.5 rounded-xl shadow-2xs">
               <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
               <select
                 value={selectedVersionId}
                 onChange={(e) => onSelectVersionId(Number(e.target.value))}
-                className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[170px] truncate"
+                className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[140px] truncate"
                 title="Select Timetable Version Track"
               >
                 {versions.map((v) => (
@@ -188,7 +188,7 @@ export function CompareView({
             <select
               value={sectionYearFilter || "ALL"}
               onChange={(e) => onSelectYearFilter(e.target.value)}
-              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
               title="Filter by Academic Year"
             >
               <option value="ALL" className="bg-white dark:bg-slate-900">All Years</option>
@@ -203,7 +203,7 @@ export function CompareView({
             <select
               value={sectionBranchFilter || "ALL"}
               onChange={(e) => onSelectBranchFilter(e.target.value)}
-              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
               title="Filter by Branch"
             >
               <option value="ALL" className="bg-white dark:bg-slate-900">All Branches</option>
@@ -222,7 +222,7 @@ export function CompareView({
           {/* Section A vs Section B */}
           {filteredAndSortedSections && (
             <div className="flex items-center gap-1.5">
-              <div className="flex items-center gap-1 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-1 rounded-xl shadow-2xs">
+              <div className="flex items-center gap-1 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
                 <Grid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                 <span className="text-[10px] font-black uppercase text-blue-700 dark:text-blue-300">A:</span>
                 <select
@@ -244,7 +244,7 @@ export function CompareView({
 
               <span className="text-xs font-black text-purple-600 dark:text-purple-400">VS</span>
 
-              <div className="flex items-center gap-1 bg-purple-50 dark:bg-purple-950/80 border border-purple-300 dark:border-purple-700 px-2.5 py-1 rounded-xl shadow-2xs">
+              <div className="flex items-center gap-1 bg-purple-50 dark:bg-purple-950/80 border border-purple-300 dark:border-purple-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
                 <Grid className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
                 <span className="text-[10px] font-black uppercase text-purple-700 dark:text-purple-300">B:</span>
                 <select
@@ -271,7 +271,7 @@ export function CompareView({
             <select
               value={sectionSortBy || "NAME_ASC"}
               onChange={(e) => onSelectSortBy(e.target.value)}
-              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
               title="Sort Sections Order"
             >
               <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
@@ -281,7 +281,7 @@ export function CompareView({
 
           {/* Section Count Badge */}
           {filteredAndSortedSections && (
-            <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-2 py-0.5 rounded-lg hidden xl:inline">
+            <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.5 rounded-lg hidden xl:inline">
               {filteredAndSortedSections.length} Sec
             </span>
           )}
@@ -290,13 +290,12 @@ export function CompareView({
         {/* Right: Actions Cluster */}
         <div className="flex items-center gap-1.5 shrink-0">
           {onExportICal && (
-
             <button
               onClick={onExportICal}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
               title="Export Comparison iCal"
             >
-              <Calendar className="w-3.5 h-3.5 text-purple-600" /> iCal (.ics)
+              <Calendar className="w-3.5 h-3.5 text-purple-600" /> iCal
             </button>
           )}
           {onPrint && (

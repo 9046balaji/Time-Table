@@ -117,21 +117,20 @@ export function TimetableToolbar({
 
   return (
     <div className="px-3 sm:px-4 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-1.5 text-xs">
-
       
-      {/* 1. TIER 1: Scope Selectors (Left) & Primary Actions (Right) */}
+      {/* 1. TIER 1: Scope Selectors (Left) & Search + Global Actions (Right) */}
       {hasDropdowns && (
-        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5 pb-2 border-b border-slate-200/90 dark:border-slate-800">
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200/90 dark:border-slate-800">
           {/* Left: Scope Selectors */}
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {/* Version Selector */}
             {versions && versions.length > 0 && onSelectVersionId && (
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-0.5 rounded-xl shadow-2xs">
                 <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                 <select
                   value={selectedVersionId}
                   onChange={(e) => onSelectVersionId(Number(e.target.value))}
-                  className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[180px] truncate"
+                  className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[140px] truncate"
                   title="Select Timetable Version Track"
                 >
                   {versions.map((v) => (
@@ -151,7 +150,7 @@ export function TimetableToolbar({
                   <select
                     value={facultyCadreFilter || "ALL"}
                     onChange={(e) => onSelectCadreFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
                     title="Filter by Academic Cadre"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Cadres</option>
@@ -167,7 +166,7 @@ export function TimetableToolbar({
                   <select
                     value={facultyDeptFilter || "ALL"}
                     onChange={(e) => onSelectDeptFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
                     title="Filter by Department"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Departments</option>
@@ -178,15 +177,15 @@ export function TimetableToolbar({
                   </select>
                 )}
 
-                {/* Faculty Selector */}
+                {/* Faculty Selector with Embedded Count */}
                 {onSelectFacultyId && processedFacultyList && (
-                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
                     <Users className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300 hidden sm:inline">Faculty:</span>
                     <select
                       value={selectedFacultyId || ""}
                       onChange={(e) => onSelectFacultyId(Number(e.target.value))}
-                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer max-w-[190px] truncate"
+                      className="bg-transparent text-blue-950 dark:text-blue-100 font-black text-xs outline-none cursor-pointer max-w-[180px] truncate"
                       title="Select Target Faculty"
                     >
                       {processedFacultyList.map((f) => (
@@ -195,6 +194,9 @@ export function TimetableToolbar({
                         </option>
                       ))}
                     </select>
+                    <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 bg-blue-200/70 dark:bg-blue-900/60 px-1.5 py-0.2 rounded font-mono shrink-0" title="Total Available Faculty">
+                      {processedFacultyList.length}
+                    </span>
                   </div>
                 )}
 
@@ -203,21 +205,14 @@ export function TimetableToolbar({
                   <select
                     value={facultySortBy || "NAME_ASC"}
                     onChange={(e) => onSelectFacultySortBy(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
                     title="Sort Faculty Order"
                   >
                     <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
                     <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
-                    <option value="HOURS_DESC" className="bg-white dark:bg-slate-900">Sort Hours (High→Low)</option>
-                    <option value="HOURS_ASC" className="bg-white dark:bg-slate-900">Sort Hours (Low→High)</option>
+                    <option value="HOURS_DESC" className="bg-white dark:bg-slate-900">Hours (High→Low)</option>
+                    <option value="HOURS_ASC" className="bg-white dark:bg-slate-900">Hours (Low→High)</option>
                   </select>
-                )}
-
-                {/* Faculty Count Badge */}
-                {processedFacultyList && (
-                  <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-2 py-0.5 rounded-lg hidden xl:inline">
-                    {processedFacultyList.length} Faculty
-                  </span>
                 )}
               </>
             ) : (
@@ -228,7 +223,7 @@ export function TimetableToolbar({
                   <select
                     value={sectionYearFilter || "ALL"}
                     onChange={(e) => onSelectYearFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
                     title="Filter by Academic Year"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Years</option>
@@ -243,7 +238,7 @@ export function TimetableToolbar({
                   <select
                     value={sectionBranchFilter || "ALL"}
                     onChange={(e) => onSelectBranchFilter(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
                     title="Filter by Branch"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Branches</option>
@@ -259,9 +254,9 @@ export function TimetableToolbar({
                   </select>
                 )}
 
-                {/* Section Selector */}
+                {/* Section Selector with Embedded Count */}
                 {onSelectSection && filteredAndSortedSections && (
-                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                  <div className="flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/80 border border-blue-300 dark:border-blue-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
                     <Grid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300 hidden sm:inline">Section:</span>
                     <select
@@ -279,6 +274,9 @@ export function TimetableToolbar({
                         );
                       })}
                     </select>
+                    <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 bg-blue-200/70 dark:bg-blue-900/60 px-1.5 py-0.2 rounded font-mono shrink-0" title="Total Available Sections">
+                      {filteredAndSortedSections.length}
+                    </span>
                   </div>
                 )}
 
@@ -287,34 +285,46 @@ export function TimetableToolbar({
                   <select
                     value={sectionSortBy || "NAME_ASC"}
                     onChange={(e) => onSelectSortBy(e.target.value)}
-                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
                     title="Sort Sections Order"
                   >
                     <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
                     <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
                   </select>
                 )}
-
-                {/* Section Count Badge */}
-                {filteredAndSortedSections && (
-                  <span className="text-[10.5px] font-bold text-slate-400 bg-slate-200/70 dark:bg-slate-800 px-2 py-0.5 rounded-lg hidden xl:inline">
-                    {filteredAndSortedSections.length} Sec
-                  </span>
-                )}
               </>
             )}
           </div>
 
-          {/* Right: Actions Cluster (iCal, Print, PDF, FullWidth) */}
+          {/* Right: Search Input & Actions Cluster */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {onExportICal && (
+            {/* Quick Search */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Find Subject / Room / Faculty..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-7 pr-3 py-1 w-36 sm:w-44 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs outline-none focus:ring-1 focus:ring-indigo-500 font-semibold placeholder:text-slate-400 shadow-2xs"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
 
+            {onExportICal && (
               <button
                 onClick={onExportICal}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
                 title="Export iCalendar (.ics) Feed"
               >
-                <Calendar className="w-3.5 h-3.5 text-purple-600" /> iCal (.ics)
+                <Calendar className="w-3.5 h-3.5 text-purple-600" /> iCal
               </button>
             )}
             <button
@@ -347,28 +357,28 @@ export function TimetableToolbar({
         </div>
       )}
 
-      {/* 2. TIER 2: Filter Category Pills (Left) & View Mode, Search, Density (Right) */}
-      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
+      {/* 2. TIER 2: Filter Category Pills (Left) & Display Modes + Density (Right) */}
+      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
         {/* Category Filter Pills */}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
-          <span className="font-extrabold text-slate-500 dark:text-slate-400 mr-1 flex items-center gap-1">
-            <Filter className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" /> Filter:
+        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+          <span className="font-extrabold text-slate-400 dark:text-slate-500 mr-1 flex items-center gap-1 text-[11px] uppercase tracking-wider shrink-0">
+            <Filter className="w-3 h-3 text-indigo-600 dark:text-indigo-400" /> Filter:
           </span>
           {[
             { id: 'ALL', label: 'All Slots' },
-            { id: 'LECTURE', label: '📘 Lectures (L)' },
-            { id: 'LAB', label: '🔬 Labs (P)' },
-            { id: 'TUTORIAL', label: '📗 Tutorials (T)' },
-            { id: 'LIBRARY', label: '📚 Library' },
+            { id: 'LECTURE', label: 'Lectures (L)' },
+            { id: 'LAB', label: 'Labs (P)' },
+            { id: 'TUTORIAL', label: 'Tutorials (T)' },
+            { id: 'LIBRARY', label: 'Library' },
             ...(stats.clashes > 0 ? [{ id: 'CLASH', label: `⚠️ Clashes (${stats.clashes})` }] : []),
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveFilter(tab.id)}
-              className={`px-2.5 py-1 rounded-xl font-bold transition-all cursor-pointer text-xs whitespace-nowrap ${
+              className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer text-xs whitespace-nowrap shrink-0 ${
                 activeFilter === tab.id
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20 ring-2 ring-indigo-500/50'
-                  : 'text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  ? 'bg-indigo-600 text-white shadow-xs font-black'
+                  : 'text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               {tab.label}
@@ -376,10 +386,10 @@ export function TimetableToolbar({
           ))}
         </div>
 
-        {/* Right Toolbar Controls: Display Mode & Search */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Right Controls: Display Mode & Density */}
+        <div className="flex items-center gap-2 shrink-0">
           {/* Display Mode Switcher */}
-          <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 shadow-2xs">
+          <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 shadow-2xs shrink-0">
             <button
               onClick={() => setDisplayMode('standard')}
               className={`px-2 py-0.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
@@ -434,33 +444,16 @@ export function TimetableToolbar({
             </button>
           </div>
 
-          {/* Quick Search */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Find Subject / Room / Faculty..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-1 w-40 sm:w-48 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs outline-none focus:ring-2 focus:ring-indigo-500 font-semibold placeholder:text-slate-400 shadow-2xs"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-              >
-                ✕
-              </button>
-            )}
-          </div>
+          {/* Vertical Separator */}
+          <div className="h-4 w-[1px] bg-slate-300 dark:bg-slate-700 shrink-0" />
 
           {/* Density Picker */}
-          <div className="hidden lg:flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5">
+          <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 shadow-2xs shrink-0">
             {(['compact', 'normal', 'spacious'] as const).map((d) => (
               <button
                 key={d}
                 onClick={() => setDensity(d)}
-                className={`px-2 py-0.5 rounded-lg text-[10px] font-black capitalize transition-colors ${
+                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-black capitalize transition-colors ${
                   density === d
                     ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
                     : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -473,16 +466,16 @@ export function TimetableToolbar({
         </div>
       </div>
 
-      {/* 3. TIER 3: Quick Subject Highlight Pills (Horizontal Scroll Strip) */}
+      {/* 3. TIER 3: Quick Subject Highlight Pills (Clean Inline Strip) */}
       {distinctSubjects.length > 0 && (
-        <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800 overflow-x-auto no-scrollbar py-0.5">
+        <div className="flex items-center gap-1 pt-1 border-t border-slate-200/80 dark:border-slate-800 overflow-x-auto no-scrollbar py-0.5 text-xs">
           <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0">
             Quick Focus:
           </span>
           {highlightSubject && (
             <button
               onClick={() => setHighlightSubject(null)}
-              className="px-2 py-0.5 rounded-md bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[10px] font-black cursor-pointer flex items-center gap-1 shrink-0"
+              className="px-1.5 py-0.2 rounded-md bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[10px] font-black cursor-pointer flex items-center gap-1 shrink-0"
             >
               ✕ Clear ({highlightSubject})
             </button>
@@ -495,7 +488,7 @@ export function TimetableToolbar({
                 key={code}
                 title={code}
                 onClick={() => setHighlightSubject(isSelected ? null : code)}
-                className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-bold transition-all cursor-pointer truncate shrink-0 ${
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-all cursor-pointer truncate shrink-0 ${
                   isSelected
                     ? 'bg-indigo-600 text-white ring-2 ring-indigo-400 shadow-sm'
                     : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400'

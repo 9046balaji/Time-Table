@@ -233,63 +233,35 @@ export function VenueInspectorView({
   return (
     <div className="w-full rounded-2xl border-2 border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-xl overflow-hidden transition-all print:shadow-none print:border-none">
       {/* 1. EXECUTIVE INSTITUTIONAL BANNER (Matching Section Grid Pattern) */}
-      <div className="py-3 px-4 bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950 text-white border-b border-emerald-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3 relative overflow-hidden">
+      <div className="py-2 px-3 sm:px-4 bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950 text-white border-b border-emerald-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-2.5 relative overflow-hidden">
         {/* Ambient Glow */}
         <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
 
-        {/* Left: Brand Identity, Title & Mode Selector */}
-        <div className="flex flex-col md:flex-row md:items-center gap-3 relative z-10">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-emerald-500/20 backdrop-blur-md rounded-xl border border-emerald-500/30 text-emerald-400 shadow-md shrink-0">
-              <Building2 className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-900/70 px-2 py-0.5 rounded border border-emerald-700/70">
-                  VFSTR ACSE • REAL-TIME VENUE & RESOURCE INSPECTOR
-                </span>
-                <span className="text-slate-500 text-xs">•</span>
-                <span className="text-xs font-semibold text-slate-300">
-                  Slot: {inspectDay} Period {inspectPeriod}
-                </span>
-              </div>
-
-              <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
-                <h1 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-2">
-                  Free Venues &amp; Available Resources
-                </h1>
-                <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5 shadow-2xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                  {vacantRooms.length} Available
-                </span>
-              </div>
-            </div>
+        {/* Left: Brand Identity & Title */}
+        <div className="flex items-center gap-3 relative z-10">
+          <div className="p-2 bg-emerald-500/20 backdrop-blur-md rounded-xl border border-emerald-500/30 text-emerald-400 shadow-md shrink-0">
+            <Building2 className="w-5 h-5" />
           </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-900/70 px-2 py-0.5 rounded border border-emerald-700/70">
+                VFSTR ACSE • REAL-TIME VENUE &amp; RESOURCE INSPECTOR
+              </span>
+              <span className="text-slate-500 text-xs">•</span>
+              <span className="text-xs font-semibold text-slate-300">
+                Slot: {inspectDay} Period {inspectPeriod}
+              </span>
+            </div>
 
-          {/* View Submode Switcher Pills */}
-          <div className="flex items-center gap-1 bg-white/10 backdrop-blur-md p-1 rounded-xl border border-white/15 shrink-0">
-            <button
-              onClick={() => setViewSubMode('availability')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                viewSubMode === 'availability'
-                  ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'text-slate-300 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Slot Availability</span>
-            </button>
-            <button
-              onClick={() => setViewSubMode('matrix')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                viewSubMode === 'matrix'
-                  ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'text-slate-300 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>Weekly Room Matrix</span>
-            </button>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
+              <h1 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-2">
+                Free Venues &amp; Available Resources
+              </h1>
+              <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5 shadow-2xs">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                {vacantRooms.length} Available
+              </span>
+            </div>
           </div>
         </div>
 
@@ -321,215 +293,249 @@ export function VenueInspectorView({
         </div>
       </div>
 
-      {/* 2. Unified Command & Scope Toolbar (Matching Single Grid Pattern) */}
-      <div className="px-3 sm:px-4 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5 text-xs">
-
-        {/* Left: Scope & Time Selectors */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {/* Version Selector */}
-          {versions && versions.length > 0 && (
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
-              <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <select
-                value={selectedVersionId}
-                onChange={(e) => onSelectVersionId(Number(e.target.value))}
-                className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[170px] truncate"
-                title="Select Timetable Version Track"
+      {/* 2. Unified Command & Scope Toolbar */}
+      <div className="px-3 sm:px-4 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-1.5 text-xs">
+        
+        {/* Tier 1: Mode Switcher & Time/Scope Selectors (Left) + Search & Actions (Right) */}
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200/90 dark:border-slate-800">
+          {/* Left: Submode Switcher & Selectors */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* View Submode Switcher Pills */}
+            <div className="flex items-center gap-0.5 bg-slate-200/80 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs">
+              <button
+                onClick={() => setViewSubMode('availability')}
+                className={`px-2.5 py-0.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  viewSubMode === 'availability'
+                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
               >
-                {versions.map((v) => (
-                  <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                    V-{v.version_label} ({v.hard_violations_count} Clashes)
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Slot Availability</span>
+              </button>
+              <button
+                onClick={() => setViewSubMode('matrix')}
+                className={`px-2.5 py-0.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  viewSubMode === 'matrix'
+                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Weekly Room Matrix</span>
+              </button>
+            </div>
+
+            {/* Version Selector */}
+            {versions && versions.length > 0 && (
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-0.5 rounded-xl shadow-2xs">
+                <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <select
+                  value={selectedVersionId}
+                  onChange={(e) => onSelectVersionId(Number(e.target.value))}
+                  className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[140px] truncate"
+                  title="Select Timetable Version Track"
+                >
+                  {versions.map((v) => (
+                    <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+                      V-{v.version_label} ({v.hard_violations_count} Clashes)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Day Selector */}
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-0.5 rounded-xl shadow-2xs">
+              <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="text-[10px] font-extrabold uppercase text-slate-400 hidden sm:inline">Day:</span>
+              <select
+                value={inspectDay}
+                onChange={(e) => setInspectDay(e.target.value)}
+                className="bg-transparent text-slate-800 dark:text-slate-100 font-black text-xs outline-none cursor-pointer"
+                title="Select Day of the Week"
+              >
+                {DAYS.map((d) => (
+                  <option key={d} value={d} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
+                    {d}
                   </option>
                 ))}
               </select>
             </div>
-          )}
 
-          {/* Day Selector */}
-          <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
-            <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span className="text-[10px] font-extrabold uppercase text-slate-400 hidden sm:inline">Day:</span>
-            <select
-              value={inspectDay}
-              onChange={(e) => setInspectDay(e.target.value)}
-              className="bg-transparent text-slate-800 dark:text-slate-100 font-black text-xs outline-none cursor-pointer"
-              title="Select Day of the Week"
-            >
-              {DAYS.map((d) => (
-                <option key={d} value={d} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Period Selector */}
-          <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
-            <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span className="text-[10px] font-extrabold uppercase text-slate-400 hidden sm:inline">Period:</span>
-            <select
-              value={inspectPeriod}
-              onChange={(e) => setInspectPeriod(Number(e.target.value))}
-              className="bg-transparent text-slate-800 dark:text-slate-100 font-black text-xs outline-none cursor-pointer"
-              title="Select Period Slot"
-            >
-              {PERIODS_LIST.map((p) => (
-                <option key={p} value={p} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
-                  Period {p}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Room Selector (When in Weekly Room Matrix mode) */}
-          {viewSubMode === 'matrix' && (
-            <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-300 dark:border-emerald-700 px-2.5 py-1 rounded-xl shadow-2xs">
-              <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span className="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">Room:</span>
+            {/* Period Selector */}
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-0.5 rounded-xl shadow-2xs">
+              <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="text-[10px] font-extrabold uppercase text-slate-400 hidden sm:inline">Period:</span>
               <select
-                value={selectedRoomCode}
-                onChange={(e) => setSelectedRoomCode(e.target.value)}
-                className="bg-transparent text-emerald-950 dark:text-emerald-100 font-black text-xs outline-none cursor-pointer max-w-[180px] truncate"
-                title="Select Target Venue"
+                value={inspectPeriod}
+                onChange={(e) => setInspectPeriod(Number(e.target.value))}
+                className="bg-transparent text-slate-800 dark:text-slate-100 font-black text-xs outline-none cursor-pointer"
+                title="Select Period Slot"
               >
-                {roomList.map((rm: any) => {
-                  const c = String(rm.code || rm.room_code || rm);
-                  const t = rm.room_type || rm.type || '';
-                  return (
-                    <option key={c} value={c} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
-                      Room {c} {t ? `(${t})` : ''}
-                    </option>
-                  );
-                })}
+                {PERIODS_LIST.map((p) => (
+                  <option key={p} value={p} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
+                    Period {p}
+                  </option>
+                ))}
               </select>
             </div>
-          )}
 
-          {/* Quick Search */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search room, faculty, subject..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-7 pr-3 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500 w-36 sm:w-48 shadow-2xs"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
-              >
-                ✕
-              </button>
+            {/* Room Selector (When in Weekly Room Matrix mode) */}
+            {viewSubMode === 'matrix' && (
+              <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-300 dark:border-emerald-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
+                <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">Room:</span>
+                <select
+                  value={selectedRoomCode}
+                  onChange={(e) => setSelectedRoomCode(e.target.value)}
+                  className="bg-transparent text-emerald-950 dark:text-emerald-100 font-black text-xs outline-none cursor-pointer max-w-[180px] truncate"
+                  title="Select Target Venue"
+                >
+                  {roomList.map((rm: any) => {
+                    const c = String(rm.code || rm.room_code || rm);
+                    const t = rm.room_type || rm.type || '';
+                    return (
+                      <option key={c} value={c} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
+                        Room {c} {t ? `(${t})` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
             )}
           </div>
 
-          {/* 4-Way Sorting */}
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
-            className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-            title="Sort Available Resources"
-          >
-            <option value="CODE_ASC" className="bg-white dark:bg-slate-900">Sort Code (A-Z)</option>
-            <option value="CODE_DESC" className="bg-white dark:bg-slate-900">Sort Code (Z-A)</option>
-            <option value="CAP_DESC" className="bg-white dark:bg-slate-900">Capacity (High→Low)</option>
-            <option value="CAP_ASC" className="bg-white dark:bg-slate-900">Capacity (Low→High)</option>
-          </select>
+          {/* Right: Quick Search & Actions */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Quick Search */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search room, faculty, subject..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-7 pr-3 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500 w-36 sm:w-44 shadow-2xs"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            {/* 4-Way Sorting */}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+              title="Sort Available Resources"
+            >
+              <option value="CODE_ASC" className="bg-white dark:bg-slate-900">Sort Code (A-Z)</option>
+              <option value="CODE_DESC" className="bg-white dark:bg-slate-900">Sort Code (Z-A)</option>
+              <option value="CAP_DESC" className="bg-white dark:bg-slate-900">Capacity (High→Low)</option>
+              <option value="CAP_ASC" className="bg-white dark:bg-slate-900">Capacity (Low→High)</option>
+            </select>
+
+            <button
+              onClick={handlePrint}
+              title="Print Inspection Report"
+              className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shadow-2xs transition-colors"
+            >
+              <Printer className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={handlePrint}
+              title="Export Inspection PDF"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs shadow-md shadow-emerald-500/20 cursor-pointer transition-all whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              <span>PDF</span>
+            </button>
+          </div>
         </div>
 
-        {/* Right: Actions Cluster */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={handlePrint}
-            title="Print Inspection Report"
-            className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shadow-2xs transition-colors"
-          >
-            <Printer className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={handlePrint}
-            title="Export Inspection PDF"
-            className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs shadow-md shadow-emerald-500/20 cursor-pointer transition-all whitespace-nowrap"
-          >
-            <Download className="w-3 h-3" />
-            <span>PDF</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3. BODY CONTENT: Slot Availability vs Weekly Room Matrix */}
-      <div className="p-4 sm:p-5 space-y-4">
-        {viewSubMode === 'availability' ? (
-          <div className="space-y-4">
-            {/* Category Filter Pills with Live Badges */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+        {/* Tier 2: Category Filter Pills (When in Availability submode) */}
+        {viewSubMode === 'availability' && (
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 text-xs">
+            <span className="font-extrabold text-slate-400 dark:text-slate-500 mr-1 flex items-center gap-1 text-[11px] uppercase tracking-wider shrink-0">
+              <Filter className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Filter:
+            </span>
             <button
               onClick={() => setCategoryFilter('ALL')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1 text-xs ${
                 categoryFilter === 'ALL'
                   ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               All Venues <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-700/60 text-white">{vacantRooms.length}</span>
             </button>
             <button
               onClick={() => setCategoryFilter('CLASSROOM')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1 text-xs ${
                 categoryFilter === 'CLASSROOM'
                   ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               Classrooms <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-700/60 text-white">{freeClassrooms.length}</span>
             </button>
             <button
               onClick={() => setCategoryFilter('LAB')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1 text-xs ${
                 categoryFilter === 'LAB'
                   ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               Computer Labs <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-700/60 text-white">{freeLabs.length}</span>
             </button>
             <button
               onClick={() => setCategoryFilter('GPU')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1 text-xs ${
                 categoryFilter === 'GPU'
                   ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               GPU Labs <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-700/60 text-white">{freeGpuLabs.length}</span>
             </button>
             <button
               onClick={() => setCategoryFilter('FACULTY')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1 text-xs ${
                 categoryFilter === 'FACULTY'
                   ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               Available Faculty <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-700/60 text-white">{availableFaculty.length}</span>
             </button>
             <button
               onClick={() => setCategoryFilter('OCCUPIED')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1 text-xs ${
                 categoryFilter === 'OCCUPIED'
-                  ? 'bg-emerald-600 text-white shadow-xs font-black'
-                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                  ? 'bg-rose-600 text-white shadow-xs font-black'
+                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               Occupied Venues <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-rose-700/60 text-white">{occupiedRoomsList.length}</span>
             </button>
           </div>
+        )}
+      </div>
 
-          {/* Cards Grid */}
-          {processedAvailabilityList.length === 0 ? (
-            <div className="py-16 text-center text-slate-400 text-sm font-medium bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+      {/* 3. BODY CONTENT: Slot Availability vs Weekly Room Matrix */}
+      <div className="p-4 sm:p-5 space-y-4">
+        {viewSubMode === 'availability' ? (
+          <div className="space-y-4">
+            {/* Cards Grid */}
+            {processedAvailabilityList.length === 0 ? (
+              <div className="py-16 text-center text-slate-400 text-sm font-medium bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
               No matching resources found for {inspectDay} Period {inspectPeriod}.
             </div>
           ) : (
