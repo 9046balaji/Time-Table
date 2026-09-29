@@ -116,7 +116,8 @@ export function TimetableToolbar({
   const hasDropdowns = Boolean(onSelectSection || versions || onSelectFacultyId);
 
   return (
-    <div className="px-4 sm:px-6 py-2.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-2 text-xs">
+    <div className="px-3 sm:px-4 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-1.5 text-xs">
+
       
       {/* 1. TIER 1: Scope Selectors (Left) & Primary Actions (Right) */}
       {hasDropdowns && (

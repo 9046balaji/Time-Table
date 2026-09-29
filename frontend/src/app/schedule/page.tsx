@@ -662,7 +662,7 @@ export default function SchedulePage() {
   const stackSections = cohortSectionsMap[selectedCohort] || Object.values(cohortSectionsMap)[0] || [];
 
   return (
-    <div className="space-y-6 w-full max-w-full pb-12">
+    <div className="space-y-2 w-full max-w-full pb-4">
 
       {/* Floating Toast Notification */}
       {toastMessage && (
@@ -710,7 +710,8 @@ export default function SchedulePage() {
 
       {/* MODE 1: SINGLE SECTION MATRIX GRID — FULL 100% WIDTH */}
       {mode === 'matrix' && (
-        <div className="space-y-4 w-full">
+        <div className="space-y-1.5 w-full">
+
 
           {/* Full-Width Master Timetable Matrix */}
           <div className="w-full">
