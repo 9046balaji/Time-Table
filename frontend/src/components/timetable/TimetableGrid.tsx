@@ -476,90 +476,14 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       };
     }
 
-    // Display mode: Course Hue / Colors
-    if (displayMode === "course_hue") {
-      const p = getCourseHueStyle(cleanSubject);
-      return {
-        cardStyle: `${p.bg} border-l-[4px] ${p.border} ${p.text}`,
-        badgeStyle: p.badge,
-        type: "COURSE_HUE",
-        isDimmed,
-        isHighlighted,
-      };
-    }
+    // Display mode or subject types — neutral monochromatic styling
+    const neutralCard = "bg-white dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 hover:bg-slate-100/90 dark:hover:bg-slate-800/80 text-slate-900 dark:text-slate-100";
+    const neutralBadge = "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900 font-bold";
 
-    const isLab = entry ? (entry.subjectType === "P" || entry.subjectCode?.includes("(P)")) : false;
-    const isTutorial = entry ? (entry.subjectType === "T" || entry.subjectCode?.includes("(T)")) : false;
-    const isLibrary = entry ? (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")) : false;
-    const isCounselling = entry ? (entry.subjectType === "COUNSELLING" || entry.subjectCode?.includes("COUNSEL") || entry.subjectCode?.includes("MENTOR")) : false;
-    const isSkillCrt = entry ? (entry.subjectType === "CRT" || entry.subjectCode === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT")) : false;
-    const isSpecial = entry ? ["MINORS_HONORS", "SL_EL", "OE", "IDP"].includes(entry.subjectType) : false;
-
-    if (isLab) {
-      return {
-        cardStyle: "bg-purple-50/90 dark:bg-purple-950/45 border-l-[4px] border-l-purple-600 dark:border-l-purple-400 hover:bg-purple-100/95 dark:hover:bg-purple-900/50 text-purple-950 dark:text-purple-100",
-        badgeStyle: "bg-purple-600 text-white font-black shadow-xs",
-        type: "LAB",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isTutorial) {
-      return {
-        cardStyle: "bg-emerald-50/90 dark:bg-emerald-950/45 border-l-[4px] border-l-emerald-600 dark:border-l-emerald-400 hover:bg-emerald-100/95 dark:hover:bg-emerald-900/50 text-emerald-950 dark:text-emerald-100",
-        badgeStyle: "bg-emerald-600 text-white font-black shadow-xs",
-        type: "TUTORIAL",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isLibrary) {
-      return {
-        cardStyle: "bg-amber-50/90 dark:bg-amber-950/45 border-l-[4px] border-l-amber-500 dark:border-l-amber-400 hover:bg-amber-100/95 dark:hover:bg-amber-900/50 text-amber-950 dark:text-amber-100",
-        badgeStyle: "bg-amber-500 text-white font-black shadow-xs",
-        type: "LIBRARY",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isCounselling) {
-      return {
-        cardStyle: "bg-rose-50/90 dark:bg-rose-950/45 border-l-[4px] border-l-rose-500 dark:border-l-rose-400 hover:bg-rose-100/95 dark:hover:bg-rose-900/50 text-rose-950 dark:text-rose-100",
-        badgeStyle: "bg-rose-500 text-white font-black shadow-xs",
-        type: "COUNSELLING",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isSkillCrt) {
-      return {
-        cardStyle: "bg-sky-50/90 dark:bg-sky-950/45 border-l-[4px] border-l-sky-600 dark:border-l-sky-400 hover:bg-sky-100/95 dark:hover:bg-sky-900/50 text-sky-950 dark:text-sky-100",
-        badgeStyle: "bg-sky-600 text-white font-black shadow-xs",
-        type: "CRT",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (isSpecial) {
-      return {
-        cardStyle: "bg-indigo-50/85 dark:bg-indigo-950/40 border-l-[4px] border-l-indigo-600 dark:border-l-indigo-400 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/40 text-indigo-950 dark:text-indigo-100",
-        badgeStyle: "bg-indigo-600 text-white font-black shadow-xs",
-        type: "SPECIAL",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    // Standard Theory Lecture
     return {
-      cardStyle: "bg-blue-50/75 dark:bg-blue-950/30 border-l-[4px] border-l-blue-600 dark:border-l-blue-400 hover:bg-blue-100/80 dark:hover:bg-blue-900/40 text-blue-950 dark:text-blue-100",
-      badgeStyle: "bg-blue-600 text-white font-black shadow-xs",
-      type: "LECTURE",
+      cardStyle: neutralCard,
+      badgeStyle: neutralBadge,
+      type: "SLOT",
       isDimmed,
       isHighlighted,
     };
@@ -867,7 +791,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                                   {entry.subjectCode}
                                 </span>
                                 {spanInfo.span > 1 && (
-                                  <span className="text-[10px] font-bold text-purple-700 dark:text-purple-300 shrink-0">
+                                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 shrink-0">
                                     ({spanInfo.span}h Contiguous)
                                   </span>
                                 )}
@@ -875,38 +799,38 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
                               <div className="flex items-center gap-1 shrink-0">
                                 {spanInfo.span > 1 ? (
-                                  <span className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.5 rounded bg-purple-600 text-white shadow-xs">
-                                    <FlaskConical className="w-2.5 h-2.5 text-white" />
+                                  <span className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
+                                    <FlaskConical className="w-2.5 h-2.5 text-slate-600 dark:text-slate-400" />
                                     {spanInfo.span}H LAB
                                   </span>
                                 ) : isLab ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-purple-600 text-white shadow-xs">
-                                    <FlaskConical className="w-2 h-2 text-white" />
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
+                                    <FlaskConical className="w-2 h-2 text-slate-600 dark:text-slate-400" />
                                     LAB
                                   </span>
                                 ) : entry.subjectType === "T" || entry.subjectCode?.includes("(T)") ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-emerald-600 text-white shadow-xs">
-                                    <Bookmark className="w-2 h-2 text-white" />
+                                  <span className="inline-flex items-center gap-0.5 text-[8.5px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
+                                    <Bookmark className="w-2 h-2 text-slate-600 dark:text-slate-400" />
                                     TUT
                                   </span>
                                 ) : entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-amber-500 text-white shadow-xs">
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
                                     LIB
                                   </span>
                                 ) : entry.subjectType === "COUNSELLING" || entry.subjectCode?.includes("COUNSEL") || entry.subjectCode?.includes("MENTOR") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-rose-500 text-white shadow-xs">
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
                                     MENTOR
                                   </span>
                                 ) : entry.subjectType === "CRT" || entry.subjectCode === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT") ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-sky-600 text-white shadow-xs">
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
                                     SKILL
                                   </span>
                                 ) : ["MINORS_HONORS", "SL_EL", "OE", "IDP"].includes(entry.subjectType) ? (
-                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-indigo-600 text-white shadow-xs">
+                                  <span className="inline-flex items-center text-[8.5px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
                                     {entry.subjectType.replace("_", "/")}
                                   </span>
                                 ) : (
-                                  <span className="text-[8.5px] font-black px-1.5 py-0.5 rounded bg-blue-600 text-white shadow-xs">
+                                  <span className="text-[8.5px] font-black px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs">
                                     LEC
                                   </span>
                                 )}
