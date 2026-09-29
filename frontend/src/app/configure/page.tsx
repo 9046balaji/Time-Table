@@ -129,60 +129,67 @@ export default function ConfigurePage() {
         </div>
       )}
 
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 px-4 py-3 sm:px-5 sm:py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-              Master Data & Entity Configuration
-            </h1>
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-semibold border border-blue-100 dark:border-blue-800">
-              ACSE Scope • AY 2026-27 Sem I
-            </span>
+      {/* Unified Master Data Control Card (Header + Entity Navigation Tabs) */}
+      <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+        {/* Top Header Row */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                Master Data &amp; Entity Configuration
+              </h1>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-bold border border-blue-100 dark:border-blue-800">
+                ACSE Scope • AY 2026-27 Sem I
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Configure Faculty Workload Caps, Venues, Curriculum Credits, and Cohort Sections
+            </p>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Configure Faculty Workload Caps, Venues, and Curriculum Credits
-          </p>
+
+          <Link
+            href="/schedule"
+            className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm transition-all cursor-pointer shrink-0"
+          >
+            <Bot className="w-3.5 h-3.5" /> Proceed to AI Solver Engine
+          </Link>
         </div>
 
-        <Link
-          href="/schedule"
-          className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-3.5 py-2 rounded-lg font-semibold text-xs shadow-sm transition-all cursor-pointer shrink-0"
-        >
-          <Bot className="w-3.5 h-3.5" /> Proceed to AI Solver Engine
-        </Link>
-      </div>
-
-      {/* Navigation Tabs (4 Main Entity Tabs) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <TabButton
-          title={`Faculty Instructors (${facultyList.length})`}
-          subtitle="Workload Caps & Ranks"
-          icon={<GraduationCap className="w-5 h-5 text-blue-600 dark:text-blue-400" />}
-          active={activeTab === 'faculty'}
-          onClick={() => setActiveTab('faculty')}
-        />
-        <TabButton
-          title={`Venues & Labs (${roomList.length})`}
-          subtitle="Classrooms & High-GPU Labs"
-          icon={<Building2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
-          active={activeTab === 'rooms'}
-          onClick={() => setActiveTab('rooms')}
-        />
-        <TabButton
-          title={`Curriculum Courses (${subjectList.length})`}
-          subtitle="L-T-P Hours & Room Rules"
-          icon={<BookOpen className="w-5 h-5 text-purple-600 dark:text-purple-400" />}
-          active={activeTab === 'subjects'}
-          onClick={() => setActiveTab('subjects')}
-        />
-        <TabButton
-          title={`Student Sections (${sectionList.length})`}
-          subtitle="Cohort Sections & Years"
-          icon={<Users className="w-5 h-5 text-amber-600 dark:text-amber-400" />}
-          active={activeTab === 'sections'}
-          onClick={() => setActiveTab('sections')}
-        />
+        {/* Integrated Entity Switcher Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+          <TabButton
+            title="Faculty Instructors"
+            count={facultyList.length}
+            subtitle="Workload Caps &amp; Ranks"
+            icon={<GraduationCap className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
+            active={activeTab === 'faculty'}
+            onClick={() => setActiveTab('faculty')}
+          />
+          <TabButton
+            title="Venues &amp; Labs"
+            count={roomList.length}
+            subtitle="Classrooms &amp; GPU Labs"
+            icon={<Building2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+            active={activeTab === 'rooms'}
+            onClick={() => setActiveTab('rooms')}
+          />
+          <TabButton
+            title="Curriculum Courses"
+            count={subjectList.length}
+            subtitle="L-T-P Hours &amp; Room Rules"
+            icon={<BookOpen className="w-4 h-4 text-purple-600 dark:text-purple-400" />}
+            active={activeTab === 'subjects'}
+            onClick={() => setActiveTab('subjects')}
+          />
+          <TabButton
+            title="Student Sections"
+            count={sectionList.length}
+            subtitle="Cohort Sections &amp; Years"
+            icon={<Users className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
+            active={activeTab === 'sections'}
+            onClick={() => setActiveTab('sections')}
+          />
+        </div>
       </div>
 
 
@@ -367,12 +374,14 @@ export default function ConfigurePage() {
 
 function TabButton({
   title,
+  count,
   subtitle,
   icon,
   active,
-  onClick
+  onClick,
 }: {
   title: string;
+  count: number;
   subtitle: string;
   icon: React.ReactNode;
   active: boolean;
@@ -381,25 +390,29 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`group p-3 rounded-xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden ${
+      className={`group px-3 py-2 rounded-xl border text-left transition-all duration-200 cursor-pointer flex items-center gap-2.5 relative overflow-hidden ${
         active
-          ? 'bg-white dark:bg-slate-900 border-blue-500/80 dark:border-blue-500 shadow-md shadow-blue-500/5 ring-1.5 ring-blue-500/25'
-          : 'bg-white/70 dark:bg-slate-900/70 backdrop-blur-sm border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-sm'
+          ? 'bg-blue-50/70 dark:bg-blue-950/60 border-blue-500/80 dark:border-blue-500 shadow-xs ring-1 ring-blue-500/30'
+          : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100/80'
       }`}
     >
-      {active && (
-        <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600" />
-      )}
-      <div className="flex items-center gap-2.5">
-        <div className={`p-2 rounded-lg transition-colors shrink-0 ${
-          active ? 'bg-blue-50 dark:bg-blue-950/80' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-slate-200 dark:group-hover:bg-slate-700/80'
-        }`}>
-          {icon}
+      <div className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+        active ? 'bg-white dark:bg-blue-900/60 shadow-xs' : 'bg-white dark:bg-slate-800'
+      }`}>
+        {icon}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <h3 className={`font-bold text-xs truncate ${active ? 'text-blue-950 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'}`}>
+            {title}
+          </h3>
+          <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full font-bold shrink-0 ${
+            active ? 'bg-blue-200/80 dark:bg-blue-900 text-blue-800 dark:text-blue-200' : 'bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+          }`}>
+            {count}
+          </span>
         </div>
-        <div>
-          <h3 className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm tracking-tight">{title}</h3>
-          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 font-medium">{subtitle}</p>
-        </div>
+        <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">{subtitle}</p>
       </div>
     </button>
   );
