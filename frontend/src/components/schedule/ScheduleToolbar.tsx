@@ -1,14 +1,11 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import {
   Grid,
   Columns,
   UserCheck,
   Building2,
-  Sparkles,
-  Bot,
 } from "lucide-react";
 
 interface ScheduleToolbarProps {
@@ -105,20 +102,6 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
 
             <Building2 className="w-4 h-4" /> Free Venues &amp; Resources
           </button>
-
-          <Link
-            href="/ai-scheduler"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 dark:hover:bg-purple-900/60"
-          >
-            <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" /> AI Draft Wizard
-          </Link>
-
-          <Link
-            href="/agent"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60"
-          >
-            <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /> 7-Agent Policy Studio
-          </Link>
         </div>
       </div>
 
