@@ -81,7 +81,7 @@ export function CurriculumLtpTreemap({ data = [], className = '' }: CurriculumLt
             </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Credit breakdown across 110 subjects including core theory, laboratory practicals, and experiential learning.
+            Credit breakdown across curriculum subjects including core theory, laboratory practicals, and experiential learning.
           </p>
         </div>
 

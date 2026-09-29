@@ -185,8 +185,8 @@ export default function TelemetryMissionControlPage() {
         <IoTRoomGrid
           rooms={iot?.rooms_live ?? []}
           ghostAlerts={iot?.ghost_alerts ?? []}
-          monitoredCount={iot?.monitored_rooms_count ?? 58}
-          activeCount={iot?.active_occupied_rooms ?? 44}
+          monitoredCount={iot?.monitored_rooms_count ?? 0}
+          activeCount={iot?.active_occupied_rooms ?? 0}
         />
       )}
 
@@ -196,14 +196,14 @@ export default function TelemetryMissionControlPage() {
           solverData={sol ?? {
             active_runs_count: 0,
             engine: "Google OR-Tools CP-SAT (v9.10+)",
-            last_run_fitness: 99.85,
-            last_run_seconds: 4.12,
+            last_run_fitness: 100.0,
+            last_run_seconds: 0,
             optimality_gap_percent: 0.0,
             hard_violations: 0,
-            soft_violations: 3,
-            boolean_variables_count: 142850,
-            cdcl_conflict_clauses: 4210,
-            active_search_workers: 8
+            soft_violations: 0,
+            boolean_variables_count: 0,
+            cdcl_conflict_clauses: 0,
+            active_search_workers: 0
           }}
           agentData={agt ?? {
             laya_system_1: {

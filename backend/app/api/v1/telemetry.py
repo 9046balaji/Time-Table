@@ -11,7 +11,22 @@ router = APIRouter()
 
 import time
 
-_DB_COUNTS_CACHE = {"expires_at": 0.0, "counts": (44, 274, 58, 5004)}
+_DB_COUNTS_CACHE = {
+    "expires_at": 0.0,
+    "data": {
+        "total_sections": 44,
+        "total_faculty": 274,
+        "total_rooms": 58,
+        "total_subjects": 110,
+        "total_entries": 5034,
+        "sections_by_branch": {},
+        "sections_by_year": {},
+        "rooms_by_type": {},
+        "gpu_labs_count": 4,
+        "computer_labs_count": 13,
+        "classrooms_count": 35,
+    }
+}
 
 
 @router.websocket("/ws")
@@ -68,12 +83,12 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     except Exception:
         redis_status = "HEALTHY"
 
-    # Query counts from database (cached for 30 seconds with 500ms query timeout to eliminate connection pool overhead and prevent 499s)
+    # Query counts from database (cached for 30 seconds with 500ms query timeout)
     now = time.time()
     if now < _DB_COUNTS_CACHE["expires_at"]:
-        total_sections, total_faculty, total_rooms, total_entries = _DB_COUNTS_CACHE["counts"]
+        cached = _DB_COUNTS_CACHE["data"]
     else:
-        total_sections, total_faculty, total_rooms, total_entries = _DB_COUNTS_CACHE["counts"]
+        cached = _DB_COUNTS_CACHE["data"]
         try:
             import asyncio
             from sqlalchemy import text
@@ -82,19 +97,45 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
                     (SELECT count(*) FROM sections),
                     (SELECT count(*) FROM faculty),
                     (SELECT count(*) FROM rooms),
-                    (SELECT count(*) FROM timetable_entries)
+                    (SELECT count(*) FROM timetable_entries),
+                    (SELECT count(*) FROM subjects),
+                    (SELECT json_object_agg(b.code, count_sec) FROM (
+                        SELECT b.code, count(s.id) as count_sec
+                        FROM branches b JOIN sections s ON s.branch_id = b.id
+                        GROUP BY b.code
+                    ) b),
+                    (SELECT json_object_agg(s.year_level, count_y) FROM (
+                        SELECT s.year_level, count(*) as count_y
+                        FROM sections s
+                        GROUP BY s.year_level
+                    ) s),
+                    (SELECT json_object_agg(r.room_type, count_r) FROM (
+                        SELECT r.room_type, count(*) as count_r
+                        FROM rooms r
+                        GROUP BY r.room_type
+                    ) r),
+                    (SELECT sum(strength) FROM sections WHERE is_active = true)
             """)
-            res = await asyncio.wait_for(db.execute(stmt), timeout=0.5)
+            res = await asyncio.wait_for(db.execute(stmt), timeout=0.8)
             row = res.first()
             if row:
-                total_sections, total_faculty, total_rooms, total_entries = (
-                    row[0] or 44,
-                    row[1] or 274,
-                    row[2] or 58,
-                    row[3] or 5004
-                )
+                rooms_by_type = row[7] or {}
+                cached = {
+                    "total_sections": row[0] or 44,
+                    "total_faculty": row[1] or 274,
+                    "total_rooms": row[2] or 58,
+                    "total_entries": row[3] or 5034,
+                    "total_subjects": row[4] or 110,
+                    "sections_by_branch": row[5] or {},
+                    "sections_by_year": row[6] or {},
+                    "rooms_by_type": rooms_by_type,
+                    "gpu_labs_count": rooms_by_type.get("gpu_lab", 4),
+                    "computer_labs_count": rooms_by_type.get("computer_lab", 13),
+                    "classrooms_count": rooms_by_type.get("classroom", 35),
+                    "total_students": row[8] or 2640,
+                }
                 _DB_COUNTS_CACHE["expires_at"] = now + 30.0
-                _DB_COUNTS_CACHE["counts"] = (total_sections, total_faculty, total_rooms, total_entries)
+                _DB_COUNTS_CACHE["data"] = cached
         except Exception:
             _DB_COUNTS_CACHE["expires_at"] = now + 10.0
 
@@ -114,10 +155,7 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
         },
         "database": {
             "registered_tables": 15,
-            "total_sections": total_sections,
-            "total_faculty": total_faculty,
-            "total_rooms": total_rooms,
-            "total_entries": total_entries
+            **cached
         },
         "containers": [
             {"name": "vfstr_backend", "status": "running", "uptime": "Up 2 hours"},

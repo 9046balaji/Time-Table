@@ -158,7 +158,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   }, [workingVersion]);
 
   const scheduledCount = workingVersion?.scheduled_sections?.length || 0;
-  const totalSectionsCount = workingVersion?.available_sections?.length || availableSections.length || 44;
+  const totalSectionsCount = workingVersion?.available_sections?.length || availableSections.length || 0;
   const progressPercent = totalSectionsCount > 0 ? Math.round((scheduledCount / totalSectionsCount) * 100) : 0;
 
   // Derive scope summary from selected sections + curricula

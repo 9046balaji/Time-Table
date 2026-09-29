@@ -24,6 +24,15 @@ interface AnalyticsHeaderProps {
   onRefresh: () => void;
   loading: boolean;
   onExport: () => void;
+  metrics?: {
+    total_students?: number;
+    total_sections?: number;
+    total_faculty?: number;
+    total_rooms?: number;
+    total_clashes?: number;
+    zero_clash_gate?: boolean;
+    version_label?: string;
+  };
 }
 
 export function AnalyticsHeader({
@@ -34,14 +43,40 @@ export function AnalyticsHeader({
   onRefresh,
   loading,
   onExport,
+  metrics,
 }: AnalyticsHeaderProps) {
   const tabs: { id: AnalyticsTab; label: string; icon: React.ReactNode; count?: string }[] = [
     { id: 'overview', label: 'Executive Overview', icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'space', label: 'Space & Venues', icon: <Building2 className="w-4 h-4" />, count: '58 Venues' },
-    { id: 'faculty', label: 'Faculty Workload', icon: <Users className="w-4 h-4" />, count: '274 Faculty' },
-    { id: 'curriculum', label: 'Curriculum & Locks', icon: <BookOpen className="w-4 h-4" />, count: '44 Sections' },
-    { id: 'welfare', label: 'Student Welfare', icon: <HeartHandshake className="w-4 h-4" />, count: '2,640 Students' },
-    { id: 'solver', label: 'Solver Telemetry', icon: <Cpu className="w-4 h-4" />, count: '0 Clashes' },
+    {
+      id: 'space',
+      label: 'Space & Venues',
+      icon: <Building2 className="w-4 h-4" />,
+      count: metrics?.total_rooms !== undefined ? `${metrics.total_rooms} Venues` : undefined,
+    },
+    {
+      id: 'faculty',
+      label: 'Faculty Workload',
+      icon: <Users className="w-4 h-4" />,
+      count: metrics?.total_faculty !== undefined ? `${metrics.total_faculty} Faculty` : undefined,
+    },
+    {
+      id: 'curriculum',
+      label: 'Curriculum & Locks',
+      icon: <BookOpen className="w-4 h-4" />,
+      count: metrics?.total_sections !== undefined ? `${metrics.total_sections} Sections` : undefined,
+    },
+    {
+      id: 'welfare',
+      label: 'Student Welfare',
+      icon: <HeartHandshake className="w-4 h-4" />,
+      count: metrics?.total_students !== undefined ? `${metrics.total_students.toLocaleString()} Students` : undefined,
+    },
+    {
+      id: 'solver',
+      label: 'Solver Telemetry',
+      icon: <Cpu className="w-4 h-4" />,
+      count: metrics?.total_clashes !== undefined ? `${metrics.total_clashes} Clashes` : undefined,
+    },
   ];
 
   return (
@@ -75,13 +110,13 @@ export function AnalyticsHeader({
             <span className="text-slate-500 font-medium text-[11px]">Version:</span>
             <select
               aria-label="Select Timetable Version"
-              value={selectedVersionId || 46}
+              value={selectedVersionId ?? 69}
               onChange={(e) => onVersionChange(Number(e.target.value))}
               className="bg-transparent font-bold text-slate-900 dark:text-slate-100 focus:outline-none cursor-pointer text-xs"
             >
-              <option value={46}>V6 (CP-SAT Zero Clash — Live)</option>
-              <option value={45}>V5 (Manual Baseline — 51 Clashes)</option>
-              <option value={44}>V4 (Intermediate Draft)</option>
+              <option value={69}>AI-Wizard (Auto-Solved — 0 Clashes)</option>
+              <option value={46}>V7 Official Live (1,667 Slots)</option>
+              <option value={5}>V5 Manual Baseline (51 Clashes)</option>
             </select>
           </div>
 

@@ -36,7 +36,7 @@ export function SectionQuotaTracker({ data = [], className = '' }: SectionQuotaT
 
         <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60">
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>All 44 Sections Target Matched</span>
+          <span>All Active Sections Target Matched</span>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { timetableApi } from "@/lib/api";
+import { analyticsApi, timetableApi } from "@/lib/api";
 
 export interface BuildingBlockData {
   name: string;
@@ -24,49 +24,55 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks: 
     if (propBlocks && propBlocks.length > 0) return;
 
     setLoading(true);
-    timetableApi.getRooms()
+    analyticsApi.getSpace()
       .then((res) => {
-        const rooms: any[] = Array.isArray(res.data) ? res.data : [];
-        if (!rooms.length) return;
+        const liveBlocks = res.data?.building_blocks;
+        if (Array.isArray(liveBlocks) && liveBlocks.length > 0) {
+          setDbBlocks(liveBlocks);
+          return;
+        }
 
-        const blockMap = new Map<string, { classrooms: number; computerLabs: number; gpuLabs: number; totalCapacity: number }>();
+        // Fallback to room query if space analytics is empty
+        return timetableApi.getRooms().then((roomRes) => {
+          const rooms: any[] = Array.isArray(roomRes.data) ? roomRes.data : [];
+          if (!rooms.length) return;
 
-        rooms.forEach((r) => {
-          const rawBlock = String(r.block || "Aryabhatta Bhavan / U-Block").trim();
-          if (!blockMap.has(rawBlock)) {
-            blockMap.set(rawBlock, { classrooms: 0, computerLabs: 0, gpuLabs: 0, totalCapacity: 0 });
-          }
-          const b = blockMap.get(rawBlock)!;
-          const cap = Number(r.capacity) || 66;
-          b.totalCapacity += cap;
+          const blockMap = new Map<string, { classrooms: number; computerLabs: number; gpuLabs: number; totalCapacity: number }>();
 
-          const rType = String(r.room_type || r.type || "").toLowerCase();
-          const isGpu = Boolean(r.gpu_capable) || String(r.code || "").includes("AFTF");
-          if (isGpu) {
-            b.gpuLabs += 1;
-          } else if (rType.includes("lab")) {
-            b.computerLabs += 1;
-          } else {
-            b.classrooms += 1;
-          }
+          rooms.forEach((r) => {
+            const rawBlock = String(r.block || "Aryabhatta Bhavan / U-Block").trim();
+            if (!blockMap.has(rawBlock)) {
+              blockMap.set(rawBlock, { classrooms: 0, computerLabs: 0, gpuLabs: 0, totalCapacity: 0 });
+            }
+            const b = blockMap.get(rawBlock)!;
+            const cap = Number(r.capacity) || 60;
+            b.totalCapacity += cap;
+
+            const rType = String(r.room_type || r.type || "").toLowerCase();
+            const isGpu = Boolean(r.gpu_capable) || String(r.code || "").includes("AFTF");
+            if (isGpu) {
+              b.gpuLabs += 1;
+            } else if (rType.includes("lab")) {
+              b.computerLabs += 1;
+            } else {
+              b.classrooms += 1;
+            }
+          });
+
+          const computed: BuildingBlockData[] = Array.from(blockMap.entries()).map(([name, data]) => {
+            return {
+              name,
+              classrooms: data.classrooms,
+              computerLabs: data.computerLabs,
+              gpuLabs: data.gpuLabs,
+              totalCapacity: data.totalCapacity,
+              occupancyRate: 0,
+            };
+          });
+
+          computed.sort((a, b) => b.totalCapacity - a.totalCapacity);
+          setDbBlocks(computed);
         });
-
-        const computed: BuildingBlockData[] = Array.from(blockMap.entries()).map(([name, data]) => {
-          // Estimated typical occupancy rate based on venue type allocation
-          const occRate = data.gpuLabs > 0 ? 88 : (data.computerLabs > data.classrooms ? 82 : 78);
-          return {
-            name,
-            classrooms: data.classrooms,
-            computerLabs: data.computerLabs,
-            gpuLabs: data.gpuLabs,
-            totalCapacity: data.totalCapacity,
-            occupancyRate: occRate,
-          };
-        });
-
-        // Sort by totalCapacity desc
-        computed.sort((a, b) => b.totalCapacity - a.totalCapacity);
-        setDbBlocks(computed);
       })
       .catch(() => {
         setDbBlocks([]);

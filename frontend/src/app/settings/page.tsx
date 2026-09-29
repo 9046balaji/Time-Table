@@ -877,24 +877,24 @@ export default function SettingsPage() {
           {/* Live Telemetry Stream Charts */}
           <LiveSystemStreamChart
             data={rollingHistory}
-            currentCpu={liveTelemetry?.system?.cpu_percent ?? 14.2}
-            currentMem={liveTelemetry?.system?.memory_rss_mb ?? 245}
+            currentCpu={liveTelemetry?.system?.cpu_percent ?? 0}
+            currentMem={liveTelemetry?.system?.memory_rss_mb ?? 0}
           />
           <ContainerFleetGrid containers={liveTelemetry?.system?.containers ?? []} />
           <EnvironmentalGauges
-            co2Ppm={(liveTelemetry as any)?.iot?.avg_room_co2_ppm ?? 612}
-            tempC={(liveTelemetry as any)?.iot?.avg_room_temp_c ?? 23.1}
-            noiseDb={(liveTelemetry as any)?.iot?.avg_noise_db ?? 51.8}
-            hvacPowerKw={(liveTelemetry as any)?.iot?.active_hvac_power_kw ?? 28.4}
-            dbPoolActive={2}
-            dbPoolSize={10}
-            redisP99Ms={0.45}
+            co2Ppm={(liveTelemetry as any)?.iot?.avg_room_co2_ppm ?? 0}
+            tempC={(liveTelemetry as any)?.iot?.avg_room_temp_c ?? 0}
+            noiseDb={(liveTelemetry as any)?.iot?.avg_noise_db ?? 0}
+            hvacPowerKw={(liveTelemetry as any)?.iot?.active_hvac_power_kw ?? 0}
+            dbPoolActive={(liveTelemetry as any)?.services?.db_pool_active ?? 0}
+            dbPoolSize={(liveTelemetry as any)?.services?.db_pool_size ?? 0}
+            redisP99Ms={(liveTelemetry as any)?.services?.redis_latency_ms ?? 0}
           />
           <IoTRoomGrid
             rooms={(liveTelemetry as any)?.iot?.rooms ?? []}
             ghostAlerts={(liveTelemetry as any)?.iot?.ghost_alerts ?? 0}
-            monitoredCount={58}
-            activeCount={44}
+            monitoredCount={(liveTelemetry as any)?.database?.total_rooms ?? (liveTelemetry as any)?.iot?.monitored_rooms_count ?? 0}
+            activeCount={(liveTelemetry as any)?.database?.total_sections ?? (liveTelemetry as any)?.iot?.active_occupied_rooms ?? 0}
           />
         </div>
       )}

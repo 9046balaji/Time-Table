@@ -45,39 +45,39 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
   const cards = [
     {
       label: 'Student Cohort',
-      value: (data.total_students || 2360).toLocaleString(),
-      sub: `${data.total_sections || 44} Academic Sections`,
+      value: data.total_students !== undefined ? data.total_students.toLocaleString() : '...',
+      sub: `${data.total_sections ?? 0} Academic Sections`,
       icon: <GraduationCap className="w-5 h-5 text-blue-600 dark:text-blue-400" />,
       color: 'from-blue-500/10 to-indigo-500/10',
       badge: 'B.Tech ACSE',
     },
     {
       label: 'Faculty Strength',
-      value: (data.total_faculty || 274).toString(),
-      sub: `${data.aicte_compliance_rate || 100}% AICTE Compliant`,
+      value: data.total_faculty !== undefined ? data.total_faculty.toString() : '...',
+      sub: `${data.aicte_compliance_rate ?? 100}% AICTE Compliant`,
       icon: <Users className="w-5 h-5 text-purple-600 dark:text-purple-400" />,
       color: 'from-purple-500/10 to-pink-500/10',
       badge: '11 Cadres',
     },
     {
       label: 'Physical Venues',
-      value: (data.total_rooms || 58).toString(),
-      sub: '4 Blocks • 3 GPU Clusters',
+      value: data.total_rooms !== undefined ? data.total_rooms.toString() : '...',
+      sub: 'Campus Blocks & GPU Clusters',
       icon: <Building className="w-5 h-5 text-teal-600 dark:text-teal-400" />,
       color: 'from-teal-500/10 to-emerald-500/10',
       badge: '100% Mapped',
     },
     {
       label: 'Venue Occupancy',
-      value: `${data.occupancy_rate || 78.4}%`,
-      sub: 'Optimal Operating Band',
+      value: data.occupancy_rate !== undefined ? `${data.occupancy_rate}%` : '...',
+      sub: '48 Discrete Periods / Wk',
       icon: <TrendingUp className="w-5 h-5 text-amber-600 dark:text-amber-400" />,
       color: 'from-amber-500/10 to-orange-500/10',
       badge: '6x8 Periods',
     },
     {
       label: 'Clash Status Gate',
-      value: data.zero_clash_gate ? '0 Clashes' : `${data.total_clashes || 0} Clashes`,
+      value: data.zero_clash_gate ? '0 Clashes' : `${data.total_clashes ?? 0} Clashes`,
       sub: data.zero_clash_gate
         ? '100% Mathematically Feasible'
         : 'Baseline Historical Clashes',
@@ -89,7 +89,7 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
       color: data.zero_clash_gate
         ? 'from-emerald-500/10 to-teal-500/10'
         : 'from-red-500/10 to-amber-500/10',
-      badge: data.zero_clash_gate ? '0-Clash Gate' : 'V5 Clashes',
+      badge: data.zero_clash_gate ? '0-Clash Gate' : 'Violations Detected',
       highlight: data.zero_clash_gate ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400',
     },
   ];

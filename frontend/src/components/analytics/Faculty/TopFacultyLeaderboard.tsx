@@ -39,7 +39,7 @@ export function TopFacultyLeaderboard({ data = [], className = '' }: TopFacultyL
           Top Faculty Teaching Load Allocations
         </h3>
         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-          Top instructors ordered by weekly instructional hours. Demonstrates equity across the 274 faculty members.
+          Top instructors ordered by weekly instructional hours. Demonstrates equity across all active departmental faculty.
         </p>
       </div>
 
