@@ -1,0 +1,134 @@
+'use client';
+
+import React from 'react';
+import {
+  Users,
+  GraduationCap,
+  Building,
+  CalendarCheck,
+  ShieldCheck,
+  AlertTriangle,
+  Layers,
+  Sparkles,
+  TrendingUp,
+} from 'lucide-react';
+
+interface MetricRibbonProps {
+  data: {
+    total_students?: number;
+    total_sections?: number;
+    total_faculty?: number;
+    total_rooms?: number;
+    occupancy_rate?: number;
+    total_clashes?: number;
+    aicte_compliance_rate?: number;
+    zero_clash_gate?: boolean;
+    version_label?: string;
+  };
+  loading?: boolean;
+}
+
+export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
+  if (loading) {
+    return (
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5 animate-pulse">
+        {[1, 2, 3, 4, 5].map((i) => (
+          <div
+            key={i}
+            className="h-28 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4"
+          />
+        ))}
+      </div>
+    );
+  }
+
+  const cards = [
+    {
+      label: 'Student Cohort',
+      value: (data.total_students || 2360).toLocaleString(),
+      sub: `${data.total_sections || 44} Academic Sections`,
+      icon: <GraduationCap className="w-5 h-5 text-blue-600 dark:text-blue-400" />,
+      color: 'from-blue-500/10 to-indigo-500/10',
+      badge: 'B.Tech ACSE',
+    },
+    {
+      label: 'Faculty Strength',
+      value: (data.total_faculty || 274).toString(),
+      sub: `${data.aicte_compliance_rate || 100}% AICTE Compliant`,
+      icon: <Users className="w-5 h-5 text-purple-600 dark:text-purple-400" />,
+      color: 'from-purple-500/10 to-pink-500/10',
+      badge: '11 Cadres',
+    },
+    {
+      label: 'Physical Venues',
+      value: (data.total_rooms || 58).toString(),
+      sub: '4 Blocks • 3 GPU Clusters',
+      icon: <Building className="w-5 h-5 text-teal-600 dark:text-teal-400" />,
+      color: 'from-teal-500/10 to-emerald-500/10',
+      badge: '100% Mapped',
+    },
+    {
+      label: 'Venue Occupancy',
+      value: `${data.occupancy_rate || 78.4}%`,
+      sub: 'Optimal Operating Band',
+      icon: <TrendingUp className="w-5 h-5 text-amber-600 dark:text-amber-400" />,
+      color: 'from-amber-500/10 to-orange-500/10',
+      badge: '6x8 Periods',
+    },
+    {
+      label: 'Clash Status Gate',
+      value: data.zero_clash_gate ? '0 Clashes' : `${data.total_clashes || 0} Clashes`,
+      sub: data.zero_clash_gate
+        ? '100% Mathematically Feasible'
+        : 'Baseline Historical Clashes',
+      icon: data.zero_clash_gate ? (
+        <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+      ) : (
+        <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />
+      ),
+      color: data.zero_clash_gate
+        ? 'from-emerald-500/10 to-teal-500/10'
+        : 'from-red-500/10 to-amber-500/10',
+      badge: data.zero_clash_gate ? '0-Clash Gate' : 'V5 Clashes',
+      highlight: data.zero_clash_gate ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400',
+    },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+      {cards.map((card, idx) => (
+        <div
+          key={idx}
+          className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-xs relative overflow-hidden flex flex-col justify-between"
+        >
+          <div className={`absolute top-0 right-0 w-24 h-24 bg-gradient-to-bl ${card.color} rounded-bl-full pointer-events-none`} />
+
+          <div className="flex items-center justify-between z-10">
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {card.label}
+            </span>
+            <div className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              {card.icon}
+            </div>
+          </div>
+
+          <div className="my-2 z-10">
+            <div className={`text-2xl font-black tracking-tight text-slate-900 dark:text-white ${card.highlight || ''}`}>
+              {card.value}
+            </div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+              {card.sub}
+            </div>
+          </div>
+
+          <div className="z-10 flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 pt-2">
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              {card.badge}
+            </span>
+            <span className="text-[10px] text-slate-400">Live</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

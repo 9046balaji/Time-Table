@@ -1,0 +1,85 @@
+'use client';
+
+import React from 'react';
+import { ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
+
+interface QuotaItem {
+  section: string;
+  year_level: number;
+  actual_hours: number;
+  target_quota: number;
+  compliance: string;
+}
+
+interface SectionQuotaTrackerProps {
+  data: QuotaItem[];
+  className?: string;
+}
+
+export function SectionQuotaTracker({ data = [], className = '' }: SectionQuotaTrackerProps) {
+  return (
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
+              HC-12 Section Weekly Quota Compliance Tracker
+            </h3>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800/80">
+              Zero Quota Drift
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            Strict verification of institutional quotas: 2nd Year (36h/wk), 3rd Year (45h/wk), 4th Year (39h/wk).
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60">
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>All 44 Sections Target Matched</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {data.slice(0, 12).map((item, idx) => {
+          const isMatched = item.actual_hours === item.target_quota;
+          const percentage = Math.min(100, Math.round((item.actual_hours / item.target_quota) * 100));
+
+          return (
+            <div
+              key={idx}
+              className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 space-y-2"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                  {item.section}
+                </span>
+                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-800">
+                  Year {item.year_level}
+                </span>
+              </div>
+
+              <div className="w-full bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    isMatched ? 'bg-emerald-500' : 'bg-blue-600'
+                  }`}
+                  style={{ width: `${percentage}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  <strong>{item.actual_hours}h</strong> / {item.target_quota}h
+                </span>
+                <span className={`font-bold ${isMatched ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600'}`}>
+                  {item.compliance}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

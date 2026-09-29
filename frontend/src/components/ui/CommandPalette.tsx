@@ -24,6 +24,7 @@ import {
   Sun,
   Moon,
   CheckCircle,
+  BarChart3,
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { toast } from '@/hooks/useToast';
@@ -141,6 +142,14 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         description: 'View university timetable operations, live metrics, and dataset benchmarks',
         icon: <LayoutDashboard className="w-4 h-4 text-blue-600 dark:text-blue-400" />,
         action: () => navigateTo('/', 'Dashboard'),
+      },
+      {
+        id: 'nav-analytics',
+        category: 'Navigation',
+        title: 'Institutional Analytics Observatory',
+        description: 'Explore multi-domain charts: space utilization, AICTE caps, welfare, and solver convergence',
+        icon: <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+        action: () => navigateTo('/analytics', 'Analytics Observatory'),
       },
       {
         id: 'nav-ai-scheduler',

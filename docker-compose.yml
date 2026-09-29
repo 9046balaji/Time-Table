@@ -51,6 +51,7 @@ services:
       - DB_HOST=postgres
       - DB_PORT=5432
       - DB_NAME=${POSTGRES_DB:-timetable_db}
+      - LISTEN_PORT=6432
       - POOL_MODE=transaction
       - MAX_CLIENT_CONN=5000
       - DEFAULT_POOL_SIZE=50
@@ -86,7 +87,7 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
@@ -124,7 +125,7 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1

@@ -251,3 +251,36 @@ export const timetableApi = {
     api.get(`/api/v1/export/ical/faculty/${facultyId}`, { params: { version_id: versionId }, responseType: 'blob' }),
   getTelemetryMetrics: () => api.get('/api/v1/telemetry/metrics'),
 };
+
+export const analyticsApi = {
+  getOverview: (versionId?: number) =>
+    cachedGet<any>(`/api/v1/analytics/overview${versionId ? `?version_id=${versionId}` : ''}`, 5000),
+  getSpace: (versionId?: number, block?: string) => {
+    const params = new URLSearchParams();
+    if (versionId) params.append('version_id', versionId.toString());
+    if (block) params.append('block', block);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return cachedGet<any>(`/api/v1/analytics/space${qs}`, 5000);
+  },
+  getFaculty: (versionId?: number, cadre?: string) => {
+    const params = new URLSearchParams();
+    if (versionId) params.append('version_id', versionId.toString());
+    if (cadre) params.append('cadre', cadre);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return cachedGet<any>(`/api/v1/analytics/faculty${qs}`, 5000);
+  },
+  getCurriculum: (versionId?: number, year?: number) => {
+    const params = new URLSearchParams();
+    if (versionId) params.append('version_id', versionId.toString());
+    if (year) params.append('year', year.toString());
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return cachedGet<any>(`/api/v1/analytics/curriculum${qs}`, 5000);
+  },
+  getWelfare: (versionId?: number) =>
+    cachedGet<any>(`/api/v1/analytics/welfare${versionId ? `?version_id=${versionId}` : ''}`, 5000),
+  getSolver: (versionId?: number) =>
+    cachedGet<any>(`/api/v1/analytics/solver${versionId ? `?version_id=${versionId}` : ''}`, 5000),
+  getFull: (versionId?: number) =>
+    cachedGet<any>(`/api/v1/analytics/full${versionId ? `?version_id=${versionId}` : ''}`, 5000),
+};
+

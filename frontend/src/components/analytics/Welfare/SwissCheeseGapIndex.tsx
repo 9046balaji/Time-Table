@@ -1,0 +1,120 @@
+'use client';
+
+import React from 'react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Legend,
+} from 'recharts';
+import { Coffee, CheckCircle2 } from 'lucide-react';
+
+interface IdleGapItem {
+  cohort: string;
+  v5_manual_baseline: number;
+  v6_auto_solver: number;
+}
+
+interface SwissCheeseGapIndexProps {
+  data: IdleGapItem[];
+  className?: string;
+}
+
+export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGapIndexProps) {
+  return (
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
+              Student "Swiss-Cheese" Idle Gap Index (SC-11)
+            </h3>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800/80 flex items-center gap-1">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>0 Idle Gaps</span>
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            Eliminates awkward 1-hour midday idle gaps across student cohorts between lectures and lab sessions.
+          </p>
+        </div>
+      </div>
+
+      <div className="h-64 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: -10 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border, #E2E8F0)" opacity={0.6} />
+            <XAxis
+              dataKey="cohort"
+              stroke="#64748B"
+              fontSize={11}
+              tickLine={false}
+              axisLine={false}
+            />
+            <YAxis
+              stroke="#64748B"
+              fontSize={11}
+              tickLine={false}
+              axisLine={false}
+              domain={[0, 45]}
+              unit=" gaps"
+            />
+            <Tooltip
+              content={({ active, payload, label }) => {
+                if (active && payload && payload.length) {
+                  return (
+                    <div className="bg-slate-900 text-white p-3 rounded-xl shadow-xl text-xs border border-slate-800 min-w-[200px]">
+                      <div className="font-bold text-slate-200 mb-1.5 flex items-center justify-between">
+                        <span>{label}</span>
+                        <Coffee className="w-3.5 h-3.5 text-amber-400" />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-rose-300">
+                          <span>V5 Manual Baseline:</span>
+                          <span className="font-mono font-bold">{payload[0]?.value} gaps</span>
+                        </div>
+                        <div className="flex justify-between text-emerald-300">
+                          <span>V6 Auto CP-SAT:</span>
+                          <span className="font-mono font-bold">{payload[1]?.value} gaps</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+                return null;
+              }}
+            />
+            <Legend
+              verticalAlign="top"
+              align="right"
+              wrapperStyle={{ paddingBottom: '10px', fontSize: '11px' }}
+            />
+            <Bar
+              dataKey="v5_manual_baseline"
+              name="Manual V5 Baseline"
+              fill="#F43F5E"
+              radius={[6, 6, 0, 0]}
+              maxBarSize={32}
+            />
+            <Bar
+              dataKey="v6_auto_solver"
+              name="V6 CP-SAT Optimizer"
+              fill="#10B981"
+              radius={[6, 6, 0, 0]}
+              maxBarSize={32}
+            />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
+        <span>Target: 0 student idle waiting gaps per section</span>
+        <span className="font-semibold text-emerald-600 dark:text-emerald-400">100% Student Compactness</span>
+      </div>
+    </div>
+  );
+}

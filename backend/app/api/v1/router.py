@@ -13,6 +13,7 @@ from app.api.v1.configure import router as configure_router
 from app.api.v1.telemetry import router as telemetry_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.agent import router as agent_router
+from app.api.v1.analytics import router as analytics_router
 
 api_v1_router = APIRouter()
 
@@ -32,6 +33,7 @@ api_v1_router.include_router(wizard_solve_router, prefix="/solve", tags=["Wizard
 api_v1_router.include_router(wizard_solve_router, prefix="/wizard", tags=["Wizard Solver Alias"])
 api_v1_router.include_router(export_router, prefix="/export", tags=["Export"])
 api_v1_router.include_router(telemetry_router, prefix="/telemetry", tags=["Telemetry & Health"])
+api_v1_router.include_router(analytics_router, prefix="/analytics", tags=["Visual Analytics"])
 api_v1_router.add_api_route("/timetable/sync-master", sync_master_timetable_to_smartclass, methods=["POST"], tags=["SmartClass Sync"])
 
 

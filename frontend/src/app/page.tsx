@@ -124,6 +124,12 @@ export default function DashboardPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
+              href="/analytics"
+              className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black px-4 py-2 rounded-xl text-xs shadow-md transition-all cursor-pointer shrink-0"
+            >
+              <BarChart3 className="w-3.5 h-3.5" /> Analytics Observatory
+            </Link>
+            <Link
               href="/agent"
               className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-black px-4 py-2 rounded-xl text-xs shadow-md transition-all cursor-pointer shrink-0"
             >
@@ -304,7 +310,8 @@ export default function DashboardPage() {
             <p className="text-xs text-slate-500 mb-4">Direct access to core timetable operations</p>
 
             <div className="space-y-2.5">
-              <QuickActionButton href="/ai-scheduler" icon={<Sparkles className="w-4 h-4 text-purple-600" />} title="AI Auto-Scheduler" desc="Autonomous 0-clash timetable generator" highlight />
+              <QuickActionButton href="/analytics" icon={<BarChart3 className="w-4 h-4 text-blue-600" />} title="Institutional Analytics Observatory" desc="Multi-domain space, faculty, and solver charts" highlight />
+              <QuickActionButton href="/ai-scheduler" icon={<Sparkles className="w-4 h-4 text-purple-600" />} title="AI Auto-Scheduler" desc="Autonomous 0-clash timetable generator" />
               <QuickActionButton href="/schedule" icon={<Bot className="w-4 h-4 text-blue-600" />} title="Timetable Grid Workbench" desc="Interactive grid & free venue inspector" />
               <QuickActionButton href="/configure" icon={<Settings className="w-4 h-4 text-slate-600" />} title="Master Data Configuration" desc="Faculty, Rooms, & Subjects" />
               <QuickActionButton href="/telemetry" icon={<Activity className="w-4 h-4 text-emerald-600" />} title="Live Telemetry Hub" desc="IoT sensors & venue load monitoring" />
