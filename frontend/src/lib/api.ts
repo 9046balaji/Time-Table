@@ -233,6 +233,34 @@ export const timetableApi = {
     api.get(`/api/v1/timetable/room/${roomCode}`, { params: { version_id: versionId } }),
   exportSingleFacultyPdf: (facultyId: number, versionId: number = 46) =>
     api.get(`/api/v1/export/pdf/faculty/${facultyId}`, { params: { version_id: versionId }, responseType: 'blob' }),
+  exportSingleFacultyExcel: (facultyId: number, versionId: number = 46) =>
+    api.get(`/api/v1/export/excel/faculty/${facultyId}`, { params: { version_id: versionId }, responseType: 'blob' }),
+  exportAllFacultyExcel: (versionId: number = 46) =>
+    api.get(`/api/v1/export/excel/faculty`, { params: { version_id: versionId }, responseType: 'blob' }),
+
+  exportSingleSectionPdf: (sectionIdentifier: string, versionId: number = 46) =>
+    api.get(`/api/v1/export/pdf/section/${encodeURIComponent(sectionIdentifier)}`, { params: { version_id: versionId }, responseType: 'blob' }),
+  exportSingleSectionExcel: (sectionIdentifier: string, versionId: number = 46) =>
+    api.get(`/api/v1/export/excel/section/${encodeURIComponent(sectionIdentifier)}`, { params: { version_id: versionId }, responseType: 'blob' }),
+
+  exportYearExcel: (yearLevel: string, versionId: number = 46) =>
+    api.get(`/api/v1/export/excel/year/${yearLevel}`, { params: { version_id: versionId }, responseType: 'blob' }),
+  exportYearPdf: (yearLevel: string, versionId: number = 46) =>
+    api.get(`/api/v1/export/pdf/year/${yearLevel}`, { params: { version_id: versionId }, responseType: 'blob' }),
+
+  exportCohortPdf: (cohortKey: string, versionId: number = 46) =>
+    api.get(`/api/v1/export/pdf/cohort/${cohortKey}`, { params: { version_id: versionId }, responseType: 'blob' }),
+
+  exportAllRoomsPdf: (versionId: number = 46) =>
+    api.get(`/api/v1/export/pdf/rooms`, { params: { version_id: versionId }, responseType: 'blob' }),
+  exportSingleRoomPdf: (roomCode: string, versionId: number = 46) =>
+    api.get(`/api/v1/export/pdf/room/${encodeURIComponent(roomCode)}`, { params: { version_id: versionId }, responseType: 'blob' }),
+
+  exportAllRoomsExcel: (versionId: number = 46) =>
+    api.get(`/api/v1/export/excel/rooms`, { params: { version_id: versionId }, responseType: 'blob' }),
+  exportSingleRoomExcel: (roomCode: string, versionId: number = 46) =>
+    api.get(`/api/v1/export/excel/room/${encodeURIComponent(roomCode)}`, { params: { version_id: versionId }, responseType: 'blob' }),
+
   syncSmartClass: () => api.post('/api/v1/timetable/sync-master'),
   updateSlot: (data: unknown) => {
     invalidateApiCache('/api/v1/timetable');

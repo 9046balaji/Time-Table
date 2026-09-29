@@ -20,7 +20,7 @@ async def list_cohort_groups():
     ]
 
 
-@router.post("/excel/cohort/{cohort_key}")
+@router.api_route("/excel/cohort/{cohort_key}", methods=["GET", "POST"])
 async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_excel_export(db, cohort_key=cohort_key, version_id=version_id)
     return StreamingResponse(
@@ -30,7 +30,111 @@ async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Query
     )
 
 
-@router.post("/excel/minors-honors")
+@router.api_route("/pdf/cohort/{cohort_key}", methods=["GET", "POST"])
+async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_cohort_pdf(db, cohort_key=cohort_key, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Cohort_{cohort_key}_Timetables.pdf"}
+    )
+
+
+@router.api_route("/excel/year/{year_level}", methods=["GET", "POST"])
+async def export_year_excel_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_year_excel(db, year_level=year_level, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{year_level}_Timetable.xlsx"}
+    )
+
+
+@router.api_route("/pdf/year/{year_level}", methods=["GET", "POST"])
+async def export_year_pdf_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_year_pdf(db, year_level=year_level, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{year_level}_Timetables.pdf"}
+    )
+
+
+@router.api_route("/excel/section/{section_identifier}", methods=["GET", "POST"])
+async def export_single_section_excel(
+    section_identifier: str,
+    version_id: int = Query(5),
+    db: AsyncSession = Depends(get_db)
+):
+    content = await ExportService.generate_single_section_excel(db, section_id=section_identifier, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_{section_identifier}_Timetable.xlsx"}
+    )
+
+
+@router.api_route("/excel/faculty", methods=["GET", "POST"])
+async def export_all_faculty_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_all_faculty_excel(db, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_All_Faculty_Schedules.xlsx"}
+    )
+
+
+@router.api_route("/excel/faculty/{faculty_id}", methods=["GET", "POST"])
+async def export_single_faculty_excel(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_single_faculty_excel(db, faculty_id=faculty_id, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Faculty_{faculty_id}_Schedule.xlsx"}
+    )
+
+
+@router.api_route("/pdf/rooms", methods=["GET", "POST"])
+async def export_all_rooms_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_all_rooms_pdf(db, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_All_Rooms_Schedules.pdf"}
+    )
+
+
+@router.api_route("/pdf/room/{room_code}", methods=["GET", "POST"])
+async def export_single_room_pdf(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_single_room_pdf(db, room_code=room_code, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{room_code}_Schedule.pdf"}
+    )
+
+
+@router.api_route("/excel/rooms", methods=["GET", "POST"])
+async def export_all_rooms_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_all_rooms_excel(db, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_All_Rooms_Occupancy.xlsx"}
+    )
+
+
+@router.api_route("/excel/room/{room_code}", methods=["GET", "POST"])
+async def export_single_room_excel(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    content = await ExportService.generate_single_room_excel(db, room_code=room_code, version_id=version_id)
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{room_code}_Schedule.xlsx"}
+    )
+
+
+@router.api_route("/excel/minors-honors", methods=["GET", "POST"])
 async def export_minors_honors_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_minors_honors_excel_export(db, version_id=version_id)
     return StreamingResponse(
@@ -40,10 +144,8 @@ async def export_minors_honors_excel(version_id: int = Query(5), db: AsyncSessio
     )
 
 
-@router.get("/excel")
-@router.post("/excel")
-@router.get("/excel/version/{version_id}")
-@router.post("/excel/version/{version_id}")
+@router.api_route("/excel", methods=["GET", "POST"])
+@router.api_route("/excel/version/{version_id}", methods=["GET", "POST"])
 async def export_excel_timetable(version_id: int = 5, db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_excel_export(db, version_id=version_id)
     return StreamingResponse(
@@ -53,12 +155,9 @@ async def export_excel_timetable(version_id: int = 5, db: AsyncSession = Depends
     )
 
 
-@router.get("/pdf")
-@router.post("/pdf")
-@router.get("/pdf/sections")
-@router.post("/pdf/sections")
-@router.get("/pdf/department")
-@router.post("/pdf/department")
+@router.api_route("/pdf", methods=["GET", "POST"])
+@router.api_route("/pdf/sections", methods=["GET", "POST"])
+@router.api_route("/pdf/department", methods=["GET", "POST"])
 async def export_sections_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
     return StreamingResponse(
@@ -68,8 +167,7 @@ async def export_sections_pdf(version_id: int = Query(5), db: AsyncSession = Dep
     )
 
 
-@router.get("/pdf/section/{section_identifier}")
-@router.post("/pdf/section/{section_identifier}")
+@router.api_route("/pdf/section/{section_identifier}", methods=["GET", "POST"])
 async def export_single_section_pdf(
     section_identifier: str,
     version_id: int = Query(5),
@@ -83,8 +181,7 @@ async def export_single_section_pdf(
     )
 
 
-@router.get("/zip/sections")
-@router.post("/zip/sections")
+@router.api_route("/zip/sections", methods=["GET", "POST"])
 async def export_sections_zip(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     import zipfile
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
@@ -99,8 +196,7 @@ async def export_sections_zip(version_id: int = Query(5), db: AsyncSession = Dep
     )
 
 
-@router.get("/pdf/faculty")
-@router.post("/pdf/faculty")
+@router.api_route("/pdf/faculty", methods=["GET", "POST"])
 async def export_faculty_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_faculty_pdfs(db, version_id=version_id)
     return StreamingResponse(
@@ -110,7 +206,7 @@ async def export_faculty_pdf(version_id: int = Query(5), db: AsyncSession = Depe
     )
 
 
-@router.get("/pdf/faculty/{faculty_id}")
+@router.api_route("/pdf/faculty/{faculty_id}", methods=["GET", "POST"])
 async def export_single_faculty_pdf(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_single_faculty_pdf(db, faculty_id=faculty_id, version_id=version_id)
     return StreamingResponse(
