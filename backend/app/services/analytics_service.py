@@ -321,36 +321,50 @@ class AnalyticsService:
                         period_cadre_counts[period][c_group] += 1
 
         # 3. AICTE Cadre Caps Grouped Bar
-        cadre_groups = {
-            "Professor": {"cap": 12, "hours": [], "relief": []},
-            "Associate Professor": {"cap": 14, "hours": [], "relief": []},
-            "Assistant Professor": {"cap": 16, "hours": [], "relief": []},
-            "Adjunct / Contract": {"cap": 24, "hours": [], "relief": []},
+        cadre_hours: Dict[str, List[float]] = {
+            "Professor": [],
+            "Associate Professor": [],
+            "Assistant Professor": [],
+            "Adjunct / Contract": [],
+        }
+        cadre_relief: Dict[str, List[float]] = {
+            "Professor": [],
+            "Associate Professor": [],
+            "Assistant Professor": [],
+            "Adjunct / Contract": [],
+        }
+        cadre_caps: Dict[str, int] = {
+            "Professor": 12,
+            "Associate Professor": 14,
+            "Assistant Professor": 16,
+            "Adjunct / Contract": 24,
         }
 
         for f in faculty_list:
-            hrs = faculty_hours.get(f.id, 0)
-            rel = f.relief_hours or 0
+            hrs = float(faculty_hours.get(f.id, 0))
+            rel = float(f.relief_hours or 0)
             cadre_key = "Assistant Professor"
-            if "Associate" in f.designation:
+            if f.designation and "Associate" in f.designation:
                 cadre_key = "Associate Professor"
-            elif "Professor" in f.designation:
+            elif f.designation and "Professor" in f.designation:
                 cadre_key = "Professor"
             elif f.is_external or (f.cadre and "Contract" in f.cadre):
                 cadre_key = "Adjunct / Contract"
 
-            cadre_groups[cadre_key]["hours"].append(hrs)
-            cadre_groups[cadre_key]["relief"].append(rel)
+            cadre_hours[cadre_key].append(hrs)
+            cadre_relief[cadre_key].append(rel)
 
         aicte_chart_data = []
-        for cname, cdata in cadre_groups.items():
-            avg_hrs = round(sum(cdata["hours"]) / len(cdata["hours"]), 1) if cdata["hours"] else 12.0
-            avg_rel = round(sum(cdata["relief"]) / len(cdata["relief"]), 1) if cdata["relief"] else 0.0
+        for cname, cap_val in cadre_caps.items():
+            h_list = cadre_hours[cname]
+            r_list = cadre_relief[cname]
+            avg_hrs = round(sum(h_list) / len(h_list), 1) if h_list else 12.0
+            avg_rel = round(sum(r_list) / len(r_list), 1) if r_list else 0.0
             aicte_chart_data.append({
                 "cadre": cname,
                 "assigned_hours": avg_hrs,
                 "relief_hours": avg_rel,
-                "aicte_cap": cdata["cap"],
+                "aicte_cap": cap_val,
                 "total_effective": round(avg_hrs + avg_rel, 1),
             })
 
