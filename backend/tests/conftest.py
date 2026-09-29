@@ -17,15 +17,21 @@ import pytest_asyncio
 from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from app.models.base import BaseModel
-import app.models  # noqa: F401
-from main import app
+from main import app as fastapi_app
 from app.core.database import get_db
+
+from sqlalchemy.pool import StaticPool
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 @pytest_asyncio.fixture(scope="session")
 def shared_test_engine():
-    engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+    engine = create_async_engine(
+        TEST_DATABASE_URL,
+        echo=False,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     return engine
 
 @pytest_asyncio.fixture
@@ -64,7 +70,7 @@ async def setup_test_db_overrides(async_test_engine):
 
     orig_ensure = db_mod.ensure_database
     db_mod.ensure_database = _mock_ensure_db
-    app.dependency_overrides[get_db] = _mock_get_db
+    fastapi_app.dependency_overrides[get_db] = _mock_get_db
 
     try:
         from app.api.v1.agent import _last_simulation_times
@@ -80,7 +86,7 @@ async def setup_test_db_overrides(async_test_engine):
     except Exception:
         pass
 
-    app.dependency_overrides.pop(get_db, None)
+    fastapi_app.dependency_overrides.pop(get_db, None)
     db_mod.engine = orig_engine
     db_mod._CURRENT_SESSION_MAKER = orig_maker
     db_mod.ensure_database = orig_ensure

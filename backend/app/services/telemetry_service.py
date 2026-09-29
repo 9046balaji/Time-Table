@@ -117,9 +117,11 @@ class TelemetryService:
         except Exception:
             pass
 
-        # Table counts
-        sections_cnt, faculty_cnt, rooms_cnt, entries_cnt = 44, 274, 58, 5004
-        if db:
+        # Table counts with 30s cache and 500ms timeout
+        sections_cnt, faculty_cnt, rooms_cnt, entries_cnt = getattr(cls, "_db_counts_cache", (44, 274, 58, 5004))
+        cache_exp = getattr(cls, "_db_counts_expires", 0.0)
+        now = time.time()
+        if db and now >= cache_exp:
             try:
                 stmt = text("""
                     SELECT 
@@ -128,7 +130,7 @@ class TelemetryService:
                         (SELECT count(*) FROM rooms),
                         (SELECT count(*) FROM timetable_entries)
                 """)
-                res = await db.execute(stmt)
+                res = await asyncio.wait_for(db.execute(stmt), timeout=0.5)
                 row = res.first()
                 if row:
                     sections_cnt, faculty_cnt, rooms_cnt, entries_cnt = (
@@ -137,8 +139,10 @@ class TelemetryService:
                         row[2] or 58,
                         row[3] or 5004
                     )
+                    cls._db_counts_cache = (sections_cnt, faculty_cnt, rooms_cnt, entries_cnt)
+                    cls._db_counts_expires = now + 30.0
             except Exception:
-                pass
+                cls._db_counts_expires = now + 10.0
 
         return {
             "status": "CONNECTED",

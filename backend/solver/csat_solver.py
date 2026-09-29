@@ -694,41 +694,42 @@ class CPSATSolver:
                 if is_lab:
                     c_slots = getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2
                     effective_c_slots = min(c_slots, needed)
-                    num_sessions = max(1, needed // effective_c_slots)
+                    if effective_c_slots >= 2:
+                        num_sessions = max(1, needed // effective_c_slots)
 
-                    VALID_STARTS_2H = [1, 3, 4, 6, 7]
-                    VALID_STARTS_3H = [3, 6]
-                    valid_start_periods = VALID_STARTS_3H if effective_c_slots >= 3 else VALID_STARTS_2H
+                        VALID_STARTS_2H = [1, 3, 4, 6, 7]
+                        VALID_STARTS_3H = [3, 6]
+                        valid_start_periods = VALID_STARTS_3H if effective_c_slots >= 3 else VALID_STARTS_2H
 
-                    session_start_vars = []
-                    for lab_day in ["MON", "TUE", "WED", "THU", "FRI"]:
-                        # On WED, P4 cannot start a 2h lab because P5 is locked for Counselling (HC-15)
-                        day_valid_starts = [p for p in valid_start_periods if not (lab_day == "WED" and p == 4)]
-                        for p1 in day_valid_starts:
-                            p2 = p1 + 1
-                            t1_id = slot_by_day_p.get((lab_day, p1), f"{lab_day}_{p1}")
-                            t2_id = slot_by_day_p.get((lab_day, p2), f"{lab_day}_{p2}")
-                            for r in rooms:
-                                r_id = r["id"]
-                                v1 = x.get((s_id, sub_id, r_id, t1_id))
-                                v2 = x.get((s_id, sub_id, r_id, t2_id))
-                                if v1 is not None and v2 is not None:
-                                    start_var = model.NewBoolVar(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
-                                    model.Add(v1 == 1).OnlyEnforceIf(start_var)
-                                    model.Add(v2 == 1).OnlyEnforceIf(start_var)
-                                    if effective_c_slots >= 3:
-                                        t3_id = slot_by_day_p.get((lab_day, p1 + 2), f"{lab_day}_{p1 + 2}")
-                                        v3 = x.get((s_id, sub_id, r_id, t3_id))
-                                        if v3 is not None:
-                                            model.Add(v3 == 1).OnlyEnforceIf(start_var)
+                        session_start_vars = []
+                        for lab_day in ["MON", "TUE", "WED", "THU", "FRI"]:
+                            # On WED, P4 cannot start a 2h lab because P5 is locked for Counselling (HC-15)
+                            day_valid_starts = [p for p in valid_start_periods if not (lab_day == "WED" and p == 4)]
+                            for p1 in day_valid_starts:
+                                p2 = p1 + 1
+                                t1_id = slot_by_day_p.get((lab_day, p1), f"{lab_day}_{p1}")
+                                t2_id = slot_by_day_p.get((lab_day, p2), f"{lab_day}_{p2}")
+                                for r in rooms:
+                                    r_id = r["id"]
+                                    v1 = x.get((s_id, sub_id, r_id, t1_id))
+                                    v2 = x.get((s_id, sub_id, r_id, t2_id))
+                                    if v1 is not None and v2 is not None:
+                                        start_var = model.NewBoolVar(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
+                                        model.Add(v1 == 1).OnlyEnforceIf(start_var)
+                                        model.Add(v2 == 1).OnlyEnforceIf(start_var)
+                                        if effective_c_slots >= 3:
+                                            t3_id = slot_by_day_p.get((lab_day, p1 + 2), f"{lab_day}_{p1 + 2}")
+                                            v3 = x.get((s_id, sub_id, r_id, t3_id))
+                                            if v3 is not None:
+                                                model.Add(v3 == 1).OnlyEnforceIf(start_var)
+                                                session_start_vars.append(start_var)
+                                        else:
                                             session_start_vars.append(start_var)
-                                    else:
-                                        session_start_vars.append(start_var)
 
-                    if len(session_start_vars) < num_sessions:
-                        print(f"[Solver Alert] Insufficient session start vars for lab {sub_id} ({sub_code}): has {len(session_start_vars)}, needs {num_sessions}!")
-                    if session_start_vars:
-                        model.Add(sum(session_start_vars) == num_sessions)
+                        if len(session_start_vars) < num_sessions:
+                            print(f"[Solver Alert] Insufficient session start vars for lab {sub_id} ({sub_code}): has {len(session_start_vars)}, needs {num_sessions}!")
+                        if session_start_vars:
+                            model.Add(sum(session_start_vars) == num_sessions)
 
 
         # -----------------------------------------------------------------------

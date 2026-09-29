@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import openpyxl  # type: ignore
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
 from typing import List, Dict, Any, Optional
@@ -304,6 +305,21 @@ class ExcelTimetableExporter:
         # Return next start row after 3 blank spacer rows (Matching Screenshot 2026-07-23 213129.png)
         return last_leg_row + 4
 
+    @staticmethod
+    def _sanitize_sheet_title(title: str, existing_names: Optional[List[str]] = None) -> str:
+        """Sanitize sheet title by removing illegal Excel characters and enforcing length/uniqueness."""
+        clean = re.sub(r'[:\\/?*\[\]]', '-', title or "Sheet").strip()
+        clean = clean[:31] if clean else "Sheet"
+        if existing_names is not None:
+            base = clean[:28]
+            cand = clean
+            cnt = 1
+            while cand in existing_names:
+                cand = f"{base}_{cnt}"
+                cnt += 1
+            return cand
+        return clean
+
     def export_timetable(self, timetable_data: Optional[Dict[str, Any]] = None) -> bytes:
         timetable_data = timetable_data or {}
         wb = openpyxl.Workbook()
@@ -336,7 +352,7 @@ class ExcelTimetableExporter:
         ]
 
         for tab_title, cohort_sec_list in cohort_master_tabs:
-            ws_c = wb.create_sheet(title=tab_title[:31])
+            ws_c = wb.create_sheet(title=self._sanitize_sheet_title(tab_title, wb.sheetnames))
             c_row = 2
             for sec_name in cohort_sec_list:
                 c_row = self._write_section_block(ws_c, c_row, sec_name, slots)
@@ -344,7 +360,7 @@ class ExcelTimetableExporter:
         # 3. Individual Section Worksheets (44 Tabs)
         for sec in sections:
             sec_name = sec.get("name") or sec.get("id") or "Section"
-            sheet_title = sec_name[:31]
+            sheet_title = self._sanitize_sheet_title(sec_name, wb.sheetnames)
             ws = wb.create_sheet(title=sheet_title)
             self._write_section_block(ws, 2, sec_name, slots)
 
@@ -393,7 +409,7 @@ class ExcelTimetableExporter:
 
         # TABS 2+: Individual Section Worksheets
         for sec_name in target_sections:
-            ws = wb.create_sheet(title=sec_name[:31])
+            ws = wb.create_sheet(title=self._sanitize_sheet_title(sec_name, wb.sheetnames))
             self._write_section_block(ws, 2, sec_name, slots)
 
         buffer = io.BytesIO()

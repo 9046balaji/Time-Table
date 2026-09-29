@@ -1,6 +1,7 @@
 from sqlalchemy import Column, String, Text, Integer, Date, Boolean, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
+from sqlalchemy.ext.hybrid import hybrid_property
 from app.models.base import BaseModel
 
 
@@ -23,14 +24,30 @@ class TimetableVersion(BaseModel):
     solver_run = relationship("SolverRun", back_populates="timetable_versions")
     entries = relationship("TimetableEntry", back_populates="timetable_version")
 
+    @hybrid_property
+    def version_number(self):
+        return self.version_label
+
+    @version_number.setter
+    def version_number(self, val):
+        self.version_label = val
+
+    @hybrid_property
+    def name(self):
+        return self.version_label
+
+    @name.setter
+    def name(self, val):
+        self.version_label = val
+
 
 class TimetableEntry(BaseModel):
     __tablename__ = "timetable_entries"
 
-    timetable_version_id = Column(Integer, ForeignKey("timetable_versions.id"), nullable=False)
-    section_id = Column(Integer, ForeignKey("sections.id"), nullable=False)
-    subject_id = Column(Integer, ForeignKey("subjects.id"), nullable=True, index=True)
-    room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True, index=True)
+    timetable_version_id = Column(Integer, ForeignKey("timetable_versions.id", ondelete="CASCADE"), nullable=False)
+    section_id = Column(Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
+    subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=True, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True, index=True)
     time_slot_id = Column(Integer, ForeignKey("time_slots.id"), nullable=False, index=True)
     faculty_ids = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)  # List[int]: [lead_id, co1_id, co2_id]
     entry_type = Column(String(20), default="L", nullable=False)
@@ -57,3 +74,11 @@ class TimetableEntry(BaseModel):
     room = relationship("Room", back_populates="timetable_entries")
     time_slot = relationship("TimeSlot", back_populates="timetable_entries")
     faculty_assignments = relationship("TimetableEntryFaculty", back_populates="timetable_entry", cascade="all, delete-orphan")
+
+    @hybrid_property
+    def version_id(self):
+        return self.timetable_version_id
+
+    @version_id.setter
+    def version_id(self, val):
+        self.timetable_version_id = val

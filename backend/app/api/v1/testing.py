@@ -35,8 +35,8 @@ def get_source_filepath(dataset: str) -> str:
     root_dir = get_root_dir()
     master_path = resolve_version_path("V7")
     file_map = {
-        "4th_year": os.path.join(root_dir, "time_table", "4th yr TT 17TH JULY.xlsx"),
-        "e2e_test": os.path.join(root_dir, "data", "test_outputs", "Test3_Focused10Sections_Cohort.xlsx"),
+        "4th_year": os.path.join(root_dir, "time_table", "VFSTR_ACSE_Timetable_V52.xlsx"),
+        "e2e_test": os.path.join(root_dir, "data", "test_outputs", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx"),
         "multi_branch_e2e": master_path,
         "multi_year_e2e": master_path,
         "test5_dept": master_path,
@@ -46,7 +46,14 @@ def get_source_filepath(dataset: str) -> str:
 
     file_path = file_map.get(dataset, master_path)
     if not os.path.exists(file_path):
-        for alt in [master_path, resolve_version_path("V5"), resolve_v5_path()]:
+        for alt in [
+            os.path.join(root_dir, "time_table", "VFSTR_ACSE_Timetable_V52.xlsx"),
+            os.path.join(root_dir, "time_table", "VFSTR_ACSE_Timetable_V53.xlsx"),
+            os.path.join(root_dir, "time_table", "VFSTR_ACSE_TIMETABLE_GENERATED.xlsx"),
+            master_path,
+            resolve_version_path("V5"),
+            resolve_v5_path(),
+        ]:
             if alt and os.path.exists(alt):
                 file_path = alt
                 break

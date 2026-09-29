@@ -34,6 +34,7 @@ backend/scripts
 scratch/
 bin/
 files/
+log.txt
 time_table
 data/findings
 # Node / Next.js

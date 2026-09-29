@@ -6,16 +6,16 @@ from app.models.base import BaseModel
 class SectionSubject(BaseModel):
     __tablename__ = "section_subjects"
 
-    section_id = Column(Integer, ForeignKey("sections.id"), nullable=False)
-    subject_id = Column(Integer, ForeignKey("subjects.id"), nullable=False)
+    section_id = Column(Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
+    subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False)
     
     lecture_slots_needed = Column(Integer, default=3, nullable=False)
     tutorial_slots_needed = Column(Integer, default=0, nullable=False)
     lab_slots_needed = Column(Integer, default=0, nullable=False)
     
-    lecture_faculty_id = Column(Integer, ForeignKey("faculty.id"), nullable=True, index=True)
-    tutorial_faculty_id = Column(Integer, ForeignKey("faculty.id"), nullable=True, index=True)
-    lab_lead_faculty_id = Column(Integer, ForeignKey("faculty.id"), nullable=True, index=True)
+    lecture_faculty_id = Column(Integer, ForeignKey("faculty.id", ondelete="SET NULL"), nullable=True, index=True)
+    tutorial_faculty_id = Column(Integer, ForeignKey("faculty.id", ondelete="SET NULL"), nullable=True, index=True)
+    lab_lead_faculty_id = Column(Integer, ForeignKey("faculty.id", ondelete="SET NULL"), nullable=True, index=True)
     lab_co_faculty_ids = Column(JSON, nullable=True)  # List[int] of co-faculty IDs
     
     lab_consecutive_override = Column(Integer, nullable=True)

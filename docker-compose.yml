@@ -25,11 +25,15 @@ services:
     image: redis:7-alpine
     container_name: vfstr_redis
     restart: always
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     # No host port binding: only reachable via internal Docker network (zero-trust).
     expose:
       - "6379"
     security_opt:
       - no-new-privileges:true
+    volumes:
+      - redis_data:/data
+      - ./config/redis.conf:/usr/local/etc/redis/redis.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
@@ -82,7 +86,7 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
@@ -91,6 +95,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_started
       redis:
         condition: service_healthy
     healthcheck:
@@ -118,7 +124,7 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
@@ -129,6 +135,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_started
       backend:
         condition: service_healthy
     healthcheck:
@@ -199,3 +207,4 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:

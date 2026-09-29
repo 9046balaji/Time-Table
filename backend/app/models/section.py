@@ -1,5 +1,6 @@
 from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, UniqueConstraint
 from sqlalchemy.orm import relationship
+from sqlalchemy.ext.hybrid import hybrid_property
 from app.models.base import BaseModel
 
 
@@ -24,6 +25,22 @@ class Section(BaseModel):
 
     branch = relationship("Branch", back_populates="sections")
     academic_year = relationship("AcademicYear", back_populates="sections")
-    section_subjects = relationship("SectionSubject", back_populates="section")
-    timetable_entries = relationship("TimetableEntry", back_populates="section")
+    section_subjects = relationship("SectionSubject", back_populates="section", cascade="all, delete-orphan", passive_deletes=True)
+    timetable_entries = relationship("TimetableEntry", back_populates="section", cascade="all, delete-orphan", passive_deletes=True)
     anchor_room = relationship("Room", foreign_keys=[anchor_room_id])
+
+    @hybrid_property
+    def year(self):
+        return self.year_level
+
+    @year.setter
+    def year(self, val):
+        self.year_level = val
+
+    @hybrid_property
+    def student_count(self):
+        return self.strength
+
+    @student_count.setter
+    def student_count(self, val):
+        self.strength = val

@@ -97,6 +97,7 @@ async def get_working_version_summary():
 
 
 @router.post("/generate-from-wizard", response_model=WizardGenerationResponse)
+@router.post("/wizard", response_model=WizardGenerationResponse)
 async def generate_from_wizard(req: TimetableGenerationRequest):
     """
     Ingests wizard parameters, queries live PostgreSQL tables for real course hours and faculty assignments,
@@ -396,7 +397,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     max_cap = getattr(req, "max_classes_per_teacher_per_day", req.max_daily_teaching_hours)
 
     if len(sections_list) > 3:
-        result = CPSATSolver.solve_hierarchically(
+        result = await asyncio.to_thread(
+            CPSATSolver.solve_hierarchically,
             sections=sections_list,
             section_subjects=section_subjects,
             rooms=rooms_list,
@@ -409,7 +411,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             config=solver_cfg,
         )
     else:
-        result = solver.solve(
+        result = await asyncio.to_thread(
+            solver.solve,
             sections=sections_list,
             section_subjects=section_subjects,
             rooms=rooms_list,

@@ -19,9 +19,23 @@ class PreflightAnalyzer:
         total_sections_count = len(sections)
         total_usable_slots = len([ts for ts in time_slots if not ts.get("is_blocked", False)])
 
-        classrooms = [r for r in rooms if r.get("room_type") == "classroom" or not r.get("room_type")]
-        computer_labs = [r for r in rooms if r.get("room_type") == "computer_lab"]
-        gpu_labs = [r for r in rooms if r.get("room_type") == "gpu_lab"]
+        def is_lab_room(r: Dict[str, Any]) -> bool:
+            if r.get("is_lab") is True:
+                return True
+            rt = str(r.get("room_type") or r.get("type") or "").lower()
+            if rt in ("computer_lab", "gpu_lab", "lab"):
+                return True
+            rid = str(r.get("id") or r.get("name") or "").upper()
+            return "LAB" in rid or "AFTF" in rid
+
+        def is_gpu_room(r: Dict[str, Any]) -> bool:
+            rt = str(r.get("room_type") or r.get("type") or "").lower()
+            rid = str(r.get("id") or r.get("name") or "").upper()
+            return rt == "gpu_lab" or "AFTF" in rid
+
+        gpu_labs = [r for r in rooms if is_gpu_room(r)]
+        computer_labs = [r for r in rooms if is_lab_room(r) and not is_gpu_room(r)]
+        classrooms = [r for r in rooms if not is_lab_room(r)]
 
         total_classroom_supply_hours = len(classrooms) * total_usable_slots
         total_lab_supply_hours = (len(computer_labs) + len(gpu_labs)) * total_usable_slots

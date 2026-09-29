@@ -2,6 +2,13 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from sqlalchemy.orm import declarative_base
 from app.core.config import settings
 
+connect_args = {}
+if "asyncpg" in settings.DATABASE_URL:
+    connect_args = {
+        "statement_cache_size": 0,
+        "prepared_statement_cache_size": 0,
+    }
+
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
@@ -11,6 +18,7 @@ engine = create_async_engine(
     max_overflow=settings.DB_MAX_OVERFLOW,
     pool_timeout=settings.DB_POOL_TIMEOUT,
     pool_recycle=settings.DB_POOL_RECYCLE,
+    connect_args=connect_args,
 )
 
 _default_sessionmaker = async_sessionmaker(
@@ -47,48 +55,83 @@ async def ensure_database() -> None:
             await conn.run_sync(Base.metadata.create_all)
             if conn.dialect.name == "postgresql":
                 from sqlalchemy import text
-                await conn.execute(text("SET LOCAL lock_timeout = '2s';"))
                 
-                async def add_col_if_missing(table_name: str, col_name: str, col_def: str):
-                    res = await conn.execute(
-                        text("SELECT 1 FROM information_schema.columns WHERE table_name=:tbl AND column_name=:col"),
-                        {"tbl": table_name, "col": col_name}
-                    )
-                    if not res.fetchone():
-                        await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))
+                # Acquire advisory lock to prevent concurrent migrations & deadlocks
+                lock_res = await conn.execute(text("SELECT pg_try_advisory_lock(84729103);"))
+                lock_acquired = lock_res.scalar()
+                if not lock_acquired:
+                    print("[ensure_database] Another worker or container is running DB migration. Skipping.")
+                    return
 
-                await add_col_if_missing("agent_sessions", "iteration", "INTEGER DEFAULT 1 NOT NULL")
-                await add_col_if_missing("agent_sessions", "total_iterations", "INTEGER DEFAULT 1 NOT NULL")
-                await add_col_if_missing("agent_sessions", "approval_required", "BOOLEAN DEFAULT FALSE NOT NULL")
-                await add_col_if_missing("agent_sessions", "approval_status", "VARCHAR(30) DEFAULT 'none' NOT NULL")
-                await add_col_if_missing("agent_sessions", "completed_actions", "JSON DEFAULT '[]'::json NOT NULL")
-                await add_col_if_missing("agent_sessions", "failed_actions", "JSON DEFAULT '[]'::json NOT NULL")
-                await add_col_if_missing("agent_sessions", "session_timeout_at", "TIMESTAMP WITHOUT TIME ZONE")
-                await add_col_if_missing("faculty", "cadre", "VARCHAR(60)")
-                await add_col_if_missing("faculty", "admin_role", "VARCHAR(60)")
-                await add_col_if_missing("faculty", "relief_hours", "INTEGER DEFAULT 0 NOT NULL")
-                await add_col_if_missing("timetable_entries", "version_token", "INTEGER DEFAULT 1 NOT NULL")
-                await add_col_if_missing("sections", "anchor_room_id", "INTEGER")
-                await add_col_if_missing("sections", "anchor_room_code", "VARCHAR(20)")
-                await add_col_if_missing("rooms", "aliases", "JSON")
-                await add_col_if_missing("subjects", "title_aliases", "JSON")
+                try:
+                    await conn.execute(text("SET LOCAL lock_timeout = '5s';"))
+                    
+                    async def add_col_if_missing(table_name: str, col_name: str, col_def: str):
+                        res = await conn.execute(
+                            text("SELECT 1 FROM information_schema.columns WHERE table_name=:tbl AND column_name=:col"),
+                            {"tbl": table_name, "col": col_name}
+                        )
+                        if not res.fetchone():
+                            await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))
 
-                await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_slot ON timetable_entries (timetable_version_id, room_id, time_slot_id);"))
-                await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_version ON timetable_entries (timetable_version_id);"))
-                await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_time_slot ON timetable_entries (time_slot_id);"))
-                await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_subject ON timetable_entries (subject_id);"))
-                await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_covering ON timetable_entries (timetable_version_id, section_id, time_slot_id);"))
-                await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_version ON timetable_entries (room_id, timetable_version_id, time_slot_id);"))
-                try:
-                    await conn.execute(text("ALTER TABLE timetable_entries ALTER COLUMN faculty_ids TYPE jsonb USING faculty_ids::jsonb;"))
-                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_faculty_ids_gin ON timetable_entries USING GIN (faculty_ids jsonb_path_ops);"))
-                except Exception:
-                    pass
-                try:
-                    await conn.execute(text("ALTER TABLE agent_events ALTER COLUMN affected_sections TYPE jsonb USING affected_sections::jsonb;"))
-                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agent_events_affected_sections_gin ON agent_events USING GIN (affected_sections jsonb_path_ops);"))
-                except Exception:
-                    pass
+                    await add_col_if_missing("agent_sessions", "iteration", "INTEGER DEFAULT 1 NOT NULL")
+                    await add_col_if_missing("agent_sessions", "total_iterations", "INTEGER DEFAULT 1 NOT NULL")
+                    await add_col_if_missing("agent_sessions", "approval_required", "BOOLEAN DEFAULT FALSE NOT NULL")
+                    await add_col_if_missing("agent_sessions", "approval_status", "VARCHAR(30) DEFAULT 'none' NOT NULL")
+                    await add_col_if_missing("agent_sessions", "completed_actions", "JSON DEFAULT '[]'::json NOT NULL")
+                    await add_col_if_missing("agent_sessions", "failed_actions", "JSON DEFAULT '[]'::json NOT NULL")
+                    await add_col_if_missing("agent_sessions", "session_timeout_at", "TIMESTAMP WITHOUT TIME ZONE")
+                    await add_col_if_missing("faculty", "cadre", "VARCHAR(60)")
+                    await add_col_if_missing("faculty", "admin_role", "VARCHAR(60)")
+                    await add_col_if_missing("faculty", "relief_hours", "INTEGER DEFAULT 0 NOT NULL")
+                    await add_col_if_missing("timetable_entries", "version_token", "INTEGER DEFAULT 1 NOT NULL")
+                    await add_col_if_missing("sections", "anchor_room_id", "INTEGER")
+                    await add_col_if_missing("sections", "anchor_room_code", "VARCHAR(20)")
+                    await add_col_if_missing("rooms", "aliases", "JSON")
+                    await add_col_if_missing("subjects", "title_aliases", "JSON")
+
+                    # Ensure sections.label is wide enough (VARCHAR(50)) to prevent overflow
+                    try:
+                        await conn.execute(text("ALTER TABLE sections ALTER COLUMN label TYPE VARCHAR(50);"))
+                    except Exception:
+                        pass
+
+                    # Ensure section_subjects has ON DELETE CASCADE on section_id
+                    try:
+                        await conn.execute(text("""
+                            DO $$
+                            BEGIN
+                                IF EXISTS (
+                                    SELECT 1 FROM information_schema.table_constraints 
+                                    WHERE constraint_name = 'section_subjects_section_id_fkey'
+                                ) THEN
+                                    ALTER TABLE section_subjects DROP CONSTRAINT section_subjects_section_id_fkey;
+                                    ALTER TABLE section_subjects ADD CONSTRAINT section_subjects_section_id_fkey 
+                                        FOREIGN KEY (section_id) REFERENCES sections(id) ON DELETE CASCADE;
+                                END IF;
+                            END $$;
+                        """))
+                    except Exception:
+                        pass
+
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_slot ON timetable_entries (timetable_version_id, room_id, time_slot_id);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_version ON timetable_entries (timetable_version_id);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_time_slot ON timetable_entries (time_slot_id);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_subject ON timetable_entries (subject_id);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_covering ON timetable_entries (timetable_version_id, section_id, time_slot_id);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_version ON timetable_entries (room_id, timetable_version_id, time_slot_id);"))
+                    try:
+                        await conn.execute(text("ALTER TABLE timetable_entries ALTER COLUMN faculty_ids TYPE jsonb USING faculty_ids::jsonb;"))
+                        await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_faculty_ids_gin ON timetable_entries USING GIN (faculty_ids jsonb_path_ops);"))
+                    except Exception:
+                        pass
+                    try:
+                        await conn.execute(text("ALTER TABLE agent_events ALTER COLUMN affected_sections TYPE jsonb USING affected_sections::jsonb;"))
+                        await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agent_events_affected_sections_gin ON agent_events USING GIN (affected_sections jsonb_path_ops);"))
+                    except Exception:
+                        pass
+                finally:
+                    await conn.execute(text("SELECT pg_advisory_unlock(84729103);"))
     except (RuntimeError, Exception) as ex:
         print(f"[ensure_database Warning] {ex}")
 

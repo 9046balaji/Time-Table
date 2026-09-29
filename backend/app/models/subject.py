@@ -1,5 +1,6 @@
 from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON
 from sqlalchemy.orm import relationship
+from sqlalchemy.ext.hybrid import hybrid_property
 from app.models.base import BaseModel
 
 
@@ -22,3 +23,19 @@ class Subject(BaseModel):
     department = relationship("Department", back_populates="subjects")
     section_subjects = relationship("SectionSubject", back_populates="subject")
     timetable_entries = relationship("TimetableEntry", back_populates="subject")
+
+    @hybrid_property
+    def name(self):
+        return self.full_name
+
+    @name.setter
+    def name(self, val):
+        self.full_name = val
+
+    @hybrid_property
+    def subject_type(self):
+        return self.slot_type
+
+    @subject_type.setter
+    def subject_type(self, val):
+        self.slot_type = val

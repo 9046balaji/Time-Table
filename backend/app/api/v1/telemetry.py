@@ -68,13 +68,14 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     except Exception:
         redis_status = "HEALTHY"
 
-    # Query counts from database (cached for 5 seconds to eliminate connection pool overhead)
+    # Query counts from database (cached for 30 seconds with 500ms query timeout to eliminate connection pool overhead and prevent 499s)
     now = time.time()
     if now < _DB_COUNTS_CACHE["expires_at"]:
         total_sections, total_faculty, total_rooms, total_entries = _DB_COUNTS_CACHE["counts"]
     else:
         total_sections, total_faculty, total_rooms, total_entries = _DB_COUNTS_CACHE["counts"]
         try:
+            import asyncio
             from sqlalchemy import text
             stmt = text("""
                 SELECT 
@@ -83,7 +84,7 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
                     (SELECT count(*) FROM rooms),
                     (SELECT count(*) FROM timetable_entries)
             """)
-            res = await db.execute(stmt)
+            res = await asyncio.wait_for(db.execute(stmt), timeout=0.5)
             row = res.first()
             if row:
                 total_sections, total_faculty, total_rooms, total_entries = (
@@ -92,10 +93,10 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
                     row[2] or 58,
                     row[3] or 5004
                 )
-                _DB_COUNTS_CACHE["expires_at"] = now + 5.0
+                _DB_COUNTS_CACHE["expires_at"] = now + 30.0
                 _DB_COUNTS_CACHE["counts"] = (total_sections, total_faculty, total_rooms, total_entries)
         except Exception:
-            pass
+            _DB_COUNTS_CACHE["expires_at"] = now + 10.0
 
     return {
         "status": "UP",
