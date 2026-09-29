@@ -302,19 +302,18 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             continue;
           }
 
-          const isLab = entry.subjectType === "P" || entry.subjectCode?.includes("(P)");
-          const isTaP = entry.subjectCode?.includes("(T&P)");
-          const declaredSpan = entry.spanPeriods || 1;
-
+          // Check for any multi-period combined class across consecutive periods in the same group
+          // (Labs, Tutorials, QALR, CRT, Minors, double lectures, or identical subject + room)
           let span = 1;
-          if (isLab || isTaP || declaredSpan > 1) {
+          const cleanSubj = entry.subjectCode?.trim().toUpperCase();
+          if (cleanSubj && !["BREAK", "LUNCH"].includes(cleanSubj)) {
             while (i + span < group.length) {
               const nextP = group[i + span];
               const nextEntry = slotMap.get(`${day}_${nextP}`);
               if (
                 nextEntry &&
-                nextEntry.subjectCode === entry.subjectCode &&
-                nextEntry.roomCode === entry.roomCode
+                nextEntry.subjectCode?.trim().toUpperCase() === cleanSubj &&
+                (nextEntry.roomCode || "") === (entry.roomCode || "")
               ) {
                 span++;
               } else {
@@ -859,6 +858,13 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                                 Library
                               </div>
                             ) : null}
+
+                            {/* Combined Multi-Period Indicator */}
+                            {spanInfo.span > 1 && (
+                              <div className="text-[9px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-1.5 py-0.2 rounded border border-indigo-200 dark:border-indigo-800 mt-0.5">
+                                {spanInfo.span} Periods ({spanInfo.span}h)
+                              </div>
+                            )}
 
                             {/* Faculty name in faculty display mode */}
                             {mode === "faculty" && entry.sectionName ? (

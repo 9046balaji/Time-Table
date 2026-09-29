@@ -93,7 +93,11 @@ export interface ClashDetail {
   clash_type: 'ROOM' | 'FACULTY' | 'STUDENT' | 'BREAK';
   day: string;
   period: number;
+  periods?: number[];
+  period_label?: string;
+  duration_hours?: number;
   room?: string;
+  faculty?: string;
   room_id?: number;
   section_a: string;
   section_a_id?: number;
@@ -102,6 +106,7 @@ export interface ClashDetail {
   section_b_id?: number;
   subject_b: string;
   message: string;
+  is_violation?: boolean;
 }
 
 export interface ValidationReport {

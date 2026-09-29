@@ -25,6 +25,8 @@ interface ClashInspectorProps {
   roomClashes: number;
   facultyClashes: number;
   clashDetails: ClashDetail[];
+  physicalRoomClashes?: number;
+  jointSectionSlots?: number;
   totalFaculty?: number;
   totalRooms?: number;
   totalSubjects?: number;
@@ -34,6 +36,27 @@ interface ClashInspectorProps {
   subjectsReport?: any[];
 }
 
+export interface CombinedClashItem {
+  id: string;
+  clash_type: 'ROOM' | 'FACULTY' | 'STUDENT' | 'BREAK';
+  day: string;
+  period_start: number;
+  period_end: number;
+  periods: number[];
+  period_label: string;
+  duration_hours: number;
+  room?: string;
+  faculty?: string;
+  section_a: string;
+  subject_a: string;
+  section_b: string;
+  subject_b: string;
+  message: string;
+  is_violation: boolean;
+}
+
+const DAY_ORDER: Record<string, number> = { MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 };
+
 export function ClashInspector({
   filename,
   totalSections,
@@ -42,6 +65,8 @@ export function ClashInspector({
   roomClashes,
   facultyClashes,
   clashDetails,
+  physicalRoomClashes,
+  jointSectionSlots,
   totalFaculty = 0,
   totalRooms = 0,
   totalSubjects = 0,
@@ -50,9 +75,105 @@ export function ClashInspector({
   roomsReport = [],
   subjectsReport = [],
 }: ClashInspectorProps) {
-  const [activeTab, setActiveTab] = useState<'clashes' | 'sections' | 'faculty' | 'rooms' | 'subjects'>('clashes');
+  // Group consecutive periods for the same clash or joint class into ONE combined class entry
+  const groupedClashes = useMemo((): CombinedClashItem[] => {
+    if (!clashDetails || clashDetails.length === 0) return [];
 
-  // Filters for Clash Tab
+    const sorted = [...clashDetails].sort((a, b) => {
+      const dayDiff = (DAY_ORDER[a.day?.toUpperCase()] || 99) - (DAY_ORDER[b.day?.toUpperCase()] || 99);
+      if (dayDiff !== 0) return dayDiff;
+      if (a.clash_type !== b.clash_type) return a.clash_type.localeCompare(b.clash_type);
+      const aKey = a.room || a.faculty || "";
+      const bKey = b.room || b.faculty || "";
+      if (aKey !== bKey) return aKey.localeCompare(bKey);
+      if (a.section_a !== b.section_a) return a.section_a.localeCompare(b.section_a);
+      if (a.subject_a !== b.subject_a) return a.subject_a.localeCompare(b.subject_a);
+      if (a.section_b !== b.section_b) return a.section_b.localeCompare(b.section_b);
+      if (a.subject_b !== b.subject_b) return a.subject_b.localeCompare(b.subject_b);
+      const aViol = a.is_violation !== false ? 1 : 0;
+      const bViol = b.is_violation !== false ? 1 : 0;
+      if (aViol !== bViol) return bViol - aViol;
+      return a.period - b.period;
+    });
+
+    const combined: CombinedClashItem[] = [];
+
+    for (const item of sorted) {
+      const isViol = item.is_violation !== false && !item.message?.includes("[JOINT_SECTION]");
+      const itemKey = item.room || item.faculty || "";
+
+      // Check if this item continues the previous one (same day, same venue/faculty, same cohorts & subjects, consecutive period)
+      const prev = combined.length > 0 ? combined[combined.length - 1] : null;
+      const prevKey = prev ? (prev.room || prev.faculty || "") : "";
+
+      if (
+        prev &&
+        prev.day === item.day &&
+        prev.clash_type === item.clash_type &&
+        prevKey === itemKey &&
+        prev.section_a === item.section_a &&
+        prev.subject_a === item.subject_a &&
+        prev.section_b === item.section_b &&
+        prev.subject_b === item.subject_b &&
+        prev.is_violation === isViol &&
+        item.period === prev.period_end + 1
+      ) {
+        // COMBINE CONSECUTIVE PERIODS INTO ONE CLASS!
+        prev.periods.push(item.period);
+        prev.period_end = item.period;
+        prev.duration_hours = prev.periods.length;
+        prev.period_label = `Periods ${prev.period_start}–${prev.period_end} (${prev.duration_hours} Hours)`;
+      } else {
+        combined.push({
+          id: `${item.day}_${item.clash_type}_${itemKey}_${item.period}_${item.section_a}_${item.section_b}`,
+          clash_type: item.clash_type,
+          day: item.day,
+          period_start: item.period,
+          period_end: item.period,
+          periods: [item.period],
+          period_label: `Period-${item.period}`,
+          duration_hours: 1,
+          room: item.room,
+          faculty: item.faculty,
+          section_a: item.section_a,
+          subject_a: item.subject_a,
+          section_b: item.section_b,
+          subject_b: item.subject_b,
+          message: item.message,
+          is_violation: isViol,
+        });
+      }
+    }
+
+    return combined;
+  }, [clashDetails]);
+
+  // Separate actual violations from legitimate joint cohorts
+  const hardViolationsList = useMemo(() => groupedClashes.filter((c) => c.is_violation), [groupedClashes]);
+  const jointCohortsList = useMemo(() => groupedClashes.filter((c) => !c.is_violation), [groupedClashes]);
+
+  const physicalRoomClashesCount = useMemo(
+    () => hardViolationsList.filter((c) => c.clash_type === "ROOM").length,
+    [hardViolationsList]
+  );
+  const facultyClashesCount = useMemo(
+    () => hardViolationsList.filter((c) => c.clash_type === "FACULTY").length,
+    [hardViolationsList]
+  );
+  const totalViolationsSlotCount = useMemo(
+    () => hardViolationsList.reduce((acc, c) => acc + c.duration_hours, 0),
+    [hardViolationsList]
+  );
+  const totalJointSlotsCount = useMemo(
+    () => jointCohortsList.reduce((acc, c) => acc + c.duration_hours, 0),
+    [jointCohortsList]
+  );
+
+  const [activeTab, setActiveTab] = useState<'hard_clashes' | 'joint_classes' | 'sections' | 'faculty' | 'rooms' | 'subjects'>(
+    hardViolationsList.length > 0 ? 'hard_clashes' : 'joint_classes'
+  );
+
+  // Filters for Clash / Joint Tabs
   const [selectedDay, setSelectedDay] = useState<string>('ALL');
   const [selectedPeriod, setSelectedPeriod] = useState<string>('ALL');
   const [selectedType, setSelectedType] = useState<string>('ALL');
@@ -61,25 +182,28 @@ export function ClashInspector({
   // Generic Search for Entity Tabs
   const [entitySearch, setEntitySearch] = useState<string>('');
 
-  const filteredClashes = useMemo(() => {
-    return clashDetails.filter((clash) => {
+  const currentTabItems = activeTab === 'hard_clashes' ? hardViolationsList : jointCohortsList;
+
+  const filteredCurrentItems = useMemo(() => {
+    return currentTabItems.filter((clash) => {
       if (selectedDay !== 'ALL' && clash.day.toUpperCase() !== selectedDay) return false;
-      if (selectedPeriod !== 'ALL' && String(clash.period) !== selectedPeriod) return false;
+      if (selectedPeriod !== 'ALL' && !clash.periods.includes(Number(selectedPeriod))) return false;
       if (selectedType !== 'ALL' && clash.clash_type !== selectedType) return false;
       if (clashSearchQuery.trim() !== '') {
         const query = clashSearchQuery.toLowerCase();
         const roomMatch = clash.room?.toLowerCase().includes(query);
+        const facMatch = clash.faculty?.toLowerCase().includes(query);
         const sectionAMatch = clash.section_a.toLowerCase().includes(query);
         const sectionBMatch = clash.section_b.toLowerCase().includes(query);
         const subjectAMatch = clash.subject_a.toLowerCase().includes(query);
         const subjectBMatch = clash.subject_b.toLowerCase().includes(query);
-        if (!roomMatch && !sectionAMatch && !sectionBMatch && !subjectAMatch && !subjectBMatch) {
+        if (!roomMatch && !facMatch && !sectionAMatch && !sectionBMatch && !subjectAMatch && !subjectBMatch) {
           return false;
         }
       }
       return true;
     });
-  }, [clashDetails, selectedDay, selectedPeriod, selectedType, clashSearchQuery]);
+  }, [currentTabItems, selectedDay, selectedPeriod, selectedType, clashSearchQuery]);
 
   const filteredSections = useMemo(() => {
     if (!entitySearch.trim()) return sectionsReport;
@@ -135,8 +259,8 @@ export function ClashInspector({
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 text-white rounded-2xl p-6 shadow-xl border border-indigo-800/40">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className={`p-3 rounded-xl text-white shadow-md ${hardViolations > 0 ? "bg-red-600" : "bg-emerald-600"}`}>
-              {hardViolations > 0 ? <ShieldAlert className="w-6 h-6" /> : <CheckCircle2 className="w-6 h-6" />}
+            <div className={`p-3 rounded-xl text-white shadow-md ${hardViolationsList.length > 0 ? "bg-red-600" : "bg-emerald-600"}`}>
+              {hardViolationsList.length > 0 ? <ShieldAlert className="w-6 h-6" /> : <CheckCircle2 className="w-6 h-6" />}
             </div>
             <div>
               <h2 className="text-xl font-bold">Ingestion Audit & Diagnostic Inspector</h2>
@@ -144,8 +268,14 @@ export function ClashInspector({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className={`px-3 py-1 text-xs font-extrabold rounded-full border ${hardViolations > 0 ? "bg-red-500/20 border-red-400/40 text-red-300" : "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"}`}>
-              {hardViolations} HARD CONFLICTS
+            <span className={`px-3.5 py-1 text-xs font-extrabold rounded-full border ${
+              hardViolationsList.length > 0
+                ? "bg-red-500/20 border-red-400/40 text-red-300"
+                : "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+            }`}>
+              {hardViolationsList.length > 0
+                ? `${hardViolationsList.length} HARD CONFLICTS (${totalViolationsSlotCount} SLOTS)`
+                : "0 HARD CONFLICTS • ZERO CLASH"}
             </span>
           </div>
         </div>
@@ -169,13 +299,15 @@ export function ClashInspector({
             <strong className="text-white font-extrabold text-base">{computedRoomsCount}</strong>
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Subjects Tracked</span>
-            <strong className="text-white font-extrabold text-base">{computedSubjectsCount}</strong>
+            <span className="text-slate-400 block text-[10px] uppercase font-bold">Hard Conflicts</span>
+            <strong className={`${hardViolationsList.length > 0 ? "text-red-400" : "text-emerald-400"} font-extrabold text-base`}>
+              {physicalRoomClashesCount} Room • {facultyClashesCount} Fac
+            </strong>
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Conflict Summary</span>
-            <strong className={`${hardViolations > 0 ? "text-red-400" : "text-emerald-400"} font-extrabold text-base`}>
-              {roomClashes} Room • {facultyClashes} Fac
+            <span className="text-slate-400 block text-[10px] uppercase font-bold">Joint Cohorts</span>
+            <strong className="text-teal-300 font-extrabold text-base">
+              {jointCohortsList.length} Classes ({totalJointSlotsCount} Slots)
             </strong>
           </div>
         </div>
@@ -184,12 +316,25 @@ export function ClashInspector({
       {/* Navigation Report Tabs */}
       <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-x-auto">
         <button
-          onClick={() => { setActiveTab('clashes'); setEntitySearch(''); }}
+          onClick={() => { setActiveTab('hard_clashes'); setEntitySearch(''); }}
           className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'clashes' ? 'bg-red-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            activeTab === 'hard_clashes'
+              ? 'bg-red-600 text-white shadow-md'
+              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
           }`}
         >
-          <ShieldAlert className="w-4 h-4" /> Conflict Log ({hardViolations})
+          <ShieldAlert className="w-4 h-4" /> Hard Conflicts ({hardViolationsList.length})
+        </button>
+
+        <button
+          onClick={() => { setActiveTab('joint_classes'); setEntitySearch(''); }}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === 'joint_classes'
+              ? 'bg-teal-600 text-white shadow-md'
+              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+          }`}
+        >
+          <Users className="w-4 h-4" /> Joint Cohorts ({jointCohortsList.length})
         </button>
 
         <button
@@ -229,9 +374,21 @@ export function ClashInspector({
         </button>
       </div>
 
-      {/* TAB 1: CONFLICT LOG */}
-      {activeTab === 'clashes' && (
+      {/* TAB 1 & 2: CONFLICT LOG & JOINT COHORTS */}
+      {(activeTab === 'hard_clashes' || activeTab === 'joint_classes') && (
         <div className="space-y-4">
+          {/* Informational banner when viewing Joint Cohorts */}
+          {activeTab === 'joint_classes' && (
+            <div className="bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 rounded-xl p-3 text-xs text-teal-800 dark:text-teal-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                <span>
+                  <strong>Official Joint Cohort Sessions (HC-13):</strong> These {jointCohortsList.length} combined class blocks ({totalJointSlotsCount} slots) are intentional shared classes where multiple student branches share a single hall or computer lab for the same course. They are valid and zero-clash.
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Filter Bar */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
@@ -296,53 +453,103 @@ export function ClashInspector({
 
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 px-1">
             <span>
-              Showing <strong className="text-slate-900 dark:text-white font-bold">{filteredClashes.length}</strong> of{' '}
-              <strong className="text-slate-900 dark:text-white font-bold">{clashDetails.length}</strong> conflicts detected
+              Showing <strong className="text-slate-900 dark:text-white font-bold">{filteredCurrentItems.length}</strong> of{' '}
+              <strong className="text-slate-900 dark:text-white font-bold">{currentTabItems.length}</strong> {activeTab === 'hard_clashes' ? 'hard conflicts' : 'joint cohort classes'} detected
             </span>
           </div>
 
           <div className="space-y-3">
-            {filteredClashes.length === 0 ? (
+            {filteredCurrentItems.length === 0 ? (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
                 <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
-                <div className="font-bold text-slate-800 dark:text-slate-200 text-sm">No conflicts match filter criteria</div>
-                <div className="text-xs text-slate-400 mt-1">If overall conflicts are 0, this dataset is valid!</div>
+                <div className="font-bold text-slate-800 dark:text-slate-200 text-sm">No items match current filter criteria</div>
+                <div className="text-xs text-slate-400 mt-1">
+                  {activeTab === 'hard_clashes' ? 'Zero hard conflicts in this view!' : 'No joint cohorts in this view.'}
+                </div>
               </div>
             ) : (
-              filteredClashes.map((clash, idx) => (
-                <div
-                  key={idx}
-                  role="alert"
-                  className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/60 border-l-4 border-l-red-600 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col md:flex-row md:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2 py-0.5 bg-red-100 dark:bg-red-950/80 text-red-800 dark:text-red-300 text-[11px] font-bold rounded">
-                        {clash.day} Period-{clash.period}
-                      </span>
-                      {clash.room && (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
-                          <Building2 className="w-3 h-3 text-slate-500" /> Room {clash.room}
+              filteredCurrentItems.map((clash) => {
+                const isHard = clash.is_violation;
+                return (
+                  <div
+                    key={clash.id}
+                    role="alert"
+                    className={`bg-white dark:bg-slate-900 border rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                      isHard
+                        ? 'border-red-200 dark:border-red-900/60 border-l-4 border-l-red-600'
+                        : 'border-teal-200 dark:border-teal-900/60 border-l-4 border-l-teal-500 bg-teal-50/10 dark:bg-teal-950/10'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {/* Day and Combined Period Pill */}
+                        <span className={`px-2.5 py-0.5 text-[11px] font-bold rounded ${
+                          isHard
+                            ? 'bg-red-100 dark:bg-red-950/80 text-red-800 dark:text-red-300'
+                            : 'bg-teal-100 dark:bg-teal-950/80 text-teal-800 dark:text-teal-300'
+                        }`}>
+                          {clash.day} {clash.period_label}
                         </span>
-                      )}
-                      <span className="text-xs font-bold text-red-600 dark:text-red-400">{clash.clash_type} COLLISION</span>
-                    </div>
-                    <div className="text-sm font-semibold text-slate-900 dark:text-white pt-1">{clash.message}</div>
-                  </div>
 
-                  <div className="flex items-center gap-3 bg-red-50/70 dark:bg-red-950/40 p-3 rounded-lg border border-red-100 dark:border-red-900/50 shrink-0 text-xs">
-                    <div className="text-center">
-                      <div className="font-bold text-slate-900 dark:text-white">{clash.section_a}</div>
-                      <div className="text-slate-500 dark:text-slate-400">{clash.subject_a}</div>
+                        {/* Combined Period Badge if 2 or more consecutive periods */}
+                        {clash.duration_hours > 1 && (
+                          <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-[10px] font-bold rounded-full border border-blue-200 dark:border-blue-800">
+                            {clash.duration_hours}-Hour Combined Block
+                          </span>
+                        )}
+
+                        {clash.room && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
+                            <Building2 className="w-3 h-3 text-slate-500" /> Room {clash.room}
+                          </span>
+                        )}
+
+                        {clash.faculty && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
+                            <UserCheck className="w-3 h-3 text-slate-500" /> {clash.faculty}
+                          </span>
+                        )}
+
+                        {isHard ? (
+                          <span className="text-xs font-bold text-red-600 dark:text-red-400">
+                            {clash.clash_type} COLLISION
+                          </span>
+                        ) : (
+                          <span className="text-xs font-bold text-teal-600 dark:text-teal-400">
+                            JOINT COHORT (APPROVED COMBINED CLASS)
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white pt-0.5">
+                        {isHard ? (
+                          clash.message
+                        ) : (
+                          `Combined class session in Room ${clash.room || 'Venue'}: ${clash.section_a} and ${clash.section_b} taking ${clash.subject_a} together.`
+                        )}
+                      </div>
                     </div>
-                    <div className="font-extrabold text-red-500 px-1">VS</div>
-                    <div className="text-center">
-                      <div className="font-bold text-slate-900 dark:text-white">{clash.section_b}</div>
-                      <div className="text-slate-500 dark:text-slate-400">{clash.subject_b}</div>
+
+                    <div className={`flex items-center gap-3 p-3 rounded-lg border shrink-0 text-xs ${
+                      isHard
+                        ? 'bg-red-50/70 dark:bg-red-950/40 border-red-100 dark:border-red-900/50'
+                        : 'bg-teal-50/70 dark:bg-teal-950/40 border-teal-100 dark:border-teal-900/50'
+                    }`}>
+                      <div className="text-center min-w-[70px]">
+                        <div className="font-bold text-slate-900 dark:text-white">{clash.section_a}</div>
+                        <div className="text-slate-500 dark:text-slate-400 font-medium">{clash.subject_a}</div>
+                      </div>
+                      <div className={`font-extrabold px-1 ${isHard ? 'text-red-500' : 'text-teal-600 dark:text-teal-400'}`}>
+                        {isHard ? 'VS' : '&'}
+                      </div>
+                      <div className="text-center min-w-[70px]">
+                        <div className="font-bold text-slate-900 dark:text-white">{clash.section_b}</div>
+                        <div className="text-slate-500 dark:text-slate-400 font-medium">{clash.subject_b}</div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

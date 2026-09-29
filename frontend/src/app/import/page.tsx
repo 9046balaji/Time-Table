@@ -106,7 +106,9 @@ export default function ImportPage() {
           totalSections={importResult.total_sections}
           totalSlots={importResult.total_slots}
           hardViolations={importResult.hard_violations}
-          roomClashes={importResult.room_clashes}
+          roomClashes={importResult.physical_room_clashes ?? importResult.room_clashes}
+          physicalRoomClashes={importResult.physical_room_clashes}
+          jointSectionSlots={importResult.joint_section_slots}
           facultyClashes={importResult.faculty_clashes}
           clashDetails={importResult.clash_details}
           totalFaculty={importResult.total_faculty}
