@@ -24,7 +24,14 @@ import {
   DoorOpen,
   Info,
   Archive,
-  BookOpen
+  BookOpen,
+  ExternalLink,
+  Smartphone,
+  Laptop,
+  Globe,
+  Share2,
+  X,
+  ChevronRight
 } from 'lucide-react';
 import { timetableApi, getApiBaseUrl } from '@/lib/api';
 import { Faculty, Section, Room } from '@/lib/types';
@@ -33,6 +40,12 @@ export default function ExportPage() {
   // Global & Operation State
   const [syncResult, setSyncResult] = useState<any>(null);
   const [copiedFeedUrl, setCopiedFeedUrl] = useState<string | null>(null);
+  const [copiedWebcalUrl, setCopiedWebcalUrl] = useState<string | null>(null);
+  const [activeCalendarModal, setActiveCalendarModal] = useState<{
+    type: 'master' | 'cohort' | 'section' | 'faculty';
+    title: string;
+    subtitle: string;
+  } | null>(null);
   const [syncingSmartClass, setSyncingSmartClass] = useState(false);
   const [versions, setVersions] = useState<any[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState<number>(5);
@@ -488,21 +501,99 @@ export default function ExportPage() {
     }
   };
 
-  const handleCopyFeedUrl = (type: 'master' | 'cohort' | 'section' | 'faculty') => {
+  const getFeedDetails = (type: 'master' | 'cohort' | 'section' | 'faculty') => {
     const base = getApiBaseUrl();
-    let feedPath = `${base}/api/v1/export/ical/master?version_id=${selectedVersionId}`;
+    let httpUrl = `${base}/api/v1/export/ical/master?version_id=${selectedVersionId}`;
+    let title = `VFSTR ACSE Master Timetable (V${selectedVersionId})`;
+    let subtitle = 'All 44 academic sections & laboratory sessions';
+
     if (type === 'cohort') {
-      feedPath = `${base}/api/v1/export/ical/cohort/${selectedCohortKey}?version_id=${selectedVersionId}`;
+      httpUrl = `${base}/api/v1/export/ical/cohort/${selectedCohortKey}?version_id=${selectedVersionId}`;
+      title = `VFSTR ${selectedCohortObj?.label || selectedCohortKey} Timetable (V${selectedVersionId})`;
+      subtitle = `Aggregated cohort schedule for ${selectedCohortObj?.label || selectedCohortKey}`;
     } else if (type === 'section') {
-      feedPath = `${base}/api/v1/export/ical/section/${selectedSectionName || 'II_AIML_A'}?version_id=${selectedVersionId}`;
+      const secName = selectedSectionName || 'II_AIML_A';
+      httpUrl = `${base}/api/v1/export/ical/section/${encodeURIComponent(secName)}?version_id=${selectedVersionId}`;
+      title = `VFSTR ${secName} Timetable`;
+      subtitle = `Weekly recurring lectures and practical labs for ${secName}`;
     } else if (type === 'faculty') {
-      feedPath = `${base}/api/v1/export/ical/faculty/${selectedFacultyId || 1}?version_id=${selectedVersionId}`;
+      const facId = selectedFacultyId || 1;
+      const facObj = facultyList.find(f => f.id === facId);
+      httpUrl = `${base}/api/v1/export/ical/faculty/${facId}?version_id=${selectedVersionId}`;
+      title = `VFSTR Faculty Schedule: ${facObj?.name || 'Faculty'}`;
+      subtitle = `${facObj?.designation || 'Faculty'} - Weekly Teaching & Venues`;
     }
 
-    navigator.clipboard.writeText(feedPath).then(() => {
+    // Webcal protocol for native calendar apps (macOS Calendar, iOS Calendar, Windows Calendar)
+    const webcalUrl = httpUrl.replace(/^https?:\/\//i, 'webcal://');
+
+    // Google Calendar direct web subscribe URL
+    const googleCalUrl = `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcalUrl)}`;
+
+    // Outlook Web (Personal) direct webcal add link
+    const outlookLiveUrl = `https://outlook.live.com/calendar/0/addfromweb?url=${encodeURIComponent(httpUrl)}&name=${encodeURIComponent(title)}`;
+
+    // Microsoft 365 (Work / School) direct webcal add link
+    const outlookOfficeUrl = `https://outlook.office.com/calendar/0/addfromweb?url=${encodeURIComponent(httpUrl)}&name=${encodeURIComponent(title)}`;
+
+    return {
+      httpUrl,
+      webcalUrl,
+      googleCalUrl,
+      outlookLiveUrl,
+      outlookOfficeUrl,
+      title,
+      subtitle,
+    };
+  };
+
+  const handleCopyFeedUrl = (type: 'master' | 'cohort' | 'section' | 'faculty') => {
+    const details = getFeedDetails(type);
+    navigator.clipboard.writeText(details.httpUrl).then(() => {
       setCopiedFeedUrl(type);
       setTimeout(() => setCopiedFeedUrl(null), 3000);
-      setSyncResult({ status: 'SUCCESS', message: `Copied calendar feed URL: ${feedPath}`, synced_at: new Date().toLocaleTimeString() });
+      setSyncResult({ status: 'SUCCESS', message: `Copied HTTPS calendar feed URL: ${details.httpUrl}`, synced_at: new Date().toLocaleTimeString() });
+    });
+  };
+
+  const handleCopyWebcalUrl = (type: 'master' | 'cohort' | 'section' | 'faculty') => {
+    const details = getFeedDetails(type);
+    navigator.clipboard.writeText(details.webcalUrl).then(() => {
+      setCopiedWebcalUrl(type);
+      setTimeout(() => setCopiedWebcalUrl(null), 3000);
+      setSyncResult({ status: 'SUCCESS', message: `Copied webcal:// subscription URL: ${details.webcalUrl}`, synced_at: new Date().toLocaleTimeString() });
+    });
+  };
+
+  const handleOpenGoogleCalendar = (type: 'master' | 'cohort' | 'section' | 'faculty') => {
+    const details = getFeedDetails(type);
+    window.open(details.googleCalUrl, '_blank', 'noopener,noreferrer');
+    setSyncResult({
+      status: 'SUCCESS',
+      message: `Opened Google Calendar to subscribe to "${details.title}".`,
+      synced_at: new Date().toLocaleTimeString()
+    });
+  };
+
+  const handleOpenAppleCalendar = (type: 'master' | 'cohort' | 'section' | 'faculty') => {
+    const details = getFeedDetails(type);
+    // Opening webcal:// triggers native calendar app (Apple Calendar on macOS/iOS or Outlook on Windows)
+    window.location.href = details.webcalUrl;
+    setSyncResult({
+      status: 'SUCCESS',
+      message: `Triggered native calendar subscription via webcal:// for "${details.title}".`,
+      synced_at: new Date().toLocaleTimeString()
+    });
+  };
+
+  const handleOpenOutlook = (type: 'master' | 'cohort' | 'section' | 'faculty', isOffice: boolean = false) => {
+    const details = getFeedDetails(type);
+    const targetUrl = isOffice ? details.outlookOfficeUrl : details.outlookLiveUrl;
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    setSyncResult({
+      status: 'SUCCESS',
+      message: `Opened Outlook (${isOffice ? 'Microsoft 365' : 'Outlook Web'}) to subscribe to "${details.title}".`,
+      synced_at: new Date().toLocaleTimeString()
     });
   };
 
@@ -1185,145 +1276,326 @@ export default function ExportPage() {
         </button>
       </div>
 
-      {/* HUB 5: DIGITAL CALENDAR FEEDS (.ICS) & LIVE SYNC */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
+      {/* HUB 5: DIGITAL CALENDAR FEEDS (.ICS) & DIRECT 1-CLICK LIVE SYNC */}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2">
-            <div className="p-1 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-lg border border-blue-200 dark:border-blue-800">
-              <Calendar className="w-3.5 h-3.5" />
+            <div className="p-1.5 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-xl border border-blue-200 dark:border-blue-800 shadow-sm">
+              <Calendar className="w-4 h-4" />
             </div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-              Digital Integrations, Live Calendar Feeds (.ics) & Raw Data
-            </h2>
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                Direct Calendar Integrations & Live RFC 5545 Feeds (.ics)
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                1-click instant subscription &amp; export for Google Calendar, Apple Calendar (iOS/macOS), and Microsoft Outlook.
+              </p>
+            </div>
           </div>
-          <span className="text-[11px] font-semibold text-slate-400">Google Calendar / Apple Calendar / Microsoft Outlook</span>
+          <div className="flex items-center gap-1.5 self-start sm:self-auto">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live Dynamic Auto-Sync
+            </span>
+          </div>
         </div>
 
-        {/* Informational Callout explaining .ics format */}
-        <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 rounded-2xl p-3.5 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
-          <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold leading-relaxed">
-              <strong>How .ics Calendar Feeds Work:</strong> An <code className="bg-blue-100 dark:bg-blue-900/60 px-1 py-0.5 rounded font-mono text-[11px]">.ics</code> file is an industry-standard calendar subscription feed, not an Excel sheet or email.
-            </p>
-            <p className="text-[11px] text-blue-700 dark:text-blue-300 leading-relaxed">
-              • <strong>To import into Google Calendar:</strong> Go to <span className="font-semibold">Google Calendar &gt; Settings &gt; Import &amp; export</span> and upload the downloaded <code className="font-mono">.ics</code> file.<br />
-              • <strong>To live auto-sync:</strong> Click the <span className="font-semibold">Copy URL (📋)</span> button below, then in Google Calendar click <span className="font-semibold">&quot;+ from URL&quot;</span>. Your phone &amp; laptop calendar will auto-update anytime schedules change!<br />
-              • <em>If you want human-readable spreadsheets or printable schedules instead, use the <strong>.xlsx</strong> and <strong>.pdf</strong> download buttons above.</em>
+        {/* Informational Callout with Direct 1-Click Instructions */}
+        <div className="bg-gradient-to-r from-blue-50/90 via-indigo-50/50 to-purple-50/40 dark:from-blue-950/30 dark:via-indigo-950/20 dark:to-purple-950/20 border border-blue-200/80 dark:border-blue-800/60 rounded-2xl p-4 text-xs text-blue-950 dark:text-blue-100 shadow-sm flex flex-col md:flex-row items-start gap-3.5">
+          <div className="p-2 bg-blue-600 text-white rounded-xl shrink-0 shadow-sm">
+            <Globe className="w-4 h-4" />
+          </div>
+          <div className="space-y-1.5 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-extrabold text-xs text-slate-900 dark:text-white">Direct Calendar Connection Guide:</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 font-mono">RFC 5545 Standard</span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              • <strong className="text-slate-900 dark:text-white">Google Calendar:</strong> Click <span className="font-semibold text-blue-600 dark:text-blue-400">Add to Google</span> to automatically launch Google Calendar with your subscription pre-configured.<br />
+              • <strong className="text-slate-900 dark:text-white">Apple Calendar / iPhone / Mac:</strong> Click <span className="font-semibold text-slate-900 dark:text-slate-200">Apple Calendar</span> to trigger your native calendar app directly via <code className="bg-white/80 dark:bg-slate-900/80 px-1 py-0.5 rounded font-mono text-[10px]">webcal://</code>.<br />
+              • <strong className="text-slate-900 dark:text-white">Microsoft Outlook:</strong> Click <span className="font-semibold text-indigo-600 dark:text-indigo-400">Outlook</span> to open Outlook Web or Office 365 with the subscription dialog.<br />
+              • <strong className="text-slate-900 dark:text-white">Offline Download:</strong> Use the <span className="font-semibold text-emerald-600 dark:text-emerald-400">.ics</span> button for local double-click file import without online auto-sync.
             </p>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* Feed 1: Master Department */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:border-blue-300 dark:hover:border-blue-700 transition-all group">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Department</span>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Department Master</span>
                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 font-mono">V{selectedVersionId}</span>
               </div>
-              <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-1">Master Timetable</h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3 leading-tight">Complete schedule across all 44 sections and labs.</p>
+              <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-1">Full ACSE Department</h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3.5 leading-tight">All 44 sections &amp; ~1,000 class periods for Deans, HoDs &amp; Administrators.</p>
             </div>
-            <div className="flex items-center gap-1.5">
+
+            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+              {/* Primary 1-Click Connect Button */}
               <button
-                onClick={() => handleDownloadIcal('master')}
-                disabled={downloadingIcal}
-                className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold px-2 py-1.5 rounded-lg text-xs hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                onClick={() => setActiveCalendarModal({
+                  type: 'master',
+                  title: `Master Department Timetable (V${selectedVersionId})`,
+                  subtitle: 'Full academic schedule across all 44 sections and laboratory rooms.'
+                })}
+                className="w-full inline-flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-2 rounded-xl text-xs transition-all shadow-sm shadow-blue-600/20 cursor-pointer"
               >
-                {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
+                <Share2 className="w-3.5 h-3.5" /> Direct Calendar Connect
               </button>
-              <button
-                onClick={() => handleCopyFeedUrl('master')}
-                className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                title="Copy Feed URL"
-              >
-                {copiedFeedUrl === 'master' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+
+              {/* Direct Quick Launch Buttons */}
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  onClick={() => handleOpenGoogleCalendar('master')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Google Calendar"
+                >
+                  <span className="text-blue-500 font-extrabold text-[11px]">G</span> Google
+                </button>
+                <button
+                  onClick={() => handleOpenAppleCalendar('master')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Open in Apple Calendar / iOS via webcal://"
+                >
+                  <Laptop className="w-3 h-3 text-slate-600 dark:text-slate-300" /> Apple
+                </button>
+                <button
+                  onClick={() => handleOpenOutlook('master')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Microsoft Outlook"
+                >
+                  <span className="text-indigo-500 font-extrabold text-[11px]">O</span> Outlook
+                </button>
+              </div>
+
+              {/* Download .ics and Copy URL Row */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => handleDownloadIcal('master')}
+                  disabled={downloadingIcal}
+                  className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 text-slate-800 dark:text-slate-200 font-bold px-2 py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                  title="Download offline .ics file"
+                >
+                  {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} Download .ics
+                </button>
+                <button
+                  onClick={() => handleCopyFeedUrl('master')}
+                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  title="Copy Feed URL"
+                >
+                  {copiedFeedUrl === 'master' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
 
           {/* Feed 2: Cohort Calendar */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:border-teal-300 dark:hover:border-teal-700 transition-all group">
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center justify-between mb-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">Cohort Track</span>
                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-900/60 text-teal-800 dark:text-teal-300 font-mono">Stream</span>
               </div>
               <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-1 truncate">{selectedCohortObj?.label || selectedCohortKey}</h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3 leading-tight">Cohort-wide aggregated periods and shared lab slots.</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3.5 leading-tight">Aggregated classes, shared electives &amp; core labs for cohort.</p>
             </div>
-            <div className="flex items-center gap-1.5">
+
+            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+              {/* Primary 1-Click Connect Button */}
               <button
-                onClick={() => handleDownloadIcal('cohort')}
-                disabled={downloadingIcal}
-                className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold px-2 py-1.5 rounded-lg text-xs hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                onClick={() => setActiveCalendarModal({
+                  type: 'cohort',
+                  title: `${selectedCohortObj?.label || selectedCohortKey} Cohort Timetable`,
+                  subtitle: 'Aggregated academic timetable for selected cohort group.'
+                })}
+                className="w-full inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold px-3 py-2 rounded-xl text-xs transition-all shadow-sm shadow-teal-600/20 cursor-pointer"
               >
-                {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
+                <Share2 className="w-3.5 h-3.5" /> Direct Calendar Connect
               </button>
-              <button
-                onClick={() => handleCopyFeedUrl('cohort')}
-                className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                title="Copy Feed URL"
-              >
-                {copiedFeedUrl === 'cohort' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+
+              {/* Direct Quick Launch Buttons */}
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  onClick={() => handleOpenGoogleCalendar('cohort')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-teal-600 dark:hover:text-teal-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Google Calendar"
+                >
+                  <span className="text-teal-500 font-extrabold text-[11px]">G</span> Google
+                </button>
+                <button
+                  onClick={() => handleOpenAppleCalendar('cohort')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Open in Apple Calendar / iOS via webcal://"
+                >
+                  <Laptop className="w-3 h-3 text-slate-600 dark:text-slate-300" /> Apple
+                </button>
+                <button
+                  onClick={() => handleOpenOutlook('cohort')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Microsoft Outlook"
+                >
+                  <span className="text-indigo-500 font-extrabold text-[11px]">O</span> Outlook
+                </button>
+              </div>
+
+              {/* Download .ics and Copy URL Row */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => handleDownloadIcal('cohort')}
+                  disabled={downloadingIcal}
+                  className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 text-slate-800 dark:text-slate-200 font-bold px-2 py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                  title="Download offline .ics file"
+                >
+                  {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} Download .ics
+                </button>
+                <button
+                  onClick={() => handleCopyFeedUrl('cohort')}
+                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  title="Copy Feed URL"
+                >
+                  {copiedFeedUrl === 'cohort' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
 
           {/* Feed 3: Section Calendar */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:border-indigo-300 dark:hover:border-indigo-700 transition-all group">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Section</span>
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 font-mono truncate max-w-[80px]">{selectedSectionName}</span>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Section Feed</span>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 font-mono truncate max-w-[85px]">{selectedSectionName}</span>
               </div>
               <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-1 truncate">{selectedSectionName} Schedule</h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3 leading-tight">Student-tailored schedule with room venues.</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3.5 leading-tight">Student-tailored schedule with room numbers &amp; faculty names.</p>
             </div>
-            <div className="flex items-center gap-1.5">
+
+            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+              {/* Primary 1-Click Connect Button */}
               <button
-                onClick={() => handleDownloadIcal('section')}
-                disabled={downloadingIcal}
-                className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold px-2 py-1.5 rounded-lg text-xs hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                onClick={() => setActiveCalendarModal({
+                  type: 'section',
+                  title: `${selectedSectionName} Student Class Schedule`,
+                  subtitle: `Weekly class schedule with classroom venues for ${selectedSectionName}.`
+                })}
+                className="w-full inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-3 py-2 rounded-xl text-xs transition-all shadow-sm shadow-indigo-600/20 cursor-pointer"
               >
-                {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
+                <Share2 className="w-3.5 h-3.5" /> Direct Calendar Connect
               </button>
-              <button
-                onClick={() => handleCopyFeedUrl('section')}
-                className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                title="Copy Feed URL"
-              >
-                {copiedFeedUrl === 'section' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+
+              {/* Direct Quick Launch Buttons */}
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  onClick={() => handleOpenGoogleCalendar('section')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Google Calendar"
+                >
+                  <span className="text-indigo-500 font-extrabold text-[11px]">G</span> Google
+                </button>
+                <button
+                  onClick={() => handleOpenAppleCalendar('section')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Open in Apple Calendar / iOS via webcal://"
+                >
+                  <Laptop className="w-3 h-3 text-slate-600 dark:text-slate-300" /> Apple
+                </button>
+                <button
+                  onClick={() => handleOpenOutlook('section')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Microsoft Outlook"
+                >
+                  <span className="text-indigo-500 font-extrabold text-[11px]">O</span> Outlook
+                </button>
+              </div>
+
+              {/* Download .ics and Copy URL Row */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => handleDownloadIcal('section')}
+                  disabled={downloadingIcal}
+                  className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 text-slate-800 dark:text-slate-200 font-bold px-2 py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                  title="Download offline .ics file"
+                >
+                  {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} Download .ics
+                </button>
+                <button
+                  onClick={() => handleCopyFeedUrl('section')}
+                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  title="Copy Feed URL"
+                >
+                  {copiedFeedUrl === 'section' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
 
           {/* Feed 4: Faculty Personal Calendar */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:border-purple-300 dark:hover:border-purple-700 transition-all group">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">Faculty</span>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">Faculty Schedule</span>
                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-300 font-mono">Personal</span>
               </div>
               <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-1 truncate">{selectedFacultyObj?.name || 'Selected Faculty'}</h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3 leading-tight">Teaching periods synced directly to personal calendar.</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3.5 leading-tight">Personalized teaching periods &amp; venues synced to mobile calendar.</p>
             </div>
-            <div className="flex items-center gap-1.5">
+
+            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+              {/* Primary 1-Click Connect Button */}
               <button
-                onClick={() => handleDownloadIcal('faculty')}
-                disabled={downloadingIcal}
-                className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold px-2 py-1.5 rounded-lg text-xs hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                onClick={() => setActiveCalendarModal({
+                  type: 'faculty',
+                  title: `${selectedFacultyObj?.name || 'Faculty'} Weekly Schedule`,
+                  subtitle: `Teaching timetable and room assignments for ${selectedFacultyObj?.name || 'Faculty'}.`
+                })}
+                className="w-full inline-flex items-center justify-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold px-3 py-2 rounded-xl text-xs transition-all shadow-sm shadow-purple-600/20 cursor-pointer"
               >
-                {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
+                <Share2 className="w-3.5 h-3.5" /> Direct Calendar Connect
               </button>
-              <button
-                onClick={() => handleCopyFeedUrl('faculty')}
-                className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                title="Copy Feed URL"
-              >
-                {copiedFeedUrl === 'faculty' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+
+              {/* Direct Quick Launch Buttons */}
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  onClick={() => handleOpenGoogleCalendar('faculty')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-purple-50 dark:hover:bg-purple-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-purple-600 dark:hover:text-purple-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Google Calendar"
+                >
+                  <span className="text-purple-500 font-extrabold text-[11px]">G</span> Google
+                </button>
+                <button
+                  onClick={() => handleOpenAppleCalendar('faculty')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Open in Apple Calendar / iOS via webcal://"
+                >
+                  <Laptop className="w-3 h-3 text-slate-600 dark:text-slate-300" /> Apple
+                </button>
+                <button
+                  onClick={() => handleOpenOutlook('faculty')}
+                  className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-bold px-1.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer"
+                  title="Add directly to Microsoft Outlook"
+                >
+                  <span className="text-indigo-500 font-extrabold text-[11px]">O</span> Outlook
+                </button>
+              </div>
+
+              {/* Download .ics and Copy URL Row */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => handleDownloadIcal('faculty')}
+                  disabled={downloadingIcal}
+                  className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 text-slate-800 dark:text-slate-200 font-bold px-2 py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                  title="Download offline .ics file"
+                >
+                  {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} Download .ics
+                </button>
+                <button
+                  onClick={() => handleCopyFeedUrl('faculty')}
+                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  title="Copy Feed URL"
+                >
+                  {copiedFeedUrl === 'faculty' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1331,7 +1603,7 @@ export default function ExportPage() {
         {/* Developer JSON API Export */}
         <div className="flex items-center justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
           <div>
-            <h4 className="font-bold text-xs text-slate-900 dark:text-white">Developer REST API & Raw JSON Dataset</h4>
+            <h4 className="font-bold text-xs text-slate-900 dark:text-white">Developer REST API &amp; Raw JSON Dataset</h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">Download the entire JSON payload of Version V{selectedVersionId} for third-party ERP or mobile app integration.</p>
           </div>
           <button
@@ -1344,6 +1616,214 @@ export default function ExportPage() {
           </button>
         </div>
       </div>
+
+      {/* DIRECT CALENDAR CONNECT MODAL */}
+      {activeCalendarModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 max-w-xl w-full shadow-2xl space-y-5 animate-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-gradient-to-br from-blue-600 to-indigo-600 text-white rounded-2xl shadow-md">
+                  <Calendar className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="font-black text-base text-slate-900 dark:text-white">
+                    Direct Calendar Import &amp; Live Feed
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {activeCalendarModal.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setActiveCalendarModal(null)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Direct 1-Click Platform Buttons */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                1-Click Direct Launch Options
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* 1. Google Calendar */}
+                <button
+                  onClick={() => {
+                    handleOpenGoogleCalendar(activeCalendarModal.type);
+                    setActiveCalendarModal(null);
+                  }}
+                  className="flex items-center justify-between p-3.5 rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-all text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 shadow-sm border border-blue-200/60 dark:border-blue-800 flex items-center justify-center text-blue-600 font-extrabold text-base">
+                      G
+                    </div>
+                    <div>
+                      <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400">
+                        Google Calendar
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Web &amp; Android sync
+                      </div>
+                    </div>
+                  </div>
+                  <ExternalLink className="w-4 h-4 text-blue-500 opacity-70 group-hover:opacity-100" />
+                </button>
+
+                {/* 2. Apple Calendar */}
+                <button
+                  onClick={() => {
+                    handleOpenAppleCalendar(activeCalendarModal.type);
+                    setActiveCalendarModal(null);
+                  }}
+                  className="flex items-center justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 shadow-sm border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-900 dark:text-white">
+                      <Laptop className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="font-bold text-xs text-slate-900 dark:text-white">
+                        Apple Calendar
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        macOS &amp; iOS webcal://
+                      </div>
+                    </div>
+                  </div>
+                  <ExternalLink className="w-4 h-4 text-slate-500 opacity-70 group-hover:opacity-100" />
+                </button>
+
+                {/* 3. Microsoft Outlook Live */}
+                <button
+                  onClick={() => {
+                    handleOpenOutlook(activeCalendarModal.type, false);
+                    setActiveCalendarModal(null);
+                  }}
+                  className="flex items-center justify-between p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-all text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 shadow-sm border border-indigo-200/60 dark:border-indigo-800 flex items-center justify-center text-indigo-600 font-extrabold text-base">
+                      O
+                    </div>
+                    <div>
+                      <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                        Outlook (Personal)
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Outlook.com / Live
+                      </div>
+                    </div>
+                  </div>
+                  <ExternalLink className="w-4 h-4 text-indigo-500 opacity-70 group-hover:opacity-100" />
+                </button>
+
+                {/* 4. Microsoft 365 Work/School */}
+                <button
+                  onClick={() => {
+                    handleOpenOutlook(activeCalendarModal.type, true);
+                    setActiveCalendarModal(null);
+                  }}
+                  className="flex items-center justify-between p-3.5 rounded-2xl border border-purple-200 dark:border-purple-900/60 bg-purple-50/60 dark:bg-purple-950/40 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-all text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 shadow-sm border border-purple-200/60 dark:border-purple-800 flex items-center justify-center text-purple-600 font-extrabold text-base">
+                      365
+                    </div>
+                    <div>
+                      <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-purple-600 dark:group-hover:text-purple-400">
+                        Microsoft 365
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        University / Work account
+                      </div>
+                    </div>
+                  </div>
+                  <ExternalLink className="w-4 h-4 text-purple-500 opacity-70 group-hover:opacity-100" />
+                </button>
+              </div>
+            </div>
+
+            {/* Offline .ics Download & Direct Feed URL URLs */}
+            <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Subscription Feed URLs &amp; Offline File
+              </div>
+
+              {/* Offline File Download */}
+              <button
+                onClick={() => {
+                  handleDownloadIcal(activeCalendarModal.type);
+                }}
+                disabled={downloadingIcal}
+                className="w-full inline-flex items-center justify-center gap-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-bold p-3 rounded-2xl text-xs transition-colors cursor-pointer"
+              >
+                {downloadingIcal ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-emerald-600" />}
+                Download Offline .ics File (Double-click to import)
+              </button>
+
+              {/* Feed URL Copy Rows */}
+              <div className="space-y-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700/80">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">HTTPS Feed URL:</span>
+                  <button
+                    onClick={() => handleCopyFeedUrl(activeCalendarModal.type)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    {copiedFeedUrl === activeCalendarModal.type ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                        <Check className="w-3 h-3" /> Copied!
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        <Copy className="w-3 h-3" /> Copy URL
+                      </span>
+                    )}
+                  </button>
+                </div>
+                <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 truncate select-all">
+                  {getFeedDetails(activeCalendarModal.type).httpUrl}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] pt-1">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Native Webcal URL (iOS/macOS):</span>
+                  <button
+                    onClick={() => handleCopyWebcalUrl(activeCalendarModal.type)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-600 dark:text-purple-400 hover:underline cursor-pointer"
+                  >
+                    {copiedWebcalUrl === activeCalendarModal.type ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                        <Check className="w-3 h-3" /> Copied!
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        <Copy className="w-3 h-3" /> Copy webcal://
+                      </span>
+                    )}
+                  </button>
+                </div>
+                <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 truncate select-all">
+                  {getFeedDetails(activeCalendarModal.type).webcalUrl}
+                </div>
+              </div>
+            </div>
+
+            {/* Mobile / Subscription Instructions */}
+            <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/60 text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
+              <p className="font-bold text-slate-700 dark:text-slate-300">📱 Mobile Calendar Quick Steps:</p>
+              <p>• <strong>iPhone/iPad:</strong> Click the Apple button or paste the <code className="font-mono text-[10px]">webcal://</code> link in Safari.</p>
+              <p>• <strong>Android:</strong> Click the Google button to link your Google account, then enable sync in your Google Calendar app settings.</p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+

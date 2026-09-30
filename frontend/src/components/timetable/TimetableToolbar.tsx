@@ -29,8 +29,8 @@ interface TimetableToolbarProps {
   setDisplayMode: (mode: 'standard' | 'faculty' | 'venue' | 'course_hue') => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
-  density: 'compact' | 'normal' | 'spacious';
-  setDensity: (density: 'compact' | 'normal' | 'spacious') => void;
+  density?: 'compact' | 'normal' | 'spacious';
+  setDensity?: (density: 'compact' | 'normal' | 'spacious') => void;
   onPrint: () => void;
   showDownloadBtn?: boolean;
   onDownloadPdf?: () => void;
@@ -441,26 +441,6 @@ export function TimetableToolbar({
             >
               <Sparkles className="w-3 h-3" /> Colors
             </button>
-          </div>
-
-          {/* Vertical Separator */}
-          <div className="h-4 w-[1px] bg-slate-300 dark:bg-slate-700 shrink-0" />
-
-          {/* Density Picker */}
-          <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 shadow-2xs shrink-0">
-            {(['compact', 'normal', 'spacious'] as const).map((d) => (
-              <button
-                key={d}
-                onClick={() => setDensity(d)}
-                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-black capitalize transition-colors ${
-                  density === d
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                {d}
-              </button>
-            ))}
           </div>
         </div>
       </div>
