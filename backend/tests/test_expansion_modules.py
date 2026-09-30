@@ -1,11 +1,11 @@
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, ASGITransport
 from main import app
 
 
 @pytest.mark.asyncio
 async def test_system_settings_db_persistence():
-    async with AsyncClient(app=app, base_url="http://test") as ac:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         get_res = await ac.get("/api/v1/configure/settings")
         assert get_res.status_code == 200
         data = get_res.json()
@@ -26,7 +26,7 @@ async def test_system_settings_db_persistence():
 
 @pytest.mark.asyncio
 async def test_ical_calendar_feeds():
-    async with AsyncClient(app=app, base_url="http://test") as ac:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         # Test faculty iCal feed
         f_res = await ac.get("/api/v1/calendar/faculty/VF-ACSE-001.ics")
         assert f_res.status_code == 200
@@ -42,7 +42,7 @@ async def test_ical_calendar_feeds():
 
 @pytest.mark.asyncio
 async def test_what_if_scenario_simulation():
-    async with AsyncClient(app=app, base_url="http://test") as ac:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         payload = {
             "scenario_name": "Faculty Welfare Mode",
             "preset": "faculty_welfare",
@@ -65,7 +65,7 @@ async def test_what_if_scenario_simulation():
 
 @pytest.mark.asyncio
 async def test_substitute_absence_and_webhook():
-    async with AsyncClient(app=app, base_url="http://test") as ac:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         # Absence log
         payload = {
             "faculty_id": 1,

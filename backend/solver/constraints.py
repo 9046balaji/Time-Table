@@ -72,6 +72,87 @@ class ConstraintRules:
             pass
         return {"AFTF-12", "AFTF-13", "AFTF-14", "AFTF12", "AFTF13", "AFTF14"}
 
+    @classmethod
+    def get_constraint_weight(cls, code: str, default: int = 1000) -> int:
+        """Fetches dynamic constraint weight from PostgreSQL context or fallback."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_constraint_weight(code, default)
+        except Exception:
+            return default
+
+    @classmethod
+    def get_constraint_parameters(cls, constraint_code: str) -> Dict[str, Any]:
+        """Fetches dynamic parameters for a constraint code from PostgreSQL context or empty dict."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_constraint_parameters(constraint_code)
+        except Exception:
+            return {}
+
+    @classmethod
+    def is_constraint_active(cls, code: str, default: bool = True) -> bool:
+        """Checks if a constraint is active in the PostgreSQL database with fallback."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.is_constraint_active(code, default)
+        except Exception:
+            return default
+
+    @classmethod
+    def get_year_daily_caps(cls) -> Dict[str, int]:
+        """Fetches dynamic year-level daily teaching caps from PostgreSQL or defaults."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_year_daily_caps()
+        except Exception:
+            return {"II": 6, "III": 8, "IV": 7}
+
+    @classmethod
+    def get_faculty_daily_cap(cls) -> int:
+        """Fetches dynamic faculty daily teaching cap from PostgreSQL or default 5."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_faculty_daily_cap()
+        except Exception:
+            return 5
+
+    @classmethod
+    def get_faculty_fatigue_threshold(cls) -> int:
+        """Fetches dynamic faculty daily fatigue threshold from PostgreSQL or default 4."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_faculty_fatigue_threshold()
+        except Exception:
+            return 4
+
+    @classmethod
+    def get_minors_honors_config(cls) -> Dict[str, Any]:
+        """Fetches allowed Minors/Honors slots from PostgreSQL or defaults."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_minors_honors_config()
+        except Exception:
+            return {"days": ["MON", "THU", "WED"], "periods": [7, 8]}
+
+    @classmethod
+    def get_slel_config(cls) -> Dict[str, Any]:
+        """Fetches 4th year SL/EL slot boundaries from PostgreSQL or defaults."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_slel_config()
+        except Exception:
+            return {"periods": [1, 2], "sat_periods": [6, 7, 8]}
+
+    @classmethod
+    def get_ghost_booking_config(cls) -> Dict[str, Any]:
+        """Fetches ghost booking telemetry thresholds from PostgreSQL or defaults."""
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            return ConstraintContextService.get_ghost_booking_config()
+        except Exception:
+            return {"headcount_threshold": 5, "elapsed_minutes_threshold": 10.0, "confidence_gate": 0.92}
+
     # Special slots that cannot have normal subject classes
     BLOCKED_SLOT_TIMES: Set[str] = {
         "09:55-10:10", "12:40-13:40", "09:55-10:10 AM", "12:40-01:40 PM"
@@ -153,6 +234,8 @@ class ConstraintRules:
     @classmethod
     def is_break_slot(cls, period: int, slot_label: str = "") -> bool:
         """HC-07: Break/Lunch Block Protection validation."""
+        if not cls.is_constraint_active("HC-07", default=True):
+            return False
         label_norm = cls.normalize_string(slot_label)
         if label_norm in ("BREAK", "LUNCH"):
             return True
@@ -168,6 +251,8 @@ class ConstraintRules:
     @classmethod
     def is_valid_lab_pair(cls, p1: int, p2: int, day: str = "MON") -> bool:
         """HC-08: Lab Consecutiveness & Break Guard validation."""
+        if not cls.is_constraint_active("HC-08", default=True):
+            return True
         day_norm = cls.normalize_string(day)
         if day_norm in ("SAT", "SATURDAY"):
             return False
@@ -175,10 +260,13 @@ class ConstraintRules:
             return False
         return p1 in cls.VALID_LAB_START_PERIODS and p2 == p1 + 1
 
-    @staticmethod
-    def check_faculty_daily_cap(daily_classes_count: int, max_cap: int = 5) -> bool:
-        """HC-09: Faculty Daily Teaching Cap (max 5 classes/day per teacher)."""
-        return daily_classes_count <= max_cap
+    @classmethod
+    def check_faculty_daily_cap(cls, daily_classes_count: int, max_cap: Optional[int] = None) -> bool:
+        """HC-09 / SC-02: Faculty Daily Teaching Cap (default 5 classes/day per teacher)."""
+        if not cls.is_constraint_active("SC-02", default=True) and not cls.is_constraint_active("HC-09", default=True):
+            return True
+        effective_cap = max_cap if max_cap is not None else cls.get_faculty_daily_cap()
+        return daily_classes_count <= effective_cap
 
     @staticmethod
     def check_continuous_teaching_limit(consecutive_periods_count: int, max_consecutive: int = 4) -> bool:
@@ -193,16 +281,16 @@ class ConstraintRules:
 
     @classmethod
     def check_minors_honors_slot_protection(cls, day: str, period: int, subject_code: Optional[str]) -> bool:
-        """HC-09 / G02 FIX: Minors/Honors Global Slot Protection.
-        
-        Ground truth from VFSTR forensic audit:
-        - Thursday P7-P8: 6 venues simultaneously (primary block)
-        - Monday P7-P8: 3 venues (secondary block)
-        NOT Wednesday — Wed P7-P8 is free for regular sections.
-        """
+        """HC-09 / G02 FIX: Minors/Honors Global Slot Protection."""
+        if not cls.is_constraint_active("HC-09", default=True):
+            return True
+
+        cfg = cls.get_minors_honors_config()
+        allowed_days = cfg.get("days", ["MON", "THU", "WED"])
+        allowed_periods = cfg.get("periods", [7, 8])
+
         day_norm = cls.normalize_string(day)
-        # G02 FIX: Mon + Thu P7-P8, NOT Wed + Thu
-        is_minors_slot = (day_norm in ("MON", "MONDAY", "THU", "THURSDAY")) and (period in (7, 8))
+        is_minors_slot = (day_norm in allowed_days or any(d in day_norm for d in allowed_days)) and (period in allowed_periods)
         
         code_norm = cls.normalize_string(subject_code)
         is_minors_code = ("MINOR" in code_norm or "HONOR" in code_norm)
@@ -220,31 +308,35 @@ class ConstraintRules:
         """HC-13 / HC-10: 4th Year SL/EL Fixed Block Protection (Periods 1 & 2 MON-SAT, or SAT P6-P8)."""
         if not is_4th_year:
             return True
+        if not cls.is_constraint_active("HC-10", default=True):
+            return True
+
+        cfg = cls.get_slel_config()
+        allowed_periods = cfg.get("periods", [1, 2])
+        sat_periods = cfg.get("sat_periods", [6, 7, 8])
 
         code_norm = cls.normalize_string(subject_code)
         is_slel_code = ("SL/EL" in code_norm or "SL_EL" in code_norm or "LEARNING" in code_norm)
         
         day_norm = cls.normalize_string(day)
-        is_allowed_period = (period in (1, 2)) or (day_norm in ("SAT", "SATURDAY") and period in (6, 7, 8))
+        is_allowed_period = (period in allowed_periods) or (day_norm in ("SAT", "SATURDAY") and period in sat_periods)
         if is_slel_code and not is_allowed_period:
             return False
         return True
 
     @classmethod
     def check_wednesday_counselling_lock(cls, day: str, period: int, subject_code: Optional[str]) -> bool:
-        """HC-15 / G10: Wednesday Period 5 is universally locked for Student Mentoring & Counselling.
-        
-        Ground truth: Mr. Pavan Kalyan and Ms. Chandana confirmed WED P5 is counselling for all sections.
-        No regular subject teaching is allowed in this slot.
-        """
+        """HC-15 / G10: Wednesday Period 5 is universally locked for Student Mentoring & Counselling."""
+        if not cls.is_constraint_active("HC-15", default=True):
+            return True
         day_norm = cls.normalize_string(day)
         if day_norm in ("WED", "WEDNESDAY") and period == 5:
             code_norm = cls.normalize_string(subject_code)
-            # Only counselling, mentoring, or CRT codes are allowed in WED P5
             allowed_keywords = ("COUNSEL", "MENTOR", "CRT", "IIC", "ADVISORY", "GUIDANCE")
             if not any(k in code_norm for k in allowed_keywords):
                 return False
         return True
+
 
     # Campus Building Block Partitioning (SC-09 Locality & Transit Minimization)
     U_BLOCK_ROOMS: Set[str] = {

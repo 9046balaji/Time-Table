@@ -320,3 +320,39 @@ export const analyticsApi = {
     cachedGet<any>(`/api/v1/analytics/full${versionId ? `?version_id=${versionId}` : ''}`, 5000),
 };
 
+export const constraintsApi = {
+  list: (params?: { type?: string; category?: string; is_active?: boolean; is_locked?: boolean; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.type) qs.append('type', params.type);
+    if (params?.category) qs.append('category', params.category);
+    if (params?.is_active !== undefined) qs.append('is_active', String(params.is_active));
+    if (params?.is_locked !== undefined) qs.append('is_locked', String(params.is_locked));
+    if (params?.search) qs.append('search', params.search);
+    const queryString = qs.toString() ? `?${qs.toString()}` : '';
+    return api.get(`/api/v1/constraints${queryString}`);
+  },
+  getStats: () => api.get('/api/v1/constraints/stats'),
+  get: (code: string) => api.get(`/api/v1/constraints/${encodeURIComponent(code)}`),
+  update: (code: string, data: any) => {
+    invalidateApiCache('/api/v1/constraints');
+    return api.put(`/api/v1/constraints/${encodeURIComponent(code)}`, data);
+  },
+  toggleLock: (code: string, isLocked: boolean, reason?: string) => {
+    invalidateApiCache('/api/v1/constraints');
+    return api.post(`/api/v1/constraints/${encodeURIComponent(code)}/lock`, { is_locked: isLocked, reason });
+  },
+  create: (data: any) => {
+    invalidateApiCache('/api/v1/constraints');
+    return api.post('/api/v1/constraints', data);
+  },
+  deleteCustom: (code: string) => {
+    invalidateApiCache('/api/v1/constraints');
+    return api.delete(`/api/v1/constraints/${encodeURIComponent(code)}`);
+  },
+  resetBaseline: () => {
+    invalidateApiCache('/api/v1/constraints');
+    return api.post('/api/v1/constraints/reset/baseline');
+  }
+};
+
+

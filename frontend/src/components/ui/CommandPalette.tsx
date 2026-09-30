@@ -176,6 +176,14 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         action: () => navigateTo('/telemetry', 'Live Telemetry'),
       },
       {
+        id: 'nav-constraints',
+        category: 'Navigation',
+        title: 'Rules & Constraints Engine',
+        description: 'Manage 64 baseline hard/soft rules, locking, weights, and custom constraint definitions',
+        icon: <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+        action: () => navigateTo('/constraints', 'Rules & Constraints Engine'),
+      },
+      {
         id: 'nav-configure',
         category: 'Navigation',
         title: 'Master Data Profiler Hub',

@@ -19,6 +19,11 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 
+try:
+    from backend.solver.constraints import ConstraintRules
+except (ImportError, ModuleNotFoundError):
+    from solver.constraints import ConstraintRules
+
 logger = logging.getLogger(__name__)
 
 
@@ -295,6 +300,11 @@ class LayaCPSATIntegrator:
         # Deterministic priority-weighted fallback
         def _veto_score(v: Any) -> int:
             rule_id = str(getattr(v, "rule_id", "") or "")
+            prefix = rule_id.split("_")[0]
+            # Check dynamic constraint weight from DB if available
+            custom_weight = ConstraintRules.get_constraint_weight(prefix, default=-1)
+            if custom_weight is not None and custom_weight >= 0:
+                return custom_weight
             # Check exact match first
             if rule_id in cls.CONFLICT_PRIORITY_MAP:
                 return cls.CONFLICT_PRIORITY_MAP[rule_id]
@@ -419,18 +429,18 @@ class LayaCPSATIntegrator:
         Default weights when Laya is unavailable match the AGENTS.md SC-01..SC-12 defaults.
         """
         defaults: Dict[str, int] = {
-            "weight_faculty_workload_equity": 50,   # SC-01
-            "weight_daily_faculty_fatigue": 30,      # SC-02
-            "weight_faculty_subject_preference": 25, # SC-03
-            "weight_theory_day_spreading": 20,       # SC-04
-            "weight_room_capacity_match": 15,        # SC-05
-            "weight_gpu_lab_suitability": 35,        # SC-06
-            "weight_campus_block_locality": 40,      # SC-07
-            "weight_anti_homogenization": 30,        # SC-08
-            "weight_diurnal_shift_alignment": 25,    # SC-09
-            "weight_tutorial_bookend": 15,           # SC-10
-            "weight_student_compactness": 20,        # SC-11
-            "weight_endofday_quiet_hour": 10,        # SC-12
+            "weight_faculty_workload_equity": ConstraintRules.get_constraint_weight("SC-01", 50),
+            "weight_daily_faculty_fatigue": ConstraintRules.get_constraint_weight("SC-02", 30),
+            "weight_faculty_subject_preference": ConstraintRules.get_constraint_weight("SC-03", 25),
+            "weight_theory_day_spreading": ConstraintRules.get_constraint_weight("SC-04", 20),
+            "weight_room_capacity_match": ConstraintRules.get_constraint_weight("SC-05", 15),
+            "weight_gpu_lab_suitability": ConstraintRules.get_constraint_weight("SC-06", 35),
+            "weight_campus_block_locality": ConstraintRules.get_constraint_weight("SC-07", 40),
+            "weight_anti_homogenization": ConstraintRules.get_constraint_weight("SC-08", 30),
+            "weight_diurnal_shift_alignment": ConstraintRules.get_constraint_weight("SC-09", 25),
+            "weight_tutorial_bookend": ConstraintRules.get_constraint_weight("SC-10", 15),
+            "weight_student_compactness": ConstraintRules.get_constraint_weight("SC-11", 20),
+            "weight_endofday_quiet_hour": ConstraintRules.get_constraint_weight("SC-12", 10),
         }
 
         if not laya_router or not user_directive.strip():

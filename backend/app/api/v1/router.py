@@ -17,11 +17,13 @@ from app.api.v1.analytics import router as analytics_router
 from app.api.v1.calendar import router as calendar_router
 from app.api.v1.scenario import router as scenario_router
 from app.api.v1.substitute import router as substitute_router
+from app.api.v1.constraints import router as constraints_router
 
 api_v1_router = APIRouter()
 
 api_v1_router.include_router(auth_router, prefix="/auth", tags=["Authentication"])
 api_v1_router.include_router(agent_router, prefix="/agent", tags=["Agent"])
+api_v1_router.include_router(constraints_router, prefix="/constraints", tags=["Rules & Constraints Engine"])
 api_v1_router.include_router(sections_router, prefix="/sections", tags=["Sections"])
 api_v1_router.include_router(faculty_router, prefix="/faculty", tags=["Faculty"])
 api_v1_router.include_router(rooms_router, prefix="/rooms", tags=["Rooms"])

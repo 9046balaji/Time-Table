@@ -382,13 +382,27 @@ class LayaDecisionEngine:
         Returns dict with keys:
           should_reclaim (bool), confidence (float), rationale (str)
         """
+        ghost_cfg = {}
+        try:
+            from backend.solver.constraints import ConstraintRules
+            ghost_cfg = ConstraintRules.get_ghost_booking_config()
+        except Exception:
+            try:
+                from solver.constraints import ConstraintRules
+                ghost_cfg = ConstraintRules.get_ghost_booking_config()
+            except Exception:
+                pass
+        headcount_threshold = int(ghost_cfg.get("headcount_threshold", 5))
+        elapsed_min_threshold = float(ghost_cfg.get("elapsed_minutes_threshold", 10.0))
+        confidence_threshold = float(ghost_cfg.get("confidence_threshold", 0.92))
+
         if not self._router:
-            # Deterministic fallback: original < 5 rule, but with time guard
-            should = (detected_headcount < 5) and (period_start_elapsed_minutes >= 10)
+            # Deterministic fallback: dynamic headcount rule with time guard
+            should = (detected_headcount < headcount_threshold) and (period_start_elapsed_minutes >= elapsed_min_threshold)
             return {
                 "should_reclaim": should,
                 "confidence": 1.0,
-                "rationale": "Fallback: headcount < 5 and >10 min elapsed.",
+                "rationale": f"Fallback: headcount < {headcount_threshold} and >={elapsed_min_threshold} min elapsed.",
             }
 
         state_description = (
@@ -411,8 +425,8 @@ class LayaDecisionEngine:
         try:
             res = self._router.predict(state_description, questions)
             confidence: float = res["answers"]["should_reclaim"].get("noul", 0.0)
-            # Laya_System1 §3: only reclaim if confidence > 0.92
-            should_reclaim = float(confidence) > 0.92
+            # Dynamic confidence gate from DB configuration
+            should_reclaim = float(confidence) > confidence_threshold
 
             return {
                 "should_reclaim": should_reclaim,
@@ -424,7 +438,7 @@ class LayaDecisionEngine:
             }
         except Exception as exc:  # noqa: BLE001
             logger.error("Laya evaluate_ghost_booking error: %s — using fallback.", exc)
-            should = (detected_headcount < 5) and (period_start_elapsed_minutes >= 10)
+            should = (detected_headcount < headcount_threshold) and (period_start_elapsed_minutes >= elapsed_min_threshold)
             return {
                 "should_reclaim": should,
                 "confidence": 0.8,

@@ -6,6 +6,10 @@ from sqlalchemy import select
 from app.models.agent import AgentSession, AgentEvent, AgentAction
 from app.services.timetable_service import TimetableService
 from app.services.tool_registry import ToolRegistry
+try:
+    from backend.solver.constraints import ConstraintRules
+except (ImportError, ModuleNotFoundError):
+    from solver.constraints import ConstraintRules
 
 
 class DiscreteKalmanFilter1D:
@@ -137,12 +141,14 @@ class RoomTelemetryAgent:
                 "timestamp": time.time()
             })
             headcount = sensor["detected_headcount"]
+            ghost_cfg = ConstraintRules.get_ghost_booking_config()
+            ghost_threshold = int(ghost_cfg.get("headcount_threshold", 5))
 
-            if sched_slot and headcount < 5:
+            if sched_slot and headcount < ghost_threshold:
                 # --- Laya IoT Ghost-Booking Confidence Gate (Laya_System1 §3, Integration Point 5) ---
                 # Replace flat threshold with contextual Laya reasoning. Considers elapsed time
                 # since period start and headcount to prevent false alarms (e.g., late instructor).
-                # Reclaims the room only if Laya confidence > 0.92.
+                # Reclaims the room only if Laya confidence > ghost_cfg confidence_threshold.
                 elapsed_minutes = 15.0  # Default: assume mid-period in absence of real-time clock
                 laya_decision = None
                 try:
@@ -164,10 +170,10 @@ class RoomTelemetryAgent:
                     reclaim_confidence = laya_decision.get("confidence", 0.0)
                     reclaim_rationale = laya_decision.get("rationale", "Laya: ghost booking")
                 else:
-                    # Deterministic fallback: original < 5 rule
+                    # Deterministic fallback: dynamic headcount threshold
                     should_reclaim = True
                     reclaim_confidence = 1.0
-                    reclaim_rationale = "Fallback: headcount < 5"
+                    reclaim_rationale = f"Fallback: headcount < {ghost_threshold}"
 
                 if should_reclaim:
                     # Ghost Booking Detected!

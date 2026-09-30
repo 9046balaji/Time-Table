@@ -13,6 +13,20 @@ REDIS_URL = os.getenv("REDIS_URL", os.getenv("CELERY_BROKER_URL", "redis://local
 _redis_pool = redis.ConnectionPool.from_url(REDIS_URL)
 
 
+def _hydrate_constraints() -> None:
+    """Ensure worker has the latest active constraints from DB."""
+    try:
+        import asyncio
+        from app.core.database import AsyncSessionLocal
+        from app.services.constraint_context_service import ConstraintContextService
+        async def _do_refresh():
+            async with AsyncSessionLocal() as db:
+                await ConstraintContextService.refresh_if_needed(db)
+        asyncio.run(_do_refresh())
+    except Exception as ex:
+        print(f"[Celery Worker Constraint Refresh] {ex}")
+
+
 @celery_app.task(bind=True, name="run_solver_task")
 def run_solver_task(
     self,
@@ -24,6 +38,7 @@ def run_solver_task(
     faculty_map: Optional[Dict[str, List[str]]] = None
 ) -> Dict[str, Any]:
     """Celery task running the CP-SAT or Genetic Algorithm timetable solver asynchronously."""
+    _hydrate_constraints()
     algorithm = config_dict.get("algorithm", "CP-SAT")
     timeout = config_dict.get("timeout_seconds", 120)
     task_id = self.request.id or "default_task"
@@ -118,6 +133,7 @@ def run_async_local_repair(
     disrupted_faculty_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Celery task running local repair algorithm off the main event loop."""
+    _hydrate_constraints()
     solver = CPSATSolver()
     return solver.solve_local_repair(
         current_entries=current_entries,

@@ -117,7 +117,7 @@ class CPSATSolver:
         time_slots: List[Dict[str, Any]],
         faculty_subject_map: Optional[Dict[str, List[str]]] = None,
         progress_callback: Optional[Any] = None,
-        max_classes_per_teacher_per_day: int = 5,
+        max_classes_per_teacher_per_day: Optional[int] = None,
         warm_start_hints: Optional[List[Dict[str, Any]]] = None,
         combined_groups: Optional[List[Dict[str, Any]]] = None,
         leadership_faculty_names: Optional[Set[str]] = None,
@@ -130,6 +130,8 @@ class CPSATSolver:
         Executes CP-SAT constraint optimization across section timetable demands.
         Returns a response dict containing status, runtime, entry counts, and scheduled slot entries.
         """
+        if max_classes_per_teacher_per_day is None:
+            max_classes_per_teacher_per_day = ConstraintRules.get_faculty_daily_cap()
         start_time = time.time()
 
         # Hybrid interval decomposition routing (Upgrade 1 & 2: NewIntervalVar + AddNoOverlap)
@@ -645,7 +647,7 @@ class CPSATSolver:
         # 2nd Year: ≤ 6/day (36 slots/wk ÷ 6 days)
         # 3rd Year: ≤ 8/day (45 slots/wk, busiest year)
         # 4th Year: ≤ 7/day (39 slots/wk, morning P1-P2 reserved for SL/EL)
-        YEAR_DAILY_CAPS = {"II": 6, "III": 8, "IV": 7}
+        YEAR_DAILY_CAPS = ConstraintRules.get_year_daily_caps()
         for (s_id, day), sec_daily_teaching_vars in vars_by_sec_day_teaching.items():
             if not sec_daily_teaching_vars:
                 continue
@@ -742,6 +744,7 @@ class CPSATSolver:
 
         sub_by_id = {ss["subject_id"]: ss for ss_list in sec_subjs_by_sec.values() for ss in ss_list}
         sec_by_id = {sec["id"]: sec for sec in sections}
+        slot_by_id = {t["id"]: t for t in usable_slots}
 
         # Build a stable section-index map so each section gets a different period offset.
         # This is the key anti-homogenization mechanism: section 0 prefers early periods,
@@ -753,7 +756,15 @@ class CPSATSolver:
         LAB_PERIOD_ROTATION = [1, 3, 6, 4, 7, 3, 1, 6]  # Cycle through valid starts
 
         spatial_matrix = CampusSpatialMatrix()
-        slot_by_id = {t["id"]: t for t in usable_slots}
+        # Dynamic Soft Constraint Weights from PostgreSQL Database
+        w_sc03 = ConstraintRules.get_constraint_weight("SC-03", 25) if ConstraintRules.is_constraint_active("SC-03") else 0
+        w_sc05 = ConstraintRules.get_constraint_weight("SC-05", 15) if ConstraintRules.is_constraint_active("SC-05") else 0
+        w_sc06 = ConstraintRules.get_constraint_weight("SC-06", 35) if ConstraintRules.is_constraint_active("SC-06") else 0
+        w_sc07 = ConstraintRules.get_constraint_weight("SC-07", 40) if ConstraintRules.is_constraint_active("SC-07") else 0
+        w_sc09 = ConstraintRules.get_constraint_weight("SC-09", 25) if ConstraintRules.is_constraint_active("SC-09") else 0
+        w_sc11 = ConstraintRules.get_constraint_weight("SC-11", 20) if ConstraintRules.is_constraint_active("SC-11") else 0
+        w_sc12 = ConstraintRules.get_constraint_weight("SC-12", 10) if ConstraintRules.is_constraint_active("SC-12") else 0
+
         obj_terms = []
         for (s_id, sub_id, r_id, t_id), var in x.items():
             t_meta = slot_by_id.get(t_id, {})
@@ -784,39 +795,32 @@ class CPSATSolver:
             # ----------------------------------------------------------------
             if sub_type in ("P", "LAB"):
                 # For labs: each section gets a preferred start period from the rotation.
-                # The preferred period has LOW cost; all other periods have HIGH cost.
                 preferred_start = LAB_PERIOD_ROTATION[sec_idx % len(LAB_PERIOD_ROTATION)]
                 if p_num == preferred_start:
-                    cost = 5  # Strong preference for this section's designated lab slot
+                    cost = 5
                 elif p_num == preferred_start + 1:
-                    cost = 6  # Consecutive slot (part of the lab pair)
-                elif p_num in (1, 3, 4, 6, 7):  # Other valid lab starts
-                    # Penalize proportional to how far from preferred
+                    cost = 6
+                elif p_num in (1, 3, 4, 6, 7):
                     cost = 20 + abs(p_num - preferred_start) * 8
                 else:
-                    cost = 80  # Invalid/non-preferred period — strong discourage
+                    cost = 80
             else:
                 # G09 FIX: Diurnal Pedagogical Alignment (SC-09)
-                # Theory   → prefer P3-P5 (morning core peak, 75.3% in ground truth)
-                # Tutorial → prefer P1 or P6 (bookend, 35.7% / 34.5% in ground truth)
-                # Penalize placing theory in P1-P2 (currently inverted — was cheapest)
                 day_order = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                 day_idx = day_order.index(t_day) if t_day in day_order else 3
                 preferred_day_idx = (sec_idx * 2) % len(day_order)
                 day_cost = abs(day_idx - preferred_day_idx) * 3
 
                 if sub_type in ("L", "LECTURE"):
-                    # SC-09: Theory in P3-P5 strongly preferred
                     if p_num in (3, 4, 5):
-                        period_cost = 0    # Preferred morning theory window
+                        period_cost = 0
                     elif p_num in (6, 7):
-                        period_cost = 10   # Afternoon — slight penalty
+                        period_cost = 10
                     elif p_num == 8:
-                        period_cost = 20   # Very late — discourage
-                    else:  # P1, P2
-                        period_cost = 40   # Morning slots — strongly discourage for theory
+                        period_cost = 20
+                    else:
+                        period_cost = 40
                 elif sub_type == "T":
-                    # Micro-Pattern 11: Tutorial bookend preference: P1 (35.7%) and P6 (34.5%)
                     if p_num in (1, 6):
                         period_cost = 0
                     elif p_num in (2, 7):
@@ -826,7 +830,6 @@ class CPSATSolver:
                     else:
                         period_cost = 20
                 elif any(k in sub_code for k in ("LIB", "LIBRARY")):
-                    # Micro-Pattern 6: Library study hours prefer Wednesday (39.3%) and P3-P5 (89.3%)
                     if p_num in (3, 4, 5):
                         period_cost = 0
                     else:
@@ -836,8 +839,7 @@ class CPSATSolver:
                     else:
                         day_cost = 15
                 else:
-                    period_cost = p_num * 5  # Generic fallback
-
+                    period_cost = p_num * 5
 
                 cost = period_cost + day_cost
 
@@ -847,23 +849,21 @@ class CPSATSolver:
             is_gpu_room = (r_blk == "AF") or r_meta.get("gpu_capable", False) or "AFTF" in r_code
 
             if is_gpu_sub and is_gpu_room:
-                cost -= 15  # Preferred GPU lab allocation bonus
+                cost -= int(w_sc06 * 0.45)  # Preferred GPU lab allocation bonus
             elif is_gpu_sub and not is_gpu_room and sub_type in ("P", "LAB"):
-                cost += 25  # Non-GPU lab penalty for AI/DL subjects
+                cost += int(w_sc06 * 0.70)  # Non-GPU lab penalty for AI/DL subjects
 
             # SC-07: Inter-Block Transit Penalty (NB vs AF)
             if r_blk == "AF" and not is_gpu_sub and sub_type not in ("P", "LAB"):
-                # Penalize placing regular theory classes in Applied Facilities (8-min walk)
-                cost += 40
+                cost += w_sc07
             elif "U-BLOCK" in str(r_meta.get("block") or "").upper():
                 cost -= 5
 
-
             # SC-05: Capacity Fit (discourage allocating huge venues to smaller sections)
             if r_cap > sec_cap + 40 and r_cap > 100:
-                cost += 8
+                cost += int(w_sc05 * 0.5)
 
-            # SC-02: Faculty Course Preference Satisfaction
+            # SC-03: Faculty Course Preference Satisfaction
             if faculty_subject_preferences and ss_meta.get("faculty_name"):
                 fname = str(ss_meta.get("faculty_name"))
                 prefs = (
@@ -874,49 +874,45 @@ class CPSATSolver:
                 if prefs:
                     pref_score = ConstraintRules.calculate_faculty_preference_score(sub_code, prefs)
                     if pref_score > 0:
-                        cost -= pref_score
+                        cost -= int(pref_score * (w_sc03 / 25.0))
 
-            # SC-05: Section Home Room Anchoring (reward home room, discourage excessive room drift)
+            # SC-05: Section Home Room Anchoring
             sec_name = str(sec_meta.get("name") or s_id)
             anchor_room = get_section_anchor_room(sec_name)
             if anchor_room and sub_type in ("L", "LECTURE", "T"):
                 if r_code == anchor_room:
-                    cost -= 25  # Home room anchoring bonus
+                    cost -= 25
                 else:
-                    cost += 10  # Slight room change penalty
+                    cost += 10
 
-            # SC-07: Afternoon Room Load Balancing (relieve peak P4 morning rush)
+            # SC-07: Afternoon Room Load Balancing
             if sub_type in ("P", "LAB") and p_num in (6, 7):
-                cost -= 15  # Bonus for scheduling labs in underutilized afternoon valley
+                cost -= 15
 
-            # SC-06 & Section 4: Diurnal Pedagogical Shift
-            # Morning Peak (P3-P5): 75.3% Theory lectures (Core Engineering Content)
+            # SC-09 & Section 4: Diurnal Pedagogical Shift
             if sub_type in ("L", "LECTURE", "THEORY") and p_num in (3, 4, 5):
-                cost -= 20  # Bonus for placing core theoretical lectures during morning cognitive peak
-            # Afternoon Active Learning (P6-P8): Theory collapses to 26.3%; active sessions >= 73.7%
+                cost -= int(w_sc09 * 0.8)
             elif sub_type in ("L", "LECTURE", "THEORY") and p_num in (6, 7, 8):
-                cost += 20  # Penalize heavy theory lectures after lunch to combat student fatigue
+                cost += int(w_sc09 * 0.8)
             elif (sub_type in ("P", "LAB", "T", "TUTORIAL") or any(k in sub_code for k in ("CRT", "PROJECT", "MINOR", "HONOR"))) and p_num in (6, 7, 8):
-                cost -= 20  # Reward active hands-on labs/tutorials/CRT in the afternoon
+                cost -= int(w_sc09 * 0.8)
 
             # SC-09 & Section 5.1: Junior & Contract Faculty Morning Loading Pattern
             if p_num in (1, 2) and fname:
                 if ConstraintRules.is_leadership_faculty(fname):
-                    cost += 500  # Strict objective penalty if leadership assigned in P1/P2
+                    cost += 500
                 elif faculty_cadres:
                     cadre = (faculty_cadres.get(fname) or "").upper()
                     if any(k in cadre for k in ("ASST", "CONTRACT", "TA", "ASSOCIATE")):
-                        cost -= 15  # Reward junior/contract faculty leading morning sessions
+                        cost -= 15
 
-            # SC-12 & Micro-Pattern 8: End-of-Day Quiet Hour (Period 8 preference for open self-study/transit)
+            # SC-12 & Micro-Pattern 8: End-of-Day Quiet Hour
             if p_num == 8 and sub_type in ("L", "LECTURE", "THEORY", "T", "TUTORIAL"):
-                cost += 10
+                cost += w_sc12
 
             obj_terms.append(var * cost)
 
-        # GAP 13 & Micro-Pattern 8: Student Schedule Compactness / Swiss-Cheese Prevention
-        # Penalize 1-hour holes in core student schedules (e.g., classes at P3 & P5 but empty P4,
-        # or classes at P6 & P8 but empty P7) while respecting P2 sandwich breather and P8 quiet hour.
+        # GAP 13 & Micro-Pattern 8: Student Schedule Compactness / Swiss-Cheese Prevention (SC-11)
         for sec in sections:
             s_id = sec["id"]
             for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
@@ -930,9 +926,8 @@ class CPSATSolver:
 
                     if v_start_list and v_end_list and v_hole_list:
                         hole_active = model.NewBoolVar(f"swiss_hole_{s_id}_{day}_{p_hole}")
-                        # If start=1 and end=1 but hole=0: 1 + 1 - 0 - 1 = 1 <= hole_active
                         model.Add(hole_active >= sum(v_start_list) + sum(v_end_list) - sum(v_hole_list) - 1)
-                        obj_terms.append(hole_active * 25)
+                        obj_terms.append(hole_active * w_sc11)
 
         if obj_terms:
             model.Minimize(sum(obj_terms))

@@ -90,6 +90,13 @@ async def ensure_database() -> None:
                     await add_col_if_missing("sections", "anchor_room_code", "VARCHAR(20)")
                     await add_col_if_missing("rooms", "aliases", "JSON")
                     await add_col_if_missing("subjects", "title_aliases", "JSON")
+                    await add_col_if_missing("constraint_definitions", "category", "VARCHAR(50) DEFAULT 'GENERAL' NOT NULL")
+                    await add_col_if_missing("constraint_definitions", "weight", "INTEGER DEFAULT 1000 NOT NULL")
+                    await add_col_if_missing("constraint_definitions", "default_weight", "INTEGER DEFAULT 1000 NOT NULL")
+                    await add_col_if_missing("constraint_definitions", "is_active", "BOOLEAN DEFAULT TRUE NOT NULL")
+                    await add_col_if_missing("constraint_definitions", "is_locked", "BOOLEAN DEFAULT TRUE NOT NULL")
+                    await add_col_if_missing("constraint_definitions", "is_custom", "BOOLEAN DEFAULT FALSE NOT NULL")
+                    await add_col_if_missing("constraint_definitions", "parameters", "TEXT")
 
                     # Ensure sections.label is wide enough (VARCHAR(50)) to prevent overflow
                     try:

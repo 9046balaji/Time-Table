@@ -63,60 +63,34 @@ class SubstituteDispatcher:
         return impacted
 
     @staticmethod
-    async def find_candidate_substitutes(
-        db: AsyncSession,
-        faculty_name: str,
+    def rank_substitute_candidates(
+        all_faculty: List[Dict[str, Any]],
+        impacted_faculty_name: str,
+        subject_name_or_code: Optional[str] = None,
         day: Optional[str] = None,
-        period: Optional[int] = None,
-        subject_code: Optional[str] = None,
-        version_id: int = 5
-    ) -> Dict[str, Any]:
+        target_period: Optional[int] = None,
+        faculty_weekly_hours: Optional[Dict[str, int]] = None,
+        faculty_daily_hours: Optional[Dict[Tuple[str, str], int]] = None,
+        faculty_busy_slots: Optional[Set[Tuple[str, str, int]]] = None,
+        faculty_taught_subjects: Optional[Dict[str, Set[str]]] = None,
+    ) -> List[Dict[str, Any]]:
         """
-        Finds and ranks candidate substitute instructors for an impacted slot or general schedule.
-        Enforces:
-        - HC-02: Zero double-booking at (day, period)
-        - SC-01 / HC-11: Weekly AICTE rank workload caps (Prof 12h, Assoc 14h, Asst 16h)
-        - SC-02: Daily teaching cap (max 5 classes/day)
+        Ranks substitute faculty candidates against workload and daily caps.
         """
-        start_time = time.time()
-        tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
-        all_entries = tt_res.get("entries", [])
-        f_key = faculty_identity_key(faculty_name)
+        if faculty_weekly_hours is None:
+            faculty_weekly_hours = {}
+        if faculty_daily_hours is None:
+            faculty_daily_hours = {}
+        if faculty_busy_slots is None:
+            faculty_busy_slots = set()
+        if faculty_taught_subjects is None:
+            faculty_taught_subjects = {}
 
-        # 1. Compute current workload metrics across all faculty
-        faculty_weekly_hours: Dict[str, int] = {}
-        faculty_daily_hours: Dict[Tuple[str, str], int] = {}
-        faculty_busy_slots: Set[Tuple[str, str, int]] = set()
-        faculty_taught_subjects: Dict[str, Set[str]] = {}
-
-        for e in all_entries:
-            d = str(e.get("day", "")).upper()
-            p = int(e.get("period", 1))
-            subj = str(e.get("subject") or e.get("subjectCode") or "").strip().upper()
-            facs = e.get("faculty") or e.get("facultyNames") or []
-            if isinstance(facs, str):
-                fac_list = [f.strip() for f in facs.split(",") if f.strip()]
-            else:
-                fac_list = [str(f).strip() for f in facs if str(f).strip()]
-
-            for fac in fac_list:
-                k = faculty_identity_key(fac)
-                if not k:
-                    continue
-                faculty_weekly_hours[k] = faculty_weekly_hours.get(k, 0) + 1
-                faculty_daily_hours[(k, d)] = faculty_daily_hours.get((k, d), 0) + 1
-                faculty_busy_slots.add((k, d, p))
-                if subj:
-                    faculty_taught_subjects.setdefault(k, set()).add(subj)
-
-        # 2. Get all faculty from database
-        all_faculty = await ToolRegistry.get_faculty(db)
-        candidates = []
-
+        f_key = faculty_identity_key(impacted_faculty_name)
         norm_day = day.upper() if day else None
-        target_period = period if period is not None else None
-        norm_subj = subject_code.strip().upper() if subject_code else ""
+        norm_subj = subject_name_or_code.strip().upper() if subject_name_or_code else ""
 
+        candidates = []
         for member in all_faculty:
             cand_name = str(member.get("name") or "")
             cand_key = faculty_identity_key(cand_name)
@@ -126,7 +100,21 @@ class SubstituteDispatcher:
             rank = str(member.get("designation") or "Assistant Professor")
             max_weekly = ConstraintRules.get_max_faculty_hours(rank)
             cur_weekly = faculty_weekly_hours.get(cand_key, 0)
-            cur_daily = faculty_daily_hours.get((cand_key, norm_day), 0) if norm_day else 0
+            if cand_key not in faculty_weekly_hours:
+                for k in (cand_name, cand_name.lower(), cand_name.replace("Dr.", "").strip().lower()):
+                    if k in faculty_weekly_hours:
+                        cur_weekly = faculty_weekly_hours[k]
+                        break
+
+            cur_daily = 0
+            if norm_day:
+                for k in (cand_key, cand_name, cand_name.lower(), cand_name.replace("Dr.", "").strip().lower()):
+                    if (k, norm_day) in faculty_daily_hours:
+                        cur_daily = faculty_daily_hours[(k, norm_day)]
+                        break
+                    if (k, norm_day.lower()) in faculty_daily_hours:
+                        cur_daily = faculty_daily_hours[(k, norm_day.lower())]
+                        break
 
             # Constraint Checks
             is_busy_at_slot = False
@@ -134,7 +122,7 @@ class SubstituteDispatcher:
                 is_busy_at_slot = (cand_key, norm_day, target_period) in faculty_busy_slots
 
             has_weekly_capacity = (cur_weekly + 1) <= max_weekly
-            has_daily_capacity = (cur_daily + 1) <= 5
+            has_daily_capacity = (cur_daily + 1) <= ConstraintRules.get_faculty_daily_cap()
 
             is_eligible = (not is_busy_at_slot) and has_weekly_capacity and has_daily_capacity
 
@@ -187,6 +175,72 @@ class SubstituteDispatcher:
 
         # Rank candidates: eligible candidates first by suitability_score descending, then ineligible
         candidates.sort(key=lambda c: (1 if c.get("is_eligible") else 0, float(c.get("suitability_score", 0.0))), reverse=True)
+        return candidates
+
+    @staticmethod
+    async def find_candidate_substitutes(
+        db: AsyncSession,
+        faculty_name: str,
+        day: Optional[str] = None,
+        period: Optional[int] = None,
+        subject_code: Optional[str] = None,
+        version_id: int = 5
+    ) -> Dict[str, Any]:
+        """
+        Finds and ranks candidate substitute instructors for an impacted slot or general schedule.
+        Enforces:
+        - HC-02: Zero double-booking at (day, period)
+        - SC-01 / HC-11: Weekly AICTE rank workload caps (Prof 12h, Assoc 14h, Asst 16h)
+        - SC-02: Daily teaching cap (max 5 classes/day)
+        """
+        start_time = time.time()
+        tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+        all_entries = tt_res.get("entries", [])
+        f_key = faculty_identity_key(faculty_name)
+
+        # 1. Compute current workload metrics across all faculty
+        faculty_weekly_hours: Dict[str, int] = {}
+        faculty_daily_hours: Dict[Tuple[str, str], int] = {}
+        faculty_busy_slots: Set[Tuple[str, str, int]] = set()
+        faculty_taught_subjects: Dict[str, Set[str]] = {}
+
+        for e in all_entries:
+            d = str(e.get("day", "")).upper()
+            p = int(e.get("period", 1))
+            subj = str(e.get("subject") or e.get("subjectCode") or "").strip().upper()
+            facs = e.get("faculty") or e.get("facultyNames") or []
+            if isinstance(facs, str):
+                fac_list = [f.strip() for f in facs.split(",") if f.strip()]
+            else:
+                fac_list = [str(f).strip() for f in facs if str(f).strip()]
+
+            for fac in fac_list:
+                k = faculty_identity_key(fac)
+                if not k:
+                    continue
+                faculty_weekly_hours[k] = faculty_weekly_hours.get(k, 0) + 1
+                faculty_daily_hours[(k, d)] = faculty_daily_hours.get((k, d), 0) + 1
+                faculty_busy_slots.add((k, d, p))
+                if subj:
+                    faculty_taught_subjects.setdefault(k, set()).add(subj)
+
+        # 2. Get all faculty from database
+        all_faculty = await ToolRegistry.get_faculty(db)
+        norm_day = day.upper() if day else None
+        target_period = period if period is not None else None
+        norm_subj = subject_code.strip().upper() if subject_code else ""
+
+        candidates = SubstituteDispatcher.rank_substitute_candidates(
+            all_faculty=all_faculty,
+            impacted_faculty_name=faculty_name,
+            subject_name_or_code=norm_subj,
+            day=norm_day,
+            target_period=target_period,
+            faculty_weekly_hours=faculty_weekly_hours,
+            faculty_daily_hours=faculty_daily_hours,
+            faculty_busy_slots=faculty_busy_slots,
+            faculty_taught_subjects=faculty_taught_subjects,
+        )
 
         # --- Laya System 1: Contextual Final Candidate Selection (Laya_System1 §3) ---
         # Mathematical pre-filtering above produces a ranked list; Laya selects the

@@ -38,6 +38,7 @@ class ConstraintContextService:
     _leadership_faculty: Set[str] = set()
     _faculty_workload_caps: Dict[str, int] = {}
     _slot_locks: List[Dict[str, Any]] = []
+    _constraints_by_code: Dict[str, Dict[str, Any]] = {}
 
     @classmethod
     def invalidate_cache(cls) -> None:
@@ -45,9 +46,9 @@ class ConstraintContextService:
         cls._cache_valid = False
 
     @classmethod
-    async def refresh_if_needed(cls, db: Optional[AsyncSession] = None) -> None:
-        """Loads all data from PostgreSQL tables if cache is cold."""
-        if cls._cache_valid:
+    async def refresh_if_needed(cls, db: Optional[AsyncSession] = None, force: bool = False) -> None:
+        """Loads all data from PostgreSQL tables if cache is cold or force is True."""
+        if cls._cache_valid and not force:
             return
 
         if db is not None:
@@ -199,11 +200,40 @@ class ConstraintContextService:
                 for l in locks
             ]
 
+            # 7. Constraint Definitions (Dynamic Weights, Active Flags, and Parameters from Database)
+            try:
+                from app.models.constraint_definition import ConstraintDefinition
+                import json
+                c_stmt = select(ConstraintDefinition)
+                res_c = await session.execute(c_stmt)
+                defs = res_c.scalars().all()
+                c_map = {}
+                for d in defs:
+                    params = {}
+                    if d.parameters:
+                        try:
+                            params = json.loads(d.parameters)
+                        except Exception:
+                            params = {}
+                    c_map[d.code.upper()] = {
+                        "code": d.code.upper(),
+                        "name": d.name,
+                        "type": d.type,
+                        "category": d.category,
+                        "weight": d.weight,
+                        "is_active": d.is_active,
+                        "is_locked": d.is_locked,
+                        "parameters": params,
+                    }
+                cls._constraints_by_code = c_map
+            except Exception as ce:
+                logger.warning("Failed to load constraint_definitions: %s", ce)
+
             cls._cache_valid = True
             logger.info(
-                "ConstraintContextService: Loaded %d classrooms, %d labs, %d anchors, %d combined cohorts, %d slot locks from PostgreSQL.",
+                "ConstraintContextService: Loaded %d classrooms, %d labs, %d anchors, %d combined cohorts, %d slot locks, %d constraints from PostgreSQL.",
                 len(cls._classroom_rooms), len(cls._lab_rooms), len(cls._section_anchor_rooms),
-                len(cls._combined_cohorts), len(cls._slot_locks)
+                len(cls._combined_cohorts), len(cls._slot_locks), len(cls._constraints_by_code)
             )
         except Exception as ex:
             logger.warning("ConstraintContextService: Failed to query database, using fallbacks: %s", ex)
@@ -278,3 +308,137 @@ class ConstraintContextService:
     @classmethod
     def get_slot_locks(cls) -> List[Dict[str, Any]]:
         return cls._slot_locks
+
+    @classmethod
+    def get_all_constraints(cls) -> Dict[str, Dict[str, Any]]:
+        return cls._constraints_by_code
+
+    @classmethod
+    def get_year_daily_caps(cls) -> Dict[str, int]:
+        """
+        Dynamically fetches Year Daily Caps from QUOTA-01, QUOTA-02, QUOTA-03, and HC-12.
+        Falls back to canonical defaults {"II": 6, "III": 8, "IV": 7}.
+        """
+        caps = {"II": 6, "III": 8, "IV": 7}
+        # Check QUOTA-01..03
+        q1 = cls.get_constraint_parameters("QUOTA-01")
+        if "daily_cap" in q1:
+            caps["II"] = int(q1["daily_cap"])
+        q2 = cls.get_constraint_parameters("QUOTA-02")
+        if "daily_cap" in q2:
+            caps["III"] = int(q2["daily_cap"])
+        q3 = cls.get_constraint_parameters("QUOTA-03")
+        if "daily_cap" in q3:
+            caps["IV"] = int(q3["daily_cap"])
+
+        # Check HC-12 parameters as alternate override
+        hc12 = cls.get_constraint_parameters("HC-12")
+        if "year_2_daily_cap" in hc12:
+            caps["II"] = int(hc12["year_2_daily_cap"])
+        if "year_3_daily_cap" in hc12:
+            caps["III"] = int(hc12["year_3_daily_cap"])
+        if "year_4_daily_cap" in hc12:
+            caps["IV"] = int(hc12["year_4_daily_cap"])
+        return caps
+
+    @classmethod
+    def get_faculty_daily_cap(cls) -> int:
+        """
+        Dynamically fetches the hard daily teaching cap for instructors.
+        Checked from SC-02 / HC-09 parameter 'max_daily_classes', default 5.
+        """
+        p_sc02 = cls.get_constraint_parameters("SC-02")
+        if "max_daily_classes" in p_sc02:
+            return int(p_sc02["max_daily_classes"])
+        p_hc09 = cls.get_constraint_parameters("HC-09")
+        if "max_daily_classes" in p_hc09:
+            return int(p_hc09["max_daily_classes"])
+        return 5
+
+    @classmethod
+    def get_faculty_fatigue_threshold(cls) -> int:
+        """
+        Dynamically fetches the soft daily fatigue threshold for instructors.
+        Checked from SC-02 parameter 'fatigue_threshold', default 4.
+        """
+        p_sc02 = cls.get_constraint_parameters("SC-02")
+        if "fatigue_threshold" in p_sc02:
+            return int(p_sc02["fatigue_threshold"])
+        return 4
+
+    @classmethod
+    def get_minors_honors_config(cls) -> Dict[str, Any]:
+        """
+        Dynamically fetches the allowed days and periods for Minors/Honors slots from HC-09.
+        Default: primary_slot and secondary_slot (THU, MON) or days config.
+        """
+        p_hc09 = cls.get_constraint_parameters("HC-09")
+        days = []
+        periods = []
+        if "primary_slot" in p_hc09 and isinstance(p_hc09["primary_slot"], dict):
+            days.append(p_hc09["primary_slot"].get("day", "THU"))
+            periods.extend(p_hc09["primary_slot"].get("periods", [7, 8]))
+        if "secondary_slot" in p_hc09 and isinstance(p_hc09["secondary_slot"], dict):
+            days.append(p_hc09["secondary_slot"].get("day", "MON"))
+            periods.extend(p_hc09["secondary_slot"].get("periods", [7, 8]))
+        if not days:
+            days = p_hc09.get("days", ["THU", "MON"])
+        if not periods:
+            periods = p_hc09.get("periods", [7, 8])
+        return {"days": [str(d).upper() for d in days], "periods": [int(p) for p in sorted(set(periods))]}
+
+    @classmethod
+    def get_slel_config(cls) -> Dict[str, Any]:
+        """
+        Dynamically fetches the allowed slots for 4th-Year Self/Experiential Learning from HC-10.
+        Default: weekday morning periods [1, 2], saturday periods [6, 7, 8].
+        """
+        p_hc10 = cls.get_constraint_parameters("HC-10")
+        periods = p_hc10.get("periods", [1, 2])
+        sat_periods = p_hc10.get("sat_periods", [6, 7, 8])
+        return {"periods": [int(p) for p in periods], "sat_periods": [int(p) for p in sat_periods]}
+
+    @classmethod
+    def get_ghost_booking_config(cls) -> Dict[str, Any]:
+        """
+        Dynamically fetches ghost booking reclaim parameters from VENUE-04.
+        Default: headcount < 5, elapsed >= 10 mins, confidence_gate 0.92.
+        """
+        p_v04 = cls.get_constraint_parameters("VENUE-04")
+        return {
+            "headcount_threshold": int(p_v04.get("headcount_threshold", 5)),
+            "elapsed_minutes_threshold": float(p_v04.get("elapsed_minutes_threshold", 10.0)),
+            "confidence_gate": float(p_v04.get("confidence_gate", 0.92)),
+        }
+
+    @classmethod
+    def get_constraint_rule(cls, code: str) -> Optional[Dict[str, Any]]:
+        return cls._constraints_by_code.get(code.upper())
+
+    @classmethod
+    def is_constraint_active(cls, code: str, default: bool = True) -> bool:
+        rule = cls._constraints_by_code.get(code.upper())
+        if rule is not None:
+            return rule.get("is_active", default)
+        return default
+
+    @classmethod
+    def get_constraint_weight(cls, code: str, default: int = 1000) -> int:
+        rule = cls._constraints_by_code.get(code.upper())
+        if rule is not None:
+            w = rule.get("weight")
+            if w is not None:
+                try:
+                    return int(w)
+                except (ValueError, TypeError):
+                    return default
+        return default
+
+    @classmethod
+    def get_constraint_parameters(cls, code: str) -> Dict[str, Any]:
+        rule = cls._constraints_by_code.get(code.upper())
+        if rule is not None:
+            return rule.get("parameters", {})
+        return {}
+
+

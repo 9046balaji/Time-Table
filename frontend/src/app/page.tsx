@@ -140,6 +140,12 @@ export default function DashboardPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
+              href="/constraints"
+              className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-white font-black px-3.5 py-2 rounded-xl text-xs shadow-md transition-all cursor-pointer shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-cyan-200" /> Rules Engine
+            </Link>
+            <Link
               href="/ai-scheduler"
               className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black px-3.5 py-2 rounded-xl text-xs shadow-md transition-all cursor-pointer shrink-0"
             >

@@ -94,6 +94,11 @@ class LearnedLNSRepairSolver:
                 if f_extra and str(f_extra).strip():
                     blocked_fac_slots.add((d, p, str(f_extra).strip()))
 
+        # Dynamically read displacement weights from constraint configuration
+        weight_day_shift = ConstraintRules.get_constraint_weight("SC-04", default=cls.WEIGHT_DAY_SHIFT)
+        weight_period_delta = ConstraintRules.get_constraint_weight("SC-10", default=cls.WEIGHT_PERIOD_DELTA)
+        weight_room_change = ConstraintRules.get_constraint_weight("SC-05", default=cls.WEIGHT_ROOM_CHANGE)
+
         # 3. Decision variables for active entries
         displacement_penalties = []
         assignment_vars: Dict[Tuple[str, str, int, str], cp_model.IntVar] = {}
@@ -164,11 +169,11 @@ class LearnedLNSRepairSolver:
                         # Calculate minimal displacement penalty
                         disp_cost = 0
                         if d != orig_d:
-                            disp_cost += cls.WEIGHT_DAY_SHIFT
+                            disp_cost += weight_day_shift
                         if p != orig_p:
-                            disp_cost += abs(p - orig_p) * cls.WEIGHT_PERIOD_DELTA
+                            disp_cost += abs(p - orig_p) * weight_period_delta
                         if r_code != orig_r:
-                            disp_cost += cls.WEIGHT_ROOM_CHANGE
+                            disp_cost += weight_room_change
 
                         displacement_penalties.append(var * disp_cost)
 

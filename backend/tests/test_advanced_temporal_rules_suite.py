@@ -259,8 +259,8 @@ class TestConflictCheckerExtendedRules:
     def test_conflict_checker_clean_extended_rules(self):
         slots = [
             {"day": "MON", "period": 3, "room": "NB607", "section": "II AIML-A", "subject_code": "DBMS", "faculty": "Dr. D. Venkatesulu"},
-            {"day": "MON", "period": 6, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
-            {"day": "MON", "period": 7, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
+            {"day": "TUE", "period": 6, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
+            {"day": "TUE", "period": 7, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
         ]
         checker = ConflictChecker()
         report = checker.detect(slots, check_extended_rules=True)

@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Calendar, Upload, Settings, Download, Cpu, User, Sparkles, Bot, BarChart3 } from 'lucide-react';
+import { LayoutDashboard, Calendar, Upload, Settings, Download, Cpu, User, Sparkles, Bot, BarChart3, ShieldCheck } from 'lucide-react';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
 
 const NAV_ITEMS = [
@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { href: '/schedule', label: 'Schedule Workbench', icon: Calendar },
   { href: '/ai-scheduler', label: 'AI Draft Generator', icon: Sparkles },
   { href: '/agent', label: '7-Agent Policy Studio', icon: Bot },
+  { href: '/constraints', label: 'Rules & Constraints Engine', icon: ShieldCheck },
   { href: '/configure', label: 'Data Management', icon: Settings },
   { href: '/import', label: 'Import Excel', icon: Upload },
   { href: '/export', label: 'Export Options', icon: Download },

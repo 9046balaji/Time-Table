@@ -1,0 +1,1361 @@
+'use client';
+
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import Link from 'next/link';
+import {
+  Shield,
+  Lock,
+  Unlock,
+  Sliders,
+  Plus,
+  RotateCcw,
+  Search,
+  Filter,
+  CheckCircle2,
+  AlertTriangle,
+  Info,
+  Edit3,
+  Trash2,
+  Save,
+  X,
+  Sparkles,
+  Layers,
+  Building2,
+  UserCheck,
+  Clock,
+  BookOpen,
+  ArrowLeft,
+  Settings,
+  HelpCircle,
+  Download,
+  LayoutGrid,
+  List,
+  ChevronDown,
+  ChevronUp,
+  Check,
+  Flame,
+  SlidersHorizontal,
+  RefreshCw,
+  ExternalLink,
+  Code2,
+} from 'lucide-react';
+import { constraintsApi } from '@/lib/api';
+
+export interface ConstraintItem {
+  id: number;
+  code: string;
+  name: string;
+  type: 'HARD' | 'SOFT';
+  category: string;
+  default_weight: number;
+  weight: number;
+  is_active: boolean;
+  is_locked: boolean;
+  is_custom: boolean;
+  description: string;
+  parameters: Record<string, any>;
+}
+
+export interface SummaryStats {
+  total_count: number;
+  hard_count: number;
+  soft_count: number;
+  active_count: number;
+  locked_count: number;
+  custom_count: number;
+}
+
+const CATEGORY_TABS = [
+  { id: 'ALL', label: 'All Rules' },
+  { id: 'HARD', label: 'Hard Invariants (HC)' },
+  { id: 'SOFT', label: 'Soft Preferences (SC)' },
+  { id: 'TEMPORAL_LOCK', label: 'Time & Break Grid' },
+  { id: 'FACULTY_WORKLOAD', label: 'Faculty Cadres' },
+  { id: 'SECTION_QUOTA', label: 'Section Quotas' },
+  { id: 'ROOM_EXCLUSIVITY', label: 'Room & Venue Rules' },
+  { id: 'BUILDING_TRANSIT', label: 'Building Transit' },
+  { id: 'COMBINED_COHORT', label: 'Combined Cohorts' },
+  { id: 'CUSTOM', label: 'Custom Rules' },
+];
+
+export default function ConstraintsManagementPage() {
+  const [constraints, setConstraints] = useState<ConstraintItem[]>([]);
+  const [stats, setStats] = useState<SummaryStats | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  // View Layout: 'matrix' (dense high-density table) or 'cards' (rich grid)
+  const [viewMode, setViewMode] = useState<'matrix' | 'cards'>('matrix');
+
+  // Filters & Search
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTab, setSelectedTab] = useState('ALL');
+  const [lockFilter, setLockFilter] = useState<'ALL' | 'LOCKED' | 'UNLOCKED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISABLED'>('ALL');
+
+  // Modals & Drawers
+  const [editingItem, setEditingItem] = useState<ConstraintItem | null>(null);
+  const [editParamsText, setEditParamsText] = useState<string>('{}');
+  const [unlockConfirmItem, setUnlockConfirmItem] = useState<ConstraintItem | null>(null);
+  const [showAddModal, setShowAddModal] = useState<boolean>(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
+  const [expandedParamsCode, setExpandedParamsCode] = useState<string | null>(null);
+
+  // Slider debounce ref to prevent rapid network spamming
+  const weightDebounceRef = useRef<{ [code: string]: NodeJS.Timeout }>({});
+
+  // Form State for Add New Custom Rule
+  const [newRule, setNewRule] = useState({
+    code: '',
+    name: '',
+    type: 'SOFT' as 'HARD' | 'SOFT',
+    category: 'TEMPORAL_LOCK',
+    default_weight: 50,
+    weight: 50,
+    is_active: true,
+    is_locked: false,
+    description: '',
+    parameters_json: '{\n  "threshold": 1\n}',
+  });
+
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const fetchConstraintsData = async () => {
+    try {
+      setLoading(true);
+      const [listRes, statsRes] = await Promise.all([
+        constraintsApi.list(),
+        constraintsApi.getStats(),
+      ]);
+      const listData = Array.isArray(listRes.data) ? listRes.data : [];
+      setConstraints(listData);
+      setStats(statsRes.data || null);
+    } catch (err: any) {
+      console.error('Failed to fetch constraint rules:', err);
+      showToast('Error loading constraints from database.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchConstraintsData();
+  }, []);
+
+  // Compute Filtered Rules
+  const filteredConstraints = useMemo(() => {
+    return constraints.filter((item) => {
+      // Tab Category/Type Filter
+      if (selectedTab === 'HARD' && item.type !== 'HARD') return false;
+      if (selectedTab === 'SOFT' && item.type !== 'SOFT') return false;
+      if (selectedTab === 'CUSTOM' && !item.is_custom) return false;
+      if (
+        !['ALL', 'HARD', 'SOFT', 'CUSTOM'].includes(selectedTab) &&
+        item.category !== selectedTab
+      ) {
+        return false;
+      }
+
+      // Lock State Filter
+      if (lockFilter === 'LOCKED' && !item.is_locked) return false;
+      if (lockFilter === 'UNLOCKED' && item.is_locked) return false;
+
+      // Active Status Filter
+      if (statusFilter === 'ACTIVE' && !item.is_active) return false;
+      if (statusFilter === 'DISABLED' && item.is_active) return false;
+
+      // Search Query
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const matchCode = item.code.toLowerCase().includes(q);
+        const matchName = item.name.toLowerCase().includes(q);
+        const matchDesc = (item.description || '').toLowerCase().includes(q);
+        const matchCategory = item.category.toLowerCase().includes(q);
+        const matchParams = item.parameters ? JSON.stringify(item.parameters).toLowerCase().includes(q) : false;
+        if (!matchCode && !matchName && !matchDesc && !matchCategory && !matchParams) return false;
+      }
+
+      return true;
+    });
+  }, [constraints, selectedTab, lockFilter, statusFilter, searchQuery]);
+
+  // Toggle Active Status
+  const handleToggleActive = async (item: ConstraintItem) => {
+    if (item.is_locked) {
+      setUnlockConfirmItem(item);
+      return;
+    }
+    try {
+      const updatedStatus = !item.is_active;
+      await constraintsApi.update(item.code, {
+        is_active: updatedStatus,
+        override_lock: true,
+      });
+      setConstraints((prev) =>
+        prev.map((c) => (c.code === item.code ? { ...c, is_active: updatedStatus } : c))
+      );
+      showToast(`Rule ${item.code} is now ${updatedStatus ? 'Active' : 'Disabled'}.`);
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || 'Failed to update status', 'error');
+    }
+  };
+
+  // Toggle Lock Status
+  const handleToggleLock = async (item: ConstraintItem) => {
+    if (item.is_locked) {
+      setUnlockConfirmItem(item);
+      return;
+    }
+
+    try {
+      await constraintsApi.toggleLock(item.code, true, 'Institutional governance lock');
+      setConstraints((prev) =>
+        prev.map((c) => (c.code === item.code ? { ...c, is_locked: true } : c))
+      );
+      showToast(`Rule ${item.code} is now LOCKED as an institutional invariant.`);
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || 'Failed to lock constraint', 'error');
+    }
+  };
+
+  const confirmUnlock = async () => {
+    if (!unlockConfirmItem) return;
+    try {
+      await constraintsApi.toggleLock(unlockConfirmItem.code, false, 'User confirmed unlock override');
+      setConstraints((prev) =>
+        prev.map((c) => (c.code === unlockConfirmItem.code ? { ...c, is_locked: false } : c))
+      );
+      showToast(`Rule ${unlockConfirmItem.code} unlocked. Modifications are now permitted.`, 'info');
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || 'Failed to unlock constraint', 'error');
+    } finally {
+      setUnlockConfirmItem(null);
+    }
+  };
+
+  // Debounced Weight Slider Change
+  const handleWeightChange = (item: ConstraintItem, newWeight: number) => {
+    // 1. Instant local state update for 60fps slider motion
+    setConstraints((prev) =>
+      prev.map((c) => (c.code === item.code ? { ...c, weight: newWeight } : c))
+    );
+
+    // 2. Clear existing timer and debounce backend write
+    if (weightDebounceRef.current[item.code]) {
+      clearTimeout(weightDebounceRef.current[item.code]);
+    }
+
+    weightDebounceRef.current[item.code] = setTimeout(async () => {
+      try {
+        await constraintsApi.update(item.code, {
+          weight: newWeight,
+          override_lock: !item.is_locked,
+        });
+      } catch (err: any) {
+        showToast(err.response?.data?.detail || 'Failed to update weight', 'error');
+      }
+    }, 300);
+  };
+
+  // Open Edit Modal with Fresh JSON String State
+  const handleOpenEditModal = (item: ConstraintItem) => {
+    setEditingItem({ ...item });
+    setEditParamsText(JSON.stringify(item.parameters || {}, null, 2));
+  };
+
+  // Save Modal Edit
+  const handleSaveModalEdit = async () => {
+    if (!editingItem) return;
+
+    let parsedParameters = {};
+    try {
+      parsedParameters = JSON.parse(editParamsText);
+    } catch {
+      showToast('Invalid JSON syntax in Parameters editor.', 'error');
+      return;
+    }
+
+    try {
+      setSaving(true);
+      await constraintsApi.update(editingItem.code, {
+        name: editingItem.name,
+        type: editingItem.type,
+        category: editingItem.category,
+        weight: editingItem.weight,
+        is_active: editingItem.is_active,
+        description: editingItem.description,
+        parameters: parsedParameters,
+        override_lock: true,
+      });
+      showToast(`Saved changes for rule ${editingItem.code}.`);
+      setEditingItem(null);
+      fetchConstraintsData();
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || 'Failed to save constraint changes', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Add Custom Rule Submit
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRule.code || !newRule.name) {
+      showToast('Rule code and name are required.', 'error');
+      return;
+    }
+
+    let parsedParams = {};
+    try {
+      parsedParams = JSON.parse(newRule.parameters_json);
+    } catch {
+      showToast('Invalid JSON format in parameters payload.', 'error');
+      return;
+    }
+
+    try {
+      setSaving(true);
+      await constraintsApi.create({
+        code: newRule.code.trim().toUpperCase(),
+        name: newRule.name.trim(),
+        type: newRule.type,
+        category: newRule.category,
+        default_weight: newRule.default_weight,
+        weight: newRule.weight,
+        is_active: newRule.is_active,
+        is_locked: newRule.is_locked,
+        is_custom: true,
+        description: newRule.description.trim(),
+        parameters: parsedParams,
+      });
+      showToast(`Created custom rule ${newRule.code}.`);
+      setShowAddModal(false);
+      setNewRule({
+        code: '',
+        name: '',
+        type: 'SOFT',
+        category: 'TEMPORAL_LOCK',
+        default_weight: 50,
+        weight: 50,
+        is_active: true,
+        is_locked: false,
+        description: '',
+        parameters_json: '{\n  "threshold": 1\n}',
+      });
+      fetchConstraintsData();
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || 'Failed to create rule', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Delete Custom Rule
+  const handleDeleteCustom = async (item: ConstraintItem) => {
+    if (!confirm(`Are you sure you want to delete custom rule ${item.code}?`)) return;
+    try {
+      await constraintsApi.deleteCustom(item.code);
+      showToast(`Deleted custom rule ${item.code}.`);
+      fetchConstraintsData();
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || 'Failed to delete rule', 'error');
+    }
+  };
+
+  // Reset to Baseline
+  const handleResetBaseline = async () => {
+    try {
+      setLoading(true);
+      await constraintsApi.resetBaseline();
+      showToast('Successfully synchronized all 64 institutional rules in PostgreSQL.');
+      setResetConfirmOpen(false);
+      fetchConstraintsData();
+    } catch (err: any) {
+      showToast('Failed to reset baseline rules', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Export JSON Configuration
+  const handleExportJson = () => {
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(constraints, null, 2));
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.setAttribute('href', dataStr);
+    downloadAnchor.setAttribute('download', `vfstr_constraints_config_${new Date().toISOString().split('T')[0]}.json`);
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.remove();
+    showToast('Exported constraints configuration.');
+  };
+
+  return (
+    <div className="w-full space-y-4 sm:space-y-5 font-sans">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3.5 rounded-2xl shadow-xl border transition-all animate-in slide-in-from-top-4 duration-300 ${
+            toast.type === 'error'
+              ? 'bg-rose-50 dark:bg-rose-950/90 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              : toast.type === 'info'
+              ? 'bg-amber-50 dark:bg-amber-950/90 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
+          ) : toast.type === 'info' ? (
+            <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          )}
+          <span className="text-xs sm:text-sm font-semibold">{toast.message}</span>
+        </div>
+      )}
+
+      {/* Header Breadcrumb & Actions */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs">
+        <div>
+          <div className="flex items-center gap-2 mb-1.5">
+            <Link
+              href="/settings"
+              className="p-1 px-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors inline-flex items-center gap-1.5 text-xs font-bold"
+              title="Return to System Settings"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Settings
+            </Link>
+            <span className="text-slate-400">/</span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
+              <Shield className="w-3 h-3" /> VFSTR ACSE Institutional Governance
+            </span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
+            Rules &amp; Constraints Engine
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-3xl leading-relaxed">
+            Centralized PostgreSQL repository of 64 institutional rules, weights, quotas, and CADRE limits. Evaluated directly by Google OR-Tools CP-SAT and the conflict checker.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            title="Download full rules configuration as JSON"
+          >
+            <Download className="w-3.5 h-3.5 text-slate-500" />
+            <span>Export JSON</span>
+          </button>
+
+          <button
+            onClick={() => setResetConfirmOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            title="Reset all 64 rules to baseline factory defaults"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
+            <span>Reset Baseline</span>
+          </button>
+
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Custom Rule</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Executive KPI Stats Bar */}
+      {stats && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Rules</span>
+            <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">{stats.total_count}</div>
+            <span className="text-[10px] text-slate-400 mt-0.5">PostgreSQL Registry</span>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
+            <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 uppercase tracking-wider">Hard Invariants</span>
+            <div className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1">{stats.hard_count}</div>
+            <span className="text-[10px] text-rose-500/80 mt-0.5">Zero Tolerance (HC)</span>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
+            <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Soft Preferences</span>
+            <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">{stats.soft_count}</div>
+            <span className="text-[10px] text-indigo-500/80 mt-0.5">Weighted Penalties (SC)</span>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
+            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Active Evaluated</span>
+            <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">{stats.active_count}</div>
+            <span className="text-[10px] text-emerald-500/80 mt-0.5">Enabled in Solver</span>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
+            <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider">Locked Rules</span>
+            <div className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">{stats.locked_count}</div>
+            <span className="text-[10px] text-amber-500/80 mt-0.5">Governance Locked</span>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
+            <span className="text-[11px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider">Custom Rules</span>
+            <div className="text-2xl font-black text-purple-600 dark:text-purple-400 mt-1">{stats.custom_count}</div>
+            <span className="text-[10px] text-purple-500/80 mt-0.5">User Defined</span>
+          </div>
+        </div>
+      )}
+
+      {/* Search, Filter & Layout Toolbar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search code (HC-01), rule name, category, parameters..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 pl-9 pr-8 py-2 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-slate-400"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Quick State Filters & View Switcher */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Lock Filter */}
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+              <span className="text-slate-400 font-bold">Lock:</span>
+              <select
+                value={lockFilter}
+                onChange={(e) => setLockFilter(e.target.value as any)}
+                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">All States</option>
+                <option value="LOCKED">🔒 Locked Only</option>
+                <option value="UNLOCKED">🔓 Unlocked Only</option>
+              </select>
+            </div>
+
+            {/* Status Filter */}
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+              <span className="text-slate-400 font-bold">Status:</span>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as any)}
+                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">All Status</option>
+                <option value="ACTIVE">Active Only</option>
+                <option value="DISABLED">Disabled Only</option>
+              </select>
+            </div>
+
+            {/* View Mode Toggle */}
+            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <button
+                onClick={() => setViewMode('matrix')}
+                className={`p-1.5 rounded-lg transition-all ${
+                  viewMode === 'matrix'
+                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                }`}
+                title="Dense Matrix Table View (Spreadsheet Density)"
+              >
+                <List className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setViewMode('cards')}
+                className={`p-1.5 rounded-lg transition-all ${
+                  viewMode === 'cards'
+                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                }`}
+                title="Expanded Card Grid View"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Refresh Button */}
+            <button
+              onClick={fetchConstraintsData}
+              disabled={loading}
+              className="p-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl transition-all cursor-pointer"
+              title="Reload constraints from database"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Category Tabs Pill Bar */}
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pt-1">
+          {CATEGORY_TABS.map((tab) => {
+            const count =
+              tab.id === 'ALL'
+                ? constraints.length
+                : tab.id === 'HARD'
+                ? constraints.filter((c) => c.type === 'HARD').length
+                : tab.id === 'SOFT'
+                ? constraints.filter((c) => c.type === 'SOFT').length
+                : tab.id === 'CUSTOM'
+                ? constraints.filter((c) => c.is_custom).length
+                : constraints.filter((c) => c.category === tab.id).length;
+
+            const isSelected = selectedTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setSelectedTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                  isSelected
+                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                    isSelected
+                      ? 'bg-slate-700 text-white dark:bg-slate-300 dark:text-slate-900'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main Content Area */}
+      {loading && constraints.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-12 text-center space-y-4 shadow-xs">
+          <div className="inline-block w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+          <p className="text-xs sm:text-sm text-slate-500 font-bold">Connecting to PostgreSQL and loading rules...</p>
+        </div>
+      ) : constraints.length === 0 ? (
+        /* Empty Database State with Instant One-Click Seeder */
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-8 sm:p-12 text-center space-y-4 shadow-xs">
+          <div className="w-14 h-14 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-2xl mx-auto flex items-center justify-center">
+            <Shield className="w-7 h-7" />
+          </div>
+          <h3 className="text-lg font-black text-slate-900 dark:text-white">Institutional Rules Database Is Ready</h3>
+          <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+            No constraints are currently loaded in the database table. Populate all 64 official VFSTR ACSE rules (HC-01 to HC-15, SC-01 to SC-12, Quotas, Cadres, and Building rules) with one click.
+          </p>
+          <div className="pt-2">
+            <button
+              onClick={handleResetBaseline}
+              disabled={loading}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md cursor-pointer transition-all"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Initialize 64 Institutional Rules
+            </button>
+          </div>
+        </div>
+      ) : filteredConstraints.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-10 text-center space-y-3 shadow-xs">
+          <Info className="w-9 h-9 text-slate-400 mx-auto" />
+          <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">No Matching Constraints</h3>
+          <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            No rules match the current search query or filter selection. Try clearing your search or switching tabs.
+          </p>
+          <button
+            onClick={() => {
+              setSearchQuery('');
+              setSelectedTab('ALL');
+              setLockFilter('ALL');
+              setStatusFilter('ALL');
+            }}
+            className="text-xs text-blue-600 dark:text-blue-400 font-bold hover:underline"
+          >
+            Clear All Filters
+          </button>
+        </div>
+      ) : viewMode === 'matrix' ? (
+        /* HIGH-DENSITY MATRIX TABLE VIEW (100% Full Width) */
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 font-black uppercase text-[10px] tracking-wider">
+                  <th className="py-3 px-3.5">Code</th>
+                  <th className="py-3 px-3.5">Rule Name &amp; Description</th>
+                  <th className="py-3 px-2.5">Type</th>
+                  <th className="py-3 px-3">Category</th>
+                  <th className="py-3 px-3.5 text-center">Penalty Weight</th>
+                  <th className="py-3 px-2.5 text-center">Status</th>
+                  <th className="py-3 px-2.5 text-center">Lock</th>
+                  <th className="py-3 px-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium">
+                {filteredConstraints.map((item) => {
+                  const isHard = item.type === 'HARD';
+                  const isExpanded = expandedParamsCode === item.code;
+                  const hasParams = item.parameters && Object.keys(item.parameters).length > 0;
+
+                  return (
+                    <React.Fragment key={item.code}>
+                      <tr
+                        className={`hover:bg-blue-50/30 dark:hover:bg-slate-800/40 transition-colors ${
+                          !item.is_active ? 'opacity-50' : ''
+                        }`}
+                      >
+                        {/* Code */}
+                        <td className="py-2.5 px-3.5 align-top whitespace-nowrap">
+                          <span
+                            className={`font-mono text-xs font-black px-2 py-0.5 rounded-lg border ${
+                              isHard
+                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                            }`}
+                          >
+                            {item.code}
+                          </span>
+                          {item.is_custom && (
+                            <span className="block mt-0.5 text-[9px] font-bold text-purple-600 dark:text-purple-400">
+                              CUSTOM
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Rule Name & Description */}
+                        <td className="py-2.5 px-3.5 align-top">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm">
+                              {item.name}
+                            </span>
+                            {hasParams && (
+                              <button
+                                onClick={() => setExpandedParamsCode(isExpanded ? null : item.code)}
+                                className="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline flex items-center gap-0.5 cursor-pointer"
+                                title="View JSON parameters"
+                              >
+                                {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                <span>{Object.keys(item.parameters).length} params</span>
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                            {item.description || 'Institutional constraint formulation.'}
+                          </p>
+                        </td>
+
+                        {/* Type */}
+                        <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
+                              isHard
+                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                            }`}
+                          >
+                            {item.type}
+                          </span>
+                        </td>
+
+                        {/* Category */}
+                        <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200/50 dark:border-slate-700">
+                            {item.category.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+
+                        {/* Weight Slider / Display */}
+                        <td className="py-2.5 px-3.5 align-top whitespace-nowrap text-center">
+                          {isHard ? (
+                            <span className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
+                              {item.weight} (Hard)
+                            </span>
+                          ) : (
+                            <div className="inline-flex items-center gap-2">
+                              <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                step="5"
+                                value={item.weight}
+                                disabled={item.is_locked}
+                                onChange={(e) => handleWeightChange(item, parseInt(e.target.value))}
+                                className="w-20 sm:w-24 accent-indigo-600 cursor-pointer disabled:opacity-40"
+                              />
+                              <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 w-8 text-right">
+                                {item.weight}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Status Active Toggle */}
+                        <td className="py-2.5 px-2.5 align-top whitespace-nowrap text-center">
+                          <button
+                            onClick={() => handleToggleActive(item)}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                              item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                            }`}
+                            title={item.is_active ? 'Active in solver. Click to disable.' : 'Disabled in solver. Click to enable.'}
+                          >
+                            <span
+                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                                item.is_active ? 'translate-x-4' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </td>
+
+                        {/* Lock Button */}
+                        <td className="py-2.5 px-2.5 align-top whitespace-nowrap text-center">
+                          <button
+                            onClick={() => handleToggleLock(item)}
+                            className={`p-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1 ${
+                              item.is_locked
+                                ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-100'
+                                : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
+                            }`}
+                            title={item.is_locked ? 'Locked Rule. Click to request unlock.' : 'Unlocked Rule. Click to lock.'}
+                          >
+                            {item.is_locked ? (
+                              <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                            ) : (
+                              <Unlock className="w-3.5 h-3.5 text-slate-400" />
+                            )}
+                          </button>
+                        </td>
+
+                        {/* Actions */}
+                        <td className="py-2.5 px-3.5 align-top whitespace-nowrap text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => handleOpenEditModal(item)}
+                              className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors cursor-pointer"
+                              title="Edit rule specifications"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            {item.is_custom && (
+                              <button
+                                onClick={() => handleDeleteCustom(item)}
+                                className="p-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 rounded-lg transition-colors cursor-pointer"
+                                title="Delete custom rule"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+
+                      {/* Collapsible Parameters Sub-row */}
+                      {isExpanded && hasParams && (
+                        <tr className="bg-slate-50/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800">
+                          <td colSpan={8} className="p-3 pl-10">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                                <Code2 className="w-3 h-3 text-blue-500" /> Parameters:
+                              </span>
+                              {Object.entries(item.parameters).map(([k, v]) => (
+                                <span
+                                  key={k}
+                                  className="text-[11px] font-mono bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 shadow-2xs"
+                                >
+                                  <span className="text-slate-400">{k}:</span>{' '}
+                                  <strong className="text-blue-600 dark:text-blue-400">
+                                    {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                                  </strong>
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        /* EXPANDED CARDS GRID VIEW */
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {filteredConstraints.map((item) => {
+            const isHard = item.type === 'HARD';
+            const hasParams = item.parameters && Object.keys(item.parameters).length > 0;
+
+            return (
+              <div
+                key={item.code}
+                className={`bg-white dark:bg-slate-900 rounded-2xl border transition-all duration-200 flex flex-col justify-between p-4 shadow-xs ${
+                  !item.is_active
+                    ? 'border-slate-200 dark:border-slate-800 opacity-60'
+                    : isHard
+                    ? 'border-rose-200 dark:border-rose-900/40 hover:border-rose-300'
+                    : 'border-indigo-200 dark:border-indigo-900/40 hover:border-indigo-300'
+                }`}
+              >
+                <div className="space-y-2.5">
+                  {/* Header Badges */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`font-mono text-xs font-black px-2.5 py-1 rounded-xl border ${
+                          isHard
+                            ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                            : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                        }`}
+                      >
+                        {item.code}
+                      </span>
+
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
+                          isHard
+                            ? 'bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                            : 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                        }`}
+                      >
+                        {item.type}
+                      </span>
+
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
+                        {item.category.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+
+                    {/* Lock Button */}
+                    <button
+                      onClick={() => handleToggleLock(item)}
+                      className={`p-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                        item.is_locked
+                          ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
+                      }`}
+                      title={item.is_locked ? 'Locked Rule. Click to unlock.' : 'Unlocked Rule. Click to lock.'}
+                    >
+                      {item.is_locked ? (
+                        <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      ) : (
+                        <Unlock className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Title & Description */}
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900 dark:text-white leading-snug">
+                      {item.name}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+                      {item.description || 'Institutional constraint formulation.'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Parameters & Controls */}
+                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  {/* Weight Adjustment */}
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-slate-500 font-bold">Weight:</span>
+                    {isHard ? (
+                      <span className="font-mono text-xs font-black text-rose-600 dark:text-rose-400">
+                        {item.weight} (Hard)
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          step="5"
+                          value={item.weight}
+                          disabled={item.is_locked}
+                          onChange={(e) => handleWeightChange(item, parseInt(e.target.value))}
+                          className="w-24 accent-indigo-600 cursor-pointer disabled:opacity-40"
+                        />
+                        <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 w-6 text-right">
+                          {item.weight}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Parameters Preview */}
+                  {hasParams && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {Object.entries(item.parameters).map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="text-[10px] font-mono bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700"
+                        >
+                          {k}: <strong className="text-slate-800 dark:text-slate-200">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Footer Actions */}
+                  <div className="flex items-center justify-between pt-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => handleToggleActive(item)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                          item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                            item.is_active ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                      <span className="text-[11px] font-bold text-slate-500">
+                        {item.is_active ? 'Active' : 'Disabled'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => handleOpenEditModal(item)}
+                        className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl transition-colors cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      {item.is_custom && (
+                        <button
+                          onClick={() => handleDeleteCustom(item)}
+                          className="p-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-xl transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* EDIT CONSTRAINT MODAL */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-xl w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono text-xs font-black px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                  {editingItem.code}
+                </span>
+                <h3 className="font-black text-base text-slate-900 dark:text-white">Edit Rule Specifications</h3>
+              </div>
+              <button
+                onClick={() => setEditingItem(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Rule Name</label>
+                <input
+                  type="text"
+                  value={editingItem.name}
+                  onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  value={editingItem.description}
+                  onChange={(e) => setEditingItem({ ...editingItem, description: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Penalty Weight</label>
+                  <input
+                    type="number"
+                    value={editingItem.weight}
+                    onChange={(e) => setEditingItem({ ...editingItem, weight: parseInt(e.target.value) || 0 })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Category</label>
+                  <input
+                    type="text"
+                    value={editingItem.category}
+                    onChange={(e) => setEditingItem({ ...editingItem, category: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
+                  <span>Parameters (JSON Format)</span>
+                  <span className="text-[10px] text-slate-400 font-normal">Valid JSON dictionary required</span>
+                </label>
+                <textarea
+                  rows={4}
+                  value={editParamsText}
+                  onChange={(e) => setEditParamsText(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-[11px]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSaveModalEdit}
+                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+              >
+                {saving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* UNLOCK CONFIRMATION MODAL */}
+      {unlockConfirmItem && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 rounded-xl flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-sm text-slate-900 dark:text-white">Unlock Institutional Rule?</h3>
+                <span className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">{unlockConfirmItem.code}</span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              <strong>{unlockConfirmItem.name}</strong> is currently protected as a locked institutional invariant. Unlocking allows modifying its penalty weight and active status in the solver.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                onClick={() => setUnlockConfirmItem(null)}
+                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+              >
+                Keep Locked
+              </button>
+              <button
+                onClick={confirmUnlock}
+                className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+              >
+                Confirm Unlock Override
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RESET BASELINE CONFIRMATION MODAL */}
+      {resetConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-rose-50 dark:bg-rose-950 text-rose-600 dark:text-rose-400 rounded-xl flex items-center justify-center shrink-0">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-sm text-slate-900 dark:text-white">Reset to 64 Baseline Rules?</h3>
+                <span className="text-xs text-rose-500 font-bold">Synchronize with Official ACSE Specification</span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              This will reset all 64 institutional rules in PostgreSQL to their factory weights, categories, parameters, and lock states. Any custom rules you added will remain untouched.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                onClick={() => setResetConfirmOpen(false)}
+                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleResetBaseline}
+                disabled={loading}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+              >
+                {loading ? 'Resetting...' : 'Yes, Reset Baseline'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADD CUSTOM RULE MODAL */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateRule}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-xl w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 rounded-lg">
+                  <Plus className="w-4 h-4" />
+                </div>
+                <h3 className="font-black text-base text-slate-900 dark:text-white">Add New Custom Constraint Rule</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Rule Code (e.g. CUSTOM-01)</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="CUSTOM-01"
+                    value={newRule.code}
+                    onChange={(e) => setNewRule({ ...newRule, code: e.target.value.toUpperCase() })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Constraint Type</label>
+                  <select
+                    value={newRule.type}
+                    onChange={(e) => setNewRule({ ...newRule, type: e.target.value as any })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white cursor-pointer"
+                  >
+                    <option value="SOFT">SOFT (Weighted Penalty)</option>
+                    <option value="HARD">HARD (Zero Tolerance)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Rule Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Special Guest Lecture Friday Lock"
+                  value={newRule.name}
+                  onChange={(e) => setNewRule({ ...newRule, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Category</label>
+                  <select
+                    value={newRule.category}
+                    onChange={(e) => setNewRule({ ...newRule, category: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white cursor-pointer"
+                  >
+                    <option value="TEMPORAL_LOCK">TEMPORAL_LOCK</option>
+                    <option value="FACULTY_WORKLOAD">FACULTY_WORKLOAD</option>
+                    <option value="SECTION_QUOTA">SECTION_QUOTA</option>
+                    <option value="ROOM_EXCLUSIVITY">ROOM_EXCLUSIVITY</option>
+                    <option value="BUILDING_TRANSIT">BUILDING_TRANSIT</option>
+                    <option value="CUSTOM">CUSTOM</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Weight Penalty</label>
+                  <input
+                    type="number"
+                    value={newRule.weight}
+                    onChange={(e) => setNewRule({ ...newRule, weight: parseInt(e.target.value) || 0, default_weight: parseInt(e.target.value) || 0 })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  placeholder="Explain why this rule exists and when it triggers..."
+                  value={newRule.description}
+                  onChange={(e) => setNewRule({ ...newRule, description: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Parameters (JSON format)</label>
+                <textarea
+                  rows={3}
+                  value={newRule.parameters_json}
+                  onChange={(e) => setNewRule({ ...newRule, parameters_json: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-[11px] text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+              >
+                {saving ? 'Creating...' : 'Register Rule in Database'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

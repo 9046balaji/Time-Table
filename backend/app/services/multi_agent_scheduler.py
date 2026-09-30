@@ -182,22 +182,24 @@ class FacultyWorkloadAgent:
                     suggested_action="Re-assign one section to an alternate time or co-faculty."
                 ))
 
-        # Audit Daily Teaching Cap (HC-09 / SC-02: max 4-5 classes/day)
+        # Audit Daily Teaching Cap (HC-09 / SC-02: dynamically configured)
+        daily_cap = ConstraintRules.get_faculty_daily_cap()
+        fatigue_threshold = ConstraintRules.get_faculty_fatigue_threshold()
         for (f_key, day), d_hours in faculty_daily_hours.items():
-            if d_hours > 5:
+            if d_hours > daily_cap:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="HC-09_DAILY_CAP",
                     severity="HARD_VETO",
-                    message=f"Faculty {f_key} exceeds hard daily teaching cap ({d_hours} hours on {day} > 5h max).",
+                    message=f"Faculty {f_key} exceeds hard daily teaching cap ({d_hours} hours on {day} > {daily_cap}h max).",
                     suggested_action="Shift one lecture to a lighter day."
                 ))
-            elif d_hours > 4:
+            elif d_hours > fatigue_threshold:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="SC-02_DAILY_FATIGUE",
                     severity="SOFT_PENALTY",
-                    message=f"Faculty {f_key} has heavy daily teaching load ({d_hours} hours on {day}).",
+                    message=f"Faculty {f_key} has heavy daily teaching load ({d_hours} hours on {day} > {fatigue_threshold}h).",
                     suggested_action="Redistribute to improve daily pedagogical balance."
                 ))
 
@@ -379,18 +381,20 @@ class TemporalFlowAgent:
                 suggested_action="Compact class schedules to eliminate isolated downtime."
             ))
 
-        # Check Late Afternoon Load (SC-07 policy: P7-P8 <= 40%)
-        p78_slots = sum(1 for s in slots if int(s.get("period", 1)) in (7, 8))
-        total_slots = max(len(slots), 1)
-        late_pct = round((p78_slots / total_slots) * 100.0, 1)
-        if late_pct > 40.0:
-            critiques.append(AgentCritique(
-                agent_name=cls.AGENT_NAME,
-                rule_id="SC-07_LATE_AFTERNOON_LOAD",
-                severity="SOFT_PENALTY",
-                message=f"Late afternoon load is {late_pct}% (Exceeds institutional policy cap of 40%).",
-                suggested_action="Shift eligible tutorial or theory sessions to morning periods."
-            ))
+        # Check Late Afternoon Load (SC-07 policy: P7-P8 <= max_late_pct)
+        if ConstraintRules.is_constraint_active("SC-07"):
+            max_late_pct = float(ConstraintRules.get_constraint_parameters("SC-07").get("max_late_pct", 40.0))
+            p78_slots = sum(1 for s in slots if int(s.get("period", 1)) in (7, 8))
+            total_slots = max(len(slots), 1)
+            late_pct = round((p78_slots / total_slots) * 100.0, 1)
+            if late_pct > max_late_pct:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="SC-07_LATE_AFTERNOON_LOAD",
+                    severity="SOFT_PENALTY",
+                    message=f"Late afternoon load is {late_pct}% (Exceeds institutional policy cap of {max_late_pct}%).",
+                    suggested_action="Shift eligible tutorial or theory sessions to morning periods."
+                ))
 
         return critiques
 
@@ -427,14 +431,25 @@ class StudentWelfareAgent:
             p = int(s.get("period", 1))
             sec_day_slots.setdefault((sec, day), []).append(p)
 
-        # Check student marathon (>7 classes on a single day without enough breaks)
+        # Check student marathon (> year daily cap on a single day)
+        year_caps = ConstraintRules.get_year_daily_caps()
         for (sec, day), p_list in sec_day_slots.items():
-            if len(p_list) > 7:
+            sec_upper = sec.upper()
+            if "IV" in sec_upper:
+                max_p = year_caps.get("IV", 7)
+            elif "III" in sec_upper:
+                max_p = year_caps.get("III", 8)
+            elif "II" in sec_upper:
+                max_p = year_caps.get("II", 6)
+            else:
+                max_p = 7
+
+            if len(p_list) > max_p:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="STUDENT_COGNITIVE_OVERLOAD",
                     severity="SOFT_PENALTY",
-                    message=f"Section {sec} has {len(p_list)} periods scheduled on {day} (> 7 periods). High cognitive fatigue.",
+                    message=f"Section {sec} has {len(p_list)} periods scheduled on {day} (> {max_p} periods cap). High cognitive fatigue.",
                     suggested_action="Distribute lectures across lighter days (e.g. Wednesday/Saturday)."
                 ))
         return critiques

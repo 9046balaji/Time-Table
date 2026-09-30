@@ -94,6 +94,10 @@ class ConflictChecker:
             return val if val is not None else default
         return getattr(slot, key, default)
 
+    def detect_conflicts(self, parsed_result: Any, check_extended_rules: bool = False) -> ClashReport:
+        """Alias for detect() for backwards and test compatibility."""
+        return self.detect(parsed_result, check_extended_rules=check_extended_rules)
+
     def detect(self, parsed_result: Any, check_extended_rules: bool = False) -> ClashReport:
         """
         Runs comprehensive hard constraint conflict detection across all slots.
@@ -127,22 +131,28 @@ class ConflictChecker:
             # ---------------------------------------------------------
             # 0. Check Break / Lunch Conflicts (HC-07)
             # ---------------------------------------------------------
-            slot_label = getattr(slot, "subject_type", "") or getattr(slot, "slot_label", "") or ""
-            if ConstraintRules.is_break_slot(period, slot_label):
-                report.break_clashes += 1
-                report.details.append(
-                    ClashDetail(
-                        clash_type="BREAK",
-                        day=day_norm,
-                        period=period,
-                        key="BREAK_SLOT",
-                        section_a=section,
-                        subject_a=subject_code,
-                        section_b="N/A",
-                        subject_b="N/A",
-                        message=f"[BREAK_CLASH] {day_norm} Period-{period} → {section} scheduled during break/lunch",
-                    )
+            if ConstraintRules.is_constraint_active("HC-07"):
+                slot_label = (
+                    self._get_attr(slot, "subject_type", "")
+                    or self._get_attr(slot, "type", "")
+                    or self._get_attr(slot, "slot_label", "")
+                    or ""
                 )
+                if ConstraintRules.is_break_slot(period, slot_label):
+                    report.break_clashes += 1
+                    report.details.append(
+                        ClashDetail(
+                            clash_type="BREAK",
+                            day=day_norm,
+                            period=period,
+                            key="BREAK_SLOT",
+                            section_a=section,
+                            subject_a=subject_code,
+                            section_b="N/A",
+                            subject_b="N/A",
+                            message=f"[BREAK_CLASH] {day_norm} Period-{period} → {section} scheduled during break/lunch",
+                        )
+                    )
 
             # ---------------------------------------------------------
             # Extended Rule Checking (HC-05, HC-06, HC-09, HC-10)
@@ -150,30 +160,31 @@ class ConflictChecker:
             if check_extended_rules:
                 room_code = ConstraintRules.normalize_string(self._get_attr(slot, "room", ""))
                 # HC-06 Room Type: Lab in classroom
-                if (subject_type in ("P", "LAB") or code_norm in ConstraintRules.LAB_SUBJECTS) and room_code in ConstraintRules.get_classroom_rooms():
-                    report.room_type_clashes += 1
-                    report.details.append(
-                        ClashDetail(
-                            clash_type="ROOM_TYPE",
-                            day=day_norm,
-                            period=period,
-                            key=room_code,
-                            section_a=section,
-                            subject_a=subject_code,
-                            section_b="N/A",
-                            subject_b="N/A",
-                            message=f"[ROOM_TYPE_CLASH] Lab subject {subject_code} scheduled in classroom {room_code}",
+                if ConstraintRules.is_constraint_active("HC-06"):
+                    if (subject_type in ("P", "LAB") or code_norm in ConstraintRules.LAB_SUBJECTS) and room_code in ConstraintRules.get_classroom_rooms():
+                        report.room_type_clashes += 1
+                        report.details.append(
+                            ClashDetail(
+                                clash_type="ROOM_TYPE",
+                                day=day_norm,
+                                period=period,
+                                key=room_code,
+                                section_a=section,
+                                subject_a=subject_code,
+                                section_b="N/A",
+                                subject_b="N/A",
+                                message=f"[ROOM_TYPE_CLASH] Lab subject {subject_code} scheduled in classroom {room_code}",
+                            )
                         )
-                    )
 
                 # HC-09 Special slots (Minors/Honors)
-                if code_norm in ("MINORSHONORS", "MINORS", "HONORS"):
-                    if not (day_norm in ("WED", "THU") and period in (7, 8)):
+                if ConstraintRules.is_constraint_active("HC-09"):
+                    if not ConstraintRules.check_minors_honors_slot_protection(day_norm, period, subject_code):
                         report.special_slot_clashes += 1
 
                 # HC-10 4th Year SL/EL block
-                if ("SL" in code_norm or "EL" in code_norm) and "IV" in section:
-                    if period not in (1, 2) and not (day_norm == "SAT" and period in (6, 7, 8)):
+                if ConstraintRules.is_constraint_active("HC-10"):
+                    if not ConstraintRules.check_4th_year_slel_slot_protection(day_norm, period, subject_code, is_4th_year="IV" in section):
                         report.special_slot_clashes += 1
 
 

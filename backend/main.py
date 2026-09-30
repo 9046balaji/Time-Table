@@ -15,6 +15,10 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as db:
         try:
             await SeedService.auto_seed_if_empty(db)
+            from app.services.constraint_service import ConstraintService
+            await ConstraintService.seed_baseline_constraints(db)
+            from app.services.constraint_context_service import ConstraintContextService
+            await ConstraintContextService.refresh_if_needed(db, force=True)
         except Exception as e:
             print(f"[Lifespan Seed Error] {e}")
 
