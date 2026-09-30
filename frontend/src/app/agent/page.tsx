@@ -45,6 +45,7 @@ export default function AgentConsolePage() {
   type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'telemetry' | 'pareto' | 'calendar';
   const [activeTab, setActiveTab] = useState<AgentWorkspaceTab>('synthesis');
   const [session, setSession] = useState<AgentSession | null>(null);
+  const [activeVersionId, setActiveVersionId] = useState<number | undefined>(undefined);
   const [originalEntries, setOriginalEntries] = useState<any[]>([]);
   const [repairedEntries, setRepairedEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,6 +96,7 @@ export default function AgentConsolePage() {
           if (Array.isArray(vList) && vList.length > 0) {
             const cur = vList.find((v: any) => v.is_active) || vList[0];
             vId = cur.id;
+            setActiveVersionId(cur.id);
           }
         }
       } catch {}
@@ -396,7 +398,7 @@ export default function AgentConsolePage() {
       {/* Tab Panel 1: 7-Agent Society Workspace */}
       {activeTab === 'synthesis' && (
         <MultiAgentSynthesisWorkspace
-          versionId={12}
+          versionId={activeVersionId}
           onSynthesisComplete={(entries) => {
             if (entries && entries.length > 0) {
               setRepairedEntries(entries);

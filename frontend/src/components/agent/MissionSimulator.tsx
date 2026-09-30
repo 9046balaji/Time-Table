@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import { getApiBaseUrl } from '@/lib/api';
 
 interface MissionSimulatorProps {
   onTriggerScenario: (scenarioType: string, targetCode?: string, affectedSections?: string[]) => Promise<void>;
@@ -6,49 +7,95 @@ interface MissionSimulatorProps {
 }
 
 export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerScenario, loading }) => {
+  const [entities, setEntities] = useState<{
+    classroom: string;
+    gpuLab: string;
+    facultyName: string;
+    yr2Sec: string;
+    yr3Secs: string[];
+    yr4Sec: string;
+  }>({
+    classroom: '604',
+    gpuLab: 'AFTF-12',
+    facultyName: 'Dr. S. Srikantha Reddy',
+    yr2Sec: 'II AIML-A',
+    yr3Secs: ['III AIML-A', 'III AIML-B'],
+    yr4Sec: 'IV AIML-A',
+  });
+
+  useEffect(() => {
+    const apiBase = getApiBaseUrl();
+    Promise.all([
+      fetch(`${apiBase}/api/v1/rooms`).then((r) => r.json()).catch(() => []),
+      fetch(`${apiBase}/api/v1/faculty`).then((r) => r.json()).catch(() => []),
+      fetch(`${apiBase}/api/v1/sections`).then((r) => r.json()).catch(() => []),
+    ]).then(([roomsData, facData, secData]) => {
+      const rooms: any[] = Array.isArray(roomsData) ? roomsData : roomsData?.items || [];
+      const facs: any[] = Array.isArray(facData) ? facData : facData?.items || [];
+      const secs: any[] = Array.isArray(secData) ? secData : secData?.items || [];
+
+      const normalRoom = rooms.find((r) => !r.gpu_capable && (r.room_type === 'CLASSROOM' || r.type === 'CLASSROOM')) || rooms[0];
+      const gpuRoom = rooms.find((r) => r.gpu_capable || (r.room_code || '').includes('AFTF') || (r.room_code || '').includes('GPU')) || rooms[1] || rooms[0];
+      const firstFac = facs[0];
+      const y2 = secs.find((s) => (s.name || '').startsWith('II ')) || secs[0];
+      const y3A = secs.find((s) => (s.name || '').startsWith('III ')) || secs[0];
+      const y3B = secs.filter((s) => (s.name || '').startsWith('III '))[1] || y3A;
+      const y4 = secs.find((s) => (s.name || '').startsWith('IV ')) || secs[0];
+
+      setEntities({
+        classroom: normalRoom?.room_code || normalRoom?.code || '604',
+        gpuLab: gpuRoom?.room_code || gpuRoom?.code || 'AFTF-12',
+        facultyName: firstFac?.name || 'Dr. S. Srikantha Reddy',
+        yr2Sec: y2?.name || 'II AIML-A',
+        yr3Secs: [y3A?.name || 'III AIML-A', y3B?.name || 'III AIML-B'],
+        yr4Sec: y4?.name || 'IV AIML-A',
+      });
+    });
+  }, []);
+
   const scenarios = [
     {
       id: 'room_failure',
       name: 'Room Failure',
-      target: '604',
-      sections: ['III AIML-A', 'III AIML-B'],
-      desc: 'Simulate emergency maintenance in Lab 604.',
+      target: entities.classroom,
+      sections: entities.yr3Secs,
+      desc: `Simulate emergency maintenance in Venue ${entities.classroom}.`,
       icon: '🔴',
       color: 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
     },
     {
       id: 'gpu_lab_failure',
-      name: 'M7 GPU Lab Outage',
-      target: 'AFTF-12',
-      sections: ['IV AIML-A', 'IV AIML-B'],
-      desc: 'Simulate High-Performance GPU Lab hardware failure.',
+      name: 'GPU Lab Outage',
+      target: entities.gpuLab,
+      sections: [entities.yr4Sec],
+      desc: `Simulate high-performance GPU cluster hardware failure in ${entities.gpuLab}.`,
       icon: '💻',
       color: 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
     },
     {
       id: 'faculty_absence',
       name: 'Faculty Absence',
-      target: 'Dr. S. Srikantha Reddy',
-      sections: ['II AIML-A'],
-      desc: 'Report unplanned instructor absence for the day.',
+      target: entities.facultyName,
+      sections: [entities.yr2Sec],
+      desc: `Report unplanned absence for instructor ${entities.facultyName}.`,
       icon: '👤',
       color: 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
     },
     {
       id: 'capacity_surge',
       name: 'Capacity Surge',
-      target: '601',
-      sections: ['II AIML-C'],
-      desc: 'Simulate section size surge exceeding venue capacity.',
+      target: entities.classroom,
+      sections: [entities.yr2Sec],
+      desc: `Simulate section ${entities.yr2Sec} headcount surge exceeding venue capacity.`,
       icon: '📈',
       color: 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
     },
     {
       id: 'priority_reroute',
       name: 'Priority Reroute',
-      target: 'IV AIML-A',
-      sections: ['IV AIML-A'],
-      desc: 'Grant morning slot priority to 4th Year cohort.',
+      target: entities.yr4Sec,
+      sections: [entities.yr4Sec],
+      desc: `Grant morning peak slot priority to ${entities.yr4Sec} final-year cohort.`,
       icon: '⚡',
       color: 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
     },
@@ -57,7 +104,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
       name: 'Constraint Shift',
       target: 'HC-08',
       sections: ['ALL'],
-      desc: 'Enforce strict lab consecutiveness rules.',
+      desc: 'Enforce strict 3-hour lab consecutiveness across institution.',
       icon: '⚙️',
       color: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
     }

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { analyticsApi } from '@/lib/api';
+import { analyticsApi, getApiBaseUrl } from '@/lib/api';
 import { AnalyticsHeader, AnalyticsTab } from '@/components/analytics/AnalyticsHeader';
 import { MetricRibbon } from '@/components/analytics/MetricRibbon';
 
@@ -59,7 +59,8 @@ export default function AnalyticsPage() {
 
   const tabParam = (searchParams.get('tab') as AnalyticsTab) || 'overview';
   const [activeTab, setActiveTab] = useState<AnalyticsTab>(tabParam);
-  const [selectedVersionId, setSelectedVersionId] = useState<number>(69);
+  const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>(undefined);
+  const [versions, setVersions] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,6 +72,23 @@ export default function AnalyticsPage() {
   const [welfareData, setWelfareData] = useState<any>(null);
   const [solverData, setSolverData] = useState<any>(null);
   const [clashDistribution, setClashDistribution] = useState<any[]>([]);
+
+  // Fetch available versions from API
+  useEffect(() => {
+    const apiBase = getApiBaseUrl();
+    fetch(`${apiBase}/api/v1/timetable/versions`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          setVersions(data);
+          const active = data.find((v: any) => v.is_active) || data[0];
+          setSelectedVersionId(active.id);
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load timetable versions:', err);
+      });
+  }, []);
 
   // Sync tab with URL
   const handleTabChange = (tab: AnalyticsTab) => {
@@ -91,20 +109,26 @@ export default function AnalyticsPage() {
         setCurriculumData(data.curriculum || {});
         setWelfareData(data.welfare || {});
         setSolverData(data.solver || {});
+        if (!selectedVersionId && data.overview?.version_id) {
+          setSelectedVersionId(data.overview.version_id);
+        }
       }
 
       // Fetch clash distribution for solver tab
-      fetch(`/api/v1/validate/report/${selectedVersionId}`)
-        .then(r => r.json())
-        .then(rep => {
-          if (rep?.clash_distribution) {
-            setClashDistribution(rep.clash_distribution);
-          }
-        })
-        .catch(() => {});
+      if (selectedVersionId) {
+        const apiBase = getApiBaseUrl();
+        fetch(`${apiBase}/api/v1/validate/report/${selectedVersionId}`)
+          .then(r => r.json())
+          .then(rep => {
+            if (rep?.clash_distribution) {
+              setClashDistribution(rep.clash_distribution);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err: any) {
       console.error('Failed to load analytical observatory records:', err);
-      setError('Failed to aggregate real-time analytical records. Serving cached database view.');
+      setError('Failed to aggregate real-time analytical records from database.');
     } finally {
       setLoading(false);
     }
@@ -129,7 +153,7 @@ export default function AnalyticsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vfstr_acse_analytics_v${selectedVersionId}_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `vfstr_acse_analytics_v${selectedVersionId || 'active'}_${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -147,6 +171,7 @@ export default function AnalyticsPage() {
         onRefresh={fetchAnalytics}
         loading={loading}
         onExport={handleExport}
+        versions={versions}
         metrics={overviewData}
       />
 

@@ -9,6 +9,13 @@ interface ContainerFleetGridProps {
 }
 
 export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containers }) => {
+  const allHealthy =
+    containers.length > 0 &&
+    containers.every((c) => {
+      const s = (c.status || '').toLowerCase();
+      return s === 'healthy' || s === 'running';
+    });
+
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
       <div className="flex items-center justify-between">
@@ -21,16 +28,33 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
               Docker Container Fleet Status & Live Resource Meters
             </h3>
             <p className="text-[11px] text-slate-500">
-              5 microservices running in isolated zero-trust Docker network
+              {containers.length > 0
+                ? `${containers.length} service${containers.length === 1 ? '' : 's'} monitored in infrastructure network`
+                : 'Awaiting container telemetry probe'}
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-          <CheckCircle2 className="w-3.5 h-3.5" /> All Services Healthy
-        </span>
+        {containers.length === 0 ? (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-500">
+            No Containers Detected
+          </span>
+        ) : allHealthy ? (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+            <CheckCircle2 className="w-3.5 h-3.5" /> All Services Healthy
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+            Service Degraded
+          </span>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+      {containers.length === 0 ? (
+        <div className="py-6 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+          No active Docker container telemetry reported by the daemon.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
         {containers.map((c) => {
           const icon = c.name.includes('postgres') ? (
             <Database className="w-4 h-4 text-blue-600" />
@@ -95,7 +119,8 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

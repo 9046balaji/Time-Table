@@ -431,7 +431,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     all_agent_votes = []
     exec_synthesis = None
     unanimous = is_ok
-    passed_agents = 7 if is_ok else 0
+    # Start at 0 — will be set to actual vote count if consensus runs
+    passed_agents = 0
 
     if is_ok:
         try:
@@ -647,7 +648,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         agent_votes=all_agent_votes,
                         conflict_report=c_report,
                         runtime_seconds=elapsed,
-                        laya_hints_count=len(warm_start_hints) if warm_start_hints else 10
+                        laya_hints_count=len(warm_start_hints) if warm_start_hints else 0
                     )
 
                     if exec_synthesis and run_rec:
@@ -660,13 +661,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     print(f"[Clash Gate Check Warning] {ex_chk}")
                     all_agent_votes = []
                     unanimous = is_ok
-                    passed_agents = 7 if is_ok else 0
+                    passed_agents = 0  # No agents voted — error path
 
         except Exception as ex:
             print(f"[Wizard DB Save Warning] {ex}")
             all_agent_votes = []
             unanimous = is_ok
-            passed_agents = 7 if is_ok else 0
+            passed_agents = 0  # No agents voted — error path
 
     total_version_secs = len(locked_sections) + len(req.sections)
     msg = (
@@ -691,7 +692,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         locked_sections=sorted(list(locked_sections)),
         newly_scheduled_sections=req.sections,
         total_version_sections=total_version_secs,
-        laya_hints_count=len(warm_start_hints) if warm_start_hints else 10,
+        laya_hints_count=len(warm_start_hints) if warm_start_hints else 0,
         agent_audit={
             "critiques_count": sum(v.violations_detected for v in all_agent_votes) if all_agent_votes else 0,
             "hard_vetoes": sum(v.violations_detected for v in all_agent_votes if v.has_veto_power) if all_agent_votes else result.get("hard_violations", 0),

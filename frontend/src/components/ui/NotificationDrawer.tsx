@@ -1,20 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Bell,
   X,
   CheckCheck,
   AlertTriangle,
-  Sparkles,
-  Activity,
   ShieldCheck,
-  Calendar,
-  Layers,
   ChevronRight,
   Info,
+  Loader2,
 } from 'lucide-react';
 import Link from 'next/link';
+import { getApiBaseUrl } from '@/lib/api';
 
 export interface NotificationItem {
   id: string;
@@ -27,59 +25,6 @@ export interface NotificationItem {
   link?: string;
 }
 
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif-1',
-    category: 'Alerts',
-    title: 'Baseline Room Clashes Detected',
-    description: 'V5 Excel ground truth contains exactly 51 physical room clashes across 10 sheets.',
-    timestamp: 'Just now',
-    type: 'critical',
-    read: false,
-    link: '/schedule',
-  },
-  {
-    id: 'notif-2',
-    category: 'Solver',
-    title: 'CP-SAT Engine Initialized',
-    description: '15 Hard Constraints & 12 Soft Constraints compiled with Lazy Clause Generation.',
-    timestamp: '2m ago',
-    type: 'info',
-    read: false,
-    link: '/ai-scheduler',
-  },
-  {
-    id: 'notif-3',
-    category: 'IoT',
-    title: '1D Kalman Filter Active',
-    description: 'Edge cameras streaming live room occupancy data (Q=0.1, R=5.0).',
-    timestamp: '5m ago',
-    type: 'success',
-    read: false,
-    link: '/telemetry',
-  },
-  {
-    id: 'notif-4',
-    category: 'Alerts',
-    title: 'Minors & Honors Window Protected',
-    description: 'Wednesday and Thursday Periods 7-8 globally reserved for inter-departmental minors.',
-    timestamp: '15m ago',
-    type: 'warning',
-    read: true,
-    link: '/schedule',
-  },
-  {
-    id: 'notif-5',
-    category: 'Solver',
-    title: 'Faculty Workload Equity Audit',
-    description: 'All 80 ACSE instructors verified within AICTE weekly hour quotas.',
-    timestamp: '1h ago',
-    type: 'success',
-    read: true,
-    link: '/configure?tab=faculty',
-  },
-];
-
 interface NotificationDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -91,8 +36,41 @@ export function NotificationDrawer({
   onClose,
   onUnreadCountChange,
 }: NotificationDrawerProps) {
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'All' | 'Alerts' | 'Solver' | 'IoT'>('All');
+
+  const fetchEvents = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/v1/telemetry/events`, {
+        headers: {
+          'Content-Type': 'application/json',
+          ...(typeof window !== 'undefined' && localStorage.getItem('token')
+            ? { Authorization: `Bearer ${localStorage.getItem('token')}` }
+            : {}),
+        },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: NotificationItem[] = await res.json();
+      setNotifications(data);
+      onUnreadCountChange?.(data.filter((n) => !n.read).length);
+    } catch (e) {
+      setError('Could not load notifications. Check backend connectivity.');
+    } finally {
+      setLoading(false);
+    }
+  }, [onUnreadCountChange]);
+
+  // Fetch when drawer opens; refresh every 30s while open
+  useEffect(() => {
+    if (!isOpen) return;
+    fetchEvents();
+    const interval = setInterval(fetchEvents, 30_000);
+    return () => clearInterval(interval);
+  }, [isOpen, fetchEvents]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -142,15 +120,23 @@ export function NotificationDrawer({
               </div>
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
-                  System Activity & Alerts
+                  System Activity &amp; Alerts
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {unreadCount} unread system notifications
+                  {loading ? 'Fetching live events…' : `${unreadCount} unread system notifications`}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                onClick={fetchEvents}
+                disabled={loading}
+                className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                title="Refresh notifications"
+              >
+                <Loader2 className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </button>
               {unreadCount > 0 && (
                 <button
                   onClick={markAllAsRead}
@@ -189,9 +175,20 @@ export function NotificationDrawer({
 
           {/* Notifications List */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {filtered.length === 0 ? (
+            {loading && notifications.length === 0 ? (
+              <div className="py-16 flex flex-col items-center gap-3 text-slate-400 dark:text-slate-500">
+                <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+                <span className="text-xs">Loading live events…</span>
+              </div>
+            ) : error ? (
+              <div className="py-16 text-center text-xs text-red-500 dark:text-red-400">
+                {error}
+              </div>
+            ) : filtered.length === 0 ? (
               <div className="py-16 text-center text-xs text-slate-400 dark:text-slate-500">
-                No notifications in this category.
+                {notifications.length === 0
+                  ? 'No system events recorded yet. Run the solver to see activity here.'
+                  : 'No notifications in this category.'}
               </div>
             ) : (
               filtered.map((item) => (
@@ -252,7 +249,7 @@ export function NotificationDrawer({
           {/* Footer */}
           <div className="p-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 text-center">
             <span className="text-[11px] text-slate-400 font-medium">
-              Live notifications synced with VFSTR ACSE event broker
+              Live events synced from solver runs, IoT sensors &amp; dispatch logs
             </span>
           </div>
         </div>

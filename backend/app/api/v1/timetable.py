@@ -41,10 +41,7 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
         if cnt > 0 or v.version_label in ("V5", "V3")
     ]
     if not valid_versions:
-        return [
-            {"id": 12, "version_label": "V5", "effective_date": "15-07-2026", "is_active": True, "hard_violations_count": 51, "notes": "Baseline imported from V5 Excel dataset (1508 slots)"},
-            {"id": 13, "version_label": "V3", "effective_date": "13-07-2026", "is_active": False, "hard_violations_count": 64, "notes": "Previous revision imported from V3 Excel dataset (1277 slots)"}
-        ]
+        return []
     return [
         {
             "id": v.id,

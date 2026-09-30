@@ -120,11 +120,17 @@ export const IoTRoomGrid: React.FC<IoTRoomGridProps> = ({
       )}
 
       {/* Key Campus Venues Live Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {rooms.map((r) => {
-          const fillRatio = Math.round((r.headcount / (r.capacity || 60)) * 100);
-          const isGpu = r.status.includes('GPU') || r.room_code.includes('AFTF');
-          const isGhost = r.status === 'GHOST_ALERT';
+      {rooms.length === 0 ? (
+        <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+          No live room telemetry streams detected from edge sensors.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {rooms.map((r) => {
+            const safeCapacity = r.capacity > 0 ? r.capacity : 1;
+            const fillRatio = Math.round((r.headcount / safeCapacity) * 100);
+            const isGpu = r.status.includes('GPU') || r.room_code.includes('AFTF');
+            const isGhost = r.status === 'GHOST_ALERT';
 
           return (
             <div
@@ -199,7 +205,8 @@ export const IoTRoomGrid: React.FC<IoTRoomGridProps> = ({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

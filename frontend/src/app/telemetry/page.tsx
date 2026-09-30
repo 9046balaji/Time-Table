@@ -105,13 +105,13 @@ export default function TelemetryMissionControlPage() {
 
       {/* Environmental & Database Pool Gauges */}
       <EnvironmentalGauges
-        co2Ppm={iot?.avg_room_co2_ppm ?? 612}
-        tempC={iot?.avg_room_temp_c ?? 23.1}
-        noiseDb={iot?.avg_noise_db ?? 51.8}
-        hvacPowerKw={iot?.active_hvac_power_kw ?? 28.4}
-        dbPoolActive={db?.pool_active ?? 2}
-        dbPoolSize={db?.pool_size ?? 10}
-        redisP99Ms={red?.p99_latency_ms ?? 0.45}
+        co2Ppm={iot?.avg_room_co2_ppm ?? null}
+        tempC={iot?.avg_room_temp_c ?? null}
+        noiseDb={iot?.avg_noise_db ?? null}
+        hvacPowerKw={iot?.active_hvac_power_kw ?? null}
+        dbPoolActive={db?.pool_active ?? null}
+        dbPoolSize={db?.pool_size ?? null}
+        redisP99Ms={red?.p99_latency_ms ?? null}
       />
 
       {/* Domain Navigation Tabs */}
@@ -193,39 +193,8 @@ export default function TelemetryMissionControlPage() {
       {/* Layer 3 & 4: Solver & Neuro-Symbolic Agent Society */}
       {(activeSubTab === 'all' || activeSubTab === 'solver' || activeSubTab === 'agents') && (
         <SolverAgentLivePanel
-          solverData={sol ?? {
-            active_runs_count: 0,
-            engine: "Google OR-Tools CP-SAT (v9.10+)",
-            last_run_fitness: 100.0,
-            last_run_seconds: 0,
-            optimality_gap_percent: 0.0,
-            hard_violations: 0,
-            soft_violations: 0,
-            boolean_variables_count: 0,
-            cdcl_conflict_clauses: 0,
-            active_search_workers: 0
-          }}
-          agentData={agt ?? {
-            laya_system_1: {
-              model_name: "Laya System 1 (ModernBERT-large 421M)",
-              inference_latency_ms: 32.8,
-              confidence_score: 0.942,
-              status: "ACTIVE_ONLINE"
-            },
-            gemini_system_2: {
-              model_name: "Gemini 1.5 Pro / Flash",
-              time_to_first_token_ms: 540,
-              token_generation_speed_tps: 78.4,
-              tokens_burned_session: 14200
-            },
-            multi_agent_society: {
-              active_agents_count: 15,
-              ooda_loop_state: "idle",
-              multisig_consensus_approved: 52,
-              multisig_consensus_vetoed: 0,
-              occ_locks_acquired: 48
-            }
-          }}
+          solverData={sol ?? null}
+          agentData={agt ?? null}
         />
       )}
     </div>

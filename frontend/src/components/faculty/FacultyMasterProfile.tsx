@@ -185,9 +185,12 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     }
   }, [selectedFaculty]);
 
-  const POPULAR_SUBJECTS = [
-    "DS", "AI", "DBMS", "WT", "DL", "MLOP", "CV", "CNS", "DEF", "IOT", "QALR", "Ethics-AI"
-  ];
+  // Derive quick-add subject codes from the API-loaded subjectList (up to 20 unique codes)
+  const popularSubjects = useMemo(() => {
+    if (!subjectList || subjectList.length === 0) return [];
+    const codes = [...new Set(subjectList.map((s) => (s.code || s.full_name || '').toUpperCase()).filter(Boolean))];
+    return codes.sort().slice(0, 20);
+  }, [subjectList]);
 
   const [newSubjectInput, setNewSubjectInput] = useState("");
 
@@ -691,6 +694,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         setFormData={setFormData}
         onSave={handleSaveForm}
         onDelete={editingFaculty && onDeleteFaculty ? handleDeleteCurrentFaculty : undefined}
+        popularSubjects={popularSubjects}
       />
 
     </div>

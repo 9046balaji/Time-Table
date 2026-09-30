@@ -4,13 +4,13 @@ import React from 'react';
 import { Wind, Thermometer, Volume2, Zap, Database, Activity } from 'lucide-react';
 
 interface EnvironmentalGaugesProps {
-  co2Ppm: number;
-  tempC: number;
-  noiseDb: number;
-  hvacPowerKw: number;
-  dbPoolActive: number;
-  dbPoolSize: number;
-  redisP99Ms: number;
+  co2Ppm: number | null;
+  tempC: number | null;
+  noiseDb: number | null;
+  hvacPowerKw: number | null;
+  dbPoolActive: number | null;
+  dbPoolSize: number | null;
+  redisP99Ms: number | null;
 }
 
 export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
@@ -22,7 +22,10 @@ export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
   dbPoolSize,
   redisP99Ms
 }) => {
-  const poolPct = Math.round((dbPoolActive / Math.max(dbPoolSize, 1)) * 100);
+  const poolPct =
+    dbPoolActive != null && dbPoolSize != null && dbPoolSize > 0
+      ? Math.round((dbPoolActive / Math.max(dbPoolSize, 1)) * 100)
+      : null;
 
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -33,10 +36,16 @@ export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
           <Wind className="w-3.5 h-3.5 text-blue-500" />
         </div>
         <div className="text-xl font-black text-slate-900 dark:text-white">
-          {co2Ppm} <span className="text-xs font-semibold text-slate-400">ppm</span>
+          {co2Ppm != null ? (
+            <>
+              {co2Ppm} <span className="text-xs font-semibold text-slate-400">ppm</span>
+            </>
+          ) : (
+            <span className="text-slate-400 font-mono">—</span>
+          )}
         </div>
         <div className="text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 pt-0.5 border-t border-slate-100 dark:border-slate-800">
-          ● Fresh Air (&lt;800)
+          {co2Ppm != null ? '● Fresh Air (<800)' : 'Awaiting Sensor'}
         </div>
       </div>
 
@@ -47,10 +56,16 @@ export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
           <Thermometer className="w-3.5 h-3.5 text-rose-500" />
         </div>
         <div className="text-xl font-black text-slate-900 dark:text-white">
-          {tempC} <span className="text-xs font-semibold text-slate-400">°C</span>
+          {tempC != null ? (
+            <>
+              {tempC} <span className="text-xs font-semibold text-slate-400">°C</span>
+            </>
+          ) : (
+            <span className="text-slate-400 font-mono">—</span>
+          )}
         </div>
         <div className="text-[10.5px] font-bold text-blue-600 dark:text-blue-400 pt-0.5 border-t border-slate-100 dark:border-slate-800">
-          ● Optimal Comfort
+          {tempC != null ? '● Optimal Comfort' : 'Awaiting Sensor'}
         </div>
       </div>
 
@@ -61,10 +76,16 @@ export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
           <Volume2 className="w-3.5 h-3.5 text-purple-500" />
         </div>
         <div className="text-xl font-black text-slate-900 dark:text-white">
-          {noiseDb} <span className="text-xs font-semibold text-slate-400">dB</span>
+          {noiseDb != null ? (
+            <>
+              {noiseDb} <span className="text-xs font-semibold text-slate-400">dB</span>
+            </>
+          ) : (
+            <span className="text-slate-400 font-mono">—</span>
+          )}
         </div>
         <div className="text-[10.5px] font-bold text-slate-500 pt-0.5 border-t border-slate-100 dark:border-slate-800">
-          Standard Lecture
+          {noiseDb != null ? 'Standard Lecture' : 'Awaiting Sensor'}
         </div>
       </div>
 
@@ -75,10 +96,16 @@ export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
           <Zap className="w-3.5 h-3.5 text-amber-500" />
         </div>
         <div className="text-xl font-black text-slate-900 dark:text-white">
-          {hvacPowerKw} <span className="text-xs font-semibold text-slate-400">kW</span>
+          {hvacPowerKw != null ? (
+            <>
+              {hvacPowerKw} <span className="text-xs font-semibold text-slate-400">kW</span>
+            </>
+          ) : (
+            <span className="text-slate-400 font-mono">—</span>
+          )}
         </div>
         <div className="text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 pt-0.5 border-t border-slate-100 dark:border-slate-800">
-          Smart Auto-Setback
+          {hvacPowerKw != null ? 'Smart Auto-Setback' : 'Awaiting Sensor'}
         </div>
       </div>
 
@@ -89,10 +116,16 @@ export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
           <Database className="w-3.5 h-3.5 text-blue-600" />
         </div>
         <div className="text-xl font-black text-slate-900 dark:text-white">
-          {dbPoolActive} <span className="text-xs font-semibold text-slate-400">/ {dbPoolSize}</span>
+          {dbPoolActive != null && dbPoolSize != null ? (
+            <>
+              {dbPoolActive} <span className="text-xs font-semibold text-slate-400">/ {dbPoolSize}</span>
+            </>
+          ) : (
+            <span className="text-slate-400 font-mono">—</span>
+          )}
         </div>
         <div className="text-[10.5px] font-bold text-slate-500 pt-0.5 border-t border-slate-100 dark:border-slate-800">
-          {poolPct}% Load • 0 Waiters
+          {poolPct != null ? `${poolPct}% Load` : 'Connecting Pool...'}
         </div>
       </div>
 
@@ -103,10 +136,16 @@ export const EnvironmentalGauges: React.FC<EnvironmentalGaugesProps> = ({
           <Activity className="w-3.5 h-3.5 text-emerald-500" />
         </div>
         <div className="text-xl font-black text-slate-900 dark:text-white">
-          {redisP99Ms} <span className="text-xs font-semibold text-slate-400">ms</span>
+          {redisP99Ms != null ? (
+            <>
+              {redisP99Ms} <span className="text-xs font-semibold text-slate-400">ms</span>
+            </>
+          ) : (
+            <span className="text-slate-400 font-mono">—</span>
+          )}
         </div>
         <div className="text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 pt-0.5 border-t border-slate-100 dark:border-slate-800">
-          Sub-Millisecond
+          {redisP99Ms != null ? 'Live Ping' : 'Connecting Redis...'}
         </div>
       </div>
     </div>

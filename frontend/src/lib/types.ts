@@ -193,6 +193,13 @@ export interface WizardGenerationResponse {
     status: string;
     agents_passed?: number;
     consensus?: string;
+    total_agents?: number;
+    votes?: Array<{
+      agent: string;
+      vote: string;
+      violations: number;
+      rationale: string;
+    }>;
   };
   excel_file_name?: string;
   executive_synthesis?: Record<string, any>;

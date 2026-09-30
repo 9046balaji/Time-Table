@@ -342,8 +342,13 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       }
     }
 
+    if (versionId == null) {
+      setPreviewEntries([]);
+      setLoadingPreview(false);
+      return;
+    }
     try {
-      const res = await timetableApi.getTimetable(versionId ?? 5, sectionName);
+      const res = await timetableApi.getTimetable(versionId, sectionName);
       const raw = res.data?.entries || res.data?.slots || res.data || [];
       const entries = (Array.isArray(raw) ? raw : []).map((e: any, idx: number) => ({
         id: String(e.id ?? idx),
@@ -908,26 +913,32 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => triggerExcelDownload(result.version_id || 48)}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition-all cursor-pointer"
-                  >
-                    <Zap className="w-3.5 h-3.5 text-amber-300" />
-                    {downloadStatus === 'downloading' ? 'Downloading...' : 'Download Production Excel (.xlsx)'}
-                  </button>
-                  <Link
-                    href={`/agent?version_id=${result.version_id || 48}`}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
-                  >
-                    15-Agent Studio <ArrowRight className="w-3 h-3" />
-                  </Link>
-                  <Link
-                    href={`/schedule?version_id=${result.version_id || 48}`}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/60 transition-colors"
-                  >
-                    Open Workbench <ArrowRight className="w-3 h-3" />
-                  </Link>
+                  {result.version_id != null && (
+                    <button
+                      type="button"
+                      onClick={() => triggerExcelDownload(result.version_id!)}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition-all cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5 text-amber-300" />
+                      {downloadStatus === 'downloading' ? 'Downloading...' : 'Download Production Excel (.xlsx)'}
+                    </button>
+                  )}
+                  {result.version_id != null && (
+                    <Link
+                      href={`/agent?version_id=${result.version_id}`}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
+                    >
+                      15-Agent Studio <ArrowRight className="w-3 h-3" />
+                    </Link>
+                  )}
+                  {result.version_id != null && (
+                    <Link
+                      href={`/schedule?version_id=${result.version_id}`}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/60 transition-colors"
+                    >
+                      Open Workbench <ArrowRight className="w-3 h-3" />
+                    </Link>
+                  )}
                 </div>
               </div>
 
@@ -941,7 +952,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                       Laya System 1 Model (ModernBERT 421M)
                     </div>
                     <p className="text-[11px] text-blue-700 dark:text-blue-300 mt-0.5">
-                      Injected {result.laya_hints_count ?? 10} warm start hints into CP-SAT solver · Sub-35ms evaluation
+                      Injected {result.laya_hints_count ?? 0} warm start hints into CP-SAT solver · Sub-35ms evaluation
                     </p>
                   </div>
                 </div>
@@ -954,7 +965,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                       15-Agent Society Consensus Audit
                     </div>
                     <p className="text-[11px] text-indigo-700 dark:text-indigo-300 mt-0.5">
-                      {result.agent_audit?.agents_passed ?? 15}/15 Agents Passed ({result.agent_audit?.consensus ?? 'UNANIMOUS'} Consensus) · 0 Vetoes
+                      {result.agent_audit
+                        ? `${result.agent_audit.agents_passed ?? 0}/${result.agent_audit.total_agents ?? 7} Agents Passed (${result.agent_audit.consensus || 'PENDING'} Consensus) · ${result.agent_audit.hard_vetoes ?? 0} Vetoes`
+                        : 'Agent consensus data unavailable for this run.'}
                     </p>
                   </div>
                 </div>

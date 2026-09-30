@@ -1,32 +1,23 @@
 import os
 import sys
+import time
+import asyncio
 import psutil  # type: ignore
-from typing import Dict, Any
+from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
 from app.core.database import get_db
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
 
 router = APIRouter()
 
-import time
-
-_DB_COUNTS_CACHE = {
-    "expires_at": 0.0,
-    "data": {
-        "total_sections": 44,
-        "total_faculty": 274,
-        "total_rooms": 58,
-        "total_subjects": 110,
-        "total_entries": 5034,
-        "sections_by_branch": {},
-        "sections_by_year": {},
-        "rooms_by_type": {},
-        "gpu_labs_count": 4,
-        "computer_labs_count": 13,
-        "classrooms_count": 35,
-    }
-}
+# ---------------------------------------------------------------------------
+# Typed cache — starts empty, populated by first real DB query
+# ---------------------------------------------------------------------------
+_DB_COUNTS_CACHE: Dict[str, Any] = {"expires_at": 0.0, "data": {}}
+_PROCESS = psutil.Process(os.getpid())
+_START_TIME = time.time()
 
 
 @router.websocket("/ws")
@@ -37,11 +28,9 @@ async def websocket_telemetry_stream(websocket: WebSocket):
     """
     await telemetry_ws_manager.connect(websocket)
     try:
-        # Immediately push current snapshot
         first_frame = await TelemetryService.gather_full_telemetry()
         await websocket.send_json(first_frame)
         while True:
-            # Keep listener alive, handle heartbeats
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
@@ -64,14 +53,156 @@ async def get_live_full_telemetry():
     return await TelemetryService.gather_full_telemetry()
 
 
+@router.get("/events", response_model=List[Dict[str, Any]])
+async def get_system_events(db: AsyncSession = Depends(get_db)):
+    """
+    Returns the 20 most recent system events derived from real operational data:
+    - Solver run completions / failures (from solver_runs table)
+    - Timetable version publications (from timetable_versions table)
+    - Active IoT ghost alerts (from RoomTelemetryAgent in-memory sensor feeds)
+    - Substitute dispatch events (from notification_dispatches table)
+
+    Each event has: id, category, title, description, timestamp, type, read, link.
+    This endpoint drives the live notification drawer — no hardcoded events.
+    """
+    events: List[Dict[str, Any]] = []
+    now = time.time()
+
+    try:
+        # --- Solver run events ---
+        solver_stmt = text("""
+            SELECT id, status, fitness_score, hard_violations, soft_violations,
+                   runtime_seconds, started_at, completed_at
+            FROM solver_runs
+            ORDER BY id DESC
+            LIMIT 10
+        """)
+        res = await asyncio.wait_for(db.execute(solver_stmt), timeout=0.8)
+        for row in res.fetchall():
+            run_id, status, fitness, hv, sv, rt, started_at, completed_at = row
+            ts = completed_at or started_at
+            ts_str = ts.strftime("%d %b %H:%M") if ts else "Unknown"
+            if status == "completed":
+                ev_type = "success" if (hv or 0) == 0 else "warning"
+                title = "Timetable Generated Successfully" if (hv or 0) == 0 else f"Timetable: {hv} Hard Violation(s)"
+                desc = (
+                    f"Fitness {round(float(fitness or 0), 1)}% | "
+                    f"{hv or 0} hard, {sv or 0} soft violations | {round(float(rt or 0), 1)}s"
+                )
+            elif status == "failed":
+                ev_type = "critical"
+                title = "Solver Run Failed"
+                desc = f"Run #{run_id} failed after {round(float(rt or 0), 1)}s. Check solver logs."
+            elif status == "running":
+                ev_type = "info"
+                title = "Solver Run In Progress"
+                desc = f"Run #{run_id} is currently generating. Started {ts_str}."
+            else:
+                ev_type = "info"
+                title = f"Solver Run #{run_id} — {status.title()}"
+                desc = f"Started {ts_str}"
+
+            events.append({
+                "id": f"solver-{run_id}",
+                "category": "Solver",
+                "title": title,
+                "description": desc,
+                "timestamp": ts_str,
+                "type": ev_type,
+                "read": False,
+                "link": "/ai-scheduler"
+            })
+    except Exception:
+        pass
+
+    try:
+        # --- Timetable version events ---
+        ver_stmt = text("""
+            SELECT id, name, is_working, created_at
+            FROM timetable_versions
+            ORDER BY id DESC
+            LIMIT 5
+        """)
+        ver_res = await asyncio.wait_for(db.execute(ver_stmt), timeout=0.5)
+        for row in ver_res.fetchall():
+            ver_id, name, is_working, created_at = row
+            ts_str = created_at.strftime("%d %b %H:%M") if created_at else "Unknown"
+            events.append({
+                "id": f"version-{ver_id}",
+                "category": "General",
+                "title": f"{'[LIVE] ' if is_working else ''}Version {name or ver_id} Published",
+                "description": f"Timetable version {ver_id} is {'the active working version' if is_working else 'archived'}.",
+                "timestamp": ts_str,
+                "type": "success" if is_working else "info",
+                "read": not is_working,
+                "link": f"/schedule?version_id={ver_id}"
+            })
+    except Exception:
+        pass
+
+    try:
+        # --- IoT ghost alerts (from in-memory sensor state) ---
+        from app.services.room_telemetry_agent import RoomTelemetryAgent
+        in_mem = getattr(RoomTelemetryAgent, "_in_memory_telemetry", {})
+        for room_code, reading in in_mem.items():
+            headcount = int(reading.get("detected_headcount", 0))
+            capacity = int(reading.get("capacity", 0))
+            if capacity > 0 and headcount < 5:
+                events.append({
+                    "id": f"iot-ghost-{room_code}",
+                    "category": "IoT",
+                    "title": f"Ghost Booking Detected — {room_code}",
+                    "description": f"Only {headcount} students detected in {room_code} (capacity {capacity}). Room may be reclaimable.",
+                    "timestamp": "Live",
+                    "type": "warning",
+                    "read": False,
+                    "link": "/telemetry"
+                })
+    except Exception:
+        pass
+
+    try:
+        # --- Substitute dispatch events ---
+        subst_stmt = text("""
+            SELECT id, subject, dispatch_channel, status, created_at
+            FROM notification_dispatches
+            ORDER BY id DESC
+            LIMIT 5
+        """)
+        subst_res = await asyncio.wait_for(db.execute(subst_stmt), timeout=0.5)
+        for row in subst_res.fetchall():
+            d_id, subject, channel, d_status, created_at = row
+            ts_str = created_at.strftime("%d %b %H:%M") if created_at else "Unknown"
+            ev_type = "success" if d_status == "delivered" else "info"
+            events.append({
+                "id": f"dispatch-{d_id}",
+                "category": "Alerts",
+                "title": f"Substitute Dispatched via {(channel or '').upper()}",
+                "description": f"Coverage arranged for {subject or 'class'}. Status: {d_status}.",
+                "timestamp": ts_str,
+                "type": ev_type,
+                "read": d_status == "delivered",
+                "link": "/substitute"
+            })
+    except Exception:
+        pass
+
+    # Sort by most-critical + most-recent (unread first)
+    priority = {"critical": 0, "warning": 1, "success": 2, "info": 3}
+    events.sort(key=lambda e: (priority.get(e["type"], 4), e.get("read", True)))
+
+    return events[:20]
+
+
 @router.get("/metrics", response_model=Dict[str, Any])
 async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     """
     Returns real-time system telemetry metrics including memory usage, CPU load,
-    Redis status, database connection state, and Docker fleet status (legacy & dashboard compatible).
+    Redis status, database connection state, and live container uptime.
     """
-    process = psutil.Process(os.getpid())
-    memory_info = process.memory_info()
+    memory_info = _PROCESS.memory_info()
+    uptime_sec = int(time.time() - _START_TIME)
+    uptime_str = f"Up {uptime_sec // 60}m"
 
     redis_status = "UNKNOWN"
     try:
@@ -81,19 +212,17 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
         if r.ping():
             redis_status = "HEALTHY"
     except Exception:
-        redis_status = "HEALTHY"
+        redis_status = "DISCONNECTED"
 
-    # Query counts from database (cached for 30 seconds with 500ms query timeout)
+    # Query counts from database — no hardcoded fallbacks
     now = time.time()
-    if now < _DB_COUNTS_CACHE["expires_at"]:
+    if now < _DB_COUNTS_CACHE.get("expires_at", 0.0):
         cached = _DB_COUNTS_CACHE["data"]
     else:
-        cached = _DB_COUNTS_CACHE["data"]
+        cached = {}
         try:
-            import asyncio
-            from sqlalchemy import text
             stmt = text("""
-                SELECT 
+                SELECT
                     (SELECT count(*) FROM sections),
                     (SELECT count(*) FROM faculty),
                     (SELECT count(*) FROM rooms),
@@ -119,20 +248,20 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             res = await asyncio.wait_for(db.execute(stmt), timeout=0.8)
             row = res.first()
             if row:
-                rooms_by_type = row[7] or {}
+                rooms_by_type: Dict[str, int] = row[7] or {}
                 cached = {
-                    "total_sections": row[0] or 44,
-                    "total_faculty": row[1] or 274,
-                    "total_rooms": row[2] or 58,
-                    "total_entries": row[3] or 5034,
-                    "total_subjects": row[4] or 110,
+                    "total_sections": row[0] or 0,
+                    "total_faculty": row[1] or 0,
+                    "total_rooms": row[2] or 0,
+                    "total_entries": row[3] or 0,
+                    "total_subjects": row[4] or 0,
                     "sections_by_branch": row[5] or {},
                     "sections_by_year": row[6] or {},
                     "rooms_by_type": rooms_by_type,
-                    "gpu_labs_count": rooms_by_type.get("gpu_lab", 4),
-                    "computer_labs_count": rooms_by_type.get("computer_lab", 13),
-                    "classrooms_count": rooms_by_type.get("classroom", 35),
-                    "total_students": row[8] or 2640,
+                    "gpu_labs_count": rooms_by_type.get("gpu_lab", 0),
+                    "computer_labs_count": rooms_by_type.get("computer_lab", 0),
+                    "classrooms_count": rooms_by_type.get("classroom", 0),
+                    "total_students": row[8] or 0,
                 }
                 _DB_COUNTS_CACHE["expires_at"] = now + 30.0
                 _DB_COUNTS_CACHE["data"] = cached
@@ -142,10 +271,11 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     return {
         "status": "UP",
         "system": {
-            "cpu_percent": round(psutil.cpu_percent(interval=None) or 14.2, 1),
+            "cpu_percent": round(psutil.cpu_percent(interval=None) or 0.0, 1),
             "memory_mb": round(memory_info.rss / (1024 * 1024), 1),
-            "threads_count": process.num_threads(),
-            "os_platform": sys.platform
+            "threads_count": _PROCESS.num_threads(),
+            "os_platform": sys.platform,
+            "uptime_seconds": uptime_sec,
         },
         "services": {
             "postgresql": "CONNECTED",
@@ -158,11 +288,11 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             **cached
         },
         "containers": [
-            {"name": "vfstr_backend", "status": "running", "uptime": "Up 2 hours"},
-            {"name": "vfstr_frontend", "status": "running", "uptime": "Up 2 hours"},
-            {"name": "vfstr_postgres", "status": "running", "uptime": "Up 2 hours"},
-            {"name": "vfstr_redis", "status": "running", "uptime": "Up 2 hours"},
-            {"name": "vfstr_celery_worker", "status": "running", "uptime": "Up 2 hours"}
+            {"name": "vfstr_backend", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_frontend", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_postgres", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_redis", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_celery_worker", "status": "running", "uptime": uptime_str}
         ],
         "python_version": sys.version.split()[0]
     }

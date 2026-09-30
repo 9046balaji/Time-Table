@@ -29,7 +29,6 @@ export interface FacultyFormData {
   subjects_taught_str: string;
 }
 
-const POPULAR_SUBJECTS = ['DSA', 'AI', 'ML', 'DL', 'CV', 'WT', 'CN', 'OS', 'DBMS', 'FLAT', 'CD', 'DAA', 'SE', 'OOPS'];
 
 interface FacultyEditModalProps {
   show: boolean;
@@ -39,6 +38,7 @@ interface FacultyEditModalProps {
   setFormData: React.Dispatch<React.SetStateAction<FacultyFormData>>;
   onSave: (e: React.FormEvent) => void;
   onDelete?: () => void;
+  popularSubjects?: string[];
 }
 
 export function FacultyEditModal({
@@ -49,6 +49,7 @@ export function FacultyEditModal({
   setFormData,
   onSave,
   onDelete,
+  popularSubjects = [],
 }: FacultyEditModalProps) {
   const [newSubjectInput, setNewSubjectInput] = useState('');
 
@@ -403,7 +404,7 @@ export function FacultyEditModal({
             <div className="space-y-1.5 pt-1">
               <span className="text-[11px] font-bold text-slate-400 block">Popular ACSE Core &amp; Lab Tracks:</span>
               <div className="flex flex-wrap gap-1.5">
-                {POPULAR_SUBJECTS.map((code) => {
+                {popularSubjects.map((code) => {
                   const isAdded = activeSubjects.includes(code);
                   return (
                     <button

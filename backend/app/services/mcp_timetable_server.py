@@ -123,7 +123,10 @@ class MCPTimetableServer:
                 return {
                     "jsonrpc": "2.0",
                     "id": req.id,
-                    "result": {"status": "SUCCESS", "room_clashes": 0, "mock": True}
+                    "error": {
+                        "code": -32001,
+                        "message": "DB_UNAVAILABLE: Cannot run conflict check without a database session."
+                    }
                 }
 
             elif tool_name == "generate_formal_proof_certificate":

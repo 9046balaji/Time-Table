@@ -24,6 +24,13 @@ interface AnalyticsHeaderProps {
   onRefresh: () => void;
   loading: boolean;
   onExport: () => void;
+  versions?: {
+    id: number;
+    version_label: string;
+    notes?: string;
+    is_active?: boolean;
+    slots_count?: number;
+  }[];
   metrics?: {
     total_students?: number;
     total_sections?: number;
@@ -43,6 +50,7 @@ export function AnalyticsHeader({
   onRefresh,
   loading,
   onExport,
+  versions = [],
   metrics,
 }: AnalyticsHeaderProps) {
   const tabs: { id: AnalyticsTab; label: string; icon: React.ReactNode; count?: string }[] = [
@@ -110,13 +118,21 @@ export function AnalyticsHeader({
             <span className="text-slate-500 font-medium text-[11px]">Version:</span>
             <select
               aria-label="Select Timetable Version"
-              value={selectedVersionId ?? 69}
+              value={selectedVersionId ?? ''}
               onChange={(e) => onVersionChange(Number(e.target.value))}
               className="bg-transparent font-bold text-slate-900 dark:text-slate-100 focus:outline-none cursor-pointer text-xs"
             >
-              <option value={69}>AI-Wizard (Auto-Solved — 0 Clashes)</option>
-              <option value={46}>V7 Official Live (1,667 Slots)</option>
-              <option value={5}>V5 Manual Baseline (51 Clashes)</option>
+              {versions && versions.length > 0 ? (
+                versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.version_label} {v.slots_count ? `(${v.slots_count} slots)` : ''} {v.is_active ? '★ Active' : ''}
+                  </option>
+                ))
+              ) : selectedVersionId ? (
+                <option value={selectedVersionId}>Version {selectedVersionId}</option>
+              ) : (
+                <option value="" disabled>No versions found</option>
+              )}
             </select>
           </div>
 

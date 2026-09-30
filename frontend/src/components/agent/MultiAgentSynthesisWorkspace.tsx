@@ -124,12 +124,17 @@ export function MultiAgentSynthesisWorkspace({
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
             setAvailableVersions(data);
+            const exists = data.some((v: any) => v.id === activeVersionId);
+            if (!exists) {
+              const active = data.find((v: any) => v.is_active) || data[0];
+              setActiveVersionId(active.id);
+            }
           }
         }
       } catch {}
     }
     loadVersions();
-  }, [apiBase]);
+  }, [apiBase, activeVersionId]);
 
   // Load available sections when activeVersionId changes
   useEffect(() => {
