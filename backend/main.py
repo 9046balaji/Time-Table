@@ -22,13 +22,19 @@ async def lifespan(app: FastAPI):
 
 
 from app.core.exceptions import DomainException, rfc7807_domain_exception_handler
-from fastapi.responses import ORJSONResponse
+try:
+    import orjson
+    from fastapi.responses import ORJSONResponse
+    default_resp_class = ORJSONResponse
+except Exception:
+    from fastapi.responses import JSONResponse
+    default_resp_class = JSONResponse
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
-    default_response_class=ORJSONResponse,
+    default_response_class=default_resp_class,
     lifespan=lifespan
 )
 
