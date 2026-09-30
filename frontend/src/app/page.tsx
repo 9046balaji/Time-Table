@@ -28,9 +28,17 @@ import {
 } from 'lucide-react';
 import { getApiBaseUrl } from '@/lib/api';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
+import { getSavedState, saveState } from '@/lib/persistence';
 
 export default function DashboardPage() {
-  const [selectedVersion, setSelectedVersion] = useState<number>(69);
+  const [selectedVersion, setSelectedVersionState] = useState<number>(() => {
+    const saved = getSavedState('vfstr_dashboard_version', 'version_id', '69');
+    return Number(saved) || 69;
+  });
+  const setSelectedVersion = (v: number) => {
+    setSelectedVersionState(v);
+    saveState('vfstr_dashboard_version', String(v), 'version_id');
+  };
 
   const [stats, setStats] = useState({
     sectionsCount: 0,

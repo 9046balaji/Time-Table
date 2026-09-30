@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { getSavedState, saveState } from '@/lib/persistence';
 import {
   Download,
   FileSpreadsheet,
@@ -127,7 +128,13 @@ export default function ExportPage() {
           { key: "SPECIAL_PG", label: "Special Programs & Minor/Honors", sections_count: 4 }
         ];
         setCohortGroups(initial);
-        if (initial.length > 0) setSelectedCohortKey(initial[0].key);
+        if (initial.length > 0) {
+          const savedCohort = getSavedState('vfstr_selected_cohort', 'cohort', '');
+          const matched = savedCohort ? initial.find((c: any) => c.key === savedCohort) : null;
+          const activeKey = matched ? matched.key : initial[0].key;
+          setSelectedCohortKey(activeKey);
+          saveState('vfstr_selected_cohort', activeKey, 'cohort');
+        }
       })
       .catch(() => setCohortGroups([]));
 
@@ -135,7 +142,13 @@ export default function ExportPage() {
       .then(res => {
         const facs = Array.isArray(res.data) ? res.data : [];
         setFacultyList(facs as Faculty[]);
-        if (facs.length > 0) setSelectedFacultyId(facs[0].id);
+        if (facs.length > 0) {
+          const savedFacId = getSavedState('vfstr_selected_faculty_id', 'faculty_id', '');
+          const matched = savedFacId ? facs.find((f: any) => String(f.id) === String(savedFacId)) : null;
+          const activeId = matched ? matched.id : facs[0].id;
+          setSelectedFacultyId(activeId);
+          saveState('vfstr_selected_faculty_id', String(activeId), 'faculty_id');
+        }
       })
       .catch(() => setFacultyList([]));
 
@@ -143,7 +156,13 @@ export default function ExportPage() {
       .then(res => {
         const secs = Array.isArray(res.data) ? res.data : (res.data?.items || []);
         setSectionList(secs);
-        if (secs.length > 0) setSelectedSectionName(secs[0].name);
+        if (secs.length > 0) {
+          const savedSec = getSavedState('vfstr_selected_section', 'section', '');
+          const matched = savedSec ? secs.find((s: any) => s.name === savedSec) : null;
+          const activeName = matched ? matched.name : secs[0].name;
+          setSelectedSectionName(activeName);
+          saveState('vfstr_selected_section', activeName, 'section');
+        }
       })
       .catch(() => setSectionList([]));
 
@@ -151,7 +170,13 @@ export default function ExportPage() {
       .then(res => {
         const rms = Array.isArray(res.data) ? res.data : [];
         setRoomList(rms);
-        if (rms.length > 0) setSelectedRoomCode(rms[0].code);
+        if (rms.length > 0) {
+          const savedRoom = getSavedState('vfstr_selected_room_code', 'room_code', '');
+          const matched = savedRoom ? rms.find((r: any) => r.code === savedRoom) : null;
+          const activeCode = matched ? matched.code : rms[0].code;
+          setSelectedRoomCode(activeCode);
+          saveState('vfstr_selected_room_code', activeCode, 'room_code');
+        }
       })
       .catch(() => setRoomList([]));
   }, []);

@@ -9,6 +9,7 @@ import {
   Bot, Sliders, Shield, Layers, FileSpreadsheet, Check, Info
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
+import { getSavedState, saveState } from '@/lib/persistence';
 import { Faculty, Room, Subject, Section } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
@@ -30,13 +31,27 @@ export default function ConfigurePage() {
   const urlTab = searchParams?.get('tab');
   const urlSearch = searchParams?.get('search');
 
-  const [activeTab, setActiveTab] = useState<TabType>('faculty');
+  const [activeTab, setActiveTabState] = useState<TabType>('faculty');
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  // Sync active tab with URL query param
+  const setActiveTab = (tab: TabType) => {
+    setActiveTabState(tab);
+    saveState('vfstr_configure_tab', tab, 'tab');
+  };
+
+  // Restore saved active tab from URL query param or localStorage
+  useEffect(() => {
+    const saved = getSavedState('vfstr_configure_tab', 'tab', '');
+    if (saved && ['faculty', 'rooms', 'subjects', 'sections'].includes(saved)) {
+      setActiveTabState(saved as TabType);
+    }
+  }, []);
+
+  // Sync active tab with URL query param if present
   useEffect(() => {
     if (urlTab && ['faculty', 'rooms', 'subjects', 'sections'].includes(urlTab)) {
-      setActiveTab(urlTab as TabType);
+      setActiveTabState(urlTab as TabType);
+      saveState('vfstr_configure_tab', urlTab, 'tab');
     }
   }, [urlTab]);
 

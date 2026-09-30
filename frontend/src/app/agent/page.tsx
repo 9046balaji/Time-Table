@@ -7,6 +7,7 @@ import {
   Bot, Zap, UserCheck, Calendar, Radio, Compass, Download
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
+import { getSavedState, saveState } from '@/lib/persistence';
 import { DecisionTrace } from '@/components/agent/DecisionTrace';
 import { MissionSimulator } from '@/components/agent/MissionSimulator';
 import { DiffView } from '@/components/agent/DiffView';
@@ -43,7 +44,13 @@ type AgentSession = {
 
 export default function AgentConsolePage() {
   type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'telemetry' | 'pareto' | 'calendar';
-  const [activeTab, setActiveTab] = useState<AgentWorkspaceTab>('synthesis');
+  const [activeTab, setActiveTabState] = useState<AgentWorkspaceTab>(() =>
+    getSavedState<AgentWorkspaceTab>('vfstr_agent_tab', 'tab', 'synthesis')
+  );
+  const setActiveTab = (tab: AgentWorkspaceTab) => {
+    setActiveTabState(tab);
+    saveState('vfstr_agent_tab', tab, 'tab');
+  };
   const [session, setSession] = useState<AgentSession | null>(null);
   const [activeVersionId, setActiveVersionId] = useState<number | undefined>(undefined);
   const [originalEntries, setOriginalEntries] = useState<any[]>([]);

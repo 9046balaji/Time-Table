@@ -40,6 +40,7 @@ import {
   Code2,
 } from 'lucide-react';
 import { constraintsApi } from '@/lib/api';
+import { getSavedState, saveState } from '@/lib/persistence';
 
 export interface ConstraintItem {
   id: number;
@@ -86,11 +87,23 @@ export default function ConstraintsManagementPage() {
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // View Layout: 'matrix' (dense high-density table) or 'cards' (rich grid)
-  const [viewMode, setViewMode] = useState<'matrix' | 'cards'>('matrix');
+  const [viewMode, setViewModeState] = useState<'matrix' | 'cards'>(() =>
+    getSavedState<'matrix' | 'cards'>('vfstr_constraints_view_mode', 'view', 'matrix')
+  );
+  const setViewMode = (mode: 'matrix' | 'cards') => {
+    setViewModeState(mode);
+    saveState('vfstr_constraints_view_mode', mode, 'view');
+  };
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTab, setSelectedTab] = useState('ALL');
+  const [selectedTab, setSelectedTabState] = useState<string>(() =>
+    getSavedState('vfstr_constraints_tab', 'tab', 'ALL')
+  );
+  const setSelectedTab = (tab: string) => {
+    setSelectedTabState(tab);
+    saveState('vfstr_constraints_tab', tab, 'tab');
+  };
   const [lockFilter, setLockFilter] = useState<'ALL' | 'LOCKED' | 'UNLOCKED'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISABLED'>('ALL');
 

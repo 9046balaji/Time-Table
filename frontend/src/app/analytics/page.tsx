@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { analyticsApi, getApiBaseUrl } from '@/lib/api';
 import { AnalyticsHeader, AnalyticsTab } from '@/components/analytics/AnalyticsHeader';
+import { getSavedState, saveState } from '@/lib/persistence';
 import { MetricRibbon } from '@/components/analytics/MetricRibbon';
 
 // Space Components
@@ -57,8 +58,13 @@ export default function AnalyticsPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const tabParam = (searchParams.get('tab') as AnalyticsTab) || 'overview';
-  const [activeTab, setActiveTab] = useState<AnalyticsTab>(tabParam);
+  const tabParam = (searchParams.get('tab') as AnalyticsTab) || (getSavedState('vfstr_analytics_tab', 'tab', 'overview') as AnalyticsTab) || 'overview';
+  const [activeTab, setActiveTabState] = useState<AnalyticsTab>(tabParam);
+
+  const setActiveTab = (tab: AnalyticsTab) => {
+    setActiveTabState(tab);
+    saveState('vfstr_analytics_tab', tab, 'tab');
+  };
   const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>(undefined);
   const [versions, setVersions] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);

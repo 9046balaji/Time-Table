@@ -52,13 +52,15 @@ import {
   exportICalFeed,
 } from "@/components/schedule/scheduleUtils";
 
+import { getSavedState, saveState } from "@/lib/persistence";
+
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
 
 export default function SchedulePage() {
-  const [selectedSection, setSelectedSection] = useState(""); // auto-set from DB on mount
-  const [compareSection, setCompareSection] = useState(""); // auto-set from DB on mount
-  const [selectedCohort, setSelectedCohort] = useState(""); // auto-set from DB on mount
+  const [selectedSection, setSelectedSectionState] = useState("");
+  const [compareSection, setCompareSection] = useState("");
+  const [selectedCohort, setSelectedCohort] = useState("");
   const [entries, setEntries] = useState<SlotEntry[]>([]);
   const [compareEntries, setCompareEntries] = useState<SlotEntry[]>([]);
   const [cohortAllSlots, setCohortAllSlots] = useState<any[]>([]);
@@ -73,10 +75,26 @@ export default function SchedulePage() {
 
   // Versions tracking
   const [versions, setVersions] = useState<any[]>([]);
-  const [selectedVersionId, setSelectedVersionId] = useState<number>(0); // 0 = not yet loaded from DB
+  const [selectedVersionId, setSelectedVersionIdState] = useState<number>(0);
 
   // View modes: matrix | stack | faculty | compare | inspector
-  const [mode, setMode] = useState<'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector'>('matrix');
+  const [mode, setModeState] = useState<'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector'>('matrix');
+
+  // Persistence Wrappers
+  const setSelectedSection = (sec: string) => {
+    setSelectedSectionState(sec);
+    saveState('vfstr_selected_section', sec, 'section');
+  };
+
+  const setMode = (m: 'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector') => {
+    setModeState(m);
+    saveState('vfstr_schedule_mode', m, 'mode');
+  };
+
+  const setSelectedVersionId = (vId: number) => {
+    setSelectedVersionIdState(vId);
+    saveState('vfstr_selected_version_id', vId, 'version_id');
+  };
 
   // Inspector Drawer State (Free Slot / Venue / Faculty Inspector)
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
@@ -101,15 +119,35 @@ export default function SchedulePage() {
   const urlAction = searchParams?.get("action");
   const { state: solverState, startSolver } = useSolver();
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
-  const [selectedFacultyId, setSelectedFacultyId] = useState<number | null>(null);
+  const [selectedFacultyId, setSelectedFacultyIdState] = useState<number | null>(null);
+
+  const setSelectedFacultyId = (facId: number | null) => {
+    setSelectedFacultyIdState(facId);
+    if (facId) saveState('vfstr_selected_faculty_id', String(facId), 'faculty_id');
+  };
+
   const [facultyTimetableData, setFacultyTimetableData] = useState<any>(null);
   const [loadingFacultyTimetable, setLoadingFacultyTimetable] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
+  // Restore saved section & mode from URL query or localStorage on initial mount
+  useEffect(() => {
+    const savedSec = getSavedState('vfstr_selected_section', 'section', '');
+    if (savedSec && !selectedSection) {
+      setSelectedSectionState(savedSec);
+    }
+    const savedMode = getSavedState('vfstr_schedule_mode', 'mode', 'matrix') as any;
+    if (savedMode && ['matrix', 'stack', 'faculty', 'compare', 'inspector'].includes(savedMode)) {
+      setModeState(savedMode);
+    }
+  }, []);
+
   // Auto-select section if passed in URL query param
   useEffect(() => {
     if (urlSection) {
-      setSelectedSection(decodeURIComponent(urlSection));
+      const decoded = decodeURIComponent(urlSection);
+      setSelectedSectionState(decoded);
+      saveState('vfstr_selected_section', decoded, 'section');
     }
   }, [urlSection]);
 
@@ -140,17 +178,25 @@ export default function SchedulePage() {
     timetableApi.getSections().then(res => {
       const secs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setDbSectionsList(secs);
-      // Auto-select first section from DB if none selected yet
-      if (secs.length > 0 && !selectedSection) {
-        const firstName: string = secs[0].name || secs[0].section_name || '';
-        setSelectedSection(firstName);
-        setCompareSection(secs[1]?.name || secs[1]?.section_name || firstName);
-        // Derive cohort key from first section name
-        const branch = firstName.includes('AIML') ? 'AIML' :
-          firstName.includes('CSBS') ? 'CSBS' :
-          firstName.includes('DS') ? 'DS' :
-          firstName.includes('IOT') ? 'IOT' : 'CS';
-        const year = firstName.startsWith('II ') ? 'II' : firstName.startsWith('III ') ? 'III' : 'IV';
+
+      const savedSec = getSavedState('vfstr_selected_section', 'section', '');
+      const targetSec = savedSec || selectedSection;
+
+      if (secs.length > 0) {
+        const matched = secs.find((s: any) => (s.name || s.section_name) === targetSec);
+        const activeName = matched ? (matched.name || matched.section_name) : (secs[0].name || secs[0].section_name || '');
+        
+        setSelectedSectionState(activeName);
+        saveState('vfstr_selected_section', activeName, 'section');
+
+        const sec2 = secs.find((s: any) => (s.name || s.section_name) !== activeName) || secs[0];
+        setCompareSection(sec2?.name || sec2?.section_name || activeName);
+
+        const branch = activeName.includes('AIML') ? 'AIML' :
+          activeName.includes('CSBS') ? 'CSBS' :
+          activeName.includes('DS') ? 'DS' :
+          activeName.includes('IOT') ? 'IOT' : 'CS';
+        const year = activeName.startsWith('II ') ? 'II' : activeName.startsWith('III ') ? 'III' : 'IV';
         setSelectedCohort(`${year}_${branch}`);
       }
     }).catch(() => {
@@ -176,19 +222,24 @@ export default function SchedulePage() {
         });
         setVersions(sortedVersions);
 
-        if (urlVersionId) {
-          const matched = sortedVersions.find((v: any) => String(v.id) === String(urlVersionId));
+        const savedVersionId = getSavedState('vfstr_selected_version_id', 'version_id', '');
+        const targetVId = urlVersionId || savedVersionId;
+
+        if (targetVId) {
+          const matched = sortedVersions.find((v: any) => String(v.id) === String(targetVId));
           if (matched) {
-            setSelectedVersionId(matched.id);
+            setSelectedVersionIdState(matched.id);
+            saveState('vfstr_selected_version_id', matched.id, 'version_id');
             return;
           }
         }
         // Default: V7 (latest official), or first active version with most slots
         const v7 = sortedVersions.find((v: any) => v.version_label === 'V7' || v.is_active);
-        setSelectedVersionId(v7 ? v7.id : sortedVersions[0].id);
+        const defaultVerId = v7 ? v7.id : sortedVersions[0].id;
+        setSelectedVersionIdState(defaultVerId);
+        saveState('vfstr_selected_version_id', defaultVerId, 'version_id');
       })
       .catch(() => {
-        // No hardcoded fallback — show empty state when API fails
         setVersions([]);
       });
 
@@ -196,9 +247,14 @@ export default function SchedulePage() {
       const facs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setFacultyList(facs);
       if (facs.length > 0) {
-        // Auto-select first faculty from DB — no hardcoded name lookup
-        setSelectedFacultyId(facs[0].id);
+        const savedFacId = getSavedState('vfstr_selected_faculty_id', 'faculty_id', '');
+        const matchedFac = savedFacId ? facs.find((f: any) => String(f.id) === String(savedFacId)) : null;
+        const activeFacId = matchedFac ? matchedFac.id : facs[0].id;
+        setSelectedFacultyIdState(activeFacId);
+        saveState('vfstr_selected_faculty_id', String(activeFacId), 'faculty_id');
       }
+    }).catch(() => {
+      setFacultyList([]);
     });
 
     timetableApi.getRooms().then(res => {

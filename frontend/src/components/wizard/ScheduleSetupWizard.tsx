@@ -9,6 +9,7 @@ import {
 import { timetableApi } from "@/lib/api";
 import { CourseAssignmentInput, TimetableGenerationRequest, WizardGenerationResponse, WorkingVersionSummary } from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
+import { getSavedState, saveState } from "@/lib/persistence";
 import Link from "next/link";
 
 interface ScheduleSetupWizardProps {
@@ -61,13 +62,31 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   // Working Timetable & Incremental state
   const [workingVersion, setWorkingVersion] = useState<WorkingVersionSummary | null>(null);
   const [loadingWorkingVersion, setLoadingWorkingVersion] = useState(false);
-  const [generationMode, setGenerationMode] = useState<"incremental" | "fresh">("incremental");
+  const [generationMode, setGenerationModeState] = useState<"incremental" | "fresh">(() =>
+    getSavedState<"incremental" | "fresh">("vfstr_wizard_gen_mode", "mode", "incremental")
+  );
+  const setGenerationMode = (mode: "incremental" | "fresh") => {
+    setGenerationModeState(mode);
+    saveState("vfstr_wizard_gen_mode", mode, "mode");
+  };
   const [branchNewVersion, setBranchNewVersion] = useState(false);
 
   // Selection state
   const [selectedSections, setSelectedSections] = useState<string[]>([]);
-  const [yearFilter, setYearFilter] = useState("All");
-  const [branchFilter, setBranchFilter] = useState("All");
+  const [yearFilter, setYearFilterState] = useState<string>(() =>
+    getSavedState("vfstr_wizard_year_filter", "year", "All")
+  );
+  const setYearFilter = (yr: string) => {
+    setYearFilterState(yr);
+    saveState("vfstr_wizard_year_filter", yr, "year");
+  };
+  const [branchFilter, setBranchFilterState] = useState<string>(() =>
+    getSavedState("vfstr_wizard_branch_filter", "branch", "All")
+  );
+  const setBranchFilter = (br: string) => {
+    setBranchFilterState(br);
+    saveState("vfstr_wizard_branch_filter", br, "branch");
+  };
 
   // Solver config state (collapsed by default)
   const [showConfig, setShowConfig] = useState(false);

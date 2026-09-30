@@ -22,6 +22,7 @@ import { IoTRoomGrid } from '@/components/telemetry/IoTRoomGrid';
 import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
+import { getSavedState, saveState } from '@/lib/persistence';
 
 export default function TelemetryMissionControlPage() {
   const {
@@ -34,7 +35,14 @@ export default function TelemetryMissionControlPage() {
     fetchFallbackSnapshot
   } = useTelemetryStore();
 
-  const [activeSubTab, setActiveSubTab] = useState<'all' | 'infra' | 'iot' | 'solver' | 'agents'>('all');
+  type TelemetrySubTab = 'all' | 'infra' | 'iot' | 'solver' | 'agents';
+  const [activeSubTab, setActiveSubTabState] = useState<TelemetrySubTab>(() =>
+    getSavedState<TelemetrySubTab>('vfstr_telemetry_subtab', 'tab', 'all')
+  );
+  const setActiveSubTab = (tab: TelemetrySubTab) => {
+    setActiveSubTabState(tab);
+    saveState('vfstr_telemetry_subtab', tab, 'tab');
+  };
 
   useEffect(() => {
     connect();

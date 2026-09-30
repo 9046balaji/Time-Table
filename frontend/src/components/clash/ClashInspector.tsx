@@ -16,6 +16,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { ClashDetail } from '@/lib/types';
+import { getSavedState, saveState } from '@/lib/persistence';
 
 interface ClashInspectorProps {
   filename: string;
@@ -169,9 +170,15 @@ export function ClashInspector({
     [jointCohortsList]
   );
 
-  const [activeTab, setActiveTab] = useState<'hard_clashes' | 'joint_classes' | 'sections' | 'faculty' | 'rooms' | 'subjects'>(
-    hardViolationsList.length > 0 ? 'hard_clashes' : 'joint_classes'
+  type ClashInspectorTab = 'hard_clashes' | 'joint_classes' | 'sections' | 'faculty' | 'rooms' | 'subjects';
+  const defaultClashTab = hardViolationsList.length > 0 ? 'hard_clashes' : 'joint_classes';
+  const [activeTab, setActiveTabState] = useState<ClashInspectorTab>(() =>
+    getSavedState<ClashInspectorTab>('vfstr_clash_tab', 'tab', defaultClashTab)
   );
+  const setActiveTab = (tab: ClashInspectorTab) => {
+    setActiveTabState(tab);
+    saveState('vfstr_clash_tab', tab, 'tab');
+  };
 
   // Filters for Clash / Joint Tabs
   const [selectedDay, setSelectedDay] = useState<string>('ALL');

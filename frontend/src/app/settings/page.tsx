@@ -39,11 +39,18 @@ import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
 import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges';
 import { IoTRoomGrid } from '@/components/telemetry/IoTRoomGrid';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
+import { getSavedState, saveState } from '@/lib/persistence';
 
 type SettingsTab = 'profile' | 'webhooks' | 'exam' | 'telemetry';
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+  const [activeTab, setActiveTabState] = useState<SettingsTab>(() =>
+    getSavedState<SettingsTab>('vfstr_settings_tab', 'tab', 'profile')
+  );
+  const setActiveTab = (tab: SettingsTab) => {
+    setActiveTabState(tab);
+    saveState('vfstr_settings_tab', tab, 'tab');
+  };
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
