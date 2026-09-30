@@ -431,9 +431,13 @@ class TelemetryService:
         laya_status = "NOT_LOADED"
         laya_model_name = None
         try:
-            from app.services.laya_service import LayaService
-            if getattr(LayaService, "_model", None) is not None:
+            from app.services.laya_service import LayaDecisionEngine
+            engine_inst = getattr(LayaDecisionEngine, "_instance", None)
+            if engine_inst and getattr(engine_inst, "_router", None) is not None:
                 laya_status = "ACTIVE_ONLINE"
+                laya_model_name = "Laya System 1 (ModernBERT-large 421M)"
+            elif getattr(LayaDecisionEngine, "_instance", None) is not None:
+                laya_status = "HEURISTIC_MODE"
                 laya_model_name = "Laya System 1 (ModernBERT-large 421M)"
         except Exception:
             pass

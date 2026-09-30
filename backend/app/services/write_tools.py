@@ -430,6 +430,11 @@ async def publish_schedule(
 
     await db.commit()
     await RedisCacheManager.invalidate_version_cache(new_version.id)
+    try:
+        from app.services.timetable_service import TimetableService
+        await TimetableService.get_version_timetable(db, version_id=new_version.id)
+    except Exception:
+        pass
     await ToolRegistry.log_action(
         db,
         session_id,

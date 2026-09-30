@@ -115,10 +115,6 @@ class TimetableService:
                     )\
                     .where(TimetableEntry.timetable_version_id == actual_v_id)
 
-                if section_name and section_name.upper() != "ALL":
-                    stmt = stmt.join(Section, TimetableEntry.section_id == Section.id)\
-                               .where(Section.name == section_name)
-
                 res = await db.execute(stmt)
                 entries = res.scalars().all()
 
@@ -161,22 +157,34 @@ class TimetableService:
         if not result:
             from app.core.seed_cache import get_seed_data
             seed = get_seed_data()
-            entries = seed.get("entries", [])
-            target_norm = section_name.replace(" ", "").replace("-", "").upper() if (section_name and section_name.upper() != "ALL") else ""
-            for e in entries:
-                sec_norm = str(e.get("section", "")).replace(" ", "").replace("-", "").upper()
-                if not target_norm or sec_norm == target_norm:
-                    result.append(e)
+            result = list(seed.get("entries", []))
+
+        # Always warm full version cache in Redis so all sections & faculty views are primed
+        if result:
+            full_ret = {
+                "version_id": version_id,
+                "count": len(result),
+                "entries": result,
+                "slots": result
+            }
+            await RedisCacheManager.set_version_timetable(version_id, full_ret)
+
+        # If a specific section was requested, filter from the loaded entries
+        sliced_result = result
+        if not is_all_sections and section_name:
+            target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
+            sliced_result = [
+                e for e in result
+                if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
+            ]
 
         ret = {
             "version_id": version_id,
-            "count": len(result),
-            "entries": result,
-            "slots": result
+            "count": len(sliced_result),
+            "entries": sliced_result,
+            "slots": sliced_result
         }
-        if is_all_sections and result:
-            await RedisCacheManager.set_version_timetable(version_id, ret)
-        elif section_name and result:
+        if section_name and section_name.upper() != "ALL":
             await RedisCacheManager.set_section_timetable(version_id, section_name, ret)
         return ret
 

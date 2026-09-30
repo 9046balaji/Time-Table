@@ -454,3 +454,4 @@ class LayaDecisionEngine:
 # Module-level singleton — import as: from app.services.laya_service import laya_engine
 # -----------------------------------------------------------------------
 laya_engine = LayaDecisionEngine()
+LayaService = LayaDecisionEngine

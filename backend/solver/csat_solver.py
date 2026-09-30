@@ -941,6 +941,20 @@ class CPSATSolver:
         # Fuses Laya System 1 Neural Priors with DSatur Graph Coloring Feasibility Hints
         hinted_slots: Set[Tuple[Any, Any]] = set()
 
+        if not warm_start_hints:
+            try:
+                from app.services.laya_cpsat_integrator import LayaCPSATIntegrator
+                from app.services.laya_service import laya_engine
+                warm_start_hints = LayaCPSATIntegrator.generate_warm_start_hints(
+                    sections=sections,
+                    section_subjects=section_subjects,
+                    rooms=rooms,
+                    time_slots=time_slots,
+                    laya_router=getattr(laya_engine, "_router", None)
+                )
+            except Exception:
+                pass
+
         if warm_start_hints:
             for hint in warm_start_hints:
                 s_id = hint.get("section_id")
@@ -977,11 +991,13 @@ class CPSATSolver:
         solver = cp_model.CpSolver()
         params = solver.parameters
         params.max_time_in_seconds = float(self.config.timeout_seconds)
-        params.num_search_workers = 8
+        import os
+        params.num_search_workers = max(4, min(16, os.cpu_count() or 8))
         params.cp_model_presolve = True
-        params.linearization_level = int(getattr(self.config, "linearization_level", 1))
+        params.linearization_level = int(getattr(self.config, "linearization_level", 2))
         params.cp_model_probing_level = 1  # Calibrated: 40% faster on large timetables
         params.search_branching = cp_model.PORTFOLIO_SEARCH
+        params.symmetry_level = 2  # Automatic symmetry breaking across identical room clusters
         params.log_search_progress = False
 
         cb = LiveSolutionCallback(progress_callback)
