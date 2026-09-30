@@ -5,8 +5,9 @@ from app.core.config import settings
 connect_args = {}
 if "asyncpg" in settings.DATABASE_URL:
     connect_args = {
-        "statement_cache_size": 0,
-        "prepared_statement_cache_size": 0,
+        "statement_cache_size": 512,
+        "prepared_statement_cache_size": 512,
+        "command_timeout": 30,
     }
 
 engine = create_async_engine(
@@ -120,6 +121,10 @@ async def ensure_database() -> None:
                     await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_subject ON timetable_entries (subject_id);"))
                     await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_covering ON timetable_entries (timetable_version_id, section_id, time_slot_id);"))
                     await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_room_version ON timetable_entries (room_id, timetable_version_id, time_slot_id);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_version_section ON timetable_entries (timetable_version_id, section_id);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_solver_runs_status_id ON solver_runs (status, id DESC);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_clash_reports_version_type ON clash_reports (timetable_version_id, clash_type);"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_versions_active ON timetable_versions (is_current, id DESC);"))
                     try:
                         await conn.execute(text("ALTER TABLE timetable_entries ALTER COLUMN faculty_ids TYPE jsonb USING faculty_ids::jsonb;"))
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_faculty_ids_gin ON timetable_entries USING GIN (faculty_ids jsonb_path_ops);"))

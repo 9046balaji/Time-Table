@@ -1,12 +1,29 @@
 """
-High-Performance 2-Tier Caching Layer with Redis 7 and JSON Serializer.
+High-Performance 2-Tier Caching Layer with Redis 7 and orjson Serializer.
 Reduces database read traffic by 90% across frontend and autonomous agents.
 Provides seamless fallback to in-memory cache when Redis is unavailable.
 """
 
-import json
 import logging
+import time
 from typing import Optional, Dict, Any
+
+try:
+    import orjson
+
+    def _dumps(obj: Any) -> str:
+        return orjson.dumps(obj).decode("utf-8")
+
+    def _loads(data: str | bytes) -> Any:
+        return orjson.loads(data)
+except ImportError:
+    import json
+
+    def _dumps(obj: Any) -> str:
+        return json.dumps(obj)
+
+    def _loads(data: str | bytes) -> Any:
+        return json.loads(data)
 
 try:
     import redis.asyncio as aioredis
@@ -34,8 +51,8 @@ class RedisCacheManager:
                     encoding="utf-8",
                     decode_responses=True,
                     max_connections=20,
-                    socket_connect_timeout=1.0,
-                    socket_timeout=1.0
+                    socket_connect_timeout=0.5,
+                    socket_timeout=0.5
                 )
             except Exception as e:
                 logger.warning(f"Failed to initialize Redis client: {e}. Falling back to in-memory cache.")
@@ -55,7 +72,7 @@ class RedisCacheManager:
                 if not cached:
                     cached = await client.get(legacy_key)
                 if cached:
-                    return json.loads(cached)
+                    return _loads(cached)
             except Exception as e:
                 logger.debug(f"Redis get failed: {e}. Falling back to in-memory cache.")
                 cls._redis_available = False
@@ -64,7 +81,7 @@ class RedisCacheManager:
         for k in (hash_tag_key, legacy_key):
             if k in cls._in_memory_cache:
                 try:
-                    return json.loads(cls._in_memory_cache[k])
+                    return _loads(cls._in_memory_cache[k])
                 except Exception:
                     pass
         return None
@@ -73,7 +90,7 @@ class RedisCacheManager:
     async def set_version_timetable(cls, version_id: int, payload: Dict[str, Any], ttl_seconds: int = 3600):
         """Store full timetable for a version in cache using Redis cluster hash-tags."""
         hash_tag_key = f"cache:tt:{{v{version_id}}}:full"
-        serialized = json.dumps(payload)
+        serialized = _dumps(payload)
         client = cls.get_client()
         if client is not None and cls._redis_available is not False:
             try:
@@ -86,6 +103,42 @@ class RedisCacheManager:
         # In-memory fallback
         cls._in_memory_cache[hash_tag_key] = serialized
         cls._in_memory_cache[f"cache:tt:v{version_id}:full"] = serialized
+
+    @classmethod
+    async def get_section_timetable(cls, version_id: int, section_name: str) -> Optional[Dict[str, Any]]:
+        """Fetch cached section-sliced timetable."""
+        norm_sec = section_name.strip().replace(" ", "").upper()
+        hash_tag_key = f"cache:tt:{{v{version_id}}}:sec:{norm_sec}"
+        client = cls.get_client()
+        if client is not None and cls._redis_available is not False:
+            try:
+                cached = await client.get(hash_tag_key)
+                if cached:
+                    return _loads(cached)
+            except Exception:
+                pass
+
+        if hash_tag_key in cls._in_memory_cache:
+            try:
+                return _loads(cls._in_memory_cache[hash_tag_key])
+            except Exception:
+                pass
+        return None
+
+    @classmethod
+    async def set_section_timetable(cls, version_id: int, section_name: str, payload: Dict[str, Any], ttl_seconds: int = 3600):
+        """Store section-sliced timetable in cache."""
+        norm_sec = section_name.strip().replace(" ", "").upper()
+        hash_tag_key = f"cache:tt:{{v{version_id}}}:sec:{norm_sec}"
+        serialized = _dumps(payload)
+        client = cls.get_client()
+        if client is not None and cls._redis_available is not False:
+            try:
+                await client.setex(hash_tag_key, ttl_seconds, serialized)
+                return
+            except Exception:
+                pass
+        cls._in_memory_cache[hash_tag_key] = serialized
 
     @classmethod
     async def invalidate_version_cache(cls, version_id: int):
@@ -107,10 +160,54 @@ class RedisCacheManager:
                 if all_keys:
                     await client.delete(*all_keys)
                 # Broadcast real-time invalidation event to WebSockets
-                await client.publish("timetable_mutations", json.dumps({"version_id": version_id}))
+                await client.publish("timetable_mutations", _dumps({"version_id": version_id}))
             except Exception as e:
                 logger.debug(f"Redis invalidate failed: {e}")
                 cls._redis_available = False
+
+    @classmethod
+    async def get_redis_telemetry_metrics(cls) -> Dict[str, Any]:
+        """Gathers Redis metrics asynchronously using the active aioredis client pool without blocking."""
+        client = cls.get_client()
+        if client is None:
+            return {
+                "status": "DISCONNECTED",
+                "used_memory_mb": None,
+                "hit_ratio": None,
+                "connected_clients": None,
+                "p99_latency_ms": None,
+                "pubsub_channels": 0
+            }
+
+        try:
+            t0 = time.perf_counter()
+            await client.ping()
+            latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+            info = await client.info()
+            cls._redis_available = True
+            used_mem_mb = round(info.get("used_memory", 0) / (1024 * 1024), 1)
+            clients = info.get("connected_clients")
+            hits = info.get("keyspace_hits", 0)
+            misses = info.get("keyspace_misses", 0)
+            total = hits + misses
+            hit_ratio = round((hits / total * 100), 1) if total > 0 else None
+            return {
+                "status": "CONNECTED",
+                "used_memory_mb": used_mem_mb,
+                "hit_ratio": hit_ratio,
+                "connected_clients": clients,
+                "p99_latency_ms": latency_ms,
+                "pubsub_channels": info.get("pubsub_channels", 0)
+            }
+        except Exception:
+            return {
+                "status": "DISCONNECTED",
+                "used_memory_mb": None,
+                "hit_ratio": None,
+                "connected_clients": None,
+                "p99_latency_ms": None,
+                "pubsub_channels": 0
+            }
 
     @classmethod
     def reset_in_memory(cls):

@@ -8,6 +8,18 @@ from fastapi import WebSocket
 from sqlalchemy import text
 from app.core.database import AsyncSessionLocal, engine
 from app.services.room_telemetry_agent import RoomTelemetryAgent
+from app.core.redis_cache import RedisCacheManager
+
+try:
+    import orjson
+
+    def _dumps(obj: Any) -> str:
+        return orjson.dumps(obj).decode("utf-8")
+except ImportError:
+    import json
+
+    def _dumps(obj: Any) -> str:
+        return json.dumps(obj)
 
 _START_TIME = time.time()
 _PROCESS = psutil.Process(os.getpid())
@@ -31,10 +43,12 @@ class TelemetryWebSocketManager:
     async def broadcast(self, message: Dict[str, Any]):
         if not self.active_connections:
             return
+        # Serialize once with ultra-fast orjson and stream text frames to all subscribers
+        serialized_text = _dumps(message)
         dead = set()
         for ws in list(self.active_connections):
             try:
-                await ws.send_json(message)
+                await ws.send_text(serialized_text)
             except Exception:
                 dead.add(ws)
         for ws in dead:
@@ -119,7 +133,12 @@ class TelemetryService:
 
     _cached_snapshot: Optional[Dict[str, Any]] = None
     _cached_timestamp: float = 0.0
-    _CACHE_TTL: float = 1.0
+    _CACHE_TTL: float = 0.8
+
+    _cached_db_m: Optional[Dict[str, Any]] = None
+    _cached_solver_m: Optional[Dict[str, Any]] = None
+    _cached_db_timestamp: float = 0.0
+    _DB_CACHE_TTL: float = 3.0
 
     @classmethod
     def get_system_metrics(cls) -> Dict[str, Any]:
@@ -260,40 +279,21 @@ class TelemetryService:
         }
 
     @classmethod
-    def get_redis_metrics(cls) -> Dict[str, Any]:
-        """Gathers Redis metrics from live Redis INFO. All values are real or None."""
-        status = "DISCONNECTED"
-        used_mem_mb: Optional[float] = None
-        hit_ratio: Optional[float] = None
-        clients: Optional[int] = None
-        p99_latency_ms: Optional[float] = None
-
+    async def get_redis_metrics(cls) -> Dict[str, Any]:
+        """Gathers Redis metrics from active aioredis client pool asynchronously."""
         try:
-            import redis
-            redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0")
-            r = redis.Redis.from_url(redis_url, socket_timeout=0.3)
-            t0 = time.perf_counter()
-            r.ping()
-            p99_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-            info = r.info()
-            status = "CONNECTED"
-            used_mem_mb = round(info.get("used_memory", 0) / (1024 * 1024), 1)
-            clients = info.get("connected_clients")
-            hits = info.get("keyspace_hits", 0)
-            misses = info.get("keyspace_misses", 0)
-            total = hits + misses
-            hit_ratio = round((hits / total * 100), 1) if total > 0 else None
+            metrics = await RedisCacheManager.get_redis_telemetry_metrics()
+            metrics["pubsub_channels"] = max(metrics.get("pubsub_channels") or 0, len(telemetry_ws_manager.active_connections))
+            return metrics
         except Exception:
-            pass
-
-        return {
-            "status": status,
-            "used_memory_mb": used_mem_mb,
-            "hit_ratio": hit_ratio,
-            "connected_clients": clients,
-            "p99_latency_ms": p99_latency_ms,
-            "pubsub_channels": len(telemetry_ws_manager.active_connections)
-        }
+            return {
+                "status": "DISCONNECTED",
+                "used_memory_mb": None,
+                "hit_ratio": None,
+                "connected_clients": None,
+                "p99_latency_ms": None,
+                "pubsub_channels": len(telemetry_ws_manager.active_connections)
+            }
 
     @classmethod
     def get_iot_smartclass_metrics(cls) -> Dict[str, Any]:
@@ -470,27 +470,38 @@ class TelemetryService:
 
     @classmethod
     async def gather_full_telemetry(cls) -> Dict[str, Any]:
-        """Aggregates all 5 domains into a single real-time snapshot with 1s caching."""
+        """Aggregates all 5 domains into a single real-time snapshot with sub-second caching."""
         now = time.time()
         if cls._cached_snapshot and (now - cls._cached_timestamp < cls._CACHE_TTL):
             return cls._cached_snapshot
 
-        async with AsyncSessionLocal() as db:
-            system_m = cls.get_system_metrics()
-            db_m = await cls.get_database_metrics(db)
-            redis_m = cls.get_redis_metrics()
-            iot_m = cls.get_iot_smartclass_metrics()
-            solver_m = await cls.get_solver_metrics(db)
-            agent_m = cls.get_agent_metrics()
+        # Ultra-fast in-memory and non-blocking async metrics (< 0.1ms compute)
+        system_m = cls.get_system_metrics()
+        redis_m = await cls.get_redis_metrics()
+        iot_m = cls.get_iot_smartclass_metrics()
+        agent_m = cls.get_agent_metrics()
+
+        # Database telemetry cached for 3.0s to eliminate connection pool churn on 1-Hz streaming loops
+        if cls._cached_db_m is None or (now - cls._cached_db_timestamp >= cls._DB_CACHE_TTL):
+            try:
+                async with AsyncSessionLocal() as db:
+                    cls._cached_db_m = await cls.get_database_metrics(db)
+                    cls._cached_solver_m = await cls.get_solver_metrics(db)
+                    cls._cached_db_timestamp = now
+            except Exception:
+                if cls._cached_db_m is None:
+                    cls._cached_db_m = await cls.get_database_metrics(None)
+                if cls._cached_solver_m is None:
+                    cls._cached_solver_m = await cls.get_solver_metrics(None)
 
         snapshot = {
             "timestamp": now,
             "status": "UP",
             "system": system_m,
-            "database": db_m,
+            "database": cls._cached_db_m,
             "redis": redis_m,
             "iot_smartclass": iot_m,
-            "solver": solver_m,
+            "solver": cls._cached_solver_m,
             "agent_society": agent_m
         }
 

@@ -77,6 +77,29 @@ class TimetableService:
             cached_data = await RedisCacheManager.get_version_timetable(version_id)
             if cached_data is not None:
                 return cached_data
+        elif section_name:
+            # Check L1 section cache
+            sec_cached = await RedisCacheManager.get_section_timetable(version_id, section_name)
+            if sec_cached is not None:
+                return sec_cached
+
+            # Check if full version is cached; slice directly in memory (0.1ms)
+            full_cached = await RedisCacheManager.get_version_timetable(version_id)
+            if full_cached and full_cached.get("entries"):
+                target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
+                sliced = [
+                    e for e in full_cached["entries"]
+                    if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
+                ]
+                if sliced:
+                    ret = {
+                        "version_id": version_id,
+                        "count": len(sliced),
+                        "entries": sliced,
+                        "slots": sliced
+                    }
+                    await RedisCacheManager.set_section_timetable(version_id, section_name, ret)
+                    return ret
 
         result = []
         actual_v_id = await TimetableService._resolve_version_id(db, version_id)
@@ -153,6 +176,8 @@ class TimetableService:
         }
         if is_all_sections and result:
             await RedisCacheManager.set_version_timetable(version_id, ret)
+        elif section_name and result:
+            await RedisCacheManager.set_section_timetable(version_id, section_name, ret)
         return ret
 
     @staticmethod
@@ -195,10 +220,38 @@ class TimetableService:
                 return True
             return False
 
+        # Fast L1 Cache check: Slice from full cached version if available
+        full_cached = await RedisCacheManager.get_version_timetable(version_id)
+        if full_cached and full_cached.get("entries"):
+            if not target_name and faculty_id and db is not None:
+                try:
+                    fac_res = await db.execute(select(Faculty).where(Faculty.id == faculty_id))
+                    fac_obj = fac_res.scalar_one_or_none()
+                    if fac_obj:
+                        target_name = fac_obj.name
+                except Exception:
+                    pass
+            if target_name:
+                for e in full_cached["entries"]:
+                    fac_names = e.get("faculty") or []
+                    if isinstance(fac_names, str):
+                        fac_names = [fac_names]
+                    if any(is_fac_match(target_name, fn) for fn in fac_names):
+                        result.append(e)
+                if result:
+                    return {
+                        "faculty_id": faculty_id,
+                        "faculty_name": target_name,
+                        "version_id": version_id,
+                        "count": len(result),
+                        "entries": result,
+                        "slots": result
+                    }
+
         actual_v_id = await TimetableService._resolve_version_id(db, version_id)
         if db is not None:
             try:
-                if faculty_id:
+                if faculty_id and not target_name:
                     fac_res = await db.execute(select(Faculty).where(Faculty.id == faculty_id))
                     fac_obj = fac_res.scalar_one_or_none()
                     if fac_obj:
