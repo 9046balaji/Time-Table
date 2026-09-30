@@ -52,19 +52,18 @@ async def ensure_database() -> None:
     import app.models  # noqa: F401  # ensure all metadata is imported before create_all
 
     try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        async with engine.connect() as conn:
             if conn.dialect.name == "postgresql":
                 from sqlalchemy import text
                 
-                # Acquire advisory lock to prevent concurrent migrations & deadlocks
-                lock_res = await conn.execute(text("SELECT pg_try_advisory_lock(84729103);"))
-                lock_acquired = lock_res.scalar()
-                if not lock_acquired:
-                    print("[ensure_database] Another worker or container is running DB migration. Skipping.")
-                    return
+                # Acquire advisory lock to prevent concurrent migrations & deadlocks across containers
+                # Blocking wait ensures secondary workers wait for migrations to complete before serving requests
+                await conn.execute(text("SELECT pg_advisory_lock(84729103);"))
+                await conn.commit()
 
                 try:
+                    await conn.run_sync(Base.metadata.create_all)
+                    await conn.commit()
                     await conn.execute(text("SET LOCAL lock_timeout = '5s';"))
                     
                     async def add_col_if_missing(table_name: str, col_name: str, col_def: str):
@@ -74,6 +73,7 @@ async def ensure_database() -> None:
                         )
                         if not res.fetchone():
                             await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))
+                            await conn.commit()
 
                     await add_col_if_missing("agent_sessions", "iteration", "INTEGER DEFAULT 1 NOT NULL")
                     await add_col_if_missing("agent_sessions", "total_iterations", "INTEGER DEFAULT 1 NOT NULL")
@@ -101,6 +101,7 @@ async def ensure_database() -> None:
                     # Ensure sections.label is wide enough (VARCHAR(50)) to prevent overflow
                     try:
                         await conn.execute(text("ALTER TABLE sections ALTER COLUMN label TYPE VARCHAR(50);"))
+                        await conn.commit()
                     except Exception:
                         pass
 
@@ -119,6 +120,7 @@ async def ensure_database() -> None:
                                 END IF;
                             END $$;
                         """))
+                        await conn.commit()
                     except Exception:
                         pass
 
@@ -132,18 +134,26 @@ async def ensure_database() -> None:
                     await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_solver_runs_status_id ON solver_runs (status, id DESC);"))
                     await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_clash_reports_version_type ON clash_reports (timetable_version_id, clash_type);"))
                     await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_versions_active ON timetable_versions (is_current, id DESC);"))
+                    await conn.commit()
+
                     try:
                         await conn.execute(text("ALTER TABLE timetable_entries ALTER COLUMN faculty_ids TYPE jsonb USING faculty_ids::jsonb;"))
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tt_entries_faculty_ids_gin ON timetable_entries USING GIN (faculty_ids jsonb_path_ops);"))
+                        await conn.commit()
                     except Exception:
                         pass
                     try:
                         await conn.execute(text("ALTER TABLE agent_events ALTER COLUMN affected_sections TYPE jsonb USING affected_sections::jsonb;"))
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agent_events_affected_sections_gin ON agent_events USING GIN (affected_sections jsonb_path_ops);"))
+                        await conn.commit()
                     except Exception:
                         pass
                 finally:
                     await conn.execute(text("SELECT pg_advisory_unlock(84729103);"))
+                    await conn.commit()
+            else:
+                await conn.run_sync(Base.metadata.create_all)
+                await conn.commit()
     except (RuntimeError, Exception) as ex:
         print(f"[ensure_database Warning] {ex}")
 

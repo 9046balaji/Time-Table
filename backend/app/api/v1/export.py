@@ -20,7 +20,7 @@ async def list_cohort_groups():
     ]
 
 
-@router.api_route("/excel/cohort/{cohort_key}", methods=["GET", "POST"])
+@router.api_route("/excel/cohort/{cohort_key}", methods=["GET", "POST", "HEAD"])
 async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_excel_export(db, cohort_key=cohort_key, version_id=version_id)
     return StreamingResponse(
@@ -30,7 +30,7 @@ async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Query
     )
 
 
-@router.api_route("/pdf/cohort/{cohort_key}", methods=["GET", "POST"])
+@router.api_route("/pdf/cohort/{cohort_key}", methods=["GET", "POST", "HEAD"])
 async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_pdf(db, cohort_key=cohort_key, version_id=version_id)
     return StreamingResponse(
@@ -40,7 +40,7 @@ async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Query(5
     )
 
 
-@router.api_route("/excel/year/{year_level}", methods=["GET", "POST"])
+@router.api_route("/excel/year/{year_level}", methods=["GET", "POST", "HEAD"])
 async def export_year_excel_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_excel(db, year_level=year_level, version_id=version_id)
     return StreamingResponse(
@@ -50,7 +50,7 @@ async def export_year_excel_timetable(year_level: str, version_id: int = Query(5
     )
 
 
-@router.api_route("/pdf/year/{year_level}", methods=["GET", "POST"])
+@router.api_route("/pdf/year/{year_level}", methods=["GET", "POST", "HEAD"])
 async def export_year_pdf_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_pdf(db, year_level=year_level, version_id=version_id)
     return StreamingResponse(
@@ -60,7 +60,7 @@ async def export_year_pdf_timetable(year_level: str, version_id: int = Query(5),
     )
 
 
-@router.api_route("/excel/section/{section_identifier}", methods=["GET", "POST"])
+@router.api_route("/excel/section/{section_identifier}", methods=["GET", "POST", "HEAD"])
 async def export_single_section_excel(
     section_identifier: str,
     version_id: int = Query(5),
@@ -74,7 +74,7 @@ async def export_single_section_excel(
     )
 
 
-@router.api_route("/excel/faculty", methods=["GET", "POST"])
+@router.api_route("/excel/faculty", methods=["GET", "POST", "HEAD"])
 async def export_all_faculty_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_faculty_excel(db, version_id=version_id)
     return StreamingResponse(
@@ -84,7 +84,7 @@ async def export_all_faculty_excel(version_id: int = Query(5), db: AsyncSession 
     )
 
 
-@router.api_route("/excel/faculty/{faculty_id}", methods=["GET", "POST"])
+@router.api_route("/excel/faculty/{faculty_id}", methods=["GET", "POST", "HEAD"])
 async def export_single_faculty_excel(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_faculty_excel(db, faculty_id=faculty_id, version_id=version_id)
     return StreamingResponse(
@@ -94,7 +94,7 @@ async def export_single_faculty_excel(faculty_id: int, version_id: int = Query(5
     )
 
 
-@router.api_route("/pdf/rooms", methods=["GET", "POST"])
+@router.api_route("/pdf/rooms", methods=["GET", "POST", "HEAD"])
 async def export_all_rooms_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_rooms_pdf(db, version_id=version_id)
     return StreamingResponse(
@@ -104,7 +104,7 @@ async def export_all_rooms_pdf(version_id: int = Query(5), db: AsyncSession = De
     )
 
 
-@router.api_route("/pdf/room/{room_code}", methods=["GET", "POST"])
+@router.api_route("/pdf/room/{room_code}", methods=["GET", "POST", "HEAD"])
 async def export_single_room_pdf(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_pdf(db, room_code=room_code, version_id=version_id)
     return StreamingResponse(
@@ -114,7 +114,7 @@ async def export_single_room_pdf(room_code: str, version_id: int = Query(5), db:
     )
 
 
-@router.api_route("/excel/rooms", methods=["GET", "POST"])
+@router.api_route("/excel/rooms", methods=["GET", "POST", "HEAD"])
 async def export_all_rooms_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_rooms_excel(db, version_id=version_id)
     return StreamingResponse(
@@ -124,7 +124,7 @@ async def export_all_rooms_excel(version_id: int = Query(5), db: AsyncSession = 
     )
 
 
-@router.api_route("/excel/room/{room_code}", methods=["GET", "POST"])
+@router.api_route("/excel/room/{room_code}", methods=["GET", "POST", "HEAD"])
 async def export_single_room_excel(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_excel(db, room_code=room_code, version_id=version_id)
     return StreamingResponse(
@@ -134,7 +134,7 @@ async def export_single_room_excel(room_code: str, version_id: int = Query(5), d
     )
 
 
-@router.api_route("/excel/minors-honors", methods=["GET", "POST"])
+@router.api_route("/excel/minors-honors", methods=["GET", "POST", "HEAD"])
 async def export_minors_honors_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_minors_honors_excel_export(db, version_id=version_id)
     return StreamingResponse(
@@ -144,8 +144,8 @@ async def export_minors_honors_excel(version_id: int = Query(5), db: AsyncSessio
     )
 
 
-@router.api_route("/excel", methods=["GET", "POST"])
-@router.api_route("/excel/version/{version_id}", methods=["GET", "POST"])
+@router.api_route("/excel", methods=["GET", "POST", "HEAD"])
+@router.api_route("/excel/version/{version_id}", methods=["GET", "POST", "HEAD"])
 async def export_excel_timetable(version_id: int = 5, db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_excel_export(db, version_id=version_id)
     return StreamingResponse(
@@ -155,9 +155,9 @@ async def export_excel_timetable(version_id: int = 5, db: AsyncSession = Depends
     )
 
 
-@router.api_route("/pdf", methods=["GET", "POST"])
-@router.api_route("/pdf/sections", methods=["GET", "POST"])
-@router.api_route("/pdf/department", methods=["GET", "POST"])
+@router.api_route("/pdf", methods=["GET", "POST", "HEAD"])
+@router.api_route("/pdf/sections", methods=["GET", "POST", "HEAD"])
+@router.api_route("/pdf/department", methods=["GET", "POST", "HEAD"])
 async def export_sections_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
     return StreamingResponse(
@@ -167,7 +167,7 @@ async def export_sections_pdf(version_id: int = Query(5), db: AsyncSession = Dep
     )
 
 
-@router.api_route("/pdf/section/{section_identifier}", methods=["GET", "POST"])
+@router.api_route("/pdf/section/{section_identifier}", methods=["GET", "POST", "HEAD"])
 async def export_single_section_pdf(
     section_identifier: str,
     version_id: int = Query(5),
@@ -181,7 +181,7 @@ async def export_single_section_pdf(
     )
 
 
-@router.api_route("/zip/sections", methods=["GET", "POST"])
+@router.api_route("/zip/sections", methods=["GET", "POST", "HEAD"])
 async def export_sections_zip(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     import zipfile
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
@@ -196,7 +196,7 @@ async def export_sections_zip(version_id: int = Query(5), db: AsyncSession = Dep
     )
 
 
-@router.api_route("/pdf/faculty", methods=["GET", "POST"])
+@router.api_route("/pdf/faculty", methods=["GET", "POST", "HEAD"])
 async def export_faculty_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_faculty_pdfs(db, version_id=version_id)
     return StreamingResponse(
@@ -206,7 +206,7 @@ async def export_faculty_pdf(version_id: int = Query(5), db: AsyncSession = Depe
     )
 
 
-@router.api_route("/pdf/faculty/{faculty_id}", methods=["GET", "POST"])
+@router.api_route("/pdf/faculty/{faculty_id}", methods=["GET", "POST", "HEAD"])
 async def export_single_faculty_pdf(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_single_faculty_pdf(db, faculty_id=faculty_id, version_id=version_id)
     return StreamingResponse(

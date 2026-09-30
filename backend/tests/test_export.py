@@ -48,8 +48,16 @@ def test_export_excel_lab_horizontal_merge():
     assert has_merged is True
 
 
+def test_export_head_request():
+    """Verify HEAD requests on export endpoints succeed with 200 without 405 Method Not Allowed."""
+    response = client.head("/api/v1/export/excel/section/II%20CSBS?version_id=5")
+    assert response.status_code == 200
+    assert "content-disposition" in response.headers
+
+
 if __name__ == "__main__":
     test_export_excel_endpoint()
     test_export_pdf_endpoint()
     test_sync_smartclass_endpoint()
     test_export_excel_lab_horizontal_merge()
+    test_export_head_request()

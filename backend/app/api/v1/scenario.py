@@ -13,8 +13,8 @@ router = APIRouter()
 
 
 class ScenarioSimulateRequest(BaseModel):
-    scenario_name: str = Field(..., example="Faculty Welfare Maximize")
-    preset: Optional[str] = Field("faculty_welfare", example="faculty_welfare")
+    scenario_name: str = Field(..., examples=["Faculty Welfare Maximize"])
+    preset: Optional[str] = Field("faculty_welfare", examples=["faculty_welfare"])
     soft_constraint_weights: Optional[Dict[str, float]] = Field(default_factory=dict)
     room_capacity_multiplier: Optional[float] = Field(1.0, ge=0.5, le=2.0)
     max_daily_classes_override: Optional[int] = Field(5, ge=3, le=8)

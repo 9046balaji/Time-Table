@@ -15,10 +15,10 @@ router = APIRouter()
 
 
 class AbsenceLogRequest(BaseModel):
-    faculty_id: int = Field(..., example=12)
-    absence_date: str = Field(..., example="2026-10-05")
-    impacted_periods: List[int] = Field(..., example=[3, 4])
-    reason: Optional[str] = Field("Medical Emergency", example="Medical Emergency")
+    faculty_id: int = Field(..., examples=[12])
+    absence_date: str = Field(..., examples=["2026-10-05"])
+    impacted_periods: List[int] = Field(..., examples=[[3, 4]])
+    reason: Optional[str] = Field("Medical Emergency", examples=["Medical Emergency"])
 
 
 class SubstituteMatch(BaseModel):

@@ -87,6 +87,8 @@ class LayaDecisionEngine:
                 candidates[0]
             )
 
+            import warnings
+            warnings.filterwarnings("ignore", category=RuntimeWarning, module="laya.*")
             import laya  # type: ignore[import]
             device_target = os.getenv("LAYA_DEVICE", None)  # None = auto-detect (CUDA if available, else CPU)
 

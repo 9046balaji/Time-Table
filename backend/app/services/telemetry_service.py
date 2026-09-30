@@ -247,17 +247,21 @@ class TelemetryService:
                 pass
 
             try:
-                pss_stmt = text("""
-                    SELECT round(mean_exec_time::numeric, 2) as mean_exec_ms
-                    FROM pg_stat_statements
-                    WHERE query NOT LIKE '%pg_stat%'
-                    ORDER BY calls DESC
-                    LIMIT 1
-                """)
-                pss_res = await asyncio.wait_for(db.execute(pss_stmt), timeout=0.5)
-                pss_row = pss_res.first()
-                if pss_row and pss_row[0] is not None:
-                    avg_query_time_ms = float(pss_row[0])
+                # Isolate pg_stat_statements inspection in a nested savepoint to prevent transaction aborts
+                async with db.begin_nested():
+                    ext_check = await db.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'"))
+                    if ext_check.first():
+                        pss_stmt = text("""
+                            SELECT round(mean_exec_time::numeric, 2) as mean_exec_ms
+                            FROM pg_stat_statements
+                            WHERE query NOT LIKE '%pg_stat%'
+                            ORDER BY calls DESC
+                            LIMIT 1
+                        """)
+                        pss_res = await asyncio.wait_for(db.execute(pss_stmt), timeout=0.5)
+                        pss_row = pss_res.first()
+                        if pss_row and pss_row[0] is not None:
+                            avg_query_time_ms = float(pss_row[0])
             except Exception:
                 avg_query_time_ms = None
 
