@@ -2,7 +2,6 @@
 
 # 🎓 VFSTR ACSE Automated Timetable Scheduler
 
-### Enterprise-Grade Constraint Optimization & Autonomous Multi-Agent Scheduling Platform
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Next.js](https://img.shields.io/badge/Next.js-14.2-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org)
