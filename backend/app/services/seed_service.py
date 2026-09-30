@@ -138,6 +138,7 @@ class SeedService:
         # 4. Parse V5 Excel file using resolve_v5_path
         from parser.excel_parser import resolve_v5_path
         excel_path = resolve_v5_path()
+        parser: Optional[ExcelTimetableParser] = None
         parsed_result = None
         if os.path.exists(excel_path):
             try:
@@ -147,7 +148,7 @@ class SeedService:
                 print(f"[Auto-Seed] Excel parsing failed ({ex}). Falling back to git-tracked master JSON seed.")
                 parsed_result = None
 
-        if not parsed_result:
+        if not parsed_result or parser is None:
             print(f"[Auto-Seed] Baseline Excel file not found or unparseable. Falling back to git-tracked master JSON seed.")
             return await SeedService._seed_from_json(db, dept, ay, branch_map)
 
@@ -206,7 +207,7 @@ class SeedService:
 
         # Parse 4th Year Excel if available (19 sections sec1..sec19)
         yr4_path = os.path.join(os.path.dirname(excel_path), "4th yr TT 17TH JULY.xlsx")
-        if os.path.exists(yr4_path):
+        if parser is not None and os.path.exists(yr4_path):
             try:
                 yr4_parsed = parser.parse_file(yr4_path)
                 for sname in yr4_parsed.sections.keys():
@@ -796,7 +797,8 @@ class SeedService:
         # 5. Combined Cohorts
         for d in OFFICIAL_COMBINED_COHORT_DIRECTIVES:
             p_sec_id = section_map.get(d["primary_section"])
-            d_rm_id = room_map.get(d.get("designated_room"))
+            d_rm_code = d.get("designated_room")
+            d_rm_id = room_map.get(d_rm_code) if d_rm_code else None
             cc = CombinedCohort(
                 code=d["id"],
                 primary_section_id=p_sec_id,
@@ -805,7 +807,7 @@ class SeedService:
                 subject_code=d["subject_code"],
                 subject_name=d.get("subject_name", ""),
                 designated_room_id=d_rm_id,
-                designated_room_code=d.get("designated_room"),
+                designated_room_code=d_rm_code,
                 room_capacity_needed=d.get("room_capacity_needed", 72),
                 is_active=True
             )
@@ -825,7 +827,7 @@ class SeedService:
         await db.flush()
 
         # 7. Institutional Slot Locks
-        locks_data = [
+        locks_data: List[Tuple[str, str, int, Optional[int], str]] = [
             ("COUNSELLING", "WED", 5, None, "Wednesday Period 5 locked for Student Mentoring & Counselling"),
             ("MINORS_HONORS", "WED", 7, None, "Wednesday Period 7 locked for Minors & Honors"),
             ("MINORS_HONORS", "WED", 8, None, "Wednesday Period 8 locked for Minors & Honors"),
