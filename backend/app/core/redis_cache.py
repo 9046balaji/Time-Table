@@ -37,28 +37,66 @@ logger = logging.getLogger(__name__)
 
 class RedisCacheManager:
     _redis: Optional[Any] = None
-    _redis_available: Optional[bool] = None
+    _redis_available: Optional[bool] = True
+    _last_error_time: float = 0.0
     _in_memory_cache: Dict[str, str] = {}
 
     @classmethod
     def get_client(cls) -> Optional[Any]:
         if aioredis is None:
             return None
-        if cls._redis is None and cls._redis_available is not False:
+        now = time.time()
+        # Auto-retry connecting to Redis every 3 seconds if previously errored
+        if cls._redis is None and (now - cls._last_error_time) > 3.0:
             try:
                 cls._redis = aioredis.from_url(
                     settings.REDIS_URL,
                     encoding="utf-8",
                     decode_responses=True,
                     max_connections=20,
-                    socket_connect_timeout=0.5,
-                    socket_timeout=0.5
+                    socket_connect_timeout=1.0,
+                    socket_timeout=1.0
                 )
             except Exception as e:
                 logger.warning(f"Failed to initialize Redis client: {e}. Falling back to in-memory cache.")
-                cls._redis_available = False
+                cls._last_error_time = now
                 cls._redis = None
         return cls._redis
+
+    @classmethod
+    async def get_json(cls, key: str) -> Optional[Any]:
+        """Generic JSON fetch from Redis with in-memory fallback."""
+        client = cls.get_client()
+        if client is not None:
+            try:
+                cached = await client.get(key)
+                if cached:
+                    return _loads(cached)
+            except Exception as e:
+                logger.debug(f"Redis get_json failed for {key}: {e}")
+                cls._last_error_time = time.time()
+
+        if key in cls._in_memory_cache:
+            try:
+                return _loads(cls._in_memory_cache[key])
+            except Exception:
+                pass
+        return None
+
+    @classmethod
+    async def set_json(cls, key: str, payload: Any, ttl_seconds: int = 60) -> None:
+        """Generic JSON store in Redis with in-memory fallback."""
+        serialized = _dumps(payload)
+        client = cls.get_client()
+        if client is not None:
+            try:
+                await client.setex(key, ttl_seconds, serialized)
+                return
+            except Exception as e:
+                logger.debug(f"Redis set_json failed for {key}: {e}")
+                cls._last_error_time = time.time()
+
+        cls._in_memory_cache[key] = serialized
 
     @classmethod
     async def get_version_timetable(cls, version_id: int) -> Optional[Dict[str, Any]]:
@@ -66,7 +104,7 @@ class RedisCacheManager:
         hash_tag_key = f"cache:tt:{{v{version_id}}}:full"
         legacy_key = f"cache:tt:v{version_id}:full"
         client = cls.get_client()
-        if client is not None and cls._redis_available is not False:
+        if client is not None:
             try:
                 cached = await client.get(hash_tag_key)
                 if not cached:
@@ -75,7 +113,7 @@ class RedisCacheManager:
                     return _loads(cached)
             except Exception as e:
                 logger.debug(f"Redis get failed: {e}. Falling back to in-memory cache.")
-                cls._redis_available = False
+                cls._last_error_time = time.time()
         
         # In-memory fallback
         for k in (hash_tag_key, legacy_key):
@@ -92,13 +130,13 @@ class RedisCacheManager:
         hash_tag_key = f"cache:tt:{{v{version_id}}}:full"
         serialized = _dumps(payload)
         client = cls.get_client()
-        if client is not None and cls._redis_available is not False:
+        if client is not None:
             try:
                 await client.setex(hash_tag_key, ttl_seconds, serialized)
                 return
             except Exception as e:
                 logger.debug(f"Redis set failed: {e}. Falling back to in-memory cache.")
-                cls._redis_available = False
+                cls._last_error_time = time.time()
         
         # In-memory fallback
         cls._in_memory_cache[hash_tag_key] = serialized

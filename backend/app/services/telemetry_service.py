@@ -133,12 +133,12 @@ class TelemetryService:
 
     _cached_snapshot: Optional[Dict[str, Any]] = None
     _cached_timestamp: float = 0.0
-    _CACHE_TTL: float = 0.8
+    _CACHE_TTL: float = 2.0
 
     _cached_db_m: Optional[Dict[str, Any]] = None
     _cached_solver_m: Optional[Dict[str, Any]] = None
     _cached_db_timestamp: float = 0.0
-    _DB_CACHE_TTL: float = 3.0
+    _DB_CACHE_TTL: float = 15.0
 
     @classmethod
     def get_system_metrics(cls) -> Dict[str, Any]:

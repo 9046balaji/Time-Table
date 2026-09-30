@@ -69,3 +69,5 @@ postgres_data/
 *.bin
 *.onnx
 
+# Benchmarks output
+benchmarks/

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from app.core.database import get_db
+from app.core.redis_cache import RedisCacheManager
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
 
 router = APIRouter()
@@ -206,20 +207,17 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
 
     redis_status = "UNKNOWN"
     try:
-        import redis
-        redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0")
-        r = redis.Redis.from_url(redis_url, socket_timeout=0.2)
-        if r.ping():
-            redis_status = "HEALTHY"
+        redis_metrics = await RedisCacheManager.get_redis_telemetry_metrics()
+        redis_status = "HEALTHY" if redis_metrics.get("status") == "CONNECTED" else "DISCONNECTED"
     except Exception:
         redis_status = "DISCONNECTED"
 
-    # Query counts from database — no hardcoded fallbacks
+    # Query counts from database — cached for 60s to prevent connection pool exhaustion
     now = time.time()
-    if now < _DB_COUNTS_CACHE.get("expires_at", 0.0):
+    if now < _DB_COUNTS_CACHE.get("expires_at", 0.0) and _DB_COUNTS_CACHE.get("data"):
         cached = _DB_COUNTS_CACHE["data"]
     else:
-        cached = {}
+        cached = _DB_COUNTS_CACHE.get("data", {})
         try:
             stmt = text("""
                 SELECT
@@ -245,7 +243,7 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
                     ) r),
                     (SELECT sum(strength) FROM sections WHERE is_active = true)
             """)
-            res = await asyncio.wait_for(db.execute(stmt), timeout=0.8)
+            res = await asyncio.wait_for(db.execute(stmt), timeout=2.5)
             row = res.first()
             if row:
                 rooms_by_type: Dict[str, int] = row[7] or {}
@@ -263,10 +261,10 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
                     "classrooms_count": rooms_by_type.get("classroom", 0),
                     "total_students": row[8] or 0,
                 }
-                _DB_COUNTS_CACHE["expires_at"] = now + 30.0
+                _DB_COUNTS_CACHE["expires_at"] = now + 60.0
                 _DB_COUNTS_CACHE["data"] = cached
         except Exception:
-            _DB_COUNTS_CACHE["expires_at"] = now + 10.0
+            _DB_COUNTS_CACHE["expires_at"] = now + 15.0
 
     return {
         "status": "UP",

@@ -20,7 +20,15 @@ async def get_analytics_overview(
     db: AsyncSession = Depends(get_db),
 ):
     """Returns executive overview KPIs: enrollment, faculty count, venue count, occupancy rate, clash gate."""
-    return await AnalyticsService.get_overview(db=db, version_id=version_id)
+    from app.core.redis_cache import RedisCacheManager
+    cache_key = f"cache:analytics:overview:{version_id or 'active'}"
+    cached = await RedisCacheManager.get_json(cache_key)
+    if cached is not None:
+        return cached
+
+    data = await AnalyticsService.get_overview(db=db, version_id=version_id)
+    await RedisCacheManager.set_json(cache_key, data, ttl_seconds=60)
+    return data
 
 
 @router.get("/space", response_model=Dict[str, Any])
@@ -30,7 +38,15 @@ async def get_space_analytics(
     db: AsyncSession = Depends(get_db),
 ):
     """Returns space utilization: capacity-vs-strength scatter fit, 6x8 period occupancy heatmap, room types, GPU load."""
-    return await AnalyticsService.get_space_analytics(db=db, version_id=version_id, block=block)
+    from app.core.redis_cache import RedisCacheManager
+    cache_key = f"cache:analytics:space:{version_id or 'active'}:{block or 'all'}"
+    cached = await RedisCacheManager.get_json(cache_key)
+    if cached is not None:
+        return cached
+
+    data = await AnalyticsService.get_space_analytics(db=db, version_id=version_id, block=block)
+    await RedisCacheManager.set_json(cache_key, data, ttl_seconds=60)
+    return data
 
 
 @router.get("/faculty", response_model=Dict[str, Any])
@@ -40,7 +56,15 @@ async def get_faculty_analytics(
     db: AsyncSession = Depends(get_db),
 ):
     """Returns faculty workload: AICTE cadre caps, daily fatigue histogram, diurnal teaching curve (HC-11), top leaderboard."""
-    return await AnalyticsService.get_faculty_analytics(db=db, version_id=version_id, cadre=cadre)
+    from app.core.redis_cache import RedisCacheManager
+    cache_key = f"cache:analytics:faculty:{version_id or 'active'}:{cadre or 'all'}"
+    cached = await RedisCacheManager.get_json(cache_key)
+    if cached is not None:
+        return cached
+
+    data = await AnalyticsService.get_faculty_analytics(db=db, version_id=version_id, cadre=cadre)
+    await RedisCacheManager.set_json(cache_key, data, ttl_seconds=60)
+    return data
 
 
 @router.get("/curriculum", response_model=Dict[str, Any])
@@ -50,7 +74,15 @@ async def get_curriculum_analytics(
     db: AsyncSession = Depends(get_db),
 ):
     """Returns curriculum structure: L-T-P treemap, HC-12 section quota compliance, institutional protected locks matrix."""
-    return await AnalyticsService.get_curriculum_analytics(db=db, version_id=version_id, year=year)
+    from app.core.redis_cache import RedisCacheManager
+    cache_key = f"cache:analytics:curriculum:{version_id or 'active'}:{year or 'all'}"
+    cached = await RedisCacheManager.get_json(cache_key)
+    if cached is not None:
+        return cached
+
+    data = await AnalyticsService.get_curriculum_analytics(db=db, version_id=version_id, year=year)
+    await RedisCacheManager.set_json(cache_key, data, ttl_seconds=60)
+    return data
 
 
 @router.get("/welfare", response_model=Dict[str, Any])
@@ -59,7 +91,15 @@ async def get_welfare_analytics(
     db: AsyncSession = Depends(get_db),
 ):
     """Returns student welfare: cognitive diurnal demand curve, Swiss-cheese idle gaps index, campus transit burden."""
-    return await AnalyticsService.get_welfare_analytics(db=db, version_id=version_id)
+    from app.core.redis_cache import RedisCacheManager
+    cache_key = f"cache:analytics:welfare:{version_id or 'active'}"
+    cached = await RedisCacheManager.get_json(cache_key)
+    if cached is not None:
+        return cached
+
+    data = await AnalyticsService.get_welfare_analytics(db=db, version_id=version_id)
+    await RedisCacheManager.set_json(cache_key, data, ttl_seconds=60)
+    return data
 
 
 @router.get("/solver", response_model=Dict[str, Any])
@@ -68,7 +108,15 @@ async def get_solver_analytics(
     db: AsyncSession = Depends(get_db),
 ):
     """Returns solver performance: revision clash step-down trajectory, 15 HC + 12 SC radar scores, CP-SAT convergence."""
-    return await AnalyticsService.get_solver_analytics(db=db, version_id=version_id)
+    from app.core.redis_cache import RedisCacheManager
+    cache_key = f"cache:analytics:solver:{version_id or 'active'}"
+    cached = await RedisCacheManager.get_json(cache_key)
+    if cached is not None:
+        return cached
+
+    data = await AnalyticsService.get_solver_analytics(db=db, version_id=version_id)
+    await RedisCacheManager.set_json(cache_key, data, ttl_seconds=60)
+    return data
 
 
 @router.get("/full", response_model=Dict[str, Any])
@@ -76,7 +124,14 @@ async def get_full_analytics(
     version_id: Optional[int] = Query(None, description="Timetable Version ID"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Aggregates all 5 analytical domains in a single high-efficiency response payload."""
+    """Aggregates all 5 analytical domains in a single high-efficiency response payload with Redis L1 caching."""
+    from app.core.redis_cache import RedisCacheManager
+
+    cache_key = f"cache:analytics:full:{version_id or 'active'}"
+    cached = await RedisCacheManager.get_json(cache_key)
+    if cached is not None:
+        return cached
+
     overview = await AnalyticsService.get_overview(db=db, version_id=version_id)
     space = await AnalyticsService.get_space_analytics(db=db, version_id=version_id)
     faculty = await AnalyticsService.get_faculty_analytics(db=db, version_id=version_id)
@@ -84,7 +139,7 @@ async def get_full_analytics(
     welfare = await AnalyticsService.get_welfare_analytics(db=db, version_id=version_id)
     solver = await AnalyticsService.get_solver_analytics(db=db, version_id=version_id)
 
-    return {
+    result = {
         "overview": overview,
         "space": space,
         "faculty": faculty,
@@ -92,3 +147,5 @@ async def get_full_analytics(
         "welfare": welfare,
         "solver": solver,
     }
+    await RedisCacheManager.set_json(cache_key, result, ttl_seconds=60)
+    return result

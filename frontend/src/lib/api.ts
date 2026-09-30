@@ -87,27 +87,57 @@ export function invalidateApiCache(prefix?: string): void {
   }
 }
 
-async function cachedGet<T>(url: string, ttlMs: number = DEFAULT_TTL_MS): Promise<{ data: T }> {
+async function cachedGet<T>(
+  url: string,
+  paramsOrTtl?: Record<string, any> | number,
+  ttlMs?: number
+): Promise<{ data: T }> {
+  let params: Record<string, any> | undefined;
+  let effectiveTtl = DEFAULT_TTL_MS;
+
+  if (typeof paramsOrTtl === 'number') {
+    effectiveTtl = paramsOrTtl;
+  } else if (typeof paramsOrTtl === 'object' && paramsOrTtl !== null) {
+    params = paramsOrTtl;
+    if (typeof ttlMs === 'number') {
+      effectiveTtl = ttlMs;
+    }
+  }
+
+  let fullUrl = url;
+  if (params && Object.keys(params).length > 0) {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') {
+        qs.append(k, String(v));
+      }
+    }
+    const qsStr = qs.toString();
+    if (qsStr) {
+      fullUrl += (fullUrl.includes('?') ? '&' : '?') + qsStr;
+    }
+  }
+
   const now = Date.now();
-  const cached = cacheStore.get(url);
-  if (cached && now - cached.timestamp < ttlMs) {
+  const cached = cacheStore.get(fullUrl);
+  if (cached && now - cached.timestamp < effectiveTtl) {
     return { data: cached.data as T };
   }
 
-  if (pendingRequests.has(url)) {
-    return pendingRequests.get(url) as Promise<{ data: T }>;
+  if (pendingRequests.has(fullUrl)) {
+    return pendingRequests.get(fullUrl) as Promise<{ data: T }>;
   }
 
-  const promise = api.get<T>(url).then((res) => {
-    cacheStore.set(url, { data: res.data, timestamp: Date.now() });
-    pendingRequests.delete(url);
+  const promise = api.get<T>(fullUrl).then((res) => {
+    cacheStore.set(fullUrl, { data: res.data, timestamp: Date.now() });
+    pendingRequests.delete(fullUrl);
     return { data: res.data };
   }).catch((err) => {
-    pendingRequests.delete(url);
+    pendingRequests.delete(fullUrl);
     throw err;
   });
 
-  pendingRequests.set(url, promise);
+  pendingRequests.set(fullUrl, promise);
   return promise;
 }
 
@@ -126,7 +156,7 @@ export const timetableApi = {
     return api.delete(`/api/v1/configure/sections/${id}`);
   },
   getSectionTimetable: (sectionName: string, versionId?: number) =>
-    api.get(`/api/v1/timetable${versionId ? `/version/${versionId}` : ''}`, { params: { section_name: sectionName } }),
+    cachedGet<any>(`/api/v1/timetable${versionId ? `/version/${versionId}` : ''}`, { section_name: sectionName }, 15000),
   getFaculty: () => cachedGet<Faculty[]>('/api/v1/configure/faculty'),
   getRooms: () => cachedGet<Room[]>('/api/v1/configure/rooms'),
   getSubjects: () => cachedGet<Subject[]>('/api/v1/configure/subjects'),
@@ -187,16 +217,20 @@ export const timetableApi = {
 
   getVersions: () => cachedGet<TimetableVersionInfo[]>('/api/v1/timetable/versions', 10000),
   getTimetable: (versionId: number = 46, sectionName?: string) =>
-    api.get(`/api/v1/timetable/version/${versionId}`, { params: { section_name: sectionName } }),
-  validate: (versionId: number = 46) => api.get<ValidationReport>(`/api/v1/validate/${versionId}`),
+    cachedGet<any>(`/api/v1/timetable/version/${versionId}`, { section_name: sectionName }, 15000),
+  validate: (versionId: number = 46) => cachedGet<ValidationReport>(`/api/v1/validate/${versionId}`, 10000),
   validateSlotMove: (req: DragDropSwapRequest) =>
     api.post<ValidationMoveResult>('/api/v1/timetable/validate-move', req),
   updateSlotAssignment: (entryId: string | number, newTimeSlotId: number, newRoomId?: number) => {
     invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
     return api.post('/api/v1/timetable/update-slot', { entry_id: entryId, time_slot_id: newTimeSlotId, room_id: newRoomId });
   },
   deleteSlot: (entryId: string | number, versionId: number = 46) => {
     invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
     return api.delete(`/api/v1/timetable/slot/${entryId}?version_id=${versionId}`);
   },
   importExcel: (file: File) => {
@@ -228,9 +262,9 @@ export const timetableApi = {
   exportFacultyPdf: (versionId: number = 46) =>
     api.post(`/api/v1/export/pdf/faculty?version_id=${versionId}`, {}, { responseType: 'blob' }),
   getFacultyTimetable: (facultyId: number, versionId: number = 46) =>
-    api.get(`/api/v1/timetable/faculty/${facultyId}`, { params: { version_id: versionId } }),
+    cachedGet<any>(`/api/v1/timetable/faculty/${facultyId}`, { version_id: versionId }, 15000),
   getRoomTimetable: (roomCode: string, versionId: number = 46) =>
-    api.get(`/api/v1/timetable/room/${roomCode}`, { params: { version_id: versionId } }),
+    cachedGet<any>(`/api/v1/timetable/room/${encodeURIComponent(roomCode)}`, { version_id: versionId }, 15000),
   exportSingleFacultyPdf: (facultyId: number, versionId: number = 46) =>
     api.get(`/api/v1/export/pdf/faculty/${facultyId}`, { params: { version_id: versionId }, responseType: 'blob' }),
   exportSingleFacultyExcel: (facultyId: number, versionId: number = 46) =>
@@ -264,6 +298,8 @@ export const timetableApi = {
   syncSmartClass: () => api.post('/api/v1/timetable/sync-master'),
   updateSlot: (data: unknown) => {
     invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
     return api.post('/api/v1/timetable/update-slot', data);
   },
   exportJson: (versionId: number = 46) => api.get(`/api/v1/export/json?version_id=${versionId}`),

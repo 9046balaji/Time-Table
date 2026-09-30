@@ -69,7 +69,7 @@ interface TimetableToolbarProps {
   onSelectFacultySortBy?: (val: string) => void;
 }
 
-export function TimetableToolbar({
+export const TimetableToolbar = React.memo(function TimetableToolbar({
   activeFilter,
   setActiveFilter,
   stats,
@@ -481,4 +481,4 @@ export function TimetableToolbar({
       )}
     </div>
   );
-}
+});

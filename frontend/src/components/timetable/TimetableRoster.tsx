@@ -17,7 +17,7 @@ interface TimetableRosterProps {
   setShowRoster: (show: boolean) => void;
 }
 
-export function TimetableRoster({
+export const TimetableRoster = React.memo(function TimetableRoster({
   sectionName,
   allocationRows,
   showRoster,
@@ -112,4 +112,4 @@ export function TimetableRoster({
       )}
     </div>
   );
-}
+});

@@ -171,9 +171,18 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => {
       if (wsClient) {
         wsClient.close();
       }
-      if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (fallbackInterval) clearInterval(fallbackInterval);
-      if (pingInterval) clearInterval(pingInterval);
+      if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+        reconnectTimeout = null;
+      }
+      if (fallbackInterval) {
+        clearInterval(fallbackInterval);
+        fallbackInterval = null;
+      }
+      if (pingInterval) {
+        clearInterval(pingInterval);
+        pingInterval = null;
+      }
       set({ wsClient: null, connectionStatus: 'disconnected' });
     }
   };

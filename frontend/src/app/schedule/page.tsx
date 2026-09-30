@@ -270,7 +270,7 @@ export default function SchedulePage() {
 
   // Fetch full timetable slots for selected version so all views have complete data
   useEffect(() => {
-    if (selectedVersionId) {
+    if (selectedVersionId && selectedVersionId > 0) {
       timetableApi.getTimetable(selectedVersionId, 'ALL')
         .then((res) => {
           const rawSlots = res.data.slots || res.data.entries || (Array.isArray(res.data) ? res.data : []);
@@ -356,6 +356,9 @@ export default function SchedulePage() {
 
   // Fetch primary section slots
   useEffect(() => {
+    if (!selectedVersionId || selectedVersionId <= 0) return;
+    if (mode !== 'stack' && !selectedSection) return;
+
     if (mode === 'matrix' || mode === 'stack' || mode === 'compare') {
       setLoading(true);
       const targetSecName = mode === 'stack' ? 'ALL' : selectedSection;
@@ -375,6 +378,7 @@ export default function SchedulePage() {
 
   // Fetch comparison section slots when in compare mode
   useEffect(() => {
+    if (!selectedVersionId || selectedVersionId <= 0) return;
     if (mode === 'compare' && compareSection) {
       timetableApi.getTimetable(selectedVersionId, compareSection)
         .then((res) => {
@@ -390,6 +394,7 @@ export default function SchedulePage() {
 
   // Fetch faculty timetable slots
   useEffect(() => {
+    if (!selectedVersionId || selectedVersionId <= 0) return;
     if (mode === 'faculty' && selectedFacultyId) {
       setLoadingFacultyTimetable(true);
       timetableApi.getFacultyTimetable(selectedFacultyId, selectedVersionId)
@@ -511,8 +516,11 @@ export default function SchedulePage() {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // Free Slot & Room Inspector Calculation
+  // Free Slot & Room Inspector Calculation - only computed when inspector is open or active
   const freeRoomsAndFaculty = useMemo(() => {
+    if (!isInspectorOpen && mode !== 'inspector') {
+      return { vacantRooms: [], availableFaculty: [], occupiedRoomsCount: 0 };
+    }
     return computeFreeRoomsAndFaculty({
       allVersionSlots,
       cohortAllSlots,
@@ -523,7 +531,7 @@ export default function SchedulePage() {
       inspectorSearchQuery,
       inspectorRoomTypeFilter,
     });
-  }, [allVersionSlots, cohortAllSlots, inspectDay, inspectPeriod, roomList, facultyList, inspectorSearchQuery, inspectorRoomTypeFilter]);
+  }, [isInspectorOpen, mode, allVersionSlots, cohortAllSlots, inspectDay, inspectPeriod, roomList, facultyList, inspectorSearchQuery, inspectorRoomTypeFilter]);
 
   // Sorted & Filtered Faculty List for Faculty Schedules View
   const processedFacultyList = useMemo(() => {

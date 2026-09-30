@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { analyticsApi, getApiBaseUrl } from '@/lib/api';
+import { analyticsApi, timetableApi, getApiBaseUrl } from '@/lib/api';
 import { AnalyticsHeader, AnalyticsTab } from '@/components/analytics/AnalyticsHeader';
 import { getSavedState, saveState } from '@/lib/persistence';
 import { MetricRibbon } from '@/components/analytics/MetricRibbon';
@@ -81,17 +81,16 @@ export default function AnalyticsPage() {
 
   // Fetch available versions from API
   useEffect(() => {
-    const apiBase = getApiBaseUrl();
-    fetch(`${apiBase}/api/v1/timetable/versions`)
-      .then((r) => r.json())
-      .then((data) => {
+    timetableApi.getVersions()
+      .then((res: any) => {
+        const data = res?.data;
         if (Array.isArray(data) && data.length > 0) {
           setVersions(data);
           const active = data.find((v: any) => v.is_active) || data[0];
           setSelectedVersionId(active.id);
         }
       })
-      .catch((err) => {
+      .catch((err: any) => {
         console.error('Failed to load timetable versions:', err);
       });
   }, []);
@@ -103,6 +102,7 @@ export default function AnalyticsPage() {
   };
 
   const fetchAnalytics = useCallback(async () => {
+    if (selectedVersionId === undefined) return;
     setLoading(true);
     setError(null);
     try {
@@ -115,9 +115,6 @@ export default function AnalyticsPage() {
         setCurriculumData(data.curriculum || {});
         setWelfareData(data.welfare || {});
         setSolverData(data.solver || {});
-        if (!selectedVersionId && data.overview?.version_id) {
-          setSelectedVersionId(data.overview.version_id);
-        }
       }
 
       // Fetch clash distribution for solver tab
@@ -141,8 +138,10 @@ export default function AnalyticsPage() {
   }, [selectedVersionId]);
 
   useEffect(() => {
-    fetchAnalytics();
-  }, [fetchAnalytics]);
+    if (selectedVersionId !== undefined) {
+      fetchAnalytics();
+    }
+  }, [selectedVersionId, fetchAnalytics]);
 
   const handleExport = () => {
     const fullPayload = {

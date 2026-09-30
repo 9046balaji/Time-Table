@@ -210,7 +210,7 @@ function fullFacultyNames(entry: SlotEntry): string {
   return raw && raw !== "undefined" && raw !== "null" ? raw : "";
 }
 
-export const TimetableGrid: React.FC<TimetableGridProps> = ({
+const TimetableGridComponent: React.FC<TimetableGridProps> = ({
   sectionName,
   entries,
   onCellClick,
@@ -963,3 +963,5 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     </div>
   );
 };
+
+export const TimetableGrid = React.memo(TimetableGridComponent);
