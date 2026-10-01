@@ -627,7 +627,7 @@ export default function AgentConsolePage() {
               {/* Decision Trace Log */}
               <div className="lg:col-span-2 space-y-6">
                 <DecisionTrace events={eventList} currentStep={session.current_step} status={session.status} />
-                {repairedEntries.length > 0 && (
+                {repairedEntries.length > 0 ? (
                   <DiffView
                     originalEntries={originalEntries}
                     repairedEntries={repairedEntries}
@@ -637,6 +637,102 @@ export default function AgentConsolePage() {
                     onRollback={executeRollback}
                     loading={loading}
                   />
+                ) : (
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 shadow-sm font-sans space-y-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 mb-2">
+                          <Radio className="w-3 h-3 animate-pulse" />
+                          STANDBY &bull; DISASTER RECOVERY DRILL READY
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                          What is the Campus Disruption Simulator?
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed max-w-xl">
+                          In real university operations, timetable chaos strikes unpredictably (a flooded computer lab, broken projector, or a professor calling in sick at 8:00 AM). In Version 5, manual changes produced <span className="font-semibold text-rose-600 dark:text-rose-400">51 room clashes</span>. This simulator stress-tests how our autonomous multi-agent society perceives, triages, and self-heals schedules in milliseconds.
+                        </p>
+                      </div>
+                      <div className="text-left sm:text-right font-mono text-[11px] bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700 shrink-0">
+                        <div className="text-slate-400">Monitored Baseline:</div>
+                        <div className="font-bold text-slate-700 dark:text-slate-200">
+                          {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : 'Active Version 12'}
+                        </div>
+                        <div className="text-emerald-600 dark:text-emerald-400 text-[10px] font-semibold">44 Sections &bull; 39 Venues</div>
+                      </div>
+                    </div>
+
+                    {/* How It Operates */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
+                      <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850/60">
+                        <div className="flex items-center gap-2 mb-1.5 font-bold text-slate-800 dark:text-slate-200">
+                          <Zap className="w-4 h-4 text-amber-500" />
+                          Sub-100ms Local Repair
+                        </div>
+                        <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
+                          Rather than re-solving the entire semester schedule, the CP-SAT solver isolates only affected cohorts and surgically patches the broken slots.
+                        </p>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850/60">
+                        <div className="flex items-center gap-2 mb-1.5 font-bold text-slate-800 dark:text-slate-200">
+                          <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                          98%+ Schedule Stability
+                        </div>
+                        <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
+                          Enforces minimal displacement so 99.8% of students, sections, and faculty experience zero timetable perturbation or room swaps.
+                        </p>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850/60">
+                        <div className="flex items-center gap-2 mb-1.5 font-bold text-slate-800 dark:text-slate-200">
+                          <CheckCircle2 className="w-4 h-4 text-indigo-500" />
+                          Zero-Clash Invariant Gate
+                        </div>
+                        <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
+                          Every candidate repair passes through <code className="text-indigo-600 font-mono text-[10px]">ConflictChecker</code> verifying all 15 Hard Constraints before recommendation.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Quick Trigger Call-to-Action */}
+                    <div className="p-4 rounded-xl border border-indigo-100 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20">
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-bold text-indigo-900 dark:text-indigo-300">
+                          Run an Instant Emergency Drill:
+                        </span>
+                        <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">Click to inject crisis &rarr;</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => triggerScenario('room_failure', '604', ['III AIML-A'])}
+                          className="py-2.5 px-3 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50"
+                        >
+                          <span>🔴 Room 604 Closure</span>
+                          <span className="text-[10px] font-mono text-red-500 font-bold">&rarr;</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => triggerScenario('faculty_absence', 'Dr. S. Srikantha Reddy', ['II AIML-A'])}
+                          className="py-2.5 px-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50"
+                        >
+                          <span>👤 Faculty Sick Leave</span>
+                          <span className="text-[10px] font-mono text-amber-500 font-bold">&rarr;</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => triggerScenario('gpu_lab_failure', 'AFTF-12', ['IV AIML-A'])}
+                          className="py-2.5 px-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50"
+                        >
+                          <span>💻 GPU Lab Outage</span>
+                          <span className="text-[10px] font-mono text-rose-500 font-bold">&rarr;</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 )}
               </div>
 

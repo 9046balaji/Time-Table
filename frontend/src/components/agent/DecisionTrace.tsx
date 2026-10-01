@@ -1,4 +1,5 @@
 import React from 'react';
+import { Radio } from 'lucide-react';
 
 export interface DecisionTraceEvent {
   id: number;
@@ -49,7 +50,13 @@ export const DecisionTrace: React.FC<DecisionTraceProps> = ({ events, currentSte
 
       <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
         {events.length === 0 ? (
-          <div className="text-center py-8 text-slate-400 text-sm">No agent events logged yet. Trigger a scenario to start.</div>
+          <div className="p-6 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center space-y-2 bg-slate-50/50 dark:bg-slate-850/50">
+            <Radio className="w-5 h-5 text-indigo-500 animate-pulse mx-auto" />
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Live Telemetry Channel: STANDBY</p>
+            <p className="text-[11px] text-slate-400 max-w-sm mx-auto">
+              Listening on WebSocket stream. Click any scenario button above to trigger an incident and stream real-time agent triage events.
+            </p>
+          </div>
         ) : (
           events.map((evt) => (
             <div key={evt.id} className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850 flex flex-col gap-1.5 transition-all hover:border-slate-300">
