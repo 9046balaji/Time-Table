@@ -27,6 +27,27 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 
+class RemoteLayaRouter:
+    """Proxies Laya inference requests to a dedicated high-throughput GPU microservice."""
+    def __init__(self, service_url: str):
+        self.service_url = service_url.rstrip("/")
+        self.device = "cuda"
+        self.gpu_name = "GPU"
+
+    def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
+        import json
+        import urllib.request
+        payload = json.dumps({"text": text, "questions": questions}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.service_url}/predict",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+
 class LayaDecisionEngine:
     """
     Thread-safe singleton wrapping convaiinnovations/laya-typed-decisions.
@@ -54,11 +75,52 @@ class LayaDecisionEngine:
 
     def _initialize_model(self) -> None:
         """
-        Loads the Laya checkpoint from local models/ directory.
-        Falls back to heuristic mode if the laya package is unavailable
-        (dev environments without GPU / package installed).
+        Initializes the Laya System 1 Decision Router.
+        Prioritizes connecting to a dedicated GPU microservice if available,
+        then attempts local weights, and falls back gracefully.
         """
         start_time = time.time()
+        
+        # 1. First probe for active GPU inference microservice
+        service_url = os.getenv("LAYA_SERVICE_URL")
+        probe_candidates = [
+            service_url,
+            "http://laya_gpu:8001",
+            "http://vfstr_laya_gpu:8001",
+            "http://host.docker.internal:8002",
+            "http://host.docker.internal:8001",
+            "http://127.0.0.1:8002",
+            "http://127.0.0.1:8001",
+        ]
+        # Deduplicate while preserving order
+        probe_urls = []
+        for u in probe_candidates:
+            if u and u not in probe_urls:
+                probe_urls.append(u)
+
+        for url in probe_urls:
+            if not url:
+                continue
+            try:
+                import json
+                import urllib.request
+                with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=0.8) as resp:
+                    health = json.loads(resp.read().decode("utf-8"))
+                if health.get("status") == "healthy" and health.get("ready"):
+                    self._router = RemoteLayaRouter(url)
+                    self._router.device = health.get("device", "cuda")
+                    self._router.gpu_name = health.get("gpu_name", "GPU")
+                    load_ms = round((time.time() - start_time) * 1000)
+                    logger.info(
+                        "Laya System 1 connected to GPU microservice at %s [%s: %s] in %dms.",
+                        url, self._router.device, self._router.gpu_name, load_ms
+                    )
+                    return
+            except Exception:
+                continue
+
+
+        # 2. Local weight fallback
         try:
             # Must set USE_TF=0 before importing transformers/laya to prevent
             # TensorFlow-Abseil runtime deadlock during model construction.
@@ -122,6 +184,15 @@ class LayaDecisionEngine:
     def is_available(self) -> bool:
         """True when the Laya model is loaded and available for inference."""
         return self._router is not None
+
+    @property
+    def device(self) -> str:
+        return getattr(self._router, "device", "cpu") if self._router else "none"
+
+    @property
+    def gpu_name(self) -> str:
+        return getattr(self._router, "gpu_name", "none") if self._router else "none"
+
 
     # -----------------------------------------------------------------
     # Integration Point 1: Intent Classification

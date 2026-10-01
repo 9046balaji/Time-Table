@@ -4,11 +4,17 @@ from app.core.config import settings
 
 connect_args = {}
 if "asyncpg" in settings.DATABASE_URL:
+    is_pgbouncer = (
+        "6432" in settings.DATABASE_URL
+        or "pgbouncer" in settings.DATABASE_URL.lower()
+    )
+    stmt_cache = 0 if is_pgbouncer else 512
     connect_args = {
-        "statement_cache_size": 512,
-        "prepared_statement_cache_size": 512,
+        "statement_cache_size": stmt_cache,
+        "prepared_statement_cache_size": stmt_cache,
         "command_timeout": 30,
     }
+
 
 engine = create_async_engine(
     settings.DATABASE_URL,

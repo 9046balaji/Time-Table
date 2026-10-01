@@ -78,7 +78,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
             ORDER BY id DESC
             LIMIT 10
         """)
-        res = await asyncio.wait_for(db.execute(solver_stmt), timeout=0.8)
+        res = await asyncio.wait_for(db.execute(solver_stmt), timeout=2.5)
         for row in res.fetchall():
             run_id, status, fitness, hv, sv, rt, started_at, completed_at = row
             ts = completed_at or started_at
@@ -124,7 +124,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
             ORDER BY id DESC
             LIMIT 5
         """)
-        ver_res = await asyncio.wait_for(db.execute(ver_stmt), timeout=0.5)
+        ver_res = await asyncio.wait_for(db.execute(ver_stmt), timeout=2.5)
         for row in ver_res.fetchall():
             ver_id, name, is_working, created_at = row
             ts_str = created_at.strftime("%d %b %H:%M") if created_at else "Unknown"
@@ -170,7 +170,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
             ORDER BY id DESC
             LIMIT 5
         """)
-        subst_res = await asyncio.wait_for(db.execute(subst_stmt), timeout=0.5)
+        subst_res = await asyncio.wait_for(db.execute(subst_stmt), timeout=2.5)
         for row in subst_res.fetchall():
             d_id, subject, channel, d_status, created_at = row
             ts_str = created_at.strftime("%d %b %H:%M") if created_at else "Unknown"

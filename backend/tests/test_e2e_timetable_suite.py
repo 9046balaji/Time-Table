@@ -21,10 +21,21 @@ from reportlab.lib import colors  # type: ignore
 
 
 OUTPUT_DIR = os.path.join(ROOT_DIR, "data", "test_outputs")
+LOGS_DIR = os.path.join(OUTPUT_DIR, "logs")
 
 
 def ensure_output_dir():
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    global OUTPUT_DIR, LOGS_DIR
+    try:
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        os.makedirs(LOGS_DIR, exist_ok=True)
+    except PermissionError:
+        OUTPUT_DIR = "/tmp/test_outputs"
+        LOGS_DIR = "/tmp/test_outputs/logs"
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        os.makedirs(LOGS_DIR, exist_ok=True)
+
+
 
 
 def safe_write_bytes(file_path: str, bytes_data: bytes) -> str:
@@ -448,7 +459,12 @@ LOGS_DIR = os.path.join(OUTPUT_DIR, "logs")
 
 
 def write_separate_test_log(log_filename: str, test_title: str, sec_names: List[str], fac_count: int, room_count: int, pf_res: dict, solver_res: dict, xls_path: str, pdf_path: str):
-    os.makedirs(LOGS_DIR, exist_ok=True)
+    global LOGS_DIR
+    try:
+        os.makedirs(LOGS_DIR, exist_ok=True)
+    except PermissionError:
+        LOGS_DIR = "/tmp/test_outputs/logs"
+        os.makedirs(LOGS_DIR, exist_ok=True)
     log_file_path = os.path.join(LOGS_DIR, log_filename)
     import datetime
     timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

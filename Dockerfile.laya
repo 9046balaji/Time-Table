@@ -1,0 +1,23 @@
+FROM pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+ENV USE_TF=0
+ENV PORT=8001
+ENV HOST=0.0.0.0
+
+WORKDIR /app
+
+# Install dependencies
+RUN pip install --no-cache-dir \
+    laya==0.3.20 \
+    fastapi \
+    uvicorn \
+    requests
+
+# Copy script and models
+COPY scripts/gpu_laya_server.py /app/scripts/gpu_laya_server.py
+
+EXPOSE 8001
+
+CMD ["python", "/app/scripts/gpu_laya_server.py"]

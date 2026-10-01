@@ -33,7 +33,7 @@ async def test_mission_simulator_all_scenarios():
         assert rf_data["event_type"] == "ROOM_UNAVAILABLE"
         assert "repair_recommendation" in rf_data
 
-        await asyncio.sleep(1.1)
+        await asyncio.sleep(1.25)
 
         # 2. Faculty Absence
         fa_res = await client.post(
@@ -45,7 +45,7 @@ async def test_mission_simulator_all_scenarios():
         assert fa_data["scenario"] == "faculty_absence"
         assert fa_data["event_type"] == "FACULTY_UNAVAILABLE"
 
-        await asyncio.sleep(1.1)
+        await asyncio.sleep(1.25)
 
         # 3. Capacity Surge
         cs_res = await client.post(
@@ -55,7 +55,7 @@ async def test_mission_simulator_all_scenarios():
         assert cs_res.status_code == 200
         assert cs_res.json()["scenario"] == "capacity_surge"
 
-        await asyncio.sleep(1.1)
+        await asyncio.sleep(1.25)
 
         # 4. Priority Reroute
         pr_res = await client.post(
@@ -65,7 +65,7 @@ async def test_mission_simulator_all_scenarios():
         assert pr_res.status_code == 200
         assert pr_res.json()["scenario"] == "priority_reroute"
 
-        await asyncio.sleep(1.1)
+        await asyncio.sleep(1.25)
 
         # 5. Constraint Adjustment
         ca_res = await client.post(

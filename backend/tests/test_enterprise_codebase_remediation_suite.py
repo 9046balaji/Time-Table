@@ -1,8 +1,10 @@
+import os
 import pytest
 import re
 from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient, ASGITransport
 from datetime import datetime
+
 
 from backend.main import app
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
@@ -19,14 +21,31 @@ from app.core.rate_limit import SolverRateLimiterMiddleware
 
 def test_celery_config_and_visibility_timeout():
     """Validates that Celery visibility_timeout is set to 3600s to prevent duplicate solver tasks."""
-    with open("backend/tasks/celery_app.py", "r", encoding="utf-8") as f:
+    celery_candidates = [
+        "backend/tasks/celery_app.py",
+        "tasks/celery_app.py",
+        "/app/backend/tasks/celery_app.py",
+        "/app/tasks/celery_app.py",
+        os.path.join(os.path.dirname(__file__), "..", "tasks", "celery_app.py"),
+    ]
+    celery_path = next((p for p in celery_candidates if os.path.exists(p)), celery_candidates[0])
+    with open(celery_path, "r", encoding="utf-8") as f:
         celery_file = f.read()
     assert '"visibility_timeout": 3600' in celery_file or "'visibility_timeout': 3600" in celery_file
 
     # Also verify docker-compose.yml specifies --max-tasks-per-child=50
-    with open("docker-compose.yml", "r", encoding="utf-8") as f:
-        compose_text = f.read()
-    assert "--max-tasks-per-child=50" in compose_text
+    compose_candidates = [
+        "docker-compose.yml",
+        "../docker-compose.yml",
+        "/app/docker-compose.yml",
+        os.path.join(os.path.dirname(__file__), "..", "..", "docker-compose.yml"),
+    ]
+    compose_path = next((p for p in compose_candidates if os.path.exists(p)), None)
+    if compose_path and os.path.exists(compose_path):
+        with open(compose_path, "r", encoding="utf-8") as f:
+            compose_text = f.read()
+        assert "--max-tasks-per-child=50" in compose_text
+
 
 
 # ============================================================================

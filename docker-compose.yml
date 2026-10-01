@@ -66,6 +66,38 @@ services:
       postgres:
         condition: service_healthy
 
+  laya_gpu:
+    build:
+      context: .
+      dockerfile: Dockerfile.laya
+    image: time_table-laya:latest
+    container_name: vfstr_laya_gpu
+    restart: always
+    expose:
+      - "8001"
+    ports:
+      - "8002:8001"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    volumes:
+      - ./models:/app/models:ro
+      - ./scripts:/app/scripts:ro
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+      - PORT=8001
+      - HOST=0.0.0.0
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   backend:
     build:
       context: ./backend
@@ -87,19 +119,24 @@ services:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
       - ./models:/app/models:ro
+      - ./backend/app:/app/app:ro
+      - ./backend/tests:/app/tests:ro
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
-      - LAYA_DEVICE=${LAYA_DEVICE:-cpu}
+      - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
+      - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
     depends_on:
       postgres:
         condition: service_healthy
       pgbouncer:
         condition: service_started
       redis:
+        condition: service_healthy
+      laya_gpu:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\" || exit 1"]
@@ -125,13 +162,16 @@ services:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
       - ./models:/app/models:ro
+      - ./backend/app:/app/app:ro
+      - ./backend/tests:/app/tests:ro
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
-      - LAYA_DEVICE=${LAYA_DEVICE:-cpu}
+      - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
+      - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
     depends_on:
       redis:
         condition: service_healthy
@@ -139,6 +179,8 @@ services:
         condition: service_healthy
       pgbouncer:
         condition: service_started
+      laya_gpu:
+        condition: service_healthy
       backend:
         condition: service_healthy
     healthcheck:

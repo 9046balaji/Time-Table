@@ -212,7 +212,7 @@ class TelemetryService:
                         (SELECT count(*) FROM rooms),
                         (SELECT count(*) FROM timetable_entries)
                 """)
-                res = await asyncio.wait_for(db.execute(stmt), timeout=0.5)
+                res = await asyncio.wait_for(db.execute(stmt), timeout=2.5)
                 row = res.first()
                 if row:
                     sections_cnt = row[0] or 0
@@ -238,7 +238,7 @@ class TelemetryService:
                     FROM pg_stat_database
                     WHERE datname = current_database()
                 """)
-                pg_res = await asyncio.wait_for(db.execute(pg_stat_stmt), timeout=0.5)
+                pg_res = await asyncio.wait_for(db.execute(pg_stat_stmt), timeout=2.5)
                 pg_row = pg_res.first()
                 if pg_row:
                     cache_hit_ratio = float(pg_row[0]) if pg_row[0] is not None else None
@@ -258,7 +258,7 @@ class TelemetryService:
                             ORDER BY calls DESC
                             LIMIT 1
                         """)
-                        pss_res = await asyncio.wait_for(db.execute(pss_stmt), timeout=0.5)
+                        pss_res = await asyncio.wait_for(db.execute(pss_stmt), timeout=2.5)
                         pss_row = pss_res.first()
                         if pss_row and pss_row[0] is not None:
                             avg_query_time_ms = float(pss_row[0])
@@ -389,7 +389,7 @@ class TelemetryService:
                     ORDER BY id DESC
                     LIMIT 1
                 """)
-                res = await asyncio.wait_for(db.execute(stmt), timeout=0.5)
+                res = await asyncio.wait_for(db.execute(stmt), timeout=2.5)
                 row = res.first()
                 if row:
                     last_run = {
@@ -402,7 +402,7 @@ class TelemetryService:
                     }
 
                 active_stmt = text("SELECT count(*) FROM solver_runs WHERE status = 'running'")
-                active_res = await asyncio.wait_for(db.execute(active_stmt), timeout=0.3)
+                active_res = await asyncio.wait_for(db.execute(active_stmt), timeout=2.0)
                 active_row = active_res.first()
                 if active_row:
                     active_runs_count = int(active_row[0])
