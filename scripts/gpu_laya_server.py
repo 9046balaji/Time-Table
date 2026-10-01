@@ -7,13 +7,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import uvicorn
 
+from contextlib import asynccontextmanager
+
 # Must set USE_TF=0 before importing laya
 os.environ.setdefault("USE_TF", "0")
+import warnings
+warnings.filterwarnings("ignore", category=RuntimeWarning, module="laya")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    engine.load_model()
+    yield
 
 app = FastAPI(
     title="VFSTR Laya GPU Inference Microservice",
     description="High-throughput GPU inference server for ModernBERT-large 421M Laya System 1 Model",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 app.add_middleware(
@@ -73,10 +83,6 @@ class LayaEngine:
             print("[Laya GPU Server] CUDA warm-up complete.")
 
 engine = LayaEngine()
-
-@app.on_event("startup")
-def startup_event():
-    engine.load_model()
 
 @app.get("/health")
 def health_check():

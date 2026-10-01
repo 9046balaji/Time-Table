@@ -7,6 +7,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-timetable_db}
       POSTGRES_USER: ${POSTGRES_USER:-vfstr}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
     # No host port binding: only reachable via internal Docker network (zero-trust).
     expose:
       - "5432"
