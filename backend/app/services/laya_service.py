@@ -224,7 +224,7 @@ class LayaDecisionEngine:
         Returns dict with keys:
           action (str), confidence (float), urgency (str), latency_ms (float), engine (str)
         """
-        cache_key = " ".join(str(user_command or "").strip().lower().split())
+        cache_key = " ".join((user_command or "").strip().lower().split())
         if cache_key in self._intent_cache:
             cached_result = dict(self._intent_cache[cache_key])
             cached_result["latency_ms"] = 0.05
