@@ -225,9 +225,9 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
           <UserCheck className="w-6 h-6" />
         </div>
         <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Autonomous Substitute Faculty Dispatcher</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Find Substitute Faculty</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Intelligent candidate ranking adhering to AICTE weekly hours, daily fatigue caps, and subject competency.
+            Instantly find and contact qualified replacement teachers who are free during that period and within weekly workload limits.
           </p>
         </div>
       </div>
@@ -235,11 +235,11 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
       {/* Query Form */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg mb-6 border border-slate-200 dark:border-slate-700">
         <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Absent Faculty</label>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Absent Teacher</label>
           <input
             type="text"
             list="db-faculty-options"
-            placeholder="Type or select faculty name..."
+            placeholder="Select teacher..."
             className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
             value={facultyName}
             onChange={(e) => setFacultyName(e.target.value)}
@@ -253,7 +253,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
           </datalist>
         </div>
         <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Day</label>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Day of Week</label>
           <select
             className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
             value={day}
@@ -282,7 +282,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
             <input
               type="text"
               list="db-subject-options"
-              placeholder="Select or enter subject..."
+              placeholder="Select subject..."
               className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
@@ -297,9 +297,9 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
             <button
               onClick={handleSearch}
               disabled={loading}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
-              {loading ? 'Searching...' : 'Find'}
+              {loading ? 'Searching...' : 'Find Substitutes'}
             </button>
           </div>
         </div>
@@ -325,22 +325,22 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
           {candidatesData.impacted_slot && (
             <div className="mb-4 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-indigo-700 dark:text-indigo-300">Target Class:</span>
+                <span className="font-bold text-indigo-700 dark:text-indigo-300">Class Affected:</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
                   {candidatesData.impacted_slot.section || 'N/A'} • {candidatesData.impacted_slot.subject || subject} • Room {candidatesData.impacted_slot.room || 'N/A'}
                 </span>
               </div>
               <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold">
-                Entry #{candidatesData.impacted_slot.id}
+                Timetable Slot #{candidatesData.impacted_slot.id}
               </span>
             </div>
           )}
 
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              Ranked Candidates for {day} Period {period} ({candidatesData.eligible_candidates_count} eligible of {candidatesData.total_candidates})
+              Available Teachers for {day} Period {period} ({candidatesData.eligible_candidates_count} available of {candidatesData.total_candidates} checked)
             </h3>
-            <span className="text-xs text-slate-500">Evaluated in {candidatesData.execution_time_ms}ms</span>
+            <span className="text-xs text-slate-500">Checked in {candidatesData.execution_time_ms}ms</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -367,28 +367,28 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
                         : 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
                     }`}
                   >
-                    {c.status}
+                    {c.status === 'RECOMMENDED' ? 'Best Match' : (c.status === 'ELIGIBLE' ? 'Available' : 'Unavailable')}
                   </span>
                 </div>
 
                 <div className="space-y-1.5 my-3 text-xs text-slate-600 dark:text-slate-300">
                   <div className="flex justify-between">
-                    <span>Weekly Load:</span>
+                    <span>Weekly Teaching Hours:</span>
                     <span className="font-semibold">{c.current_weekly_hours} / {c.max_weekly_hours}h</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Daily Load on {day}:</span>
+                    <span>Classes on {day}:</span>
                     <span className="font-semibold">{c.daily_hours_at_target_day} classes</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Suitability Rating:</span>
+                    <span>Match Score:</span>
                     <span className="font-bold text-blue-600 dark:text-blue-400">{c.suitability_score}%</span>
                   </div>
                 </div>
 
                 {c.rejection_reasons.length > 0 && (
                   <p className="text-xs text-red-600 dark:text-red-400 mb-3">
-                    Conflicts: {c.rejection_reasons.join(', ')}
+                    Unavailable: {c.rejection_reasons.join(', ')}
                   </p>
                 )}
 
@@ -396,9 +396,9 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
                   <button
                     onClick={() => handleDispatch(c.id, c.name)}
                     disabled={dispatching === c.id}
-                    className="w-full mt-2 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                    className="w-full mt-2 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    {dispatching === c.id ? 'Dispatching via WhatsApp...' : 'Dispatch via WhatsApp Webhook'}
+                    {dispatching === c.id ? 'Sending Request...' : 'Send WhatsApp Request'}
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 )}
@@ -415,18 +415,18 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
                 </div>
                 <div>
                   <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                    Twilio Two-Way WhatsApp Webhook Gateway
+                    Live WhatsApp Substitution Status
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                   </h4>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Endpoint: <code className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">POST /api/v1/substitute/webhook/whatsapp</code> (Twilio Payload Verified)
+                    Real-time WhatsApp notifications. Teachers can reply directly from their phone to accept or decline.
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 text-[11px]">
                 <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-800">
-                  CASCADE AUTOMATION ACTIVE
+                  AUTOMATIC BACKUP REPLACEMENT
                 </span>
               </div>
             </div>
@@ -435,7 +435,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
             <div className="space-y-2 max-h-48 overflow-y-auto">
               {whatsappLogs.length === 0 ? (
                 <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-emerald-200 dark:border-emerald-800 text-center text-xs text-slate-400">
-                  No active WhatsApp dispatches. Select a candidate above and click &quot;Dispatch via WhatsApp Webhook&quot; to initiate the automated confirmation loop.
+                  No active substitution requests yet. Click &quot;Send WhatsApp Request&quot; on an available teacher above.
                 </div>
               ) : (
                 whatsappLogs.map((log) => (
@@ -457,29 +457,29 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
                           ? 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
                           : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
                       }`}>
-                        {log.status}
+                        {log.status === 'CONFIRMED' ? 'ACCEPTED' : (log.status === 'DECLINED' ? 'DECLINED' : log.status)}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300 font-mono bg-slate-50 dark:bg-slate-800/60 p-2 rounded-lg">
                       {log.payload}
                     </p>
                     <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
-                      <span>Timestamp: {log.timestamp}</span>
+                      <span>Time: {log.timestamp}</span>
                       {log.status === 'DELIVERED' && (
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleSimulateWebhookResponse(log.id, '1')}
-                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all"
+                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all cursor-pointer"
                           >
-                            Simulate &apos;1&apos; (Accept)
+                            Simulate Accept (Reply 1)
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSimulateWebhookResponse(log.id, '2')}
-                            className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-bold transition-all"
+                            className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-bold transition-all cursor-pointer"
                           >
-                            Simulate &apos;2&apos; (Decline &amp; Cascade)
+                            Simulate Decline (Reply 2)
                           </button>
                         </div>
                       )}

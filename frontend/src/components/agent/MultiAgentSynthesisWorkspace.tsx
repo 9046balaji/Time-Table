@@ -320,59 +320,59 @@ export function MultiAgentSynthesisWorkspace({
   const agentCards = [
     {
       id: 'SectionCurriculumAgent',
-      name: 'Section Curriculum Agent',
-      role: 'Academic Quotas, Year Levels & Credits',
-      rules: ['2nd Yr: 36h + 1 Lib + 1 IIC', '3rd Yr: 45h, 0 Lib', '4th Yr: 39h, SL/EL', 'Minors/Honors WED/THU P7-8'],
+      name: 'Curriculum & Hours',
+      role: 'Class hours, credits & section quotas',
+      rules: ['2nd Yr: 36h/wk', '3rd Yr: 45h/wk', '4th Yr: 39h/wk', 'Minors: Wed/Thu afternoon'],
       icon: BookOpen,
-      badge: 'Curriculum & Quotas',
+      badge: 'Curriculum',
     },
     {
       id: 'FacultyWorkloadAgent',
-      name: 'Faculty Workload Agent',
-      role: 'Fatigue, AICTE Limits & Co-Faculty',
-      rules: ['Rank Caps: 12h / 14h / 16h', 'Daily Cap: <= 4h/day', 'Continuous: <= 3 periods', 'Zero Double-Booking'],
+      name: 'Teacher Workload',
+      role: 'Teaching hours & daily fatigue limits',
+      rules: ['Max 12-16h / week', 'Daily cap: <= 4 classes', 'Max 3 periods in a row', 'Zero double-booking'],
       icon: Users,
-      badge: 'Faculty Welfare',
+      badge: 'Faculty Limits',
     },
     {
       id: 'VenueBlockAgent',
-      name: 'Venue & Block Agent',
-      role: 'Room Matching, GPU Labs & Locality',
-      rules: ['Zero Room Collisions', 'Labs in 604-617 & AFTF', 'GPU Labs for DL/CV/MLOP', 'U-Block vs H-Block Transit'],
+      name: 'Rooms & Labs',
+      role: 'Classroom capacity & lab equipment',
+      rules: ['Zero room clashes', 'Practical labs in lab venues', 'AI/ML courses in GPU labs', 'Minimal campus walking'],
       icon: Building2,
-      badge: 'Infrastructure',
+      badge: 'Venues & Labs',
     },
     {
       id: 'TemporalFlowAgent',
-      name: 'Temporal Flow Agent',
-      role: 'Pacing, Break Guards & Compactness',
-      rules: ['Tea Break (09:55-10:10)', 'Lunch Break (12:40-13:40)', 'Lab Span: 2-3 Periods', 'Late P7-8 Cap <= 40%'],
+      name: 'Daily Schedule Pacing',
+      role: 'Break timings & class distribution',
+      rules: ['Morning break protected', 'Lunch break protected', 'Labs 2-3 hours continuous', 'Even afternoon spread'],
       icon: Clock,
-      badge: 'Temporal Pacing',
+      badge: 'Time Pacing',
     },
     {
       id: 'StudentWelfareAgent',
-      name: 'Student Welfare Agent',
-      role: 'Cognitive Fatigue & Balanced Study',
-      rules: ['Max 7 Classes / Day', 'Exam Spacing', 'Lunch Transition Guard', 'Tutorial Protection'],
+      name: 'Student Experience',
+      role: 'Balanced learning & no empty gaps',
+      rules: ['Max 7 classes per day', 'Spaced core subjects', 'Adequate lunch time', 'Zero isolated free periods'],
       icon: HeartHandshake,
-      badge: 'Student Experience',
+      badge: 'Student Welfare',
     },
     {
       id: 'LabTechInfraAgent',
-      name: 'Lab Tech & Infra Agent',
-      role: 'GPU Machines, Licenses & Turnover',
-      rules: ['GPU License Monitoring', 'Sat Afternoon Server Maintenance', 'Machine Turnover Buffer', 'High-Load Machine Guard'],
+      name: 'Lab Facilities',
+      role: 'Computer systems & maintenance',
+      rules: ['High-performance GPU labs', 'Saturday maintenance rest', 'Adequate turnaround buffer', 'System capacity fit'],
       icon: Server,
-      badge: 'Tech & Maintenance',
+      badge: 'Lab Equipment',
     },
     {
       id: 'ValidatorAgent',
-      name: 'Master Arbiter & Validator',
-      role: 'Unanimous Consensus & Ground-Truth Clashes',
-      rules: ['Ground-Truth ConflictChecker', 'Absolute VETO Authority', 'Dispute Resolution Repair', 'Zero Hard Clashes Required'],
+      name: 'Conflict Gate',
+      role: 'Zero clash verification & final approval',
+      rules: ['15 University rules enforced', 'Veto power over clashes', 'Zero teacher clashes', 'Zero room clashes'],
       icon: ShieldCheck,
-      badge: 'Consensus Gate',
+      badge: 'Final Safety Gate',
     },
   ];
 
@@ -381,25 +381,25 @@ export function MultiAgentSynthesisWorkspace({
   return (
     <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
       {/* Top Banner */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
-            <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-xs font-bold border border-indigo-200 dark:border-indigo-800 mb-2">
-                <Sparkles className="w-3.5 h-3.5" />
-                Autonomous 7-Agent Collaborative Society
-              </div>
-              <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white">
-                Autonomous Multi-Agent Timetable Synthesis & Live Grid Studio
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Interact with the agents, specify target sections or natural language instructions, and watch the timetable generate and negotiate live in real time.
-              </p>
-            </div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
+        <div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-xs font-bold border border-indigo-200 dark:border-indigo-800 mb-2">
+            <Sparkles className="w-3.5 h-3.5" />
+            AI Scheduling Assistant
+          </div>
+          <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+            Automatic Timetable Generator &amp; Live Grid
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Choose sections, enter instructions, and generate conflict-free schedules in seconds.
+          </p>
+        </div>
 
         {/* Global Action Buttons */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
             <Layers className="w-3.5 h-3.5 text-slate-400" />
-            <span>Audit Version:</span>
+            <span>Version:</span>
             <select
               value={activeVersionId}
               onChange={(e) => setActiveVersionId(Number(e.target.value))}
@@ -419,15 +419,15 @@ export function MultiAgentSynthesisWorkspace({
 
           <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
             <Sliders className="w-3.5 h-3.5 text-slate-400" />
-            <span>Negotiation Rounds:</span>
+            <span>Optimization:</span>
             <select
               value={rounds}
               onChange={(e) => setRounds(Number(e.target.value))}
               className="bg-transparent font-bold outline-none cursor-pointer"
             >
-              <option value={1}>1 Round</option>
-              <option value={3}>3 Rounds</option>
-              <option value={5}>5 Rounds</option>
+              <option value={1}>Fast (1 Pass)</option>
+              <option value={3}>Balanced (3 Passes)</option>
+              <option value={5}>Deep (5 Passes)</option>
             </select>
           </div>
 
@@ -435,20 +435,20 @@ export function MultiAgentSynthesisWorkspace({
             type="button"
             disabled={loading}
             onClick={runAudit}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-50 transition-all shadow-sm"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-50 transition-all shadow-xs"
           >
             <RotateCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Run Multi-Agent Peer Audit
+            Check for Conflicts
           </button>
 
           <button
             type="button"
             disabled={loading}
             onClick={() => runSynthesis()}
-            className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-all shadow-md shadow-indigo-600/20"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-all shadow-md shadow-indigo-600/20"
           >
             <Play className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Launch Multi-Agent Synthesis
+            Generate Timetable
           </button>
         </div>
       </div>
@@ -479,23 +479,23 @@ export function MultiAgentSynthesisWorkspace({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
             <Sparkles className="w-4 h-4 text-indigo-600" />
-            <span>Natural Language Agent Command & Section Selector</span>
+            <span>Schedule Instructions &amp; Cohort Selection</span>
           </div>
 
           {/* Scope Selector Tabs */}
           <div className="flex flex-wrap items-center gap-1.5">
             {[
-              { id: 'ALL', label: 'All 44 Sections' },
-              { id: 'II_YEAR', label: 'II Year' },
-              { id: 'III_YEAR', label: 'III Year' },
-              { id: 'IV_YEAR', label: 'IV Year' },
-              { id: 'CUSTOM', label: 'Custom Sections' },
+              { id: 'ALL', label: 'All Sections' },
+              { id: 'II_YEAR', label: '2nd Year' },
+              { id: 'III_YEAR', label: '3rd Year' },
+              { id: 'IV_YEAR', label: '4th Year' },
+              { id: 'CUSTOM', label: 'Pick Sections' },
             ].map((sc) => (
               <button
                 key={sc.id}
                 type="button"
                 onClick={() => setScope(sc.id)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                   scope === sc.id
                     ? 'bg-indigo-600 text-white shadow-sm'
                     : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100'
@@ -511,7 +511,7 @@ export function MultiAgentSynthesisWorkspace({
         {scope === 'CUSTOM' && (
           <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
             <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-              <span>Select Individual Target Sections:</span>
+              <span>Select Target Sections:</span>
               <span className="text-[11px] text-indigo-600 font-mono font-normal">
                 {selectedSections.length} of {availableSections.all_sections?.length || 0} selected
               </span>
@@ -549,7 +549,7 @@ export function MultiAgentSynthesisWorkspace({
               type="text"
               value={userDirective}
               onChange={(e) => setUserDirective(e.target.value)}
-              placeholder="Tell the agents what to do (e.g. 'Create timetable for II Year AIML with morning labs and 0 clashes', 'Give Dr. Kalpana morning slots only')..."
+              placeholder="Type any instruction (e.g. 'Schedule 2nd Year with morning labs', 'Give Dr. Kalpana morning slots only')..."
               className="w-full pl-4 pr-10 py-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner"
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -567,21 +567,21 @@ export function MultiAgentSynthesisWorkspace({
             className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 flex items-center gap-2 shrink-0"
           >
             <Play className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Dispatch Directive
+            Run Generator
           </button>
         </div>
 
         {/* Quick Suggestion Chips */}
         <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
           <span className="text-slate-400 font-semibold flex items-center gap-1">
-            <Info className="w-3 h-3" /> Quick Directives:
+            <Info className="w-3 h-3" /> Quick Shortcuts:
           </span>
           {[
-            'Generate II Year AIML Timetable with Morning Labs',
-            'Schedule III Year with GPU Labs in AFTF-12',
-            'Enforce Strict AICTE 14h Faculty Workload Cap',
-            'Eliminate Student Free Gaps Across All Days',
-            'Protect Saturday Afternoon for GPU Maintenance',
+            '2nd Year: Morning Labs',
+            '3rd Year: AI & GPU Labs',
+            'Limit Teachers to 14h Weekly',
+            'Remove Free Gaps for Students',
+            'Keep Saturday Afternoon Free',
           ].map((chip, idx) => (
             <button
               key={idx}
@@ -602,10 +602,10 @@ export function MultiAgentSynthesisWorkspace({
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-100/80 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-300 font-bold text-[11px]">
               <Cpu className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-              Laya Intent: <span className="font-mono">{layaAnalysis.intent}</span>
+              Smart Directive: <span className="font-mono">{layaAnalysis.intent.replace(/_/g, ' ')}</span>
             </span>
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Confidence: <strong className="text-purple-700 dark:text-purple-300">{layaAnalysis.confidence}%</strong>
+              Match: <strong className="text-purple-700 dark:text-purple-300">{layaAnalysis.confidence}%</strong>
             </span>
           </div>
 
@@ -614,7 +614,7 @@ export function MultiAgentSynthesisWorkspace({
               <ShieldCheck className="w-3 h-3" />
               {layaAnalysis.riskLabel}
             </span>
-            <span className="text-[10px] text-slate-400 font-mono">GPU Latency: ~32ms</span>
+            <span className="text-[10px] text-slate-400 font-medium">Speed: Instant (&lt;35ms)</span>
           </div>
         </div>
       </div>
@@ -685,7 +685,7 @@ export function MultiAgentSynthesisWorkspace({
         })}
       </div>
 
-      {/* MASTER ARBITER TRIAGE & 3-PARTY CONSENSUS MULTISIG GATE */}
+      {/* 3-STEP SAFETY VERIFICATION */}
       <div className="rounded-2xl border border-purple-200 dark:border-purple-900/60 bg-gradient-to-r from-purple-50/60 via-indigo-50/40 to-white dark:from-purple-950/20 dark:via-indigo-950/20 dark:to-slate-900 p-5 space-y-3 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-purple-100 dark:border-purple-900/40 pb-3">
           <div className="flex items-center gap-2.5">
@@ -695,69 +695,69 @@ export function MultiAgentSynthesisWorkspace({
             <div>
               <div className="flex items-center gap-2">
                 <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                  Master Arbiter Conflict Triage & Multisig Gate
+                  3-Step Schedule Safety Verification
                 </h4>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-                  SYSTEM 1 & 2 DELIBERATION
+                  AUTOMATED VERIFICATION
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Topological conflict dependency analysis paired with Laya ModernBERT sub-35ms priority triage before solver dispatch.
+                Every generated schedule passes three independent checks for curriculum compliance, zero overlaps, and safe storage.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 text-[11px] font-bold">
-            <span className="text-slate-500">Multisig Quorum:</span>
+            <span className="text-slate-500">Verification Status:</span>
             <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-mono">
-              3 of 3 SIGNATURES CONFIRMED
+              3 of 3 CHECKS CONFIRMED
             </span>
           </div>
         </div>
 
-        {/* 3 Multisig Roles */}
+        {/* 3 Verification Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start gap-2.5 shadow-2xs">
             <div className="p-1.5 rounded-lg bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-bold shrink-0">
-              🏗️
+              📋
             </div>
             <div>
               <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>Architect Multisig</span>
+                <span>Curriculum Standards</span>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                PostgreSQL schema, section quotas (36/45/39h), and OCC version token locked.
+                Weekly credit hours (Yr 2: 36h, Yr 3: 45h, Yr 4: 39h), library placement, and university guidelines verified.
               </p>
             </div>
           </div>
 
           <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start gap-2.5 shadow-2xs">
             <div className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold shrink-0">
-              ⚙️
+              ⚡
             </div>
             <div>
               <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>Solver Multisig</span>
+                <span>Zero-Clash Optimization</span>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                OR-Tools CP-SAT Interval non-overlap, P3/P6 lab lunch guards, and math bounds satisfied.
+                No room overlaps, no teacher double-booking, protected lunch breaks, and continuous practical lab sessions.
               </p>
             </div>
           </div>
 
           <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start gap-2.5 shadow-2xs">
             <div className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold shrink-0">
-              🧪
+              🛡️
             </div>
             <div>
               <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>Validator Multisig</span>
+                <span>Quality & Integrity Gate</span>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                ConflictChecker gate: 0 Room clashes, 0 Faculty clashes across 1,000 slots.
+                Conflict check confirmed: 0 Room clashes and 0 Teacher clashes across all 1,000 slots.
               </p>
             </div>
           </div>
@@ -774,15 +774,15 @@ export function MultiAgentSynthesisWorkspace({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">
-                  Live Working Timetable Grid
+                  Interactive Timetable View
                 </h3>
                 <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 font-mono flex items-center gap-1.5 border border-emerald-300 dark:border-emerald-800">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  LIVE WORKING • {mappedEntries.length} SLOTS
+                  LIVE SCHEDULE • {mappedEntries.length} SLOTS
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                High-range interactive institutional matrix with continuous lab cell merging, real-time clash monitoring, and faculty assignment roster.
+                Interactive schedule grid with merged lab blocks, room allocations, and teacher assignments.
               </p>
             </div>
           </div>
@@ -790,7 +790,7 @@ export function MultiAgentSynthesisWorkspace({
           {/* Section Picker & Quick Switcher for Grid View */}
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-              Active Section:
+              Select Section:
             </span>
             <select
               value={activePreviewSection}
@@ -823,10 +823,10 @@ export function MultiAgentSynthesisWorkspace({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Send className="w-4 h-4 text-indigo-600" />
-                Autonomous 7-Agent Dialogue & Negotiation Trace
+                Schedule Generation Activity Log
               </h3>
               <span className="text-xs font-mono text-slate-400">
-                {synthesisResult.dialogue_history.length} dialogue events
+                {synthesisResult.dialogue_history.length} logged events
               </span>
             </div>
 
@@ -857,7 +857,7 @@ export function MultiAgentSynthesisWorkspace({
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                  Consensus Gate Status
+                  Verification Status
                 </h4>
                 <span
                   className={`px-2.5 py-1 rounded-full text-xs font-bold ${
@@ -872,13 +872,13 @@ export function MultiAgentSynthesisWorkspace({
 
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                  <span className="text-slate-500">Unanimous Consensus:</span>
+                  <span className="text-slate-500">All Checks Passed:</span>
                   <span className="font-bold text-slate-900 dark:text-white">
-                    {synthesisResult.unanimous_consensus ? 'YES (7/7 Approved)' : 'HELD (Needs Review)'}
+                    {synthesisResult.unanimous_consensus ? 'YES (All 7 Checks Passed)' : 'NEEDS REVIEW'}
                   </span>
                 </div>
                 <div className="flex justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                  <span className="text-slate-500">Synthesis Runtime:</span>
+                  <span className="text-slate-500">Generation Time:</span>
                   <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono">
                     {synthesisResult.runtime_seconds}s
                   </span>
@@ -895,10 +895,10 @@ export function MultiAgentSynthesisWorkspace({
                 type="button"
                 disabled={publishing}
                 onClick={publishTimetable}
-                className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-all shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-all shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Check className={`w-4 h-4 ${publishing ? 'animate-spin' : ''}`} />
-                Publish as Official Timetable Version
+                Save as Active Timetable
               </button>
             </div>
           </div>

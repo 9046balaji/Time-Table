@@ -60,9 +60,9 @@ export const ParetoExplorerPanel: React.FC = () => {
           <Compass className="w-6 h-6" />
         </div>
         <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Multi-Objective Pareto Frontier Explorer</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Schedule Quality & Balance</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Systematically balance competing trade-offs: Faculty Fatigue, Student Free Gaps, and Campus Cross-Block Transit.
+            Compare key quality factors: Teacher Workload Balance, Student Free Gaps, and Campus Walking Distance.
           </p>
         </div>
       </div>
@@ -72,7 +72,7 @@ export const ParetoExplorerPanel: React.FC = () => {
           {/* Sub-Objective Scores */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Faculty Fatigue Rating</span>
+              <span className="text-xs text-slate-500 font-semibold">Teacher Workload Balance</span>
               <div className="flex items-baseline justify-between mt-1">
                 <span className="text-2xl font-black text-blue-600 dark:text-blue-400">
                   {paretoData.objectives.faculty_fatigue_score}
@@ -80,12 +80,12 @@ export const ParetoExplorerPanel: React.FC = () => {
                 <span className="text-xs text-slate-400">/ 100</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                {paretoData.objectives.raw_metrics.heavy_faculty_days} heavy faculty days (&ge;5h)
+                {paretoData.objectives.raw_metrics.heavy_faculty_days} days with 5+ classes
               </p>
             </div>
 
             <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Student Schedule Pacing</span>
+              <span className="text-xs text-slate-500 font-semibold">Continuous Student Schedule</span>
               <div className="flex items-baseline justify-between mt-1">
                 <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
                   {paretoData.objectives.student_gap_score}
@@ -93,12 +93,12 @@ export const ParetoExplorerPanel: React.FC = () => {
                 <span className="text-xs text-slate-400">/ 100</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                {paretoData.objectives.raw_metrics.isolated_student_gaps} isolated free downtime gaps
+                {paretoData.objectives.raw_metrics.isolated_student_gaps} isolated 1-hour empty gaps
               </p>
             </div>
 
             <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Campus Block Locality</span>
+              <span className="text-xs text-slate-500 font-semibold">Campus Walking Distance</span>
               <div className="flex items-baseline justify-between mt-1">
                 <span className="text-2xl font-black text-purple-600 dark:text-purple-400">
                   {paretoData.objectives.campus_transit_score}
@@ -106,12 +106,12 @@ export const ParetoExplorerPanel: React.FC = () => {
                 <span className="text-xs text-slate-400">/ 100</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                {paretoData.objectives.raw_metrics.cross_block_sprints} cross-block student sprints
+                {paretoData.objectives.raw_metrics.cross_block_sprints} building-to-building transitions
               </p>
             </div>
 
             <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Afternoon Load Balance</span>
+              <span className="text-xs text-slate-500 font-semibold">Afternoon Class Distribution</span>
               <div className="flex items-baseline justify-between mt-1">
                 <span className="text-2xl font-black text-amber-600 dark:text-amber-400">
                   {paretoData.objectives.afternoon_load_score}
@@ -119,14 +119,14 @@ export const ParetoExplorerPanel: React.FC = () => {
                 <span className="text-xs text-slate-400">/ 100</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                {paretoData.objectives.raw_metrics.late_afternoon_pct}% classes in P7-P8
+                {paretoData.objectives.raw_metrics.late_afternoon_pct}% of classes in late periods
               </p>
             </div>
           </div>
 
           {/* Pareto Profiles Grid */}
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Institutional Policy Profiles</h3>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Schedule Optimization Priorities</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {Object.entries(paretoData.profile_scores).map(([pKey, pVal]: any) => (
                 <div

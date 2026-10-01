@@ -95,6 +95,8 @@ class ExamSchedulerAgent:
                     if any(sec_obj.get("id") == sid and y_level in sec_obj.get("name", "") for sec_obj in all_sections)
                 ]
                 subjs = list(dict.fromkeys(cohort_subjs)) or all_db_theory[:num_days]
+            if not subjs:
+                subjs = [f"Subject {i+1}" for i in range(num_days)]
 
             for idx, subj in enumerate(subjs[:num_days]):
                 exam_tasks.append({

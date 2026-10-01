@@ -76,55 +76,55 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
   const scenarios = [
     {
       id: 'room_failure',
-      name: 'Room Failure',
+      name: 'Classroom Closed',
       target: entities.classroom,
       sections: entities.yr3Secs,
-      desc: `Simulate emergency maintenance in Venue ${entities.classroom}.`,
+      desc: `Test what happens when Classroom ${entities.classroom} is closed for emergency repairs.`,
       icon: '🔴',
       color: 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
     },
     {
       id: 'gpu_lab_failure',
-      name: 'GPU Lab Outage',
+      name: 'Computer Lab Outage',
       target: entities.gpuLab,
       sections: [entities.yr4Sec],
-      desc: `Simulate high-performance GPU cluster hardware failure in ${entities.gpuLab}.`,
+      desc: `Test relocating practical lab sessions when Lab ${entities.gpuLab} is temporarily unavailable.`,
       icon: '💻',
       color: 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
     },
     {
       id: 'faculty_absence',
-      name: 'Faculty Absence',
+      name: 'Teacher on Leave',
       target: entities.facultyName,
       sections: [entities.yr2Sec],
-      desc: `Report unplanned absence for instructor ${entities.facultyName}.`,
+      desc: `Test finding an instant qualified replacement when ${entities.facultyName} takes leave.`,
       icon: '👤',
       color: 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
     },
     {
       id: 'capacity_surge',
-      name: 'Capacity Surge',
+      name: 'Room Capacity Limit',
       target: entities.classroom,
       sections: [entities.yr2Sec],
-      desc: `Simulate section ${entities.yr2Sec} headcount surge exceeding venue capacity.`,
+      desc: `Test moving ${entities.yr2Sec} to a larger lecture hall when class size exceeds room seats.`,
       icon: '📈',
       color: 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
     },
     {
       id: 'priority_reroute',
-      name: 'Priority Reroute',
+      name: 'Morning Priority',
       target: entities.yr4Sec,
       sections: [entities.yr4Sec],
-      desc: `Grant morning peak slot priority to ${entities.yr4Sec} final-year cohort.`,
+      desc: `Test assigning priority morning lecture slots to final-year section ${entities.yr4Sec}.`,
       icon: '⚡',
       color: 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
     },
     {
       id: 'constraint_adjustment',
-      name: 'Constraint Shift',
-      target: 'HC-08',
+      name: 'Lab Session Rules',
+      target: 'Continuous Labs',
       sections: ['ALL'],
-      desc: 'Enforce strict 3-hour lab consecutiveness across institution.',
+      desc: 'Verify that 3-hour practical labs remain continuous and never split across lunch hour.',
       icon: '⚙️',
       color: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
     }
@@ -133,8 +133,8 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm font-sans">
       <div className="mb-4">
-        <h2 className="text-lg font-bold text-slate-900 dark:text-white">Campus Disruption Simulator</h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">Trigger real-world events to evaluate agent perception & local repair speed</p>
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white">Emergency Situation Drills</h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Test how the system automatically resolves room repairs, teacher absences, or lab changes in seconds.</p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -144,7 +144,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
             type="button"
             disabled={loading}
             onClick={() => onTriggerScenario(sc.id, sc.target, sc.sections)}
-            className={`p-3.5 rounded-xl border text-left flex flex-col justify-between transition-all ${sc.color} ${loading ? 'opacity-50 cursor-not-allowed' : 'hover:scale-[1.02]'}`}
+            className={`p-3.5 rounded-xl border text-left flex flex-col justify-between transition-all cursor-pointer ${sc.color} ${loading ? 'opacity-50 cursor-not-allowed' : 'hover:scale-[1.02]'}`}
           >
             <div>
               <div className="flex items-center gap-2 mb-1.5">
@@ -154,8 +154,8 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
               <p className="text-[11px] opacity-80 leading-snug">{sc.desc}</p>
             </div>
             <div className="mt-3 pt-2 border-t border-current/10 flex items-center justify-between text-[10px] font-mono font-semibold">
-              <span>Target: {sc.target}</span>
-              <span>Trigger &rarr;</span>
+              <span className="truncate max-w-[120px]">{sc.target}</span>
+              <span className="shrink-0">Test Now &rarr;</span>
             </div>
           </button>
         ))}

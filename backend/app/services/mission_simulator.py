@@ -105,7 +105,7 @@ class MissionSimulator:
                 sec_stmt = (
                     select(Section.name)
                     .join(TimetableEntry, TimetableEntry.section_id == Section.id)
-                    .join(TimetableEntryFaculty, TimetableEntryFaculty.entry_id == TimetableEntry.id)
+                    .join(TimetableEntryFaculty, TimetableEntryFaculty.timetable_entry_id == TimetableEntry.id)
                     .join(Faculty, TimetableEntryFaculty.faculty_id == Faculty.id)
                     .where(Faculty.name == code_key)
                     .distinct()

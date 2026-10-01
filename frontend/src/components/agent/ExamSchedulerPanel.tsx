@@ -48,9 +48,9 @@ export const ExamSchedulerPanel: React.FC = () => {
           <Calendar className="w-6 h-6" />
         </div>
         <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Conflict-Free Examination Timetabling Agent</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Exam Timetable Generator</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Automated exam scheduling with 50% room spacing factor for test integrity, non-overlapping cohorts, and balanced invigilator duties.
+            Generate clash-free exam timetables with desk spacing between students, balanced morning and afternoon sessions, and invigilator duties.
           </p>
         </div>
       </div>
@@ -58,15 +58,15 @@ export const ExamSchedulerPanel: React.FC = () => {
       {/* Control Form */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg mb-6 border border-slate-200 dark:border-slate-700">
         <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Exam Type</label>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Exam Name</label>
           <select
             className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
             value={examType}
             onChange={(e) => setExamType(e.target.value)}
           >
-            <option value="MID_TERM_1">Mid-Semester Examination 1</option>
-            <option value="MID_TERM_2">Mid-Semester Examination 2</option>
-            <option value="END_SEMESTER">End-Semester Final Examination</option>
+            <option value="MID_TERM_1">Mid-Term Exam 1</option>
+            <option value="MID_TERM_2">Mid-Term Exam 2</option>
+            <option value="END_SEMESTER">Final Semester Exam</option>
           </select>
         </div>
         <div>
@@ -79,7 +79,7 @@ export const ExamSchedulerPanel: React.FC = () => {
           />
         </div>
         <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Duration (Days)</label>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Exam Duration</label>
           <select
             className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
             value={numDays}
@@ -91,24 +91,24 @@ export const ExamSchedulerPanel: React.FC = () => {
           </select>
         </div>
         <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Room Spacing</label>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Desk Spacing</label>
           <div className="flex gap-2">
             <select
               className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
               value={spacingFactor}
               onChange={(e) => setSpacingFactor(Number(e.target.value))}
             >
-              <option value={0.5}>50% Capacity (1 seat gap)</option>
-              <option value={0.65}>65% Capacity (Standard)</option>
-              <option value={1.0}>100% Capacity (No gap)</option>
+              <option value={0.5}>1 Seat Gap (50% Room Seats)</option>
+              <option value={0.65}>Standard Spacing (65% Seats)</option>
+              <option value={1.0}>Full Room (100% Seats)</option>
             </select>
             <button
               onClick={handleGenerate}
               disabled={loading}
-              className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-md text-sm font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-md text-sm font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               <Play className="w-4 h-4" />
-              {loading ? 'Solving...' : 'Generate'}
+              {loading ? 'Generating...' : 'Generate Schedule'}
             </button>
           </div>
         </div>
@@ -126,21 +126,21 @@ export const ExamSchedulerPanel: React.FC = () => {
           {/* Stats Row */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-lg border border-emerald-200 dark:border-emerald-800">
-              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Status</span>
+              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Clashes</span>
               <p className="text-lg font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1">
                 <CheckCircle2 className="w-5 h-5" /> 0 Clashes
               </p>
             </div>
             <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-medium">Exams Scheduled</span>
-              <p className="text-lg font-bold text-slate-900 dark:text-white">{examResult.total_exams_scheduled} Course Slots</p>
+              <span className="text-xs text-slate-500 font-medium">Total Exams Scheduled</span>
+              <p className="text-lg font-bold text-slate-900 dark:text-white">{examResult.total_exams_scheduled} Papers</p>
             </div>
             <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-medium">Spacing Factor</span>
+              <span className="text-xs text-slate-500 font-medium">Desk Spacing</span>
               <p className="text-lg font-bold text-slate-900 dark:text-white">{examResult.spacing_factor * 100}% Capacity</p>
             </div>
             <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-medium">Solving Time</span>
+              <span className="text-xs text-slate-500 font-medium">Generation Time</span>
               <p className="text-lg font-bold text-slate-900 dark:text-white">{examResult.execution_time_ms} ms</p>
             </div>
           </div>
@@ -154,7 +154,7 @@ export const ExamSchedulerPanel: React.FC = () => {
                   <th className="py-2.5 px-3 font-semibold">Session</th>
                   <th className="py-2.5 px-3 font-semibold">Section</th>
                   <th className="py-2.5 px-3 font-semibold">Subject</th>
-                  <th className="py-2.5 px-3 font-semibold">Allocated Rooms</th>
+                  <th className="py-2.5 px-3 font-semibold">Exam Hall</th>
                   <th className="py-2.5 px-3 font-semibold">Invigilators</th>
                 </tr>
               </thead>
