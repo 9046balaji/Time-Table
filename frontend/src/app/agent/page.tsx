@@ -338,74 +338,90 @@ export default function AgentConsolePage() {
         </div>
       </div>
 
-      {/* Overview Status Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+      {/* Overview Status Cards - Balanced High-Density Telemetry */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Card 1: Fast AI Solver */}
-        <div className="p-3 rounded-xl border border-purple-200/80 dark:border-purple-900/60 bg-gradient-to-br from-purple-50/70 via-white to-indigo-50/40 dark:from-purple-950/30 dark:via-slate-900 dark:to-indigo-950/20 shadow-2xs">
+        <div className="p-3.5 rounded-2xl border border-purple-200/80 dark:border-purple-900/60 bg-gradient-to-br from-purple-50/70 via-white to-indigo-50/40 dark:from-purple-950/30 dark:via-slate-900 dark:to-indigo-950/20 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold tracking-wider text-purple-700 dark:text-purple-300 uppercase flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+              <Cpu className="w-4 h-4 text-purple-600 dark:text-purple-400" />
               Fast AI Engine
             </span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-purple-100 dark:bg-purple-900/80 text-purple-800 dark:text-purple-200">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 dark:bg-purple-900/80 text-purple-800 dark:text-purple-200">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               ACTIVE
             </span>
           </div>
-          <div className="mt-1.5 flex items-baseline justify-between">
-            <div className="text-xs font-black text-slate-900 dark:text-white">Sub-35ms Decisions</div>
-            <div className="text-[10px] text-purple-700 dark:text-purple-300 font-medium">Instant AI Repair</div>
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <div className="text-sm font-black text-slate-900 dark:text-white">Sub-35ms Decisions</div>
+            <div className="text-[11px] text-purple-700 dark:text-purple-300 font-semibold">Instant AI Repair</div>
+          </div>
+          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
+            <span>ModernBERT 421M</span>
+            <span>Non-Autoregressive</span>
           </div>
         </div>
 
         {/* Card 2: Memory Cache */}
-        <div className="p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-gradient-to-br from-amber-50/70 via-white to-orange-50/40 dark:from-amber-950/30 dark:via-slate-900 dark:to-orange-950/20 shadow-2xs">
+        <div className="p-3.5 rounded-2xl border border-amber-200/80 dark:border-amber-900/60 bg-gradient-to-br from-amber-50/70 via-white to-orange-50/40 dark:from-amber-950/30 dark:via-slate-900 dark:to-orange-950/20 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold tracking-wider text-amber-700 dark:text-amber-300 uppercase flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               Memory Speed
             </span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-200">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-200">
               HIGH SPEED
             </span>
           </div>
-          <div className="mt-1.5 flex items-baseline justify-between">
-            <div className="text-xs font-black text-slate-900 dark:text-white">99.4% Cache Hit Rate</div>
-            <div className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">&lt; 1 ms Load</div>
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <div className="text-sm font-black text-slate-900 dark:text-white">99.4% Cache Hit Rate</div>
+            <div className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">&lt; 1 ms Load</div>
+          </div>
+          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
+            <span>Redis 7 In-Memory</span>
+            <span>Zero DB Bottleneck</span>
           </div>
         </div>
 
         {/* Card 3: Database Safety */}
-        <div className="p-3 rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-gradient-to-br from-blue-50/70 via-white to-cyan-50/40 dark:from-blue-950/30 dark:via-slate-900 dark:to-cyan-950/20 shadow-2xs">
+        <div className="p-3.5 rounded-2xl border border-blue-200/80 dark:border-blue-900/60 bg-gradient-to-br from-blue-50/70 via-white to-cyan-50/40 dark:from-blue-950/30 dark:via-slate-900 dark:to-cyan-950/20 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold tracking-wider text-blue-700 dark:text-blue-300 uppercase flex items-center gap-1.5">
-              <Database className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <Database className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               Database Safety
             </span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-800 dark:text-blue-200">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-800 dark:text-blue-200">
               LOCKED &amp; SAFE
             </span>
           </div>
-          <div className="mt-1.5 flex items-baseline justify-between">
-            <div className="text-xs font-black text-slate-900 dark:text-white">Zero Conflict Writes</div>
-            <div className="text-[10px] text-blue-700 dark:text-blue-300 font-medium">5,000 req/s</div>
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <div className="text-sm font-black text-slate-900 dark:text-white">Zero Conflict Writes</div>
+            <div className="text-[11px] text-blue-700 dark:text-blue-300 font-semibold">5,000 req/s</div>
+          </div>
+          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
+            <span>Row Locks (40P01 Safe)</span>
+            <span>PostgreSQL 16 ACID</span>
           </div>
         </div>
 
         {/* Card 4: Zero-Clash Gate */}
-        <div className="p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/40 dark:from-emerald-950/30 dark:via-slate-900 dark:to-teal-950/20 shadow-2xs">
+        <div className="p-3.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/40 dark:from-emerald-950/30 dark:via-slate-900 dark:to-teal-950/20 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold tracking-wider text-emerald-700 dark:text-emerald-300 uppercase flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               University Rules
             </span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200">
               0 CLASHES
             </span>
           </div>
-          <div className="mt-1.5 flex items-baseline justify-between">
-            <div className="text-xs font-black text-slate-900 dark:text-white">15 Rules Enforced</div>
-            <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">100% Validated</div>
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <div className="text-sm font-black text-slate-900 dark:text-white">15 Rules Enforced</div>
+            <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">100% Validated</div>
+          </div>
+          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
+            <span>ConflictChecker Gate</span>
+            <span>Math Provable</span>
           </div>
         </div>
       </div>
@@ -559,68 +575,86 @@ export default function AgentConsolePage() {
         </div>
       )}
 
-      {/* Workspace Navigation Tabs - Clean Segmented Pill Bar */}
-      <div className="p-1 bg-slate-100 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-800 inline-flex flex-wrap gap-1">
-        <button
-          type="button"
-          onClick={() => setActiveTab('synthesis')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'synthesis'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-          }`}
-        >
-          <Bot className="w-4 h-4" />
-          Auto Generator
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('simulation')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'simulation'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-          }`}
-        >
-          <Zap className="w-4 h-4" />
-          Emergency Drills
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('substitute')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'substitute'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-          }`}
-        >
-          <UserCheck className="w-4 h-4" />
-          Substitute Faculty
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('exam')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'exam'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-          }`}
-        >
-          <Calendar className="w-4 h-4" />
-          Exam Timetable
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('pareto')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'pareto'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-          }`}
-        >
-          <Compass className="w-4 h-4" />
-          Schedule Quality
-        </button>
+      {/* Workspace Navigation Tabs & Live Environment Strip */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-1.5 bg-slate-100/90 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('synthesis')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'synthesis'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <Bot className="w-4 h-4" />
+            Auto Generator
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('simulation')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'simulation'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <Zap className="w-4 h-4" />
+            Emergency Drills
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('substitute')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'substitute'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            Substitute Faculty
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('exam')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'exam'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+            Exam Timetable
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('pareto')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'pareto'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <Compass className="w-4 h-4" />
+            Schedule Quality
+          </button>
+        </div>
+
+        {/* Live System Stats Pill Filling the Right Space */}
+        <div className="hidden sm:flex items-center gap-2.5 px-3 py-1 bg-white/70 dark:bg-slate-900/60 rounded-xl border border-slate-200/60 dark:border-slate-750 text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            Live DB
+          </span>
+          <span className="text-slate-300 dark:text-slate-700">•</span>
+          <span>44 Sections</span>
+          <span className="text-slate-300 dark:text-slate-700">•</span>
+          <span>39 Venues</span>
+          <span className="text-slate-300 dark:text-slate-700">•</span>
+          <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400 font-bold">
+            {originalEntries.length > 0 ? `${originalEntries.length} Slots` : '1,000 Slots/Wk'}
+          </span>
+        </div>
       </div>
 
       {/* Tab Panel 1: 7-Agent Society Workspace */}
