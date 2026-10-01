@@ -20,6 +20,7 @@ export const SubstituteDispatcherPanel: React.FC = () => {
   const [day, setDay] = useState('MON');
   const [period, setPeriod] = useState(1);
   const [subject, setSubject] = useState('DS');
+  const [subjectList, setSubjectList] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [dispatching, setDispatching] = useState<number | null>(null);
   const [candidatesData, setCandidatesData] = useState<any | null>(null);
@@ -32,22 +33,31 @@ export const SubstituteDispatcherPanel: React.FC = () => {
   useEffect(() => {
     // Fetch live faculty members from DB
     timetableApi.getFaculty().then((res) => {
-      const facs = Array.isArray(res.data) ? res.data : [];
+      const facs = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
       setFacultyList(facs);
       if (facs.length > 0) {
         setFacultyName(facs[0].name);
       }
     }).catch(() => {});
 
+    // Fetch live subjects from DB
+    fetch(`${apiBase}/api/v1/subjects`).then(r => r.json()).then(data => {
+      const subs = Array.isArray(data) ? data : data?.items || [];
+      setSubjectList(subs);
+      if (subs.length > 0) {
+        setSubject(subs[0].code || subs[0].name || 'DS');
+      }
+    }).catch(() => {});
+
     // Fetch active version from DB
     timetableApi.getVersions().then((res) => {
-      const vList = Array.isArray(res.data) ? res.data : [];
+      const vList = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
       if (vList.length > 0) {
         const cur = vList.find((v: any) => v.is_active) || vList[0];
         setActiveVersionId(cur.id);
       }
     }).catch(() => {});
-  }, []);
+  }, [apiBase]);
 
   const handleSearch = async () => {
     setLoading(true);
@@ -224,14 +234,23 @@ export const SubstituteDispatcherPanel: React.FC = () => {
           <div className="flex gap-2">
             <input
               type="text"
+              list="db-subject-options"
+              placeholder="Select or enter subject..."
               className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
             />
+            <datalist id="db-subject-options">
+              {subjectList.map((s: any) => (
+                <option key={s.id || s.code} value={s.code}>
+                  {s.code} {s.name ? `(${s.name})` : ''}
+                </option>
+              ))}
+            </datalist>
             <button
               onClick={handleSearch}
               disabled={loading}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
             >
               {loading ? 'Searching...' : 'Find'}
             </button>

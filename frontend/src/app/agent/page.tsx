@@ -93,14 +93,15 @@ export default function AgentConsolePage() {
       setSession(sessionData);
       setError(null);
 
-      // Dynamically resolve active version from DB
+      // Dynamically resolve active version from DB (prefer full institutional schedule with all sections)
       let vId = 0;
       try {
         const vRes = await fetch(`${apiBase}/api/v1/timetable/versions`);
         if (vRes.ok) {
           const vList = await vRes.json();
           if (Array.isArray(vList) && vList.length > 0) {
-            const cur = vList.find((v: any) => v.is_active) || vList[0];
+            const sortedBySlots = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
+            const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sortedBySlots[0];
             vId = cur.id;
             setActiveVersionId(cur.id);
           }

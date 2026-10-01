@@ -34,17 +34,18 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
       const facs: any[] = Array.isArray(facData) ? facData : facData?.items || [];
       const secs: any[] = Array.isArray(secData) ? secData : secData?.items || [];
 
-      const normalRoom = rooms.find((r) => !r.gpu_capable && (r.room_type === 'CLASSROOM' || r.type === 'CLASSROOM')) || rooms[0];
-      const gpuRoom = rooms.find((r) => r.gpu_capable || (r.room_code || '').includes('AFTF') || (r.room_code || '').includes('GPU')) || rooms[1] || rooms[0];
-      const firstFac = facs[0];
+      const normalRoom = rooms.find((r) => String(r.room_type || r.type || '').toLowerCase() === 'classroom' && String(r.code || r.room_code || '') === '604') ||
+                         rooms.find((r) => String(r.room_type || r.type || '').toLowerCase() === 'classroom') || rooms[0];
+      const gpuRoom = rooms.find((r) => String(r.code || r.room_code || '').includes('AFTF') || String(r.room_type || '').toLowerCase().includes('gpu')) || rooms[1] || rooms[0];
+      const firstFac = facs.find((f: any) => (f.name || '').includes('Srikantha')) || facs[0];
       const y2 = secs.find((s) => (s.name || '').startsWith('II ')) || secs[0];
       const y3A = secs.find((s) => (s.name || '').startsWith('III ')) || secs[0];
       const y3B = secs.filter((s) => (s.name || '').startsWith('III '))[1] || y3A;
       const y4 = secs.find((s) => (s.name || '').startsWith('IV ')) || secs[0];
 
       setEntities({
-        classroom: normalRoom?.room_code || normalRoom?.code || '604',
-        gpuLab: gpuRoom?.room_code || gpuRoom?.code || 'AFTF-12',
+        classroom: normalRoom?.code || normalRoom?.room_code || '604',
+        gpuLab: gpuRoom?.code || gpuRoom?.room_code || 'AFTF-12',
         facultyName: firstFac?.name || 'Dr. S. Srikantha Reddy',
         yr2Sec: y2?.name || 'II AIML-A',
         yr3Secs: [y3A?.name || 'III AIML-A', y3B?.name || 'III AIML-B'],
