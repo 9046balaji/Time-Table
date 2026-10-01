@@ -381,29 +381,29 @@ export function MultiAgentSynthesisWorkspace({
   return (
     <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
       {/* Top Banner */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-xs font-bold border border-indigo-200 dark:border-indigo-800 mb-2">
-            <Sparkles className="w-3.5 h-3.5" />
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold border border-indigo-200 dark:border-indigo-800 mb-1">
+            <Sparkles className="w-3 h-3" />
             AI Scheduling Assistant
           </div>
-          <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+          <h2 className="text-lg md:text-xl font-black text-slate-900 dark:text-white tracking-tight">
             Automatic Timetable Generator &amp; Live Grid
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Choose sections, enter instructions, and generate conflict-free schedules in seconds.
           </p>
         </div>
 
-        {/* Global Action Buttons */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
+        {/* Global Action Controls in Single Compact Line */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
             <Layers className="w-3.5 h-3.5 text-slate-400" />
             <span>Version:</span>
             <select
               value={activeVersionId}
               onChange={(e) => setActiveVersionId(Number(e.target.value))}
-              className="bg-transparent font-bold outline-none cursor-pointer max-w-[140px] truncate"
+              className="bg-transparent font-bold outline-none cursor-pointer max-w-[130px] truncate"
             >
               {availableVersions.length > 0 ? (
                 availableVersions.map((v) => (
@@ -417,38 +417,14 @@ export function MultiAgentSynthesisWorkspace({
             </select>
           </div>
 
-          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <Sliders className="w-3.5 h-3.5 text-slate-400" />
-            <span>Optimization:</span>
-            <select
-              value={rounds}
-              onChange={(e) => setRounds(Number(e.target.value))}
-              className="bg-transparent font-bold outline-none cursor-pointer"
-            >
-              <option value={1}>Fast (1 Pass)</option>
-              <option value={3}>Balanced (3 Passes)</option>
-              <option value={5}>Deep (5 Passes)</option>
-            </select>
-          </div>
-
           <button
             type="button"
             disabled={loading}
             onClick={runAudit}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-50 transition-all shadow-xs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-50 transition-all shadow-2xs cursor-pointer"
           >
             <RotateCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Check for Conflicts
-          </button>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => runSynthesis()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-all shadow-md shadow-indigo-600/20"
-          >
-            <Play className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Generate Timetable
+            Check Conflicts
           </button>
         </div>
       </div>
@@ -475,8 +451,8 @@ export function MultiAgentSynthesisWorkspace({
       )}
 
       {/* Interactive Directive Command Center */}
-      <div className="rounded-2xl border border-indigo-100 dark:border-indigo-900/50 bg-gradient-to-r from-indigo-50/50 via-white to-purple-50/50 dark:from-indigo-950/20 dark:via-slate-900 dark:to-purple-950/20 p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="rounded-2xl border border-indigo-100 dark:border-indigo-900/50 bg-gradient-to-r from-indigo-50/50 via-white to-purple-50/40 dark:from-indigo-950/20 dark:via-slate-900 dark:to-purple-950/20 p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
             <Sparkles className="w-4 h-4 text-indigo-600" />
             <span>Schedule Instructions &amp; Cohort Selection</span>
@@ -495,9 +471,9 @@ export function MultiAgentSynthesisWorkspace({
                 key={sc.id}
                 type="button"
                 onClick={() => setScope(sc.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   scope === sc.id
-                    ? 'bg-indigo-600 text-white shadow-sm'
+                    ? 'bg-indigo-600 text-white shadow-xs'
                     : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100'
                 }`}
               >
@@ -528,7 +504,7 @@ export function MultiAgentSynthesisWorkspace({
                         isSelected ? prev.filter((s) => s !== sec) : [...prev, sec]
                       );
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all border ${
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all border cursor-pointer ${
                       isSelected
                         ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
                         : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
@@ -542,59 +518,80 @@ export function MultiAgentSynthesisWorkspace({
           </div>
         )}
 
-        {/* Natural Language Directive Bar */}
-        <div className="flex items-center gap-2">
+        {/* Unified Input Bar with Optimization & Generate Button */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative flex-1">
             <input
               type="text"
               value={userDirective}
               onChange={(e) => setUserDirective(e.target.value)}
-              placeholder="Type any instruction (e.g. 'Schedule 2nd Year with morning labs', 'Give Dr. Kalpana morning slots only')..."
-              className="w-full pl-4 pr-10 py-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner"
+              placeholder="Type any instructions (e.g. 'Schedule 2nd Year with morning labs', 'Give Dr. Kalpana morning slots only')..."
+              className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   runSynthesis();
                 }
               }}
             />
-            <Send className="w-4 h-4 text-indigo-500 absolute right-3.5 top-3.5 pointer-events-none" />
+            <Send className="w-4 h-4 text-indigo-500 absolute right-3.5 top-3 pointer-events-none" />
           </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => runSynthesis()}
-            className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 flex items-center gap-2 shrink-0"
-          >
-            <Play className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Run Generator
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-2xs">
+              <Sliders className="w-3.5 h-3.5 text-slate-400" />
+              <select
+                value={rounds}
+                onChange={(e) => setRounds(Number(e.target.value))}
+                className="bg-transparent font-bold outline-none cursor-pointer text-xs"
+              >
+                <option value={1}>Fast (1 Pass)</option>
+                <option value={3}>Balanced (3 Passes)</option>
+                <option value={5}>Deep (5 Passes)</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => runSynthesis()}
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-sm shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Play className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Generate Timetable
+            </button>
+          </div>
         </div>
 
-        {/* Quick Suggestion Chips */}
-        <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-          <span className="text-slate-400 font-semibold flex items-center gap-1">
-            <Info className="w-3 h-3" /> Quick Shortcuts:
-          </span>
-          {[
-            '2nd Year: Morning Labs',
-            '3rd Year: AI & GPU Labs',
-            'Limit Teachers to 14h Weekly',
-            'Remove Free Gaps for Students',
-            'Keep Saturday Afternoon Free',
-          ].map((chip, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => {
-                setUserDirective(chip);
-                runSynthesis(chip);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium hover:border-indigo-400 hover:text-indigo-600 transition-all text-[11px]"
-            >
-              {chip}
-            </button>
-          ))}
+        {/* Quick Suggestion Chips & Summary */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-400 font-semibold flex items-center gap-1">
+              <Info className="w-3 h-3" /> Shortcuts:
+            </span>
+            {[
+              '2nd Year: Morning Labs',
+              '3rd Year: AI & GPU Labs',
+              'Limit Teachers to 14h Weekly',
+              'Remove Free Gaps for Students',
+              'Keep Saturday Afternoon Free',
+            ].map((chip, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  setUserDirective(chip);
+                  runSynthesis(chip);
+                }}
+                className="px-2.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium hover:border-indigo-400 hover:text-indigo-600 transition-all text-[11px] cursor-pointer"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-[11px] text-slate-400 font-medium shrink-0">
+            Target: <span className="font-semibold text-indigo-600 dark:text-indigo-400">{scope === 'ALL' ? 'All 44 Sections' : scope === 'CUSTOM' ? `${selectedSections.length} Sections` : scope.replace('_', ' ')}</span>
+          </div>
         </div>
 
         {/* Laya System 1 Real-time Inference HUD */}
