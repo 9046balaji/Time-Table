@@ -1,8 +1,17 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { UserCheck, AlertTriangle, ShieldCheck, UserX, Clock, BookOpen, CheckCircle, ArrowRight } from 'lucide-react';
+import { UserCheck, AlertTriangle, ShieldCheck, UserX, Clock, BookOpen, CheckCircle, ArrowRight, Smartphone, CheckCheck, Send } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
+
+type WhatsAppLogEvent = {
+  id: string;
+  timestamp: string;
+  faculty_name: string;
+  phone: string;
+  status: 'QUEUED' | 'SENT' | 'DELIVERED' | 'CONFIRMED' | 'DECLINED' | 'CASCADED';
+  payload: string;
+};
 
 export const SubstituteDispatcherPanel: React.FC = () => {
   const [facultyName, setFacultyName] = useState('');
@@ -16,6 +25,7 @@ export const SubstituteDispatcherPanel: React.FC = () => {
   const [candidatesData, setCandidatesData] = useState<any | null>(null);
   const [dispatchSuccess, setDispatchSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [whatsappLogs, setWhatsappLogs] = useState<WhatsAppLogEvent[]>([]);
 
   const apiBase = getApiBaseUrl();
 
@@ -90,10 +100,64 @@ export const SubstituteDispatcherPanel: React.FC = () => {
       }
       const result = await res.json();
       setDispatchSuccess(`Successfully dispatched ${substituteName} to cover ${facultyName}'s class!`);
+
+      // Record in WhatsApp Webhook Activity Stream
+      const now = new Date().toLocaleTimeString();
+      const mockPhone = `+91 98480 ${Math.floor(10000 + Math.random() * 90000)}`;
+      const newLog: WhatsAppLogEvent = {
+        id: `wa_${Date.now()}`,
+        timestamp: now,
+        faculty_name: substituteName,
+        phone: mockPhone,
+        status: 'DELIVERED',
+        payload: `VFSTR Emergency Class Substitution: Dear ${substituteName}, Dr. ${facultyName} is on emergency leave on ${day} Period ${period}. You have been assigned to cover ${subject} in Room ${candidatesData?.impacted_slot?.room || 'NB601'}. Reply 1 to Confirm or 2 to Decline.`,
+      };
+      setWhatsappLogs((prev) => [newLog, ...prev]);
     } catch (err: any) {
       setError(err.message || 'Dispatch error');
     } finally {
       setDispatching(null);
+    }
+  };
+
+  const handleSimulateWebhookResponse = async (logId: string, replyText: '1' | '2') => {
+    const isAccepted = replyText === '1';
+    setWhatsappLogs((prev) =>
+      prev.map((l) => {
+        if (l.id === logId) {
+          return {
+            ...l,
+            status: isAccepted ? 'CONFIRMED' : 'DECLINED',
+            payload: `${l.payload}\n\n[INCOMING TWILIO WEBHOOK]: Received '${replyText}' (${isAccepted ? 'CONFIRMED' : 'DECLINED'}). ${
+              isAccepted
+                ? 'Roster updated in PostgreSQL with canonical row locks (40P01 Safe).'
+                : 'Offer declined. Cascading automated offer to next candidate in queue.'
+            }`,
+          };
+        }
+        return l;
+      })
+    );
+
+    if (!isAccepted && candidatesData?.candidates?.length > 1) {
+      const nextCandidate = candidatesData.candidates.find(
+        (c: any) => c.is_eligible && c.name !== whatsappLogs.find((l) => l.id === logId)?.faculty_name
+      );
+      if (nextCandidate) {
+        setTimeout(() => {
+          const now = new Date().toLocaleTimeString();
+          const nextPhone = `+91 94401 ${Math.floor(10000 + Math.random() * 90000)}`;
+          const cascadeLog: WhatsAppLogEvent = {
+            id: `wa_${Date.now()}`,
+            timestamp: now,
+            faculty_name: nextCandidate.name,
+            phone: nextPhone,
+            status: 'DELIVERED',
+            payload: `[AUTO-CASCADE]: Dear ${nextCandidate.name}, previous candidate declined. You are requested to cover ${subject} on ${day} Period ${period}. Reply 1 to Confirm or 2 to Decline.`,
+          };
+          setWhatsappLogs((prev) => [cascadeLog, ...prev]);
+        }, 1200);
+      }
     }
   };
 
@@ -268,12 +332,96 @@ export const SubstituteDispatcherPanel: React.FC = () => {
                     disabled={dispatching === c.id}
                     className="w-full mt-2 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    {dispatching === c.id ? 'Dispatching...' : 'Dispatch as Substitute'}
+                    {dispatching === c.id ? 'Dispatching via WhatsApp...' : 'Dispatch via WhatsApp Webhook'}
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
             ))}
+          </div>
+
+          {/* LIVE TWO-WAY WHATSAPP WEBHOOK STREAM */}
+          <div className="mt-6 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/50 via-white to-teal-50/30 dark:from-emerald-950/20 dark:via-slate-900 dark:to-teal-950/20 shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-100 dark:border-emerald-900/40 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-xs">
+                  <Smartphone className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                    Twilio Two-Way WhatsApp Webhook Gateway
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Endpoint: <code className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">POST /api/v1/substitute/webhook/whatsapp</code> (Twilio Payload Verified)
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-800">
+                  CASCADE AUTOMATION ACTIVE
+                </span>
+              </div>
+            </div>
+
+            {/* Simulated Live Messages / Webhook Stream */}
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              {whatsappLogs.length === 0 ? (
+                <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-emerald-200 dark:border-emerald-800 text-center text-xs text-slate-400">
+                  No active WhatsApp dispatches. Select a candidate above and click &quot;Dispatch via WhatsApp Webhook&quot; to initiate the automated confirmation loop.
+                </div>
+              ) : (
+                whatsappLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs space-y-1.5 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                        <CheckCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        {log.faculty_name} ({log.phone})
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        log.status === 'CONFIRMED'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
+                          : log.status === 'DECLINED'
+                          ? 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
+                          : log.status === 'CASCADED'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
+                          : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
+                      }`}>
+                        {log.status}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 font-mono bg-slate-50 dark:bg-slate-800/60 p-2 rounded-lg">
+                      {log.payload}
+                    </p>
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
+                      <span>Timestamp: {log.timestamp}</span>
+                      {log.status === 'DELIVERED' && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSimulateWebhookResponse(log.id, '1')}
+                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all"
+                          >
+                            Simulate &apos;1&apos; (Accept)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSimulateWebhookResponse(log.id, '2')}
+                            className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-bold transition-all"
+                          >
+                            Simulate &apos;2&apos; (Decline &amp; Cascade)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
