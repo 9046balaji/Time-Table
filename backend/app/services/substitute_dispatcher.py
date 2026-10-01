@@ -38,11 +38,12 @@ class SubstituteDispatcher:
     async def find_impacted_slots(
         db: AsyncSession,
         faculty_name: str,
-        version_id: int = 5,
+        version_id: Optional[int] = None,
         target_day: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """Identifies all timetable entries currently assigned to the target faculty member."""
-        tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+        resolved_v_id = await TimetableService._resolve_version_id(db, version_id)
+        v_id: int = resolved_v_id if resolved_v_id is not None else 0
+        tt_res = await TimetableService.get_version_timetable(db, version_id=v_id, section_name="ALL")
         all_entries = tt_res.get("entries", [])
         f_key = faculty_identity_key(faculty_name)
 
@@ -184,7 +185,7 @@ class SubstituteDispatcher:
         day: Optional[str] = None,
         period: Optional[int] = None,
         subject_code: Optional[str] = None,
-        version_id: int = 5
+        version_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Finds and ranks candidate substitute instructors for an impacted slot or general schedule.
@@ -193,8 +194,10 @@ class SubstituteDispatcher:
         - SC-01 / HC-11: Weekly AICTE rank workload caps (Prof 12h, Assoc 14h, Asst 16h)
         - SC-02: Daily teaching cap (max 5 classes/day)
         """
+        resolved_v_id = await TimetableService._resolve_version_id(db, version_id)
+        v_id: int = resolved_v_id if resolved_v_id is not None else 0
         start_time = time.time()
-        tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+        tt_res = await TimetableService.get_version_timetable(db, version_id=v_id, section_name="ALL")
         all_entries = tt_res.get("entries", [])
         f_key = faculty_identity_key(faculty_name)
 

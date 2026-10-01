@@ -6,6 +6,7 @@ import { getApiBaseUrl, timetableApi } from '@/lib/api';
 
 type WhatsAppLogEvent = {
   id: string;
+  token?: string;
   timestamp: string;
   faculty_name: string;
   phone: string;
@@ -13,7 +14,7 @@ type WhatsAppLogEvent = {
   payload: string;
 };
 
-export const SubstituteDispatcherPanel: React.FC = () => {
+export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ sessionId }) => {
   const [facultyName, setFacultyName] = useState('');
   const [facultyList, setFacultyList] = useState<any[]>([]);
   const [activeVersionId, setActiveVersionId] = useState<number>(0);
@@ -53,10 +54,32 @@ export const SubstituteDispatcherPanel: React.FC = () => {
     timetableApi.getVersions().then((res) => {
       const vList = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
       if (vList.length > 0) {
-        const cur = vList.find((v: any) => v.is_active) || vList[0];
+        const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
+        const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
         setActiveVersionId(cur.id);
       }
     }).catch(() => {});
+
+    // Fetch pending WhatsApp requests
+    fetch(`${apiBase}/api/v1/agent/substitute/pending-requests`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.requests && Array.isArray(data.requests)) {
+          const loaded: WhatsAppLogEvent[] = data.requests.map((r: any) => ({
+            id: r.message_id || `req_${r.token || Date.now()}`,
+            token: r.token,
+            timestamp: r.created_at ? new Date(r.created_at).toLocaleTimeString() : 'Recent',
+            faculty_name: r.substitute_name || 'Assigned Faculty',
+            phone: r.phone_number || 'Registered Phone',
+            status: r.status === 'ACCEPTED' ? 'CONFIRMED' : (r.status === 'REJECTED' ? 'DECLINED' : 'DELIVERED'),
+            payload: `VFSTR Emergency Substitution: Token ${r.token}. Status: ${r.status}. Entry #${r.entry_id}.`,
+          }));
+          if (loaded.length > 0) {
+            setWhatsappLogs(loaded);
+          }
+        }
+      })
+      .catch(() => {});
   }, [apiBase]);
 
   const handleSearch = async () => {
@@ -72,7 +95,7 @@ export const SubstituteDispatcherPanel: React.FC = () => {
           day,
           period: Number(period),
           subject,
-          version_id: activeVersionId || 46
+          version_id: activeVersionId || undefined
         })
       });
       if (!res.ok) {
@@ -92,12 +115,15 @@ export const SubstituteDispatcherPanel: React.FC = () => {
     setError(null);
     setDispatchSuccess(null);
     try {
-      const targetEntryId = candidatesData?.impacted_slot?.id || 1;
-      const res = await fetch(`${apiBase}/api/v1/agent/substitute/dispatch`, {
+      const targetEntryId = candidatesData?.impacted_slot?.id;
+      if (!targetEntryId) {
+        throw new Error('No impacted timetable entry identified for substitution.');
+      }
+      const res = await fetch(`${apiBase}/api/v1/agent/substitute/request-whatsapp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          session_id: 1,
+          session_id: sessionId || undefined,
           entry_id: targetEntryId,
           substitute_faculty_id: substituteId,
           original_faculty_name: facultyName,
@@ -109,18 +135,18 @@ export const SubstituteDispatcherPanel: React.FC = () => {
         throw new Error(errJson.detail || 'Dispatch failed');
       }
       const result = await res.json();
-      setDispatchSuccess(`Successfully dispatched ${substituteName} to cover ${facultyName}'s class!`);
+      setDispatchSuccess(`Successfully dispatched WhatsApp substitution request to ${substituteName}!`);
 
-      // Record in WhatsApp Webhook Activity Stream
+      // Record in WhatsApp Webhook Activity Stream with real backend data
       const now = new Date().toLocaleTimeString();
-      const mockPhone = `+91 98480 ${Math.floor(10000 + Math.random() * 90000)}`;
       const newLog: WhatsAppLogEvent = {
-        id: `wa_${Date.now()}`,
+        id: result.dispatch_record?.message_id || `wa_${Date.now()}`,
+        token: result.token,
         timestamp: now,
         faculty_name: substituteName,
-        phone: mockPhone,
+        phone: result.phone_number || `Faculty #${substituteId}`,
         status: 'DELIVERED',
-        payload: `VFSTR Emergency Class Substitution: Dear ${substituteName}, Dr. ${facultyName} is on emergency leave on ${day} Period ${period}. You have been assigned to cover ${subject} in Room ${candidatesData?.impacted_slot?.room || 'NB601'}. Reply 1 to Confirm or 2 to Decline.`,
+        payload: result.dispatch_record?.payload || `VFSTR Emergency Substitution: Dear ${substituteName}, please cover ${subject} on ${day} Period ${period}. Verification Token: ${result.token}. Reply 1 to Confirm or 2 to Decline.`,
       };
       setWhatsappLogs((prev) => [newLog, ...prev]);
     } catch (err: any) {
@@ -132,42 +158,63 @@ export const SubstituteDispatcherPanel: React.FC = () => {
 
   const handleSimulateWebhookResponse = async (logId: string, replyText: '1' | '2') => {
     const isAccepted = replyText === '1';
-    setWhatsappLogs((prev) =>
-      prev.map((l) => {
-        if (l.id === logId) {
-          return {
-            ...l,
-            status: isAccepted ? 'CONFIRMED' : 'DECLINED',
-            payload: `${l.payload}\n\n[INCOMING TWILIO WEBHOOK]: Received '${replyText}' (${isAccepted ? 'CONFIRMED' : 'DECLINED'}). ${
-              isAccepted
-                ? 'Roster updated in PostgreSQL with canonical row locks (40P01 Safe).'
-                : 'Offer declined. Cascading automated offer to next candidate in queue.'
-            }`,
-          };
-        }
-        return l;
-      })
-    );
+    const targetLog = whatsappLogs.find((l) => l.id === logId);
+    const token = targetLog?.token;
 
-    if (!isAccepted && candidatesData?.candidates?.length > 1) {
-      const nextCandidate = candidatesData.candidates.find(
-        (c: any) => c.is_eligible && c.name !== whatsappLogs.find((l) => l.id === logId)?.faculty_name
-      );
-      if (nextCandidate) {
-        setTimeout(() => {
-          const now = new Date().toLocaleTimeString();
-          const nextPhone = `+91 94401 ${Math.floor(10000 + Math.random() * 90000)}`;
+    try {
+      if (token) {
+        const res = await fetch(`${apiBase}/api/v1/agent/substitute/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token,
+            action: isAccepted ? 'ACCEPT' : 'REJECT',
+            reply_text: replyText
+          })
+        });
+        const webhookResult = await res.json().catch(() => ({}));
+
+        if (webhookResult.cascaded && webhookResult.next_candidate) {
+          const nextCand = webhookResult.next_candidate;
           const cascadeLog: WhatsAppLogEvent = {
-            id: `wa_${Date.now()}`,
-            timestamp: now,
-            faculty_name: nextCandidate.name,
-            phone: nextPhone,
+            id: webhookResult.dispatch_record?.message_id || `wa_${Date.now()}`,
+            token: webhookResult.next_token || webhookResult.token,
+            timestamp: new Date().toLocaleTimeString(),
+            faculty_name: nextCand.name || nextCand.substitute_name,
+            phone: webhookResult.phone_number || `Faculty #${nextCand.id}`,
             status: 'DELIVERED',
-            payload: `[AUTO-CASCADE]: Dear ${nextCandidate.name}, previous candidate declined. You are requested to cover ${subject} on ${day} Period ${period}. Reply 1 to Confirm or 2 to Decline.`,
+            payload: `[AUTO-CASCADE]: Dear ${nextCand.name || nextCand.substitute_name}, previous candidate declined. You are requested to cover ${subject} on ${day} Period ${period}. Reply 1 to Confirm or 2 to Decline.`,
           };
-          setWhatsappLogs((prev) => [cascadeLog, ...prev]);
-        }, 1200);
+          setWhatsappLogs((prev) => [
+            cascadeLog,
+            ...prev.map((l) => l.id === logId ? {
+              ...l,
+              status: 'DECLINED' as const,
+              payload: `${l.payload}\n\n[INCOMING TWILIO WEBHOOK]: Received '${replyText}' (DECLINED). Automated offer cascaded to next candidate.`,
+            } : l)
+          ]);
+          return;
+        }
       }
+
+      setWhatsappLogs((prev) =>
+        prev.map((l) => {
+          if (l.id === logId) {
+            return {
+              ...l,
+              status: isAccepted ? 'CONFIRMED' : 'DECLINED',
+              payload: `${l.payload}\n\n[INCOMING TWILIO WEBHOOK]: Received '${replyText}' (${isAccepted ? 'CONFIRMED' : 'DECLINED'}). ${
+                isAccepted
+                  ? 'Roster updated in PostgreSQL with canonical row locks (40P01 Safe).'
+                  : 'Offer declined.'
+              }`,
+            };
+          }
+          return l;
+        })
+      );
+    } catch (err: any) {
+      setError(err.message || 'Webhook processing failed');
     }
   };
 

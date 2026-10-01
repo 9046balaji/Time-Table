@@ -19,7 +19,8 @@ export const ParetoExplorerPanel: React.FC = () => {
       .then(data => {
         const vList = Array.isArray(data) ? data : [];
         if (vList.length > 0) {
-          const cur = vList.find((v: any) => v.is_active) || vList[0];
+          const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
+          const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
           setVersionId(cur.id);
         }
       })
@@ -27,6 +28,7 @@ export const ParetoExplorerPanel: React.FC = () => {
   }, [apiBase]);
 
   const handleEvaluate = useCallback(async () => {
+    if (!versionId) return;
     setLoading(true);
     setError(null);
     try {

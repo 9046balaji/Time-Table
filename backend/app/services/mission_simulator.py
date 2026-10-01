@@ -5,6 +5,9 @@ from sqlalchemy import select
 
 from app.core.database import ensure_database
 from app.models.agent import AgentSession, AgentEvent
+from app.models.room import Room
+from app.models.faculty import Faculty
+from app.models.section import Section
 from app.services.tool_registry import ToolRegistry
 from app.services.agent_service import AgentService
 
@@ -51,46 +54,98 @@ class MissionSimulator:
         sections = list(affected_sections or [])
         extra = payload_extra or {}
 
+        # Resolve real dynamic entities from DB if target_code is not supplied
+        if not target_code or target_code.strip() in ("", "None", "undefined"):
+            if scenario in ("room_failure", "capacity_surge"):
+                r_stmt = select(Room.code).where(Room.room_type == "classroom").order_by(Room.id).limit(1)
+                db_r = (await db.execute(r_stmt)).scalar_one_or_none()
+                if not db_r:
+                    db_r = (await db.execute(select(Room.code).order_by(Room.id).limit(1))).scalar_one_or_none()
+                code_key = db_r or ""
+            elif scenario == "gpu_lab_failure":
+                r_stmt = select(Room.code).where(Room.room_type.in_(("gpu_lab", "lab"))).order_by(Room.id).limit(1)
+                db_r = (await db.execute(r_stmt)).scalar_one_or_none()
+                if not db_r:
+                    db_r = (await db.execute(select(Room.code).order_by(Room.id).limit(1))).scalar_one_or_none()
+                code_key = db_r or ""
+            elif scenario == "faculty_absence":
+                f_stmt = select(Faculty.name).order_by(Faculty.id).limit(1)
+                db_f = (await db.execute(f_stmt)).scalar_one_or_none()
+                code_key = db_f or ""
+            elif scenario in ("priority_reroute", "new_class_addition"):
+                s_stmt = select(Section.name).order_by(Section.id.desc()).limit(1)
+                db_s = (await db.execute(s_stmt)).scalar_one_or_none()
+                code_key = db_s or ""
+            else:
+                code_key = "HC-08"
+        else:
+            code_key = target_code.strip()
+
+        # Dynamically resolve affected sections from database if not supplied
+        if not sections and code_key:
+            from app.models.timetable import TimetableEntry
+            from app.models.timetable_entry_faculty import TimetableEntryFaculty
+            if scenario in ("room_failure", "capacity_surge", "gpu_lab_failure"):
+                sec_stmt = (
+                    select(Section.name)
+                    .join(TimetableEntry, TimetableEntry.section_id == Section.id)
+                    .join(Room, TimetableEntry.room_id == Room.id)
+                    .where(Room.code == code_key)
+                    .distinct()
+                    .limit(2)
+                )
+                sec_rows = (await db.execute(sec_stmt)).scalars().all()
+                if sec_rows:
+                    sections = list(sec_rows)
+                else:
+                    first_sec = (await db.execute(select(Section.name).order_by(Section.id).limit(1))).scalar_one_or_none()
+                    if first_sec:
+                        sections = [first_sec]
+            elif scenario == "faculty_absence":
+                sec_stmt = (
+                    select(Section.name)
+                    .join(TimetableEntry, TimetableEntry.section_id == Section.id)
+                    .join(TimetableEntryFaculty, TimetableEntryFaculty.entry_id == TimetableEntry.id)
+                    .join(Faculty, TimetableEntryFaculty.faculty_id == Faculty.id)
+                    .where(Faculty.name == code_key)
+                    .distinct()
+                    .limit(2)
+                )
+                sec_rows = (await db.execute(sec_stmt)).scalars().all()
+                if sec_rows:
+                    sections = list(sec_rows)
+                else:
+                    first_sec = (await db.execute(select(Section.name).order_by(Section.id).limit(1))).scalar_one_or_none()
+                    if first_sec:
+                        sections = [first_sec]
+            elif scenario in ("priority_reroute", "new_class_addition"):
+                sections = [code_key]
+
         if scenario == "room_failure":
-            room_code = (target_code or "604").strip()
-            summary = f"Emergency maintenance triggered for Room {room_code}. Impacted sections: {', '.join(sections) or 'All assigned'}."
+            summary = f"Emergency maintenance triggered for Room {code_key}. Impacted sections: {', '.join(sections) or 'All assigned'}."
             severity = "high"
-            code_key = room_code
         elif scenario == "gpu_lab_failure":
-            room_code = (target_code or "AFTF-12").strip()
-            summary = f"M7 GPU High-Performance Lab {room_code} hardware outage. Re-routing AI/DL lab sessions to alternate GPU block."
+            summary = f"M7 GPU High-Performance Lab {code_key} hardware outage. Re-routing AI/DL lab sessions to alternate GPU block."
             severity = "high"
-            code_key = room_code
         elif scenario == "faculty_absence":
-            fac_name = (target_code or "Dr. S. Srikantha Reddy").strip()
-            summary = f"Faculty member {fac_name} reported unavailable. Re-allocating assigned slots."
+            summary = f"Faculty member {code_key} reported unavailable. Re-allocating assigned slots."
             severity = "high"
-            code_key = fac_name
         elif scenario == "capacity_surge":
-            room_code = (target_code or "601").strip()
             new_capacity = extra.get("new_student_count", 95)
-            summary = f"Section enrollment surge detected for Room {room_code} (student count: {new_capacity}). Capacity audit required."
+            summary = f"Section enrollment surge detected for Room {code_key} (student count: {new_capacity}). Capacity audit required."
             severity = "medium"
-            code_key = room_code
         elif scenario == "new_class_addition":
-            sec_name = (target_code or "II CSBS-B").strip()
-            summary = f"M6 Mid-semester new class section {sec_name} added. Seeking available classroom and faculty slots."
+            summary = f"M6 Mid-semester new class section {code_key} added. Seeking available classroom and faculty slots."
             severity = "medium"
-            code_key = sec_name
         elif scenario == "priority_reroute":
-            target_sec = (target_code or "IV AIML-A").strip()
-            summary = f"Priority boost granted for cohort {target_sec}. Morning slot preference re-aligned."
+            summary = f"Priority boost granted for cohort {code_key}. Morning slot preference re-aligned."
             severity = "low"
-            code_key = target_sec
         elif scenario in ("constraint_adjustment", "constraint_modification"):
-            rule_name = (target_code or "HC-08").strip()
-            summary = f"Global constraint rule {rule_name} modification enforced."
+            summary = f"Global constraint rule {code_key} modification enforced."
             severity = "medium"
-            code_key = rule_name
         else:
             summary = f"Custom disruption event triggered: {scenario}"
             severity = "medium"
-            code_key = target_code or "GENERIC"
 
         # 1. Log Disruption Incident Event
         event = AgentEvent(

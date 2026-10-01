@@ -213,11 +213,15 @@ export default function AgentConsolePage() {
     if (!session?.id) return;
     setLoading(true);
     try {
+      const roomCode = session.context?.last_room || (repairedEntries.length > 0 ? repairedEntries[0]?.room : undefined) || (originalEntries.length > 0 ? originalEntries[0]?.room : undefined);
+      if (!roomCode) {
+        throw new Error('No target room available in active session to validate.');
+      }
       const res = await fetch(`${apiBase}/api/v1/agent/sessions/${session.id}/repair-validation`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          room_code: session.context?.last_room || '604',
+          room_code: roomCode,
           affected_sections: session.context?.affected_sections || [],
           check_type: 'full_constraint_validation',
         }),
@@ -668,7 +672,7 @@ export default function AgentConsolePage() {
                       <div className="text-left sm:text-right font-mono text-[11px] bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700 shrink-0">
                         <div className="text-slate-400">Monitored Baseline:</div>
                         <div className="font-bold text-slate-700 dark:text-slate-200">
-                          {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : 'Active Version 12'}
+                          {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : activeVersionId ? `Active Version #${activeVersionId}` : 'Loading Schedule...'}
                         </div>
                         <div className="text-emerald-600 dark:text-emerald-400 text-[10px] font-semibold">44 Sections &bull; 39 Venues</div>
                       </div>
@@ -719,25 +723,25 @@ export default function AgentConsolePage() {
                         <button
                           type="button"
                           disabled={loading}
-                          onClick={() => triggerScenario('room_failure', '604', ['III AIML-A'])}
+                          onClick={() => triggerScenario('room_failure')}
                           className="py-2.5 px-3 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50"
                         >
-                          <span>🔴 Room 604 Closure</span>
+                          <span>🔴 Room Emergency Maintenance</span>
                           <span className="text-[10px] font-mono text-red-500 font-bold">&rarr;</span>
                         </button>
                         <button
                           type="button"
                           disabled={loading}
-                          onClick={() => triggerScenario('faculty_absence', 'Dr. S. Srikantha Reddy', ['II AIML-A'])}
+                          onClick={() => triggerScenario('faculty_absence')}
                           className="py-2.5 px-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50"
                         >
-                          <span>👤 Faculty Sick Leave</span>
+                          <span>👤 Faculty Unplanned Absence</span>
                           <span className="text-[10px] font-mono text-amber-500 font-bold">&rarr;</span>
                         </button>
                         <button
                           type="button"
                           disabled={loading}
-                          onClick={() => triggerScenario('gpu_lab_failure', 'AFTF-12', ['IV AIML-A'])}
+                          onClick={() => triggerScenario('gpu_lab_failure')}
                           className="py-2.5 px-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50"
                         >
                           <span>💻 GPU Lab Outage</span>
@@ -827,7 +831,7 @@ export default function AgentConsolePage() {
 
       {/* Tab Panel 3: Substitute Dispatcher */}
       {activeTab === 'substitute' && (
-        <SubstituteDispatcherPanel />
+        <SubstituteDispatcherPanel sessionId={session?.id} />
       )}
 
       {/* Tab Panel 4: Exam Scheduler */}

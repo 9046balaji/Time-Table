@@ -62,23 +62,44 @@ class ExamSchedulerAgent:
         exam_dates = [(base_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(num_days)]
         sessions = ["MORNING", "AFTERNOON"]
 
-        # Core Theory Courses by Department Year
-        year_subjects = {
-            "2": ["DS", "AI", "DBMS", "OOPS", "DEF", "DMS"],
-            "3": ["DL", "WT", "CV", "ADS", "MLOP", "CNS"],
-            "4": ["GENAI", "IOT", "TM", "IDP", "Ethics-AI"]
-        }
+        # Query real section syllabus theory courses from database
+        from app.models.section_subject import SectionSubject
+
+        sec_subjs_query = (
+            select(SectionSubject.section_id, Subject.code, Subject.full_name)
+            .join(Subject, SectionSubject.subject_id == Subject.id)
+            .where(Subject.is_lab == False)
+        )
+        sec_subjs_rows = (await db.execute(sec_subjs_query)).all()
+        sec_to_subjs: Dict[int, List[str]] = {}
+        for s_id, s_code, s_name in sec_subjs_rows:
+            subj_title = str(s_code or s_name or "").strip()
+            if subj_title and subj_title.upper() not in ["COUNSELLING", "LIBRARY", "SPORTS"]:
+                if subj_title not in sec_to_subjs.setdefault(s_id, []):
+                    sec_to_subjs[s_id].append(subj_title)
+
+        sec_to_subjs_query = select(Subject.code).where(Subject.is_lab == False).order_by(Subject.id)
+        all_db_theory = [str(c).strip() for c in (await db.execute(sec_to_subjs_query)).scalars().all() if str(c).strip()]
 
         # Build Exam Requirements per Section
         exam_tasks = []
         for sec in all_sections:
             sec_name = sec["name"]
-            y_level = "2" if "II " in sec_name else ("3" if "III " in sec_name else ("4" if "IV " in sec_name else "2"))
-            subjs = year_subjects.get(y_level, ["CORE_1", "CORE_2", "CORE_3", "CORE_4", "CORE_5", "CORE_6"])
+            sec_id = sec["id"]
+            subjs = sec_to_subjs.get(sec_id)
+            if not subjs:
+                y_level = "2" if "II " in sec_name else ("3" if "III " in sec_name else ("4" if "IV " in sec_name else "2"))
+                cohort_subjs = [
+                    s for sid, slist in sec_to_subjs.items()
+                    for s in slist
+                    if any(sec_obj.get("id") == sid and y_level in sec_obj.get("name", "") for sec_obj in all_sections)
+                ]
+                subjs = list(dict.fromkeys(cohort_subjs)) or all_db_theory[:num_days]
+
             for idx, subj in enumerate(subjs[:num_days]):
                 exam_tasks.append({
                     "task_id": f"{sec_name}_{subj}",
-                    "section_id": sec["id"],
+                    "section_id": sec_id,
                     "section_name": sec_name,
                     "student_count": sec.get("student_count", 60),
                     "subject": subj,

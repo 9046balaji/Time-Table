@@ -14,14 +14,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
     yr2Sec: string;
     yr3Secs: string[];
     yr4Sec: string;
-  }>({
-    classroom: '604',
-    gpuLab: 'AFTF-12',
-    facultyName: 'Dr. S. Srikantha Reddy',
-    yr2Sec: 'II AIML-A',
-    yr3Secs: ['III AIML-A', 'III AIML-B'],
-    yr4Sec: 'IV AIML-A',
-  });
+  } | null>(null);
 
   useEffect(() => {
     const apiBase = getApiBaseUrl();
@@ -34,25 +27,51 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
       const facs: any[] = Array.isArray(facData) ? facData : facData?.items || [];
       const secs: any[] = Array.isArray(secData) ? secData : secData?.items || [];
 
-      const normalRoom = rooms.find((r) => String(r.room_type || r.type || '').toLowerCase() === 'classroom' && String(r.code || r.room_code || '') === '604') ||
-                         rooms.find((r) => String(r.room_type || r.type || '').toLowerCase() === 'classroom') || rooms[0];
-      const gpuRoom = rooms.find((r) => String(r.code || r.room_code || '').includes('AFTF') || String(r.room_type || '').toLowerCase().includes('gpu')) || rooms[1] || rooms[0];
-      const firstFac = facs.find((f: any) => (f.name || '').includes('Srikantha')) || facs[0];
+      if (!rooms.length || !facs.length || !secs.length) return;
+
+      const classroomRooms = rooms.filter((r) => String(r.room_type || r.type || '').toLowerCase() === 'classroom');
+      const normalRoom = classroomRooms.find((r) => String(r.code || '').includes('604')) || classroomRooms[0] || rooms[0];
+      const gpuRooms = rooms.filter((r) => String(r.code || '').includes('AFTF') || String(r.room_type || '').toLowerCase().includes('gpu'));
+      const gpuRoom = gpuRooms[0] || rooms[1] || rooms[0];
+      const firstFac = facs.find((f: any) => (f.name || '').toLowerCase().includes('srikantha')) || facs[0];
       const y2 = secs.find((s) => (s.name || '').startsWith('II ')) || secs[0];
-      const y3A = secs.find((s) => (s.name || '').startsWith('III ')) || secs[0];
-      const y3B = secs.filter((s) => (s.name || '').startsWith('III '))[1] || y3A;
+      const y3Sections = secs.filter((s) => (s.name || '').startsWith('III '));
+      const y3A = y3Sections[0] || secs[0];
+      const y3B = y3Sections[1] || y3A;
       const y4 = secs.find((s) => (s.name || '').startsWith('IV ')) || secs[0];
 
-      setEntities({
-        classroom: normalRoom?.code || normalRoom?.room_code || '604',
-        gpuLab: gpuRoom?.code || gpuRoom?.room_code || 'AFTF-12',
-        facultyName: firstFac?.name || 'Dr. S. Srikantha Reddy',
-        yr2Sec: y2?.name || 'II AIML-A',
-        yr3Secs: [y3A?.name || 'III AIML-A', y3B?.name || 'III AIML-B'],
-        yr4Sec: y4?.name || 'IV AIML-A',
-      });
+      if (normalRoom && firstFac && y2 && y3A && y4) {
+        setEntities({
+          classroom: normalRoom.code || normalRoom.room_code,
+          gpuLab: gpuRoom?.code || gpuRoom?.room_code || normalRoom.code,
+          facultyName: firstFac.name,
+          yr2Sec: y2.name,
+          yr3Secs: [y3A.name, y3B.name],
+          yr4Sec: y4.name,
+        });
+      }
     });
   }, []);
+
+  if (!entities) {
+    return (
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm font-sans">
+        <div className="mb-4">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Campus Disruption Simulator</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Loading campus venues, faculty, and student sections from live database...</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div key={i} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 animate-pulse h-28 flex flex-col justify-between">
+              <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-2/3" />
+              <div className="h-3 bg-slate-200 dark:bg-slate-700 rounded w-full" />
+              <div className="h-2 bg-slate-200 dark:bg-slate-700 rounded w-1/2" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   const scenarios = [
     {
