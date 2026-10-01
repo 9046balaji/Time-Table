@@ -15,6 +15,15 @@ class FacultyService:
         search: Optional[str] = None
     ) -> Dict[str, Any]:
         """Fetch all faculty members with workload stats and academic cadres from DB asynchronously."""
+        cache_key = f"{dept_id or 'all'}:{designation or 'all'}:{cadre or 'all'}:{is_external}:{search or 'all'}"
+        from app.core.redis_cache import RedisCacheManager
+        try:
+            cached_data = await RedisCacheManager.get_entities_cache("faculty", cache_key)
+            if cached_data is not None:
+                return cached_data
+        except Exception:
+            pass
+
         if db is not None:
             try:
                 stmt = select(Faculty)
@@ -48,7 +57,12 @@ class FacultyService:
                         }
                         for f in faculty_members
                     ]
-                    return {"total": len(items), "count": len(items), "items": items}
+                    result = {"total": len(items), "count": len(items), "items": items}
+                    try:
+                        await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600)
+                    except Exception:
+                        pass
+                    return result
             except Exception:
                 pass
 
@@ -101,7 +115,12 @@ class FacultyService:
         if search:
             items = [f for f in items if search.lower() in f["name"].lower()]
 
-        return {"total": len(items), "count": len(items), "items": items}
+        result = {"total": len(items), "count": len(items), "items": items}
+        try:
+            await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600)
+        except Exception:
+            pass
+        return result
 
     @staticmethod
     async def get_by_id(db: AsyncSession, faculty_id: int) -> Optional[Faculty]:

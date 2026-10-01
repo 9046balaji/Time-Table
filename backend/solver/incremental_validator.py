@@ -29,6 +29,23 @@ class ScheduleIndexStore:
     """
 
     IGNORED_ROOM_CODES: Set[str] = ConstraintRules.IGNORED_ROOM_CODES
+    _cached_stores: Dict[int, Tuple[float, "ScheduleIndexStore"]] = {}
+
+    @classmethod
+    def get_or_create(cls, version_id: int, entries: List[Any], max_age_seconds: float = 60.0) -> "ScheduleIndexStore":
+        import time
+        now = time.time()
+        if version_id in cls._cached_stores:
+            cached_time, store = cls._cached_stores[version_id]
+            if (now - cached_time) < max_age_seconds:
+                return store
+        store = cls(entries)
+        cls._cached_stores[version_id] = (now, store)
+        return store
+
+    @classmethod
+    def invalidate_version(cls, version_id: int) -> None:
+        cls._cached_stores.pop(version_id, None)
 
     def __init__(self, entries: Optional[List[Any]] = None):
         self._busy_index: Dict[Tuple[str, str, str, int], Dict[str, Any]] = {}

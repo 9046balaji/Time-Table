@@ -180,11 +180,28 @@ async def ensure_database() -> None:
 
 
 async def get_db():
-    async with AsyncSessionLocal() as session:
+    import asyncio
+    retries = 2
+    for attempt in range(retries):
         try:
-            yield session
+            async with AsyncSessionLocal() as session:
+                try:
+                    yield session
+                    break
+                except (OSError, ConnectionError) as conn_err:
+                    await session.rollback()
+                    if attempt < retries - 1:
+                        logging.getLogger(__name__).warning("[get_db] Connection drop: %s. Retrying...", conn_err)
+                        await asyncio.sleep(0.05)
+                        continue
+                    raise
+                except Exception:
+                    await session.rollback()
+                    raise
+                finally:
+                    await session.close()
+        except GeneratorExit:
+            break
         except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
+            if attempt >= retries - 1:
+                raise

@@ -179,6 +179,37 @@ class RedisCacheManager:
         cls._in_memory_cache[hash_tag_key] = serialized
 
     @classmethod
+    async def get_entities_cache(cls, entity_type: str, filter_key: str = "all") -> Optional[Any]:
+        """Fetch cached master entity records (sections, rooms, faculty)."""
+        key = f"cache:entities:{entity_type}:{filter_key}"
+        return await cls.get_json(key)
+
+    @classmethod
+    async def set_entities_cache(cls, entity_type: str, payload: Any, filter_key: str = "all", ttl_seconds: int = 3600) -> None:
+        """Store master entity records in cache."""
+        key = f"cache:entities:{entity_type}:{filter_key}"
+        await cls.set_json(key, payload, ttl_seconds=ttl_seconds)
+
+    @classmethod
+    async def invalidate_entities_cache(cls, entity_type: Optional[str] = None) -> None:
+        """Invalidate master entity cache for a given entity type or all entities."""
+        pattern = f"cache:entities:{entity_type or '*'}:*"
+        prefix = f"cache:entities:{entity_type or ''}"
+        # Clear in-memory
+        keys_to_del = [k for k in cls._in_memory_cache if k.startswith(prefix)]
+        for k in keys_to_del:
+            cls._in_memory_cache.pop(k, None)
+
+        client = cls.get_client()
+        if client is not None:
+            try:
+                keys = await client.keys(pattern)
+                if keys:
+                    await client.delete(*keys)
+            except Exception as e:
+                logger.debug("Redis invalidate_entities_cache failed: %s", e)
+
+    @classmethod
     async def invalidate_version_cache(cls, version_id: int):
         """Invalidates all cached slices for the modified timetable version across hash-tag and legacy prefixes."""
         prefix_tag = f"cache:tt:{{v{version_id}}}:"

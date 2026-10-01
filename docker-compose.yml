@@ -120,6 +120,8 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
       - ./backend/app:/app/app:ro
+      - ./backend/solver:/app/solver:ro
+      - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
@@ -163,6 +165,8 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
       - ./backend/app:/app/app:ro
+      - ./backend/solver:/app/solver:ro
+      - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}

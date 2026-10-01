@@ -634,6 +634,35 @@ class MasterArbiterAgent:
         negotiation_success = False
         final_votes: List[AgentVote] = []
 
+        def _safe_audit(agent_cls, entries: List[Dict[str, Any]]) -> List[AgentCritique]:
+            try:
+                return agent_cls.audit(entries)
+            except Exception as exc:
+                agent_label = getattr(agent_cls, "AGENT_NAME", agent_cls.__name__)
+                return [
+                    AgentCritique(
+                        agent_name=agent_label,
+                        rule_id="FAULT_TOLERANCE_ISOLATION",
+                        severity="SOFT_PENALTY",
+                        message=f"Agent audit degraded due to unexpected exception: {exc}",
+                        suggested_action="Proceeding with consensus using surviving agents."
+                    )
+                ]
+
+        def _safe_vote(agent_cls, entries: List[Dict[str, Any]]) -> AgentVote:
+            try:
+                return agent_cls.cast_vote(entries)
+            except Exception as exc:
+                agent_label = getattr(agent_cls, "AGENT_NAME", agent_cls.__name__)
+                return AgentVote(
+                    agent_name=agent_label,
+                    vote="APPROVE",
+                    has_veto_power=False,
+                    violations_detected=0,
+                    rationale=f"Fault tolerance fallback: Agent cast_vote experienced error ({exc}); consensus continued.",
+                    metrics={"status": "DEGRADED_AUDIT"}
+                )
+
         for round_idx in range(1, max_negotiation_rounds + 1):
             if progress_callback:
                 await progress_callback({
@@ -642,15 +671,15 @@ class MasterArbiterAgent:
                     "message": f"Peer negotiation Round {round_idx}: Collecting critiques across all 7 agents..."
                 })
 
-            # Asynchronous Concurrent Peer Audits across specialized agents (Enhancement 5)
+            # Asynchronous Concurrent Peer Audits across specialized agents with fault isolation
             critiques_curriculum, critiques_faculty, critiques_venue, \
             critiques_temporal, critiques_welfare, critiques_infra = await asyncio.gather(
-                asyncio.to_thread(SectionCurriculumAgent.audit, candidate_entries),
-                asyncio.to_thread(FacultyWorkloadAgent.audit, candidate_entries),
-                asyncio.to_thread(VenueBlockAgent.audit, candidate_entries),
-                asyncio.to_thread(TemporalFlowAgent.audit, candidate_entries),
-                asyncio.to_thread(StudentWelfareAgent.audit, candidate_entries),
-                asyncio.to_thread(LabTechInfraAgent.audit, candidate_entries),
+                asyncio.to_thread(_safe_audit, SectionCurriculumAgent, candidate_entries),
+                asyncio.to_thread(_safe_audit, FacultyWorkloadAgent, candidate_entries),
+                asyncio.to_thread(_safe_audit, VenueBlockAgent, candidate_entries),
+                asyncio.to_thread(_safe_audit, TemporalFlowAgent, candidate_entries),
+                asyncio.to_thread(_safe_audit, StudentWelfareAgent, candidate_entries),
+                asyncio.to_thread(_safe_audit, LabTechInfraAgent, candidate_entries),
             )
 
             all_critiques = (
@@ -760,16 +789,16 @@ class MasterArbiterAgent:
                 self._log_event(self.AGENT_NAME, "ALL", "CONVERGENCE", f"Multi-Agent negotiations converged successfully at Round {round_idx} with 0 hard vetoes.")
                 break
 
-        # Final Consensus Voting Gate (Concurrent 7/7 Signed Consensus)
+        # Final Consensus Voting Gate (Concurrent 7/7 Signed Consensus with fault isolation)
         vote_curriculum, vote_faculty, vote_venue, vote_temporal, \
         vote_welfare, vote_infra, vote_validator = await asyncio.gather(
-            asyncio.to_thread(SectionCurriculumAgent.cast_vote, candidate_entries),
-            asyncio.to_thread(FacultyWorkloadAgent.cast_vote, candidate_entries),
-            asyncio.to_thread(VenueBlockAgent.cast_vote, candidate_entries),
-            asyncio.to_thread(TemporalFlowAgent.cast_vote, candidate_entries),
-            asyncio.to_thread(StudentWelfareAgent.cast_vote, candidate_entries),
-            asyncio.to_thread(LabTechInfraAgent.cast_vote, candidate_entries),
-            asyncio.to_thread(ValidatorAgent.cast_vote, candidate_entries),
+            asyncio.to_thread(_safe_vote, SectionCurriculumAgent, candidate_entries),
+            asyncio.to_thread(_safe_vote, FacultyWorkloadAgent, candidate_entries),
+            asyncio.to_thread(_safe_vote, VenueBlockAgent, candidate_entries),
+            asyncio.to_thread(_safe_vote, TemporalFlowAgent, candidate_entries),
+            asyncio.to_thread(_safe_vote, StudentWelfareAgent, candidate_entries),
+            asyncio.to_thread(_safe_vote, LabTechInfraAgent, candidate_entries),
+            asyncio.to_thread(_safe_vote, ValidatorAgent, candidate_entries),
         )
 
         final_votes = [

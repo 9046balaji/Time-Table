@@ -37,6 +37,7 @@ class RemoteLayaRouter:
     def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
         import json
         import urllib.request
+        import urllib.error
         payload = json.dumps({"text": text, "questions": questions}).encode("utf-8")
         req = urllib.request.Request(
             f"{self.service_url}/predict",
@@ -44,8 +45,12 @@ class RemoteLayaRouter:
             headers={"Content-Type": "application/json"},
             method="POST"
         )
-        with urllib.request.urlopen(req, timeout=5.0) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ConnectionResetError, OSError) as net_err:
+            logger.warning("[RemoteLayaRouter] Microservice error (%s): %s", self.service_url, net_err)
+            raise ConnectionError(f"Remote Laya GPU microservice error: {net_err}") from net_err
 
 
 class LayaDecisionEngine:
@@ -61,13 +66,23 @@ class LayaDecisionEngine:
 
     _instance: Optional["LayaDecisionEngine"] = None
     _router = None
+    _intent_cache: Dict[str, Dict[str, Any]] = {}
+    _risk_cache: Dict[str, Dict[str, Any]] = {}
+    _MAX_CACHE_SIZE: int = 1024
 
     def __new__(cls) -> "LayaDecisionEngine":
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._router = None
+            cls._instance._intent_cache = {}
+            cls._instance._risk_cache = {}
             cls._instance._initialize_model()
         return cls._instance
+
+    def clear_cache(self) -> None:
+        """Clears in-memory decision caches."""
+        self._intent_cache.clear()
+        self._risk_cache.clear()
 
     # -----------------------------------------------------------------
     # Model Initialization
@@ -209,8 +224,17 @@ class LayaDecisionEngine:
         Returns dict with keys:
           action (str), confidence (float), urgency (str), latency_ms (float), engine (str)
         """
+        cache_key = " ".join(str(user_command or "").strip().lower().split())
+        if cache_key in self._intent_cache:
+            cached_result = dict(self._intent_cache[cache_key])
+            cached_result["latency_ms"] = 0.05
+            cached_result["cached"] = True
+            return cached_result
+
         if not self._router:
-            return self._fallback_intent(user_command)
+            fallback = self._fallback_intent(user_command)
+            self._intent_cache[cache_key] = fallback
+            return fallback
 
         # --- choice + score — stays within head_max_len: 256 tokens ---
         questions: Dict[str, Any] = {
@@ -249,16 +273,21 @@ class LayaDecisionEngine:
                 "Laya classify_intent: %s (conf=%.2f, urgency=%s) in %.1fms",
                 action, confidence, urgency, elapsed_ms,
             )
-            return {
+            out = {
                 "action": action,
                 "confidence": float(confidence),
                 "urgency": urgency,
                 "latency_ms": elapsed_ms,
                 "engine": "laya_system_1",
             }
+            if len(self._intent_cache) < self._MAX_CACHE_SIZE:
+                self._intent_cache[cache_key] = out
+            return out
         except Exception as exc:  # noqa: BLE001
             logger.error("Laya classify_intent error: %s — using fallback.", exc)
-            return self._fallback_intent(user_command)
+            fallback = self._fallback_intent(user_command)
+            self._intent_cache[cache_key] = fallback
+            return fallback
 
     # -----------------------------------------------------------------
     # Integration Point 2: Repair Risk Scoring
@@ -282,14 +311,23 @@ class LayaDecisionEngine:
           requires_human (bool), dean_approval_probability (float),
           disruption_score (str), risk_level (str)
         """
+        fac_key = tuple(sorted(impacted_faculty or []))
+        risk_cache_key = f"{before_clashes}:{after_clashes}:{slots_moved}:{fac_key}"
+        if risk_cache_key in self._risk_cache:
+            hit = dict(self._risk_cache[risk_cache_key])
+            hit["cached"] = True
+            return hit
+
         if not self._router:
             req_human = (after_clashes > before_clashes) or (slots_moved > 3)
-            return {
+            fallback = {
                 "requires_human": req_human,
                 "dean_approval_probability": 1.0 if req_human else 0.0,
                 "disruption_score": "major_cross_department_disruption" if req_human else "trivial_isolated_change",
                 "risk_level": "high" if req_human else "low",
             }
+            self._risk_cache[risk_cache_key] = fallback
+            return fallback
 
         fac_excerpt = ", ".join(impacted_faculty[:3]) if impacted_faculty else "none"
         state_description = (
@@ -330,21 +368,26 @@ class LayaDecisionEngine:
 
             risk_level = "high" if p_dean >= 0.7 else ("medium" if p_dean >= 0.3 else "low")
 
-            return {
+            out = {
                 "requires_human": p_dean >= 0.5,
                 "dean_approval_probability": round(float(p_dean), 3),
                 "disruption_score": disruption,
                 "risk_level": risk_level,
             }
+            if len(self._risk_cache) < self._MAX_CACHE_SIZE:
+                self._risk_cache[risk_cache_key] = out
+            return out
         except Exception as exc:  # noqa: BLE001
             logger.error("Laya evaluate_repair_risk error: %s — using fallback.", exc)
             req_human = (after_clashes > 0) or (slots_moved > 3)
-            return {
+            fallback = {
                 "requires_human": req_human,
                 "dean_approval_probability": 1.0 if req_human else 0.0,
                 "disruption_score": "trivial_isolated_change",
                 "risk_level": "high" if req_human else "low",
             }
+            self._risk_cache[risk_cache_key] = fallback
+            return fallback
 
     # -----------------------------------------------------------------
     # Integration Point 3: Substitute Candidate Selection

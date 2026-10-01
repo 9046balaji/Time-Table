@@ -50,12 +50,17 @@ def run_solver_task(
         print(f"[Celery Worker Redis Warning] Could not connect to Redis Pub/Sub: {ex}")
 
     def publish_progress(meta_dict: dict) -> None:
-        self.update_state(state="PROGRESS", meta=meta_dict)
+        try:
+            self.update_state(state="PROGRESS", meta=meta_dict)
+        except Exception as ex:
+            import logging
+            logging.getLogger(__name__).debug("[Celery update_state Warning] %s", ex)
         if r_client:
             try:
                 r_client.publish(f"solver_progress:{task_id}", json.dumps(meta_dict))
             except Exception as ex:
-                print(f"[Celery Worker Pub/Sub Warning] {ex}")
+                import logging
+                logging.getLogger(__name__).debug("[Celery Worker Pub/Sub Warning] %s", ex)
 
     publish_progress({
         "type": "status",

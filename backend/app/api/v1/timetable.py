@@ -26,6 +26,15 @@ def _safe_format_date(val: Any) -> str:
 
 @router.get("/versions")
 async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
+    from app.core.redis_cache import RedisCacheManager
+    cache_key = "cache:timetable:versions:list"
+    try:
+        cached = await RedisCacheManager.get_json(cache_key)
+        if cached is not None:
+            return cached
+    except Exception:
+        pass
+
     from sqlalchemy import select, func
     from app.models.timetable import TimetableVersion, TimetableEntry
     stmt = (
@@ -42,7 +51,7 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
     ]
     if not valid_versions:
         return []
-    return [
+    result = [
         {
             "id": v.id,
             "version_label": v.version_label,
@@ -54,6 +63,11 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
         }
         for v, cnt in valid_versions
     ]
+    try:
+        await RedisCacheManager.set_json(cache_key, result, ttl_seconds=60)
+    except Exception:
+        pass
+    return result
 
 
 @router.get("/version/{version_id}", response_model=Dict[str, Any])
@@ -90,8 +104,7 @@ async def validate_slot_move(req: Dict[str, Any], db: AsyncSession = Depends(get
     all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
     entries = all_tt.get("entries", [])
     
-    store = ScheduleIndexStore()
-    store.index_timetable(entries)
+    store = ScheduleIndexStore.get_or_create(version_id, entries)
 
     entry_id = str(req.get("entry_id") or "")
     sec_name = str(req.get("section_name") or "")

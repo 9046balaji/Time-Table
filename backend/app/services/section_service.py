@@ -39,7 +39,15 @@ class SectionService:
         year: Optional[int] = None,
         is_active: Optional[bool] = None
     ) -> Dict[str, Any]:
-        """Fetch section records from DB asynchronously or fall back to seed catalog."""
+        cache_key = f"{branch or 'all'}:{year or 'all'}:{is_active}"
+        from app.core.redis_cache import RedisCacheManager
+        try:
+            cached_data = await RedisCacheManager.get_entities_cache("sections", cache_key)
+            if cached_data is not None:
+                return cached_data
+        except Exception:
+            pass
+
         items: List[Dict[str, Any]] = []
         if db is not None:
             try:
@@ -80,11 +88,16 @@ class SectionService:
         if is_active is not None:
             filtered = [s for s in filtered if s.get("is_active") == is_active]
 
-        return {
+        result = {
             "total": len(items),
             "count": len(filtered),
             "items": filtered
         }
+        try:
+            await RedisCacheManager.set_entities_cache("sections", result, cache_key, ttl_seconds=3600)
+        except Exception:
+            pass
+        return result
 
     @staticmethod
     async def get_by_id(db: AsyncSession, section_id: int) -> Optional[Section]:

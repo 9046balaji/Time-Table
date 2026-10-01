@@ -36,7 +36,15 @@ class RoomService:
         gpu_capable: Optional[bool] = None,
         is_available: Optional[bool] = None
     ) -> Dict[str, Any]:
-        """Fetch rooms from DB asynchronously or fall back to seed catalog."""
+        cache_key = f"{type_filter or 'all'}:{block or 'all'}:{gpu_capable}:{is_available}"
+        from app.core.redis_cache import RedisCacheManager
+        try:
+            cached_data = await RedisCacheManager.get_entities_cache("rooms", cache_key)
+            if cached_data is not None:
+                return cached_data
+        except Exception:
+            pass
+
         items: List[Dict[str, Any]] = []
         if db is not None:
             try:
@@ -81,11 +89,16 @@ class RoomService:
         if is_available is not None:
             items = [r for r in items if r.get("is_available") == is_available]
 
-        return {
+        result = {
             "total": len(items),
             "count": len(items),
             "items": items
         }
+        try:
+            await RedisCacheManager.set_entities_cache("rooms", result, cache_key, ttl_seconds=3600)
+        except Exception:
+            pass
+        return result
 
 
 
