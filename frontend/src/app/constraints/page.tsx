@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   Shield,
+  ShieldAlert,
   Lock,
   Unlock,
   Sliders,
@@ -38,9 +39,20 @@ import {
   RefreshCw,
   ExternalLink,
   Code2,
+  GraduationCap,
+  FolderTree,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { constraintsApi } from '@/lib/api';
 import { getSavedState, saveState } from '@/lib/persistence';
+import {
+  RULE_METADATA_MAP,
+  DOMAIN_SECTIONS,
+  getRuleMetadata,
+  RuleMetadata,
+  DomainSection,
+} from './rulesMetadata';
 
 export interface ConstraintItem {
   id: number;
@@ -66,19 +78,6 @@ export interface SummaryStats {
   custom_count: number;
 }
 
-const CATEGORY_TABS = [
-  { id: 'ALL', label: 'All Rules' },
-  { id: 'HARD', label: 'Hard Invariants (HC)' },
-  { id: 'SOFT', label: 'Soft Preferences (SC)' },
-  { id: 'TEMPORAL_LOCK', label: 'Time & Break Grid' },
-  { id: 'FACULTY_WORKLOAD', label: 'Faculty Cadres' },
-  { id: 'SECTION_QUOTA', label: 'Section Quotas' },
-  { id: 'ROOM_EXCLUSIVITY', label: 'Room & Venue Rules' },
-  { id: 'BUILDING_TRANSIT', label: 'Building Transit' },
-  { id: 'COMBINED_COHORT', label: 'Combined Cohorts' },
-  { id: 'CUSTOM', label: 'Custom Rules' },
-];
-
 export default function ConstraintsManagementPage() {
   const [constraints, setConstraints] = useState<ConstraintItem[]>([]);
   const [stats, setStats] = useState<SummaryStats | null>(null);
@@ -86,36 +85,54 @@ export default function ConstraintsManagementPage() {
   const [saving, setSaving] = useState<boolean>(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
-  // View Layout: 'matrix' (dense high-density table) or 'cards' (rich grid)
-  const [viewMode, setViewModeState] = useState<'matrix' | 'cards'>(() =>
-    getSavedState<'matrix' | 'cards'>('vfstr_constraints_view_mode', 'view', 'matrix')
+  // View Layout: 'grouped' (domain cards) | 'matrix' (compact table) | 'cards' (3-col cards)
+  const [viewMode, setViewModeState] = useState<'grouped' | 'matrix' | 'cards'>(() =>
+    getSavedState<'grouped' | 'matrix' | 'cards'>('vfstr_constraints_view_mode', 'view', 'grouped')
   );
-  const setViewMode = (mode: 'matrix' | 'cards') => {
+  const setViewMode = (mode: 'grouped' | 'matrix' | 'cards') => {
     setViewModeState(mode);
     saveState('vfstr_constraints_view_mode', mode, 'view');
   };
 
-  // Filters & Search
+  // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTab, setSelectedTabState] = useState<string>(() =>
-    getSavedState('vfstr_constraints_tab', 'tab', 'ALL')
+  const [selectedDomain, setSelectedDomainState] = useState<string>(() =>
+    getSavedState('vfstr_constraints_domain', 'tab', 'ALL')
   );
-  const setSelectedTab = (tab: string) => {
-    setSelectedTabState(tab);
-    saveState('vfstr_constraints_tab', tab, 'tab');
+  const setSelectedDomain = (domain: string) => {
+    setSelectedDomainState(domain);
+    saveState('vfstr_constraints_domain', domain, 'tab');
   };
+
+  const [strictnessFilter, setStrictnessFilter] = useState<'ALL' | 'HARD' | 'SOFT'>('ALL');
   const [lockFilter, setLockFilter] = useState<'ALL' | 'LOCKED' | 'UNLOCKED'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISABLED'>('ALL');
 
-  // Modals & Drawers
+  // Collapsible section state for grouped view (domainId -> boolean)
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const toggleSectionCollapse = (domainId: string) => {
+    setCollapsedSections((prev) => ({ ...prev, [domainId]: !prev[domainId] }));
+  };
+
+  const collapseAllSections = () => {
+    const next: Record<string, boolean> = {};
+    DOMAIN_SECTIONS.forEach((d) => (next[d.id] = true));
+    setCollapsedSections(next);
+  };
+
+  const expandAllSections = () => {
+    setCollapsedSections({});
+  };
+
+  // Modals & Detailed Views
   const [editingItem, setEditingItem] = useState<ConstraintItem | null>(null);
   const [editParamsText, setEditParamsText] = useState<string>('{}');
   const [unlockConfirmItem, setUnlockConfirmItem] = useState<ConstraintItem | null>(null);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
-  const [expandedParamsCode, setExpandedParamsCode] = useState<string | null>(null);
+  const [expandedDetailsCode, setExpandedDetailsCode] = useState<string | null>(null);
 
-  // Slider debounce ref to prevent rapid network spamming
+  // Slider debounce ref for smooth 60fps interaction
   const weightDebounceRef = useRef<{ [code: string]: NodeJS.Timeout }>({});
 
   // Form State for Add New Custom Rule
@@ -159,19 +176,31 @@ export default function ConstraintsManagementPage() {
     fetchConstraintsData();
   }, []);
 
-  // Compute Filtered Rules
+  // Compute Enriched & Filtered Rules
+  const enrichedConstraints = useMemo(() => {
+    return constraints.map((c) => {
+      const meta = getRuleMetadata(c.code, c.is_custom);
+      return {
+        ...c,
+        meta,
+      };
+    });
+  }, [constraints]);
+
+  // Filtered Rules
   const filteredConstraints = useMemo(() => {
-    return constraints.filter((item) => {
-      // Tab Category/Type Filter
-      if (selectedTab === 'HARD' && item.type !== 'HARD') return false;
-      if (selectedTab === 'SOFT' && item.type !== 'SOFT') return false;
-      if (selectedTab === 'CUSTOM' && !item.is_custom) return false;
-      if (
-        !['ALL', 'HARD', 'SOFT', 'CUSTOM'].includes(selectedTab) &&
-        item.category !== selectedTab
-      ) {
-        return false;
+    return enrichedConstraints.filter((item) => {
+      // Domain filter
+      if (selectedDomain !== 'ALL') {
+        const domainDef = DOMAIN_SECTIONS.find((d) => d.id === selectedDomain);
+        if (domainDef && !domainDef.match(item.code, item.is_custom)) {
+          return false;
+        }
       }
+
+      // Strictness Filter (HARD / SOFT)
+      if (strictnessFilter === 'HARD' && item.type !== 'HARD') return false;
+      if (strictnessFilter === 'SOFT' && item.type !== 'SOFT') return false;
 
       // Lock State Filter
       if (lockFilter === 'LOCKED' && !item.is_locked) return false;
@@ -186,15 +215,46 @@ export default function ConstraintsManagementPage() {
         const q = searchQuery.toLowerCase().trim();
         const matchCode = item.code.toLowerCase().includes(q);
         const matchName = item.name.toLowerCase().includes(q);
+        const matchFriendly = item.meta.friendlyName.toLowerCase().includes(q);
+        const matchSummary = item.meta.shortSummary.toLowerCase().includes(q);
+        const matchWhy = item.meta.whyItMatters.toLowerCase().includes(q);
         const matchDesc = (item.description || '').toLowerCase().includes(q);
         const matchCategory = item.category.toLowerCase().includes(q);
+        const matchTags = (item.meta.tags || []).some((t) => t.toLowerCase().includes(q));
         const matchParams = item.parameters ? JSON.stringify(item.parameters).toLowerCase().includes(q) : false;
-        if (!matchCode && !matchName && !matchDesc && !matchCategory && !matchParams) return false;
+
+        if (
+          !matchCode &&
+          !matchName &&
+          !matchFriendly &&
+          !matchSummary &&
+          !matchWhy &&
+          !matchDesc &&
+          !matchCategory &&
+          !matchTags &&
+          !matchParams
+        ) {
+          return false;
+        }
       }
 
       return true;
     });
-  }, [constraints, selectedTab, lockFilter, statusFilter, searchQuery]);
+  }, [enrichedConstraints, selectedDomain, strictnessFilter, lockFilter, statusFilter, searchQuery]);
+
+  // Group filtered constraints by domain for the structured view
+  const domainGroups = useMemo(() => {
+    return DOMAIN_SECTIONS.map((domain) => {
+      const itemsInDomain = filteredConstraints.filter((c) => domain.match(c.code, c.is_custom));
+      const activeCount = itemsInDomain.filter((c) => c.is_active).length;
+      return {
+        ...domain,
+        items: itemsInDomain,
+        totalInDomain: itemsInDomain.length,
+        activeCount,
+      };
+    }).filter((g) => g.items.length > 0);
+  }, [filteredConstraints]);
 
   // Toggle Active Status
   const handleToggleActive = async (item: ConstraintItem) => {
@@ -229,7 +289,7 @@ export default function ConstraintsManagementPage() {
       setConstraints((prev) =>
         prev.map((c) => (c.code === item.code ? { ...c, is_locked: true } : c))
       );
-      showToast(`Rule ${item.code} is now LOCKED as an institutional invariant.`);
+      showToast(`Rule ${item.code} is now locked as an institutional invariant.`);
     } catch (err: any) {
       showToast(err.response?.data?.detail || 'Failed to lock constraint', 'error');
     }
@@ -252,12 +312,10 @@ export default function ConstraintsManagementPage() {
 
   // Debounced Weight Slider Change
   const handleWeightChange = (item: ConstraintItem, newWeight: number) => {
-    // 1. Instant local state update for 60fps slider motion
     setConstraints((prev) =>
       prev.map((c) => (c.code === item.code ? { ...c, weight: newWeight } : c))
     );
 
-    // 2. Clear existing timer and debounce backend write
     if (weightDebounceRef.current[item.code]) {
       clearTimeout(weightDebounceRef.current[item.code]);
     }
@@ -274,7 +332,7 @@ export default function ConstraintsManagementPage() {
     }, 300);
   };
 
-  // Open Edit Modal with Fresh JSON String State
+  // Open Edit Modal
   const handleOpenEditModal = (item: ConstraintItem) => {
     setEditingItem({ ...item });
     setEditParamsText(JSON.stringify(item.parameters || {}, null, 2));
@@ -407,57 +465,60 @@ export default function ConstraintsManagementPage() {
   };
 
   return (
-    <div className="w-full space-y-4 sm:space-y-5 font-sans">
+    <div className="w-full space-y-4 font-sans text-slate-900 dark:text-slate-100">
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3.5 rounded-2xl shadow-xl border transition-all animate-in slide-in-from-top-4 duration-300 ${
+          className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border transition-all animate-in slide-in-from-top-4 duration-300 ${
             toast.type === 'error'
-              ? 'bg-rose-50 dark:bg-rose-950/90 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              ? 'bg-rose-50 dark:bg-rose-950/95 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
               : toast.type === 'info'
-              ? 'bg-amber-50 dark:bg-amber-950/90 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
-              : 'bg-emerald-50 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              ? 'bg-amber-50 dark:bg-amber-950/95 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/95 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
           }`}
         >
           {toast.type === 'error' ? (
-            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
           ) : toast.type === 'info' ? (
-            <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+            <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
           ) : (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           )}
-          <span className="text-xs sm:text-sm font-semibold">{toast.message}</span>
+          <span className="text-xs font-semibold">{toast.message}</span>
         </div>
       )}
 
-      {/* Header Breadcrumb & Actions */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs">
+      {/* TOP HEADER: Compact & Action-Oriented */}
+      <div className="bg-white dark:bg-slate-900 px-5 py-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
+          <div className="flex items-center gap-2 mb-1">
             <Link
               href="/settings"
-              className="p-1 px-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors inline-flex items-center gap-1.5 text-xs font-bold"
+              className="p-1 px-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors inline-flex items-center gap-1.5 text-xs font-bold"
               title="Return to System Settings"
             >
-              <ArrowLeft className="w-3.5 h-3.5" /> Settings
+              <ArrowLeft className="w-3 h-3" /> Settings
             </Link>
             <span className="text-slate-400">/</span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
-              <Shield className="w-3 h-3" /> VFSTR ACSE Institutional Governance
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
+              <Shield className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+              VFSTR ACSE Institutional Governance
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
+
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
             Rules &amp; Constraints Engine
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-3xl leading-relaxed">
-            Centralized PostgreSQL repository of 64 institutional rules, weights, quotas, and CADRE limits. Evaluated directly by Google OR-Tools CP-SAT and the conflict checker.
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-3xl">
+            Configure academic policies, AICTE faculty limits, venue allocations, and solver optimization weights evaluated by Google OR-Tools CP-SAT.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        {/* Action Buttons */}
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button
             onClick={handleExportJson}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
             title="Download full rules configuration as JSON"
           >
             <Download className="w-3.5 h-3.5 text-slate-500" />
@@ -466,8 +527,8 @@ export default function ConstraintsManagementPage() {
 
           <button
             onClick={() => setResetConfirmOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-            title="Reset all 64 rules to baseline factory defaults"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            title="Reset all 64 rules to factory baseline"
           >
             <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
             <span>Reset Baseline</span>
@@ -475,7 +536,7 @@ export default function ConstraintsManagementPage() {
 
           <button
             onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Custom Rule</span>
@@ -483,56 +544,129 @@ export default function ConstraintsManagementPage() {
         </div>
       </div>
 
-      {/* Executive KPI Stats Bar */}
-      {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Rules</span>
-            <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">{stats.total_count}</div>
-            <span className="text-[10px] text-slate-400 mt-0.5">PostgreSQL Registry</span>
-          </div>
+      {/* SPACE-EFFICIENT INTERACTIVE STATS STRIP (Replaces 6 bulky boxes) */}
+      <div className="bg-slate-50/80 dark:bg-slate-900/60 p-2 sm:px-3 sm:py-2 rounded-xl border border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs">
+        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider pl-1 pr-2 shrink-0">
+          Summary:
+        </span>
 
-          <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
-            <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 uppercase tracking-wider">Hard Invariants</span>
-            <div className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1">{stats.hard_count}</div>
-            <span className="text-[10px] text-rose-500/80 mt-0.5">Zero Tolerance (HC)</span>
-          </div>
+        {/* Total Badge */}
+        <button
+          onClick={() => {
+            setSelectedDomain('ALL');
+            setStrictnessFilter('ALL');
+          }}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer ${
+            selectedDomain === 'ALL' && strictnessFilter === 'ALL'
+              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
+              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100'
+          }`}
+        >
+          <span>All Rules</span>
+          <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200">
+            {stats?.total_count ?? constraints.length}
+          </span>
+        </button>
 
-          <div className="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
-            <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Soft Preferences</span>
-            <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">{stats.soft_count}</div>
-            <span className="text-[10px] text-indigo-500/80 mt-0.5">Weighted Penalties (SC)</span>
-          </div>
+        {/* Hard Invariants Badge */}
+        <button
+          onClick={() => {
+            setSelectedDomain('INVARIANTS');
+            setStrictnessFilter('HARD');
+          }}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer ${
+            selectedDomain === 'INVARIANTS'
+              ? 'bg-rose-600 text-white shadow-2xs'
+              : 'bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-400 border border-rose-200/80 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+          }`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+          <span>Zero-Clash Invariants</span>
+          <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-800 dark:text-rose-200">
+            {stats?.hard_count ?? constraints.filter((c) => c.type === 'HARD').length}
+          </span>
+        </button>
 
-          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
-            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Active Evaluated</span>
-            <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">{stats.active_count}</div>
-            <span className="text-[10px] text-emerald-500/80 mt-0.5">Enabled in Solver</span>
-          </div>
+        {/* Soft Preferences Badge */}
+        <button
+          onClick={() => {
+            setSelectedDomain('PREFERENCES');
+            setStrictnessFilter('SOFT');
+          }}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer ${
+            selectedDomain === 'PREFERENCES'
+              ? 'bg-indigo-600 text-white shadow-2xs'
+              : 'bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-900/50 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+          }`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+          <span>Optimization Preferences</span>
+          <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200">
+            {stats?.soft_count ?? constraints.filter((c) => c.type === 'SOFT').length}
+          </span>
+        </button>
 
-          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
-            <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider">Locked Rules</span>
-            <div className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">{stats.locked_count}</div>
-            <span className="text-[10px] text-amber-500/80 mt-0.5">Governance Locked</span>
-          </div>
+        {/* Active Badge */}
+        <button
+          onClick={() => setStatusFilter(statusFilter === 'ACTIVE' ? 'ALL' : 'ACTIVE')}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer ${
+            statusFilter === 'ACTIVE'
+              ? 'bg-emerald-600 text-white shadow-2xs'
+              : 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-900/50 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+          }`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+          <span>Active in Solver</span>
+          <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200">
+            {stats?.active_count ?? constraints.filter((c) => c.is_active).length}
+          </span>
+        </button>
 
-          <div className="bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-900/50 rounded-xl p-3.5 flex flex-col justify-between shadow-xs">
-            <span className="text-[11px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider">Custom Rules</span>
-            <div className="text-2xl font-black text-purple-600 dark:text-purple-400 mt-1">{stats.custom_count}</div>
-            <span className="text-[10px] text-purple-500/80 mt-0.5">User Defined</span>
-          </div>
-        </div>
-      )}
+        {/* Locked Badge */}
+        <button
+          onClick={() => setLockFilter(lockFilter === 'LOCKED' ? 'ALL' : 'LOCKED')}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer ${
+            lockFilter === 'LOCKED'
+              ? 'bg-amber-600 text-white shadow-2xs'
+              : 'bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-400 border border-amber-200/80 dark:border-amber-900/50 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+          }`}
+        >
+          <Lock className="w-3 h-3 text-amber-500" />
+          <span>Locked Invariants</span>
+          <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200">
+            {stats?.locked_count ?? constraints.filter((c) => c.is_locked).length}
+          </span>
+        </button>
 
-      {/* Search, Filter & Layout Toolbar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3">
+        {/* Custom Rules Badge */}
+        {(stats?.custom_count || constraints.some((c) => c.is_custom)) ? (
+          <button
+            onClick={() => setSelectedDomain('CUSTOM')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer ${
+              selectedDomain === 'CUSTOM'
+                ? 'bg-purple-600 text-white shadow-2xs'
+                : 'bg-white dark:bg-slate-800 text-purple-700 dark:text-purple-400 border border-purple-200/80 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
+            }`}
+          >
+            <Sparkles className="w-3 h-3 text-purple-500" />
+            <span>Custom Rules</span>
+            <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-200">
+              {stats?.custom_count ?? constraints.filter((c) => c.is_custom).length}
+            </span>
+          </button>
+        ) : null}
+      </div>
+
+      {/* FILTER, SEARCH & VIEW TOOLBAR */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-xs space-y-3">
+        {/* Row 1: Search & Secondary Filters */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Search Input */}
-          <div className="relative flex-1 max-w-md">
+          {/* Search Box */}
+          <div className="relative flex-1 max-w-lg">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search code (HC-01), rule name, category, parameters..."
+              placeholder="Search by code (HC-01), rule name, what it does, or parameters..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 pl-9 pr-8 py-2 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-slate-400"
@@ -541,14 +675,29 @@ export default function ConstraintsManagementPage() {
               <button
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+                title="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Quick State Filters & View Switcher */}
+          {/* Quick Dropdowns & Controls */}
           <div className="flex items-center gap-2 flex-wrap">
+            {/* Strictness Filter */}
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+              <span className="text-slate-400 font-bold">Type:</span>
+              <select
+                value={strictnessFilter}
+                onChange={(e) => setStrictnessFilter(e.target.value as any)}
+                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">All Types</option>
+                <option value="HARD">Strict Invariants (Hard)</option>
+                <option value="SOFT">Flexible Goals (Soft)</option>
+              </select>
+            </div>
+
             {/* Lock Filter */}
             <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
               <span className="text-slate-400 font-bold">Lock:</span>
@@ -580,34 +729,50 @@ export default function ConstraintsManagementPage() {
             {/* View Mode Toggle */}
             <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
               <button
+                onClick={() => setViewMode('grouped')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  viewMode === 'grouped'
+                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                }`}
+                title="Structured Domain View (Organized by Academic Domain)"
+              >
+                <FolderTree className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Grouped</span>
+              </button>
+
+              <button
                 onClick={() => setViewMode('matrix')}
-                className={`p-1.5 rounded-lg transition-all ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   viewMode === 'matrix'
                     ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
                     : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
                 }`}
-                title="Dense Matrix Table View (Spreadsheet Density)"
+                title="Dense Spreadsheet Table View"
               >
-                <List className="w-4 h-4" />
+                <List className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Table</span>
               </button>
+
               <button
                 onClick={() => setViewMode('cards')}
-                className={`p-1.5 rounded-lg transition-all ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   viewMode === 'cards'
                     ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
                     : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
                 }`}
-                title="Expanded Card Grid View"
+                title="Card Grid View"
               >
-                <LayoutGrid className="w-4 h-4" />
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Cards</span>
               </button>
             </div>
 
-            {/* Refresh Button */}
+            {/* Refresh */}
             <button
               onClick={fetchConstraintsData}
               disabled={loading}
-              className="p-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl transition-all cursor-pointer"
+              className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl transition-all cursor-pointer"
               title="Reload constraints from database"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -615,55 +780,96 @@ export default function ConstraintsManagementPage() {
           </div>
         </div>
 
-        {/* Category Tabs Pill Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pt-1">
-          {CATEGORY_TABS.map((tab) => {
-            const count =
-              tab.id === 'ALL'
-                ? constraints.length
-                : tab.id === 'HARD'
-                ? constraints.filter((c) => c.type === 'HARD').length
-                : tab.id === 'SOFT'
-                ? constraints.filter((c) => c.type === 'SOFT').length
-                : tab.id === 'CUSTOM'
-                ? constraints.filter((c) => c.is_custom).length
-                : constraints.filter((c) => c.category === tab.id).length;
+        {/* Row 2: Category / Domain Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pt-0.5">
+          <button
+            onClick={() => setSelectedDomain('ALL')}
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+              selectedDomain === 'ALL'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                : 'bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>All Domains</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full font-mono bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+              {constraints.length}
+            </span>
+          </button>
 
-            const isSelected = selectedTab === tab.id;
+          {DOMAIN_SECTIONS.map((domain) => {
+            const count = constraints.filter((c) => domain.match(c.code, c.is_custom)).length;
+            if (count === 0 && domain.id === 'CUSTOM') return null;
+
+            const isSelected = selectedDomain === domain.id;
             return (
               <button
-                key={tab.id}
-                onClick={() => setSelectedTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                key={domain.id}
+                onClick={() => setSelectedDomain(domain.id)}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
                   isSelected
                     ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                    : 'bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
-                <span>{tab.label}</span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    isSelected
-                      ? 'bg-slate-700 text-white dark:bg-slate-300 dark:text-slate-900'
-                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
+                <span>{domain.shortLabel}</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full font-mono bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
                   {count}
                 </span>
               </button>
             );
           })}
+
+          {/* Quick Collapse/Expand All (Visible in Grouped View) */}
+          {viewMode === 'grouped' && (
+            <div className="ml-auto pl-2 flex items-center gap-1 shrink-0">
+              <button
+                onClick={expandAllSections}
+                className="text-[11px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer px-1.5 py-0.5"
+              >
+                Expand All
+              </button>
+              <span className="text-slate-300 dark:text-slate-700">•</span>
+              <button
+                onClick={collapseAllSections}
+                className="text-[11px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-bold cursor-pointer px-1.5 py-0.5"
+              >
+                Collapse All
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Main Content Area */}
+      {/* MATCH COUNT INDICATOR (When searching or filtering) */}
+      {(searchQuery || selectedDomain !== 'ALL' || strictnessFilter !== 'ALL' || lockFilter !== 'ALL' || statusFilter !== 'ALL') && (
+        <div className="flex items-center justify-between px-2 text-xs text-slate-500 dark:text-slate-400">
+          <span>
+            Showing <strong className="text-slate-900 dark:text-white">{filteredConstraints.length}</strong> of{' '}
+            <strong>{constraints.length}</strong> rules
+          </span>
+          <button
+            onClick={() => {
+              setSearchQuery('');
+              setSelectedDomain('ALL');
+              setStrictnessFilter('ALL');
+              setLockFilter('ALL');
+              setStatusFilter('ALL');
+            }}
+            className="text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer"
+          >
+            Reset All Filters
+          </button>
+        </div>
+      )}
+
+      {/* MAIN CONTENT AREA */}
       {loading && constraints.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-12 text-center space-y-4 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-12 text-center space-y-3 shadow-xs">
           <div className="inline-block w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
           <p className="text-xs sm:text-sm text-slate-500 font-bold">Connecting to PostgreSQL and loading rules...</p>
         </div>
       ) : constraints.length === 0 ? (
-        /* Empty Database State with Instant One-Click Seeder */
+        /* Empty Database State with One-Click Seeder */
         <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-8 sm:p-12 text-center space-y-4 shadow-xs">
           <div className="w-14 h-14 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-2xl mx-auto flex items-center justify-center">
             <Shield className="w-7 h-7" />
@@ -688,12 +894,13 @@ export default function ConstraintsManagementPage() {
           <Info className="w-9 h-9 text-slate-400 mx-auto" />
           <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">No Matching Constraints</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            No rules match the current search query or filter selection. Try clearing your search or switching tabs.
+            No rules match your current search query or filter selection.
           </p>
           <button
             onClick={() => {
               setSearchQuery('');
-              setSelectedTab('ALL');
+              setSelectedDomain('ALL');
+              setStrictnessFilter('ALL');
               setLockFilter('ALL');
               setStatusFilter('ALL');
             }}
@@ -702,204 +909,434 @@ export default function ConstraintsManagementPage() {
             Clear All Filters
           </button>
         </div>
+      ) : viewMode === 'grouped' ? (
+        /* ==============================================================
+           1. STRUCTURED GROUPED VIEW (Recommended & Space Efficient)
+           ============================================================== */
+        <div className="space-y-4">
+          {domainGroups.map((group) => {
+            const isCollapsed = Boolean(collapsedSections[group.id]);
+
+            return (
+              <div
+                key={group.id}
+                className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden transition-all"
+              >
+                {/* Domain Section Header */}
+                <div
+                  onClick={() => toggleSectionCollapse(group.id)}
+                  className="px-4 py-3 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-slate-100/60 dark:hover:bg-slate-800/80 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs ${
+                        group.badgeColor === 'rose'
+                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                          : group.badgeColor === 'indigo'
+                          ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+                          : group.badgeColor === 'blue'
+                          ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                          : group.badgeColor === 'amber'
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
+                          : group.badgeColor === 'emerald'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                          : group.badgeColor === 'cyan'
+                          ? 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300'
+                          : 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300'
+                      }`}
+                    >
+                      {group.items.length}
+                    </span>
+
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-black text-slate-900 dark:text-white">
+                          {group.label}
+                        </h2>
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          ({group.activeCount}/{group.totalInDomain} Active in Solver)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                        {group.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      {isCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Domain Rule Items List */}
+                {!isCollapsed && (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {group.items.map((item) => {
+                      const isHard = item.type === 'HARD';
+                      const isDetailsExpanded = expandedDetailsCode === item.code;
+                      const paramPills = item.meta.formatParams
+                        ? item.meta.formatParams(item.parameters || {})
+                        : [];
+
+                      return (
+                        <div
+                          key={item.code}
+                          className={`p-3.5 sm:px-4 sm:py-3 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/30 ${
+                            !item.is_active ? 'opacity-60 bg-slate-50/40 dark:bg-slate-900/40' : ''
+                          }`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            {/* Left: Status Toggle + Code + Human Titles & Explanations */}
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                              {/* Active Switch */}
+                              <button
+                                onClick={() => handleToggleActive(item)}
+                                className={`relative inline-flex h-5 w-9 shrink-0 mt-0.5 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                  item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                                }`}
+                                title={item.is_active ? 'Active in solver. Click to disable.' : 'Disabled in solver. Click to enable.'}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                                    item.is_active ? 'translate-x-4' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+
+                              {/* Lock Indicator */}
+                              <button
+                                onClick={() => handleToggleLock(item)}
+                                className={`p-1 mt-0.5 rounded-lg border text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                                  item.is_locked
+                                    ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-600'
+                                }`}
+                                title={item.is_locked ? 'Institutional governance lock. Click to unlock.' : 'Unlocked rule. Click to lock.'}
+                              >
+                                {item.is_locked ? (
+                                  <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                                ) : (
+                                  <Unlock className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+
+                              {/* Rule Code Badge */}
+                              <span
+                                className={`font-mono text-xs font-black px-2 py-0.5 mt-0.5 rounded-md border shrink-0 ${
+                                  isHard
+                                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                    : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                                }`}
+                              >
+                                {item.code}
+                              </span>
+
+                              {/* Human-Understandable Content */}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {/* CRYSTAL-CLEAR HUMAN NAME */}
+                                  <h3 className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm">
+                                    {item.meta.friendlyName}
+                                  </h3>
+
+                                  {/* Secondary Technical Name if different */}
+                                  {item.meta.friendlyName !== item.name && (
+                                    <span className="text-[10px] text-slate-400 font-mono hidden md:inline">
+                                      ({item.name})
+                                    </span>
+                                  )}
+
+                                  {/* Custom Badge */}
+                                  {item.is_custom && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                                      CUSTOM
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Plain-English Subtitle */}
+                                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                                  {item.meta.plainDescription}
+                                </p>
+
+                                {/* Formatted Parameter Pills & Tags */}
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                                  {paramPills.map((pill, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700"
+                                    >
+                                      <span className="text-slate-400 font-normal">{pill.label}:</span>{' '}
+                                      <strong>{pill.value}</strong>
+                                    </span>
+                                  ))}
+
+                                  {/* Real-World Impact Toggle */}
+                                  <button
+                                    onClick={() => setExpandedDetailsCode(isDetailsExpanded ? null : item.code)}
+                                    className="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline flex items-center gap-0.5 cursor-pointer ml-1"
+                                    title="View real-world campus impact"
+                                  >
+                                    <Info className="w-3 h-3" />
+                                    <span>{isDetailsExpanded ? 'Hide info' : 'Why it matters'}</span>
+                                  </button>
+                                </div>
+
+                                {/* Expanded "Why It Matters" Callout */}
+                                {isDetailsExpanded && (
+                                  <div className="mt-2 p-2.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/50 text-xs text-blue-900 dark:text-blue-200 space-y-1 animate-in fade-in duration-200">
+                                    <div className="font-bold flex items-center gap-1.5 text-blue-800 dark:text-blue-300">
+                                      <Shield className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                                      Campus Impact:
+                                    </div>
+                                    <p className="text-[11px] leading-relaxed">
+                                      {item.meta.whyItMatters}
+                                    </p>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Right: Type Badge + Weight Slider + Edit Actions */}
+                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
+                              {/* Type Badge */}
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase border ${
+                                  isHard
+                                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                    : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                                }`}
+                              >
+                                {isHard ? 'Strict Invariant' : 'Flexible Goal'}
+                              </span>
+
+                              {/* Weight Control */}
+                              <div className="w-36 text-right">
+                                {isHard ? (
+                                  <span className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
+                                    Zero-Tolerance
+                                  </span>
+                                ) : (
+                                  <div className="inline-flex items-center gap-2">
+                                    <input
+                                      type="range"
+                                      min="0"
+                                      max="100"
+                                      step="5"
+                                      value={item.weight}
+                                      disabled={item.is_locked}
+                                      onChange={(e) => handleWeightChange(item, parseInt(e.target.value))}
+                                      className="w-20 sm:w-24 accent-indigo-600 cursor-pointer disabled:opacity-40"
+                                      title={`Penalty weight: ${item.weight}. Drag to adjust.`}
+                                    />
+                                    <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 w-7 text-right">
+                                      {item.weight}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Action Buttons */}
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => handleOpenEditModal(item)}
+                                  className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors cursor-pointer"
+                                  title="Edit rule details"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+
+                                {item.is_custom && (
+                                  <button
+                                    onClick={() => handleDeleteCustom(item)}
+                                    className="p-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 rounded-lg transition-colors cursor-pointer"
+                                    title="Delete custom rule"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       ) : viewMode === 'matrix' ? (
-        /* HIGH-DENSITY MATRIX TABLE VIEW (100% Full Width) */
+        /* ==============================================================
+           2. COMPACT MATRIX TABLE VIEW (Spreadsheet Density)
+           ============================================================== */
         <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 font-black uppercase text-[10px] tracking-wider">
-                  <th className="py-3 px-3.5">Code</th>
-                  <th className="py-3 px-3.5">Rule Name &amp; Description</th>
-                  <th className="py-3 px-2.5">Type</th>
-                  <th className="py-3 px-3">Category</th>
-                  <th className="py-3 px-3.5 text-center">Penalty Weight</th>
-                  <th className="py-3 px-2.5 text-center">Status</th>
-                  <th className="py-3 px-2.5 text-center">Lock</th>
-                  <th className="py-3 px-3.5 text-right">Actions</th>
+                  <th className="py-2.5 px-3">Status</th>
+                  <th className="py-2.5 px-3">Code</th>
+                  <th className="py-2.5 px-3">Rule Name &amp; Real-World Meaning</th>
+                  <th className="py-2.5 px-2.5">Strictness</th>
+                  <th className="py-2.5 px-3">Domain</th>
+                  <th className="py-2.5 px-3 text-center">Weight</th>
+                  <th className="py-2.5 px-2.5 text-center">Lock</th>
+                  <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium">
                 {filteredConstraints.map((item) => {
                   const isHard = item.type === 'HARD';
-                  const isExpanded = expandedParamsCode === item.code;
-                  const hasParams = item.parameters && Object.keys(item.parameters).length > 0;
+                  const paramPills = item.meta.formatParams
+                    ? item.meta.formatParams(item.parameters || {})
+                    : [];
 
                   return (
-                    <React.Fragment key={item.code}>
-                      <tr
-                        className={`hover:bg-blue-50/30 dark:hover:bg-slate-800/40 transition-colors ${
-                          !item.is_active ? 'opacity-50' : ''
-                        }`}
-                      >
-                        {/* Code */}
-                        <td className="py-2.5 px-3.5 align-top whitespace-nowrap">
+                    <tr
+                      key={item.code}
+                      className={`hover:bg-blue-50/30 dark:hover:bg-slate-800/40 transition-colors ${
+                        !item.is_active ? 'opacity-50' : ''
+                      }`}
+                    >
+                      {/* Active Status Toggle */}
+                      <td className="py-2 px-3 align-middle whitespace-nowrap">
+                        <button
+                          onClick={() => handleToggleActive(item)}
+                          className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                          }`}
+                          title={item.is_active ? 'Active' : 'Disabled'}
+                        >
                           <span
-                            className={`font-mono text-xs font-black px-2 py-0.5 rounded-lg border ${
-                              isHard
-                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                            className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                              item.is_active ? 'translate-x-3' : 'translate-x-0'
                             }`}
-                          >
-                            {item.code}
+                          />
+                        </button>
+                      </td>
+
+                      {/* Code */}
+                      <td className="py-2 px-3 align-middle whitespace-nowrap">
+                        <span
+                          className={`font-mono text-xs font-black px-2 py-0.5 rounded border ${
+                            isHard
+                              ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                              : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                          }`}
+                        >
+                          {item.code}
+                        </span>
+                      </td>
+
+                      {/* Friendly Name & Description */}
+                      <td className="py-2 px-3 align-middle">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 dark:text-white text-xs">
+                            {item.meta.friendlyName}
                           </span>
-                          {item.is_custom && (
-                            <span className="block mt-0.5 text-[9px] font-bold text-purple-600 dark:text-purple-400">
-                              CUSTOM
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Rule Name & Description */}
-                        <td className="py-2.5 px-3.5 align-top">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm">
-                              {item.name}
-                            </span>
-                            {hasParams && (
-                              <button
-                                onClick={() => setExpandedParamsCode(isExpanded ? null : item.code)}
-                                className="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline flex items-center gap-0.5 cursor-pointer"
-                                title="View JSON parameters"
-                              >
-                                {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                                <span>{Object.keys(item.parameters).length} params</span>
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
-                            {item.description || 'Institutional constraint formulation.'}
-                          </p>
-                        </td>
-
-                        {/* Type */}
-                        <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
-                              isHard
-                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
-                            }`}
-                          >
-                            {item.type}
-                          </span>
-                        </td>
-
-                        {/* Category */}
-                        <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200/50 dark:border-slate-700">
-                            {item.category.replace(/_/g, ' ')}
-                          </span>
-                        </td>
-
-                        {/* Weight Slider / Display */}
-                        <td className="py-2.5 px-3.5 align-top whitespace-nowrap text-center">
-                          {isHard ? (
-                            <span className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
-                              {item.weight} (Hard)
-                            </span>
-                          ) : (
-                            <div className="inline-flex items-center gap-2">
-                              <input
-                                type="range"
-                                min="0"
-                                max="100"
-                                step="5"
-                                value={item.weight}
-                                disabled={item.is_locked}
-                                onChange={(e) => handleWeightChange(item, parseInt(e.target.value))}
-                                className="w-20 sm:w-24 accent-indigo-600 cursor-pointer disabled:opacity-40"
-                              />
-                              <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 w-8 text-right">
-                                {item.weight}
-                              </span>
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Status Active Toggle */}
-                        <td className="py-2.5 px-2.5 align-top whitespace-nowrap text-center">
-                          <button
-                            onClick={() => handleToggleActive(item)}
-                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                              item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                            }`}
-                            title={item.is_active ? 'Active in solver. Click to disable.' : 'Disabled in solver. Click to enable.'}
-                          >
+                          {paramPills.map((pill, idx) => (
                             <span
-                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                                item.is_active ? 'translate-x-4' : 'translate-x-0'
-                              }`}
-                            />
-                          </button>
-                        </td>
-
-                        {/* Lock Button */}
-                        <td className="py-2.5 px-2.5 align-top whitespace-nowrap text-center">
-                          <button
-                            onClick={() => handleToggleLock(item)}
-                            className={`p-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1 ${
-                              item.is_locked
-                                ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-100'
-                                : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-                            }`}
-                            title={item.is_locked ? 'Locked Rule. Click to request unlock.' : 'Unlocked Rule. Click to lock.'}
-                          >
-                            {item.is_locked ? (
-                              <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                            ) : (
-                              <Unlock className="w-3.5 h-3.5 text-slate-400" />
-                            )}
-                          </button>
-                        </td>
-
-                        {/* Actions */}
-                        <td className="py-2.5 px-3.5 align-top whitespace-nowrap text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              onClick={() => handleOpenEditModal(item)}
-                              className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors cursor-pointer"
-                              title="Edit rule specifications"
+                              key={idx}
+                              className="text-[9px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.2 rounded border border-slate-200 dark:border-slate-700"
                             >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            {item.is_custom && (
-                              <button
-                                onClick={() => handleDeleteCustom(item)}
-                                className="p-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 rounded-lg transition-colors cursor-pointer"
-                                title="Delete custom rule"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
+                              {pill.label}: <strong>{pill.value}</strong>
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                          {item.meta.plainDescription}
+                        </p>
+                      </td>
 
-                      {/* Collapsible Parameters Sub-row */}
-                      {isExpanded && hasParams && (
-                        <tr className="bg-slate-50/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800">
-                          <td colSpan={8} className="p-3 pl-10">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                                <Code2 className="w-3 h-3 text-blue-500" /> Parameters:
-                              </span>
-                              {Object.entries(item.parameters).map(([k, v]) => (
-                                <span
-                                  key={k}
-                                  className="text-[11px] font-mono bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 shadow-2xs"
-                                >
-                                  <span className="text-slate-400">{k}:</span>{' '}
-                                  <strong className="text-blue-600 dark:text-blue-400">
-                                    {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                                  </strong>
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
+                      {/* Strictness Type */}
+                      <td className="py-2 px-2.5 align-middle whitespace-nowrap">
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase border ${
+                            isHard
+                              ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                              : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                          }`}
+                        >
+                          {isHard ? 'Hard' : 'Soft'}
+                        </span>
+                      </td>
+
+                      {/* Domain */}
+                      <td className="py-2 px-3 align-middle whitespace-nowrap">
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200/50 dark:border-slate-700">
+                          {item.meta.categoryLabel}
+                        </span>
+                      </td>
+
+                      {/* Weight Control */}
+                      <td className="py-2 px-3 align-middle whitespace-nowrap text-center">
+                        {isHard ? (
+                          <span className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
+                            Strict
+                          </span>
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5">
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              step="5"
+                              value={item.weight}
+                              disabled={item.is_locked}
+                              onChange={(e) => handleWeightChange(item, parseInt(e.target.value))}
+                              className="w-16 accent-indigo-600 cursor-pointer disabled:opacity-40"
+                            />
+                            <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 w-6 text-right">
+                              {item.weight}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Lock */}
+                      <td className="py-2 px-2.5 align-middle whitespace-nowrap text-center">
+                        <button
+                          onClick={() => handleToggleLock(item)}
+                          className={`p-1 rounded border text-xs font-bold transition-all cursor-pointer inline-flex items-center ${
+                            item.is_locked
+                              ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400'
+                          }`}
+                          title={item.is_locked ? 'Locked' : 'Unlocked'}
+                        >
+                          {item.is_locked ? <Lock className="w-3 h-3 text-amber-600" /> : <Unlock className="w-3 h-3" />}
+                        </button>
+                      </td>
+
+                      {/* Actions */}
+                      <td className="py-2 px-3 align-middle whitespace-nowrap text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => handleOpenEditModal(item)}
+                            className="p-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded cursor-pointer"
+                            title="Edit"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          {item.is_custom && (
+                            <button
+                              onClick={() => handleDeleteCustom(item)}
+                              className="p-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded cursor-pointer"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>
@@ -907,11 +1344,15 @@ export default function ConstraintsManagementPage() {
           </div>
         </div>
       ) : (
-        /* EXPANDED CARDS GRID VIEW */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        /* ==============================================================
+           3. EXPANDED CARDS GRID VIEW
+           ============================================================== */
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredConstraints.map((item) => {
             const isHard = item.type === 'HARD';
-            const hasParams = item.parameters && Object.keys(item.parameters).length > 0;
+            const paramPills = item.meta.formatParams
+              ? item.meta.formatParams(item.parameters || {})
+              : [];
 
             return (
               <div
@@ -920,16 +1361,16 @@ export default function ConstraintsManagementPage() {
                   !item.is_active
                     ? 'border-slate-200 dark:border-slate-800 opacity-60'
                     : isHard
-                    ? 'border-rose-200 dark:border-rose-900/40 hover:border-rose-300'
-                    : 'border-indigo-200 dark:border-indigo-900/40 hover:border-indigo-300'
+                    ? 'border-rose-200/80 dark:border-rose-900/40 hover:border-rose-300'
+                    : 'border-indigo-200/80 dark:border-indigo-900/40 hover:border-indigo-300'
                 }`}
               >
-                <div className="space-y-2.5">
-                  {/* Header Badges */}
-                  <div className="flex items-start justify-between gap-2">
+                <div className="space-y-2">
+                  {/* Card Header Badges */}
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span
-                        className={`font-mono text-xs font-black px-2.5 py-1 rounded-xl border ${
+                        className={`font-mono text-xs font-black px-2 py-0.5 rounded-lg border ${
                           isHard
                             ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
                             : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
@@ -939,60 +1380,68 @@ export default function ConstraintsManagementPage() {
                       </span>
 
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase border ${
                           isHard
                             ? 'bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
                             : 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
                         }`}
                       >
-                        {item.type}
+                        {isHard ? 'Strict' : 'Flexible'}
                       </span>
 
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-                        {item.category.replace(/_/g, ' ')}
+                      <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
+                        {item.meta.categoryLabel}
                       </span>
                     </div>
 
-                    {/* Lock Button */}
+                    {/* Lock */}
                     <button
                       onClick={() => handleToggleLock(item)}
-                      className={`p-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      className={`p-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
                         item.is_locked
                           ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
-                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 hover:bg-slate-200'
                       }`}
-                      title={item.is_locked ? 'Locked Rule. Click to unlock.' : 'Unlocked Rule. Click to lock.'}
                     >
-                      {item.is_locked ? (
-                        <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                      ) : (
-                        <Unlock className="w-3.5 h-3.5" />
-                      )}
+                      {item.is_locked ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <Unlock className="w-3.5 h-3.5" />}
                     </button>
                   </div>
 
                   {/* Title & Description */}
                   <div>
                     <h3 className="text-sm font-black text-slate-900 dark:text-white leading-snug">
-                      {item.name}
+                      {item.meta.friendlyName}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
-                      {item.description || 'Institutional constraint formulation.'}
+                      {item.meta.plainDescription}
                     </p>
                   </div>
+
+                  {/* Parameter Tags */}
+                  {paramPills.length > 0 && (
+                    <div className="flex items-center gap-1 flex-wrap pt-1">
+                      {paramPills.map((pill, idx) => (
+                        <span
+                          key={idx}
+                          className="text-[9px] font-medium bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700"
+                        >
+                          {pill.label}: <strong>{pill.value}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {/* Parameters & Controls */}
-                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                  {/* Weight Adjustment */}
-                  <div className="flex items-center justify-between gap-3 text-xs">
+                {/* Card Footer: Weight Slider & Active Toggle */}
+                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-500 font-bold">Weight:</span>
                     {isHard ? (
-                      <span className="font-mono text-xs font-black text-rose-600 dark:text-rose-400">
-                        {item.weight} (Hard)
+                      <span className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
+                        Strict (10,000)
                       </span>
                     ) : (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <input
                           type="range"
                           min="0"
@@ -1001,41 +1450,26 @@ export default function ConstraintsManagementPage() {
                           value={item.weight}
                           disabled={item.is_locked}
                           onChange={(e) => handleWeightChange(item, parseInt(e.target.value))}
-                          className="w-24 accent-indigo-600 cursor-pointer disabled:opacity-40"
+                          className="w-20 accent-indigo-600 cursor-pointer disabled:opacity-40"
                         />
-                        <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 w-6 text-right">
+                        <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 w-6 text-right">
                           {item.weight}
                         </span>
                       </div>
                     )}
                   </div>
 
-                  {/* Parameters Preview */}
-                  {hasParams && (
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {Object.entries(item.parameters).map(([k, v]) => (
-                        <span
-                          key={k}
-                          className="text-[10px] font-mono bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700"
-                        >
-                          {k}: <strong className="text-slate-800 dark:text-slate-200">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</strong>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Footer Actions */}
-                  <div className="flex items-center justify-between pt-2">
+                  <div className="flex items-center justify-between pt-1">
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => handleToggleActive(item)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                           item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                         }`}
                       >
                         <span
-                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                            item.is_active ? 'translate-x-4' : 'translate-x-0'
+                          className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                            item.is_active ? 'translate-x-3' : 'translate-x-0'
                           }`}
                         />
                       </button>
@@ -1044,17 +1478,17 @@ export default function ConstraintsManagementPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <button
                         onClick={() => handleOpenEditModal(item)}
-                        className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl transition-colors cursor-pointer"
+                        className="p-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
                       {item.is_custom && (
                         <button
                           onClick={() => handleDeleteCustom(item)}
-                          className="p-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-xl transition-colors cursor-pointer"
+                          className="p-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1073,11 +1507,14 @@ export default function ConstraintsManagementPage() {
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-xl w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
                 <span className="font-mono text-xs font-black px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                   {editingItem.code}
                 </span>
-                <h3 className="font-black text-base text-slate-900 dark:text-white">Edit Rule Specifications</h3>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900 dark:text-white">Edit Rule Specifications</h3>
+                  <span className="text-[11px] text-slate-400 font-medium">Configure weights, parameter payloads, and active status</span>
+                </div>
               </div>
               <button
                 onClick={() => setEditingItem(null)}
@@ -1087,7 +1524,7 @@ export default function ConstraintsManagementPage() {
               </button>
             </div>
 
-            <div className="space-y-3.5 text-xs">
+            <div className="space-y-3 text-xs">
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Rule Name</label>
                 <input
@@ -1099,7 +1536,7 @@ export default function ConstraintsManagementPage() {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description / Purpose</label>
                 <textarea
                   rows={2}
                   value={editingItem.description}
@@ -1120,7 +1557,7 @@ export default function ConstraintsManagementPage() {
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Category</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Category Code</label>
                   <input
                     type="text"
                     value={editingItem.category}
@@ -1180,7 +1617,7 @@ export default function ConstraintsManagementPage() {
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              <strong>{unlockConfirmItem.name}</strong> is currently protected as a locked institutional invariant. Unlocking allows modifying its penalty weight and active status in the solver.
+              <strong>{getRuleMetadata(unlockConfirmItem.code).friendlyName}</strong> is currently protected as a locked institutional invariant. Unlocking allows modifying its penalty weight and active status in the solver.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -1216,7 +1653,7 @@ export default function ConstraintsManagementPage() {
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              This will reset all 64 institutional rules in PostgreSQL to their factory weights, categories, parameters, and lock states. Any custom rules you added will remain untouched.
+              This will reset all 64 institutional rules in PostgreSQL to their factory weights, categories, parameters, and lock states. Custom rules you created will remain untouched.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -1250,7 +1687,7 @@ export default function ConstraintsManagementPage() {
                 <div className="p-1.5 bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 rounded-lg">
                   <Plus className="w-4 h-4" />
                 </div>
-                <h3 className="font-black text-base text-slate-900 dark:text-white">Add New Custom Constraint Rule</h3>
+                <h3 className="font-black text-sm text-slate-900 dark:text-white">Add New Custom Constraint Rule</h3>
               </div>
               <button
                 type="button"
@@ -1276,14 +1713,14 @@ export default function ConstraintsManagementPage() {
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Constraint Type</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Constraint Strictness</label>
                   <select
                     value={newRule.type}
                     onChange={(e) => setNewRule({ ...newRule, type: e.target.value as any })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white cursor-pointer"
                   >
-                    <option value="SOFT">SOFT (Weighted Penalty)</option>
-                    <option value="HARD">HARD (Zero Tolerance)</option>
+                    <option value="SOFT">SOFT (Weighted Quality Goal)</option>
+                    <option value="HARD">HARD (Zero-Tolerance Invariant)</option>
                   </select>
                 </div>
               </div>
@@ -1308,12 +1745,12 @@ export default function ConstraintsManagementPage() {
                     onChange={(e) => setNewRule({ ...newRule, category: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white cursor-pointer"
                   >
-                    <option value="TEMPORAL_LOCK">TEMPORAL_LOCK</option>
-                    <option value="FACULTY_WORKLOAD">FACULTY_WORKLOAD</option>
-                    <option value="SECTION_QUOTA">SECTION_QUOTA</option>
-                    <option value="ROOM_EXCLUSIVITY">ROOM_EXCLUSIVITY</option>
-                    <option value="BUILDING_TRANSIT">BUILDING_TRANSIT</option>
-                    <option value="CUSTOM">CUSTOM</option>
+                    <option value="TEMPORAL_LOCK">Daily Grid &amp; Schedule Locks</option>
+                    <option value="FACULTY_WORKLOAD">Faculty Workload Limits</option>
+                    <option value="SECTION_QUOTA">Student Quotas &amp; Curriculum</option>
+                    <option value="ROOM_EXCLUSIVITY">Venues &amp; Room Allocations</option>
+                    <option value="BUILDING_TRANSIT">Campus Walking &amp; Transit</option>
+                    <option value="CUSTOM">Custom Rule</option>
                   </select>
                 </div>
 
@@ -1329,10 +1766,10 @@ export default function ConstraintsManagementPage() {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description / Purpose</label>
                 <textarea
                   rows={2}
-                  placeholder="Explain why this rule exists and when it triggers..."
+                  placeholder="Explain what this rule does and why it is required..."
                   value={newRule.description}
                   onChange={(e) => setNewRule({ ...newRule, description: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
