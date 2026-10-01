@@ -114,7 +114,7 @@ class MissionSimulator:
         repair_res = await ToolRegistry.run_local_repair(
             db,
             session_id=session_id,
-            room_code=code_key if "room" in scenario or "lab" in scenario else None,
+            room_code=code_key if ("room" in scenario or "lab" in scenario or scenario == "capacity_surge") else None,
             faculty_name=code_key if scenario == "faculty_absence" else None,
             affected_sections=sections
         )
@@ -180,6 +180,7 @@ class MissionSimulator:
                 "stability_score": repair_res["stability_score"],
                 "risk_level": repair_res["risk_level"],
                 "hard_violations": repair_res.get("hard_violations", 0),
-                "entries": repair_res.get("entries", [])
+                "entries": repair_res.get("entries", []),
+                "original_entries": repair_res.get("original_entries", [])
             }
         }

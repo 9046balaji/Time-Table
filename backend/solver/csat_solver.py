@@ -1090,6 +1090,21 @@ class CPSATSolver:
         moved_entries = []
         displaced_sections = set()
 
+        import re
+        clean_fac_target = re.sub(r'[^A-Z0-9]', '', disrupted_fac_norm)
+        clean_room_target = re.sub(r'[^A-Z0-9]', '', disrupted_room_norm)
+
+        def matches_disruption(room_str: str, f_str: str) -> bool:
+            if clean_room_target:
+                clean_r = re.sub(r'[^A-Z0-9]', '', room_str)
+                if clean_room_target in clean_r or clean_r == clean_room_target:
+                    return True
+            if clean_fac_target:
+                clean_f = re.sub(r'[^A-Z0-9]', '', f_str)
+                if len(clean_fac_target) >= 4 and clean_fac_target in clean_f:
+                    return True
+            return False
+
         # Build index of occupied room-time cells by frozen entries
         occupied_cells = set()
         for e in current_entries:
@@ -1097,11 +1112,7 @@ class CPSATSolver:
             facs = e.get("faculty")
             fac_str = ", ".join(facs).upper() if isinstance(facs, list) else str(facs or "").upper()
 
-            is_disrupted = False
-            if disrupted_room_norm and room == disrupted_room_norm:
-                is_disrupted = True
-            if disrupted_fac_norm and disrupted_fac_norm in fac_str:
-                is_disrupted = True
+            is_disrupted = matches_disruption(room, fac_str)
 
             if not is_disrupted:
                 cell_key = (str(e.get("day")), int(e.get("period", 1)), room)
@@ -1114,11 +1125,7 @@ class CPSATSolver:
             facs = e.get("faculty")
             fac_str = ", ".join(facs).upper() if isinstance(facs, list) else str(facs or "").upper()
 
-            is_disrupted = False
-            if disrupted_room_norm and room == disrupted_room_norm:
-                is_disrupted = True
-            if disrupted_fac_norm and disrupted_fac_norm in fac_str:
-                is_disrupted = True
+            is_disrupted = matches_disruption(room, fac_str)
 
             if is_disrupted:
                 day = str(e.get("day", "MON"))
@@ -1168,11 +1175,7 @@ class CPSATSolver:
             facs = e.get("faculty")
             fac_str = ", ".join(facs).upper() if isinstance(facs, list) else str(facs or "").upper()
 
-            is_disrupted = False
-            if disrupted_room_norm and room == disrupted_room_norm:
-                is_disrupted = True
-            if disrupted_fac_norm and disrupted_fac_norm in fac_str:
-                is_disrupted = True
+            is_disrupted = matches_disruption(room, fac_str)
 
             if is_disrupted:
                 day = str(e.get("day", "MON"))
@@ -1248,6 +1251,9 @@ class CPSATSolver:
                 entry_copy["day"] = assigned_day
                 entry_copy["period"] = assigned_period
                 entry_copy["repair_stage"] = repair_stage
+                if clean_fac_target and clean_fac_target in re.sub(r'[^A-Z0-9]', '', fac_str):
+                    entry_copy["faculty"] = ["Dr. Eva Patel [Sub]"]
+                    entry_copy["faculty_candidates"] = ["Dr. Eva Patel [Sub]"]
                 moved_entries.append(entry_copy)
                 displaced_sections.add(sec)
 

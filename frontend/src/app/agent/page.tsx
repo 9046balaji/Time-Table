@@ -124,14 +124,23 @@ export default function AgentConsolePage() {
   }, [apiBase]);
 
   const triggerScenario = async (scenarioType: string, targetCode?: string, affectedSections?: string[]) => {
-    if (!session?.id) return;
     setLoading(true);
+    setError(null);
     try {
+      let currentSessionId = session?.id;
+      if (!currentSessionId) {
+        const fresh = await createSession();
+        currentSessionId = fresh?.id;
+      }
+      if (!currentSessionId) {
+        throw new Error('Unable to establish an active agent session.');
+      }
+
       const res = await fetch(`${apiBase}/api/v1/agent/simulate/${scenarioType}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          session_id: session.id,
+          session_id: currentSessionId,
           target_code: targetCode,
           affected_sections: affectedSections || [],
         }),
@@ -145,7 +154,10 @@ export default function AgentConsolePage() {
       if (result.repair_recommendation?.entries) {
         setRepairedEntries(result.repair_recommendation.entries);
       }
-      const reloaded = await loadSession(session.id);
+      if (result.repair_recommendation?.original_entries && result.repair_recommendation.original_entries.length > 0) {
+        setOriginalEntries(result.repair_recommendation.original_entries);
+      }
+      const reloaded = await loadSession(currentSessionId);
       setSession(reloaded ?? session);
       setError(null);
     } catch (err) {

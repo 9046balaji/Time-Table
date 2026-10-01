@@ -591,6 +591,7 @@ class ToolRegistry:
             "hard_violations": validation["hard_violations"],
             "has_clashes": validation["has_clashes"],
             "entries": repaired_entries,
+            "original_entries": original_entries,
             "execution_time_ms": elapsed_ms
         }
 
