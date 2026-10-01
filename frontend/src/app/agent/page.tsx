@@ -15,7 +15,6 @@ import { DiffView } from '@/components/agent/DiffView';
 import { MultiAgentSynthesisWorkspace } from '@/components/agent/MultiAgentSynthesisWorkspace';
 import { SubstituteDispatcherPanel } from '@/components/agent/SubstituteDispatcherPanel';
 import { ExamSchedulerPanel } from '@/components/agent/ExamSchedulerPanel';
-import { RoomTelemetryHeatmap } from '@/components/agent/RoomTelemetryHeatmap';
 import { ParetoExplorerPanel } from '@/components/agent/ParetoExplorerPanel';
 
 type AgentEvent = {
@@ -44,7 +43,7 @@ type AgentSession = {
 };
 
 export default function AgentConsolePage() {
-  type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'telemetry' | 'pareto' | 'calendar';
+  type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'pareto' | 'calendar';
   const [activeTab, setActiveTabState] = useState<AgentWorkspaceTab>(() =>
     getSavedState<AgentWorkspaceTab>('vfstr_agent_tab', 'tab', 'synthesis')
   );
@@ -427,10 +426,10 @@ export default function AgentConsolePage() {
               <div className="space-y-2">
                 <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
                   <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>RoomTelemetryAgent</span>
-                    <span className="text-[10px] text-blue-600 font-mono">IoT Edge</span>
+                    <span>VenueUtilizationAgent</span>
+                    <span className="text-[10px] text-blue-600 font-mono">Facilities</span>
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">SmartClass camera headcount & 1D Kalman filter (Q=0.1, R=5.0).</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Venue capacity fit, classroom sizing, and enrollment ratios.</p>
                 </div>
                 <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
                   <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
@@ -596,18 +595,6 @@ export default function AgentConsolePage() {
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab('telemetry')}
-          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'telemetry'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-          }`}
-        >
-          <Radio className="w-4 h-4" />
-          SmartClass IoT Telemetry
-        </button>
-        <button
-          type="button"
           onClick={() => setActiveTab('pareto')}
           className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
             activeTab === 'pareto'
@@ -753,12 +740,7 @@ export default function AgentConsolePage() {
         <ExamSchedulerPanel />
       )}
 
-      {/* Tab Panel 5: SmartClass IoT Telemetry */}
-      {activeTab === 'telemetry' && (
-        <RoomTelemetryHeatmap />
-      )}
-
-      {/* Tab Panel 6: Pareto Trade-offs */}
+      {/* Tab Panel 5: Pareto Trade-offs */}
       {activeTab === 'pareto' && (
         <ParetoExplorerPanel />
       )}
