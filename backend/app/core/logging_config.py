@@ -28,10 +28,23 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-# Determine Repo Root and Logs Directory
-_CURRENT_FILE = Path(__file__).resolve()
-# parents: [0]=core, [1]=app, [2]=backend, [3]=repo_root
-REPO_ROOT = _CURRENT_FILE.parents[3] if len(_CURRENT_FILE.parents) >= 4 else _CURRENT_FILE.parent
+# Determine Repo/App Root safely across both local and container environments
+def find_app_root() -> Path:
+    """Find the project or container root directory safely."""
+    curr = Path(__file__).resolve()
+    for p in curr.parents:
+        if (p / "start.py").exists() or (p / "docker-compose.yml").exists():
+            return p
+        if p.name == "app" and (p / "main.py").exists():
+            return p
+        if str(p) == "/app":
+            return p
+    if Path("/app").exists() and os.name != "nt":
+        return Path("/app")
+    return Path.cwd()
+
+
+REPO_ROOT = find_app_root()
 DEFAULT_LOG_DIR = REPO_ROOT / "logs"
 
 # Global references to current run's log files
@@ -42,12 +55,31 @@ _LOCK = threading.Lock()
 
 
 def get_log_dir() -> Path:
-    """Return the resolved Path for log files."""
+    """Return the resolved Path for log files with guaranteed write fallback."""
     env_dir = os.getenv("LOG_DIR")
     if env_dir:
         p = Path(env_dir)
-        return p if p.is_absolute() else REPO_ROOT / p
-    return DEFAULT_LOG_DIR
+        candidate = p if p.is_absolute() else find_app_root() / p
+    else:
+        candidate = find_app_root() / "logs"
+
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        # Test write permission
+        test_file = candidate / ".test_write"
+        test_file.touch()
+        test_file.unlink()
+        return candidate
+    except Exception:
+        fallback = Path("/tmp/logs") if os.name != "nt" else Path.cwd() / "logs"
+        try:
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback
+        except Exception:
+            import tempfile
+            temp_dir = Path(tempfile.gettempdir()) / "timetable_logs"
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            return temp_dir
 
 
 def get_current_log_file() -> Optional[Path]:

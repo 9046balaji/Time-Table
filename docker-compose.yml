@@ -128,6 +128,7 @@ services:
       - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      - LOG_DIR=/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -176,6 +177,7 @@ services:
       - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      - LOG_DIR=/app/logs
     depends_on:
       redis:
         condition: service_healthy

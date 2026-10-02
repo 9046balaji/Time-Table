@@ -46,7 +46,7 @@ RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -s /sbin/nologin -d /app appuser
 
 # Pre-create runtime directories with appuser permissions
-RUN mkdir -p /app/backend /app/data /app/models /app/time_table && \
+RUN mkdir -p /app/backend /app/data /app/models /app/time_table /app/logs && \
     chown -R appuser:appgroup /app
 
 # Copy virtual environment from builder stage
