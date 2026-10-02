@@ -14,7 +14,7 @@
 
 <p align="center">
   <b>Built for Vignan's Foundation for Science, Technology & Research (VFSTR)</b><br>
-  <i>Department of Applied Computer Science & Engineering (ACSE) · Vadlamudi, Guntur District, AP, India</i>
+  <i>Department of Advanced Computer Science & Engineering (ACSE) · Vadlamudi, Guntur District, AP, India</i>
 </p>
 
 [The Problem in Depth](#-the-problem-in-depth) •
@@ -34,15 +34,15 @@
 ## 📌 The Problem in Depth
 
 ### Background & Scale of the ACSE Department
-Vignan's Foundation for Science, Technology & Research (VFSTR) operates one of the largest engineering faculties in Andhra Pradesh. The Department of Applied Computer Science & Engineering (ACSE) comprises:
-* **44 to 60 Academic Sections** across 2nd, 3rd, and 4th years, spanning multiple specialized branches: Artificial Intelligence & Machine Learning (`AIML`), Computer Science (`CS`), Data Science (`DS`), Computer Science & Business Systems (`CSBS`), and Internet of Things (`IOT`).
+Vignan's Foundation for Science, Technology & Research (VFSTR) operates one of the largest engineering faculties in Andhra Pradesh. The Department of Advanced Computer Science & Engineering (ACSE) comprises:
+* **44 Academic Sections** across 2nd, 3rd, and 4th years, spanning multiple specialized branches: Artificial Intelligence & Machine Learning (`AIML`), Computer Science (`CS`), Data Science (`DS`), Computer Science & Business Systems (`CSBS`), and Internet of Things (`IOT`).
 * **~2,360+ Full-Time Students** requiring synchronized lecture, tutorial, practical lab, and self-directed study sessions.
-* **~80 to 160 Faculty Members** with varying academic ranks (Professors, Associate Professors, Assistant Professors) governed by strict institutional teaching workload caps.
-* **35 Physical Venues** consisting of traditional lecture halls, standard computer laboratories, and specialized high-capacity NVIDIA GPU labs (`AFTF-12`, `AFTF-13`, `AFTF-14`).
+* **~80 Faculty Members** with varying academic ranks (Professors, Associate Professors, Assistant Professors) governed by strict institutional teaching workload caps.
+* **39 Physical Venues** consisting of 24 traditional lecture halls, 12 standard computer laboratories, and 3 specialized high-capacity NVIDIA GPU labs (`AFTF-12`, `AFTF-13`, `AFTF-14`).
 * **48 Weekly Time Slots** per section: 6 instructional days (Monday through Saturday) with 8 distinct periods per day (P1 through P8), punctuated by mandatory morning breaks and lunch intervals.
 
 ### The Breakdown of Manual Scheduling
-Historically, departmental scheduling was conducted entirely through manual entry across multi-sheet Microsoft Excel workbooks. Due to the high combinatorial complexity ($35 \text{ rooms} \times 48 \text{ slots} \times 80 \text{ faculty} \times 44 \text{ sections} \approx 5.9 \times 10^6 \text{ possibilities}$), manual coordination collapsed under scale. 
+Historically, departmental scheduling was conducted entirely through manual entry across multi-sheet Microsoft Excel workbooks. Due to the high combinatorial complexity ($39 \text{ rooms} \times 48 \text{ slots} \times 80 \text{ faculty} \times 44 \text{ sections} \approx 6.6 \times 10^6 \text{ possibilities}$), manual coordination collapsed under scale. 
 
 Between July 10 and July 15, 2026, the department went through **5 emergency revisions in 5 days**:
 
@@ -88,7 +88,7 @@ The core scheduling engine leverages **Google OR-Tools CP-SAT**, an industrial c
 Let:
 * $\mathcal{S}$ be the set of sections ($\approx 44$).
 * $\mathcal{C}$ be the set of curriculum subjects / courses.
-* $\mathcal{R}$ be the set of physical and virtual rooms ($\approx 35$).
+* $\mathcal{R}$ be the set of physical and virtual rooms ($\approx 39$).
 * $\mathcal{T}$ be the set of weekly time slots ($6 \text{ days} \times 8 \text{ periods} = 48$).
 * $\mathcal{F}$ be the set of faculty members ($\approx 80$).
 
@@ -600,14 +600,14 @@ docker exec -it vfstr_backend python -m parser.excel_parser \
 ```
 
 ### Quality & Performance Metrics
-* **Unit & Integration Coverage**: 100% pass rate (**104 passed, 0 failed, 1 warning in 49.70s**).
+* **Automated Test Suite**: **413 test cases** collected across 63 test suites in `backend/tests/` running via Pytest.
 * **30-Endpoint Integration Audit**: Automated script `comprehensive_endpoint_audit.py` passes 30/30 production endpoints through the Nginx gateway with `200 OK`.
-* **Zero Clashes Guaranteed**: All generated CP-SAT timetables are mathematically proven to contain 0 room clashes, 0 faculty clashes, and 0 student cohort clashes.
+* **Zero Clashes**: Generated CP-SAT timetables eliminate 100% of hard constraints, achieving 0 room clashes, 0 faculty clashes, and 0 student cohort clashes on empirical department data.
 
 ---
 
 ## 👥 Institutional Leadership & Contributors
 
 * **Institution**: Vignan's Foundation for Science, Technology & Research (VFSTR)
-* **Department**: Department of Applied Computer Science & Engineering (ACSE)
+* **Department**: Department of Advanced Computer Science & Engineering (ACSE)
 * **Location**: Vadlamudi, Guntur District, Andhra Pradesh, India — 522213
