@@ -166,6 +166,12 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
             from app.models.faculty import Faculty
             from app.models.timetable_entry_faculty import TimetableEntryFaculty
 
+            from app.services.concurrency.advisory_lock_manager import AdvisoryLockManager
+            from app.services.cache.redis_cache_manager import RedisCacheManager
+            await AdvisoryLockManager.acquire_version_lock(db, version_id)
+            if sec_name:
+                await AdvisoryLockManager.acquire_multi_section_lock(db, [sec_name])
+
             # Find matching section & time slot
             sec_res = await db.execute(select(Section).where(Section.name == sec_name))
             sec_obj = sec_res.scalar_one_or_none()
@@ -177,6 +183,13 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
             if room_code:
                 rm_res = await db.execute(select(Room).where(Room.code == room_code))
                 rm_obj = rm_res.scalar_one_or_none()
+
+            from app.models.subject import Subject
+            clean_subj = subj_code.split("(")[0].strip()
+            sub_res = await db.execute(
+                select(Subject).where((Subject.code == clean_subj) | (Subject.code == subj_code))
+            )
+            sub_obj = sub_res.scalar_one_or_none()
 
             entry_obj = None
             if entry_id and str(entry_id).isdigit():
@@ -203,6 +216,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
             if entry_obj:
                 if req.get("subject_code"):
                     entry_obj.raw_subject_text = subj_code
+                    entry_obj.subject_id = sub_obj.id if sub_obj else entry_obj.subject_id
                     entry_obj.entry_type = "P" if "(P)" in subj_code else ("T" if "(T)" in subj_code else "L")
                 if req.get("room_code") is not None:
                     entry_obj.raw_room_text = room_code
@@ -215,6 +229,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                 entry_obj = TimetableEntry(
                     timetable_version_id=version_id,
                     section_id=sec_obj.id,
+                    subject_id=sub_obj.id if sub_obj else None,
                     time_slot_id=ts_obj.id,
                     room_id=rm_obj.id if rm_obj else None,
                     raw_subject_text=subj_code,
@@ -269,6 +284,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                 }
 
             await db.commit()
+            await RedisCacheManager.invalidate_version_cache(version_id)
         except Exception as ex:
             await db.rollback()
             import logging
@@ -308,6 +324,8 @@ async def delete_timetable_slot(
     from sqlalchemy import select, delete
     from app.models.timetable import TimetableEntry
     from app.models.timetable_entry_faculty import TimetableEntryFaculty
+    from app.services.concurrency.advisory_lock_manager import AdvisoryLockManager
+    from app.services.cache.redis_cache_manager import RedisCacheManager
 
     try:
         entry_res = await db.execute(
@@ -320,12 +338,16 @@ async def delete_timetable_slot(
     if entry is None:
         raise HTTPException(status_code=404, detail=f"Slot {entry_id} not found.")
 
+    v_id = entry.timetable_version_id or version_id
+
     try:
+        await AdvisoryLockManager.acquire_version_lock(db, v_id)
         await db.execute(
             delete(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id == entry_id)
         )
         await db.delete(entry)
         await db.commit()
+        await RedisCacheManager.invalidate_version_cache(v_id)
     except Exception as ex:
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to delete slot {entry_id}: {ex}")

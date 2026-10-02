@@ -462,7 +462,7 @@ export default function SchedulePage() {
       }
 
       // Persist Validated Slot Assignment to Backend with full metadata preserved
-      timetableApi.updateSlot({
+      const updateRes = await timetableApi.updateSlot({
         entry_id: draggedEntryId,
         version_id: selectedVersionId,
         day: targetDay,
@@ -471,7 +471,21 @@ export default function SchedulePage() {
         subject_code: targetEntry.subjectCode,
         room_code: targetEntry.roomCode,
         faculty_names: facNames,
-      }).catch(() => null);
+      });
+
+      if (updateRes?.data && (updateRes.data.success === false || updateRes.data.status === "conflict")) {
+        // Rollback Optimistic Change on Conflict
+        setEntries((prevEntries) => {
+          const idx = prevEntries.findIndex((e) => e.id === draggedEntryId);
+          if (idx === -1) return prevEntries;
+          const reverted = [...prevEntries];
+          reverted[idx] = { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: updateRes.data.message };
+          return reverted;
+        });
+        setToastMessage(`⚠️ Cannot move: ${updateRes.data.message || "Conflict detected with another room or faculty"}. Changes rolled back!`);
+        setTimeout(() => setToastMessage(null), 5000);
+        return;
+      }
 
       setLastSwapHistory({
         slotId: draggedEntryId,
@@ -480,6 +494,14 @@ export default function SchedulePage() {
         toDay: targetDay,
         toPeriod: targetPeriod
       });
+
+      // Synchronize allVersionSlots in background to keep Inspector and Compare up-to-date
+      timetableApi.getTimetable(selectedVersionId, 'ALL')
+        .then((res) => {
+          const rawSlots = res.data.slots || res.data.entries || (Array.isArray(res.data) ? res.data : []);
+          setAllVersionSlots(rawSlots);
+        })
+        .catch(() => {});
 
       setToastMessage(`✅ Successfully moved ${targetEntry.subjectCode} to ${targetDay} Period ${targetPeriod}.`);
       setTimeout(() => setToastMessage(null), 4000);
@@ -492,7 +514,7 @@ export default function SchedulePage() {
         reverted[idx] = { ...targetEntry, day: oldDay, period: oldPeriod };
         return reverted;
       });
-      setToastMessage(`❌ Error saving slot move. Changes rolled back.`);
+      setToastMessage(`❌ Error saving slot move: ${(err as any)?.response?.data?.detail || "Changes rolled back."}`);
       setTimeout(() => setToastMessage(null), 4000);
     }
   };
@@ -617,18 +639,33 @@ export default function SchedulePage() {
 
   const handleSaveSlotModal = async (updatedData: any) => {
     try {
-      await timetableApi.updateSlot(updatedData);
+      const res = await timetableApi.updateSlot(updatedData);
+      if (res?.data && (res.data.success === false || res.data.status === "conflict")) {
+        setToastMessage(`⚠️ ${res.data.message || "Failed to update slot due to room/faculty conflict"}`);
+        setTimeout(() => setToastMessage(null), 5000);
+        return;
+      }
       setToastMessage(`Updated slot for ${updatedData.section_name} on ${updatedData.day} Period ${updatedData.period}`);
       setTimeout(() => setToastMessage(null), 4000);
 
-      // Refresh slots
+      // Refresh slots for current section
       const targetSecName = mode === 'stack' ? 'ALL' : selectedSection;
-      const res = await timetableApi.getTimetable(selectedVersionId, targetSecName);
-      const rawSlots = res.data.slots || res.data.entries || [];
+      const refRes = await timetableApi.getTimetable(selectedVersionId, targetSecName);
+      const rawSlots = refRes.data.slots || refRes.data.entries || [];
       setCohortAllSlots(rawSlots);
       setEntries(mapRawSlotsToSlotEntries(rawSlots));
+
+      // Refresh global version slots for Inspector
+      timetableApi.getTimetable(selectedVersionId, 'ALL')
+        .then((allRes) => {
+          const allRaw = allRes.data.slots || allRes.data.entries || (Array.isArray(allRes.data) ? allRes.data : []);
+          setAllVersionSlots(allRaw);
+        })
+        .catch(() => {});
     } catch (err) {
       console.error("Failed to update slot:", err);
+      setToastMessage(`❌ Failed to update slot: ${(err as any)?.response?.data?.detail || "Network/Server Error"}`);
+      setTimeout(() => setToastMessage(null), 5000);
     }
   };
 
@@ -642,6 +679,7 @@ export default function SchedulePage() {
     }
     setEntries(prev => prev.filter(e => e.id !== entryId));
     setCohortAllSlots(prev => prev.filter(e => String(e.id) !== String(entryId)));
+    setAllVersionSlots(prev => prev.filter((e: any) => String(e.id) !== String(entryId)));
     setToastMessage("Slot assignment cleared.");
     setTimeout(() => setToastMessage(null), 4000);
   };

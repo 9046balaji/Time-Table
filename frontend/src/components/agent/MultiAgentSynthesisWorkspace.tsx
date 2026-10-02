@@ -34,8 +34,10 @@ import {
   Radio,
   Download
 } from 'lucide-react';
-import { getApiBaseUrl } from '@/lib/api';
+import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
+import { SlotEditorModal } from '@/components/timetable/SlotEditorModal';
+import { Faculty, Room, Subject } from '@/lib/types';
 
 
 type AgentVoteInfo = {
@@ -87,6 +89,13 @@ export function MultiAgentSynthesisWorkspace({
   const [userDirective, setUserDirective] = useState<string>('');
   const [activePreviewSection, setActivePreviewSection] = useState<string>('');
 
+  const [editingSlot, setEditingSlot] = useState<SlotEntry | null>(null);
+  const [isSlotEditorOpen, setIsSlotEditorOpen] = useState(false);
+  const [facultyList, setFacultyList] = useState<Faculty[]>([]);
+  const [roomList, setRoomList] = useState<Room[]>([]);
+  const [subjectList, setSubjectList] = useState<Subject[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
 
   const [auditData, setAuditData] = useState<{
     status: string;
@@ -134,6 +143,24 @@ export function MultiAgentSynthesisWorkspace({
     }
     loadVersions();
   }, [apiBase, versionId, activeVersionId]);
+
+  // Load rooms, subjects, faculty for interactive slot editing
+  useEffect(() => {
+    timetableApi.getFaculty().then((res) => {
+      const facs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
+      setFacultyList(facs);
+    }).catch(() => setFacultyList([]));
+
+    timetableApi.getRooms().then((res) => {
+      const rms = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
+      setRoomList(rms);
+    }).catch(() => setRoomList([]));
+
+    timetableApi.getSubjects().then((res) => {
+      const subs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
+      setSubjectList(subs);
+    }).catch(() => setSubjectList([]));
+  }, []);
 
   // Real-time Laya System 1 Intent & Risk Analysis
   const layaAnalysis = useMemo(() => {
@@ -315,6 +342,92 @@ export function MultiAgentSynthesisWorkspace({
         };
       });
   }, [activePreviewSection, previewEntries]);
+
+  // Interactive Grid Editing Handlers
+  const handleCellClick = (slot: SlotEntry) => {
+    setEditingSlot(slot);
+    setIsSlotEditorOpen(true);
+  };
+
+  const handleSaveSlotModal = (updatedData: any) => {
+    setPreviewEntries((prev) => {
+      const cleanSection = (updatedData.section_name || activePreviewSection || '').replace(/[\s\-]/g, '').toUpperCase();
+      let matched = false;
+      const updated = prev.map((entry) => {
+        const entrySec = (entry.section || entry.sectionName || '').replace(/[\s\-]/g, '').toUpperCase();
+        const matchesId = entry.id && updatedData.entry_id && String(entry.id) === String(updatedData.entry_id);
+        const matchesCoord = (entrySec === cleanSection) && 
+          (String(entry.day).toUpperCase().slice(0, 3) === String(updatedData.day).toUpperCase().slice(0, 3)) && 
+          (Number(entry.period) === Number(updatedData.period));
+        if (matchesId || matchesCoord) {
+          matched = true;
+          return {
+            ...entry,
+            id: entry.id || `custom_${Date.now()}`,
+            section: updatedData.section_name || activePreviewSection,
+            day: updatedData.day,
+            period: updatedData.period,
+            subject: updatedData.subject_code,
+            subjectCode: updatedData.subject_code,
+            room: updatedData.room_code,
+            roomCode: updatedData.room_code,
+            faculty: updatedData.faculty_names,
+            facultyNames: updatedData.faculty_names,
+            facultyName: updatedData.faculty_names?.[0] || '',
+            entry_type: updatedData.entry_type || entry.entry_type || 'L',
+          };
+        }
+        return entry;
+      });
+
+      if (!matched) {
+        updated.push({
+          id: `custom_${Date.now()}`,
+          section: updatedData.section_name || activePreviewSection,
+          day: updatedData.day,
+          period: updatedData.period,
+          subject: updatedData.subject_code,
+          subjectCode: updatedData.subject_code,
+          room: updatedData.room_code,
+          roomCode: updatedData.room_code,
+          faculty: updatedData.faculty_names,
+          facultyNames: updatedData.faculty_names,
+          facultyName: updatedData.faculty_names?.[0] || '',
+          entry_type: updatedData.entry_type || 'L',
+        });
+      }
+      return updated;
+    });
+
+    setToastMessage(`Updated slot for ${updatedData.section_name || activePreviewSection} on ${updatedData.day} Period ${updatedData.period}`);
+    setTimeout(() => setToastMessage(null), 4000);
+    setIsSlotEditorOpen(false);
+    setEditingSlot(null);
+  };
+
+  const handleDeleteSlotModal = (entryId: string) => {
+    setPreviewEntries((prev) => prev.filter((e) => String(e.id) !== String(entryId)));
+    setToastMessage("Slot removed from synthesis preview.");
+    setTimeout(() => setToastMessage(null), 4000);
+    setIsSlotEditorOpen(false);
+    setEditingSlot(null);
+  };
+
+  const handleSlotSwap = (draggedEntryId: string, targetDay: string, targetPeriod: number) => {
+    setPreviewEntries((prev) => {
+      const idx = prev.findIndex((e) => String(e.id) === String(draggedEntryId));
+      if (idx === -1) return prev;
+      const updated = [...prev];
+      updated[idx] = {
+        ...updated[idx],
+        day: targetDay,
+        period: targetPeriod,
+      };
+      return updated;
+    });
+    setToastMessage(`Moved slot to ${targetDay} Period ${targetPeriod}`);
+    setTimeout(() => setToastMessage(null), 4000);
+  };
 
   // 7 Specialized Agent Definitions
   const agentCards = [
@@ -807,6 +920,8 @@ export function MultiAgentSynthesisWorkspace({
         <TimetableGrid
           sectionName={activePreviewSection || 'II AIML A'}
           entries={mappedEntries}
+          onSlotSwap={handleSlotSwap}
+          onCellClick={handleCellClick}
           showDownloadBtn={true}
           hideHeader={true}
         />
@@ -901,6 +1016,34 @@ export function MultiAgentSynthesisWorkspace({
           </div>
         </div>
       )}
+
+      {/* Floating Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-bottom-5 duration-300">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="text-xs font-semibold">{toastMessage}</span>
+          <button onClick={() => setToastMessage(null)} className="text-slate-400 hover:text-white text-xs font-bold ml-1">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Interactive Slot Editor Modal */}
+      <SlotEditorModal
+        isOpen={isSlotEditorOpen}
+        onClose={() => {
+          setIsSlotEditorOpen(false);
+          setEditingSlot(null);
+        }}
+        slot={editingSlot}
+        versionId={activeVersionId}
+        sectionsList={availableSections.all_sections}
+        roomList={roomList}
+        subjectList={subjectList}
+        facultyList={facultyList}
+        onSaveSlot={handleSaveSlotModal}
+        onDeleteSlot={handleDeleteSlotModal}
+      />
     </div>
   );
 }

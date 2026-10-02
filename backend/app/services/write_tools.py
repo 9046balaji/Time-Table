@@ -21,6 +21,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.agent import AgentSession
 from app.models.faculty import Faculty
 from app.models.room import Room
 from app.models.section import Section
@@ -86,7 +87,7 @@ async def apply_timetable_change(
     db: AsyncSession,
     session_id: int,
     entries: List[Dict[str, Any]],
-    version_id: int = 5,
+    version_id: Optional[int] = None,
     reason: str = "agent_repair",
 ) -> Dict[str, Any]:
     """
@@ -100,6 +101,16 @@ async def apply_timetable_change(
     started = time.time()
     if not entries:
         raise ValueError("No entries supplied to apply_timetable_change")
+
+    if version_id is None:
+        s_res = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        sess = s_res.scalar_one_or_none()
+        if sess and sess.context and sess.context.get("version_id"):
+            version_id = int(sess.context["version_id"])
+        else:
+            v_res = await db.execute(select(TimetableVersion.id).where(TimetableVersion.is_current == True).limit(1))
+            active_v = v_res.scalar_one_or_none()
+            version_id = active_v or 5
 
     before = await TimetableService.get_version_timetable(
         db, version_id=version_id, section_name="ALL"
@@ -167,6 +178,16 @@ async def apply_timetable_change(
         if room_id is not None:
             row.room_id = room_id
         row.raw_room_text = str(entry.get("room") or "")
+
+        sub_raw = entry.get("subject")
+        if sub_raw:
+            clean_sub = str(sub_raw).split("(")[0].strip()
+            sub_id = maps["subjects"].get(normalize_code(sub_raw)) or maps["subjects"].get(normalize_code(clean_sub))
+            if sub_id is not None:
+                row.subject_id = sub_id
+            row.raw_subject_text = str(sub_raw)
+        if entry.get("entry_type"):
+            row.entry_type = str(entry.get("entry_type"))
 
         # Faculty sync if present in candidate entry
         new_fac_ids: Optional[List[int]] = None
@@ -547,6 +568,7 @@ async def assign_faculty_to_entry(
         )
 
     await db.commit()
+    await RedisCacheManager.invalidate_version_cache(row.timetable_version_id)
     await ToolRegistry.log_action(
         db,
         session_id,
@@ -587,6 +609,9 @@ async def create_timetable_entry(
     room_id = maps["rooms"].get(normalize_code(room))
     if room_id is None:
         raise ValueError(f"Unknown room: {room}")
+
+    clean_subj = subject.split("(")[0].strip()
+    subject_id = maps["subjects"].get(normalize_code(subject)) or maps["subjects"].get(normalize_code(clean_subj))
 
     faculty_ids = list(faculty_ids or [])
     faculty_names: List[str] = []
@@ -629,7 +654,7 @@ async def create_timetable_entry(
     row = TimetableEntry(
         timetable_version_id=version_id,
         section_id=section_id,
-        subject_id=maps["subjects"].get(normalize_code(subject)),
+        subject_id=subject_id,
         room_id=room_id,
         time_slot_id=slot_id,
         faculty_ids=faculty_ids,
@@ -652,6 +677,7 @@ async def create_timetable_entry(
 
     await db.commit()
     await db.refresh(row)
+    await RedisCacheManager.invalidate_version_cache(version_id)
     await ToolRegistry.log_action(
         db,
         session_id,
@@ -712,6 +738,7 @@ async def delete_timetable_entry(
         await db.delete(ef)
     await db.delete(row)
     await db.commit()
+    await RedisCacheManager.invalidate_version_cache(version_id)
 
     await ToolRegistry.log_action(
         db,

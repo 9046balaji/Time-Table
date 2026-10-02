@@ -199,9 +199,22 @@ export default function AgentConsolePage() {
             : 'Rejected: rollback requested to preserve pre-disruption snapshot.',
         }),
       });
-      if (!res.ok) throw new Error('Repair decision failed');
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.detail || 'Repair decision failed');
+      }
+      const data = await res.json();
+      const applyError = data.payload?.apply_error;
+      if (applyError) {
+        throw new Error(`Repair refused by validator: ${applyError}`);
+      }
+      if (decision === 'approved' && repairedEntries.length > 0) {
+        setOriginalEntries(repairedEntries);
+        setRepairedEntries([]);
+      }
       const reloaded = await loadSession(session.id);
       setSession(reloaded ?? session);
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Decision failed');
     } finally {
