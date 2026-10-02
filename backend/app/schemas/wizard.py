@@ -46,6 +46,9 @@ class WorkingVersionSummary(BaseModel):
     total_entries: int = 0
     is_current: bool = False
     notes: Optional[str] = None
+    created_at_ist: Optional[str] = Field(None, description="Version creation date & time in Indian 12-hour format")
+    updated_at_ist: Optional[str] = Field(None, description="Version last update date & time in Indian 12-hour format")
+    section_timestamps: Dict[str, str] = Field(default_factory=dict, description="Map of section name to Indian 12-hour creation timestamp")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -61,13 +64,19 @@ class WizardGenerationResponse(BaseModel):
     generation_mode: str = Field("incremental", description="Generation mode used: 'incremental' or 'fresh'")
     locked_sections_count: int = Field(0, description="Number of previously scheduled sections protected against clashes")
     locked_sections: List[str] = Field(default_factory=list, description="Names of previously scheduled sections locked")
+    locked_sections_info: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Detailed info of locked sections with slots and creation timestamps")
     newly_scheduled_sections: List[str] = Field(default_factory=list, description="Sections newly scheduled in this run")
     total_version_sections: int = Field(0, description="Total sections present in the updated timetable version")
     laya_hints_count: Optional[int] = Field(None, description="Number of warm hints injected by Laya System 1 model")
+    created_at_ist: Optional[str] = Field(None, description="Generation run timestamp in Indian 12-hour format")
+    version_created_at_ist: Optional[str] = Field(None, description="Target timetable version creation timestamp in Indian 12-hour format")
+    version_updated_at_ist: Optional[str] = Field(None, description="Target timetable version last update timestamp in Indian 12-hour format")
+    section_timestamps: Optional[Dict[str, str]] = Field(default_factory=dict, description="Per-section Indian 12-hour creation timestamps under this version")
     agent_audit: Optional[Dict[str, Any]] = Field(None, description="15-Agent Consensus Audit summary")
     excel_file_name: Optional[str] = Field(None, description="Generated production Excel file name")
     executive_synthesis: Optional[Dict[str, Any]] = Field(None, description="Explainable AI executive synthesis fusing 7-agent consensus, diurnal rhythm, and compliance certification")
     entries: List[Dict[str, Any]]
 
     model_config = ConfigDict(from_attributes=True)
+
 

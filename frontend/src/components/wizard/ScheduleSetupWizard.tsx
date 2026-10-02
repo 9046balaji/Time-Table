@@ -16,6 +16,7 @@ import {
 } from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
 import { getSavedState, saveState } from "@/lib/persistence";
+import { formatIndian12Hour } from "@/lib/dateUtils";
 import Link from "next/link";
 
 interface ScheduleSetupWizardProps {
@@ -625,15 +626,28 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                     </span>
                     {result.generation_mode === "incremental" && (
                       <span className="px-2 py-0.5 rounded-full bg-blue-200 dark:bg-blue-800 text-blue-900 dark:text-blue-100 text-[10px] font-extrabold uppercase tracking-wider">
-                        Incremental Lock Active
+                        Appended to Locked V#{result.version_id}
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
-                    {result.entries_count ?? 0} teaching slots scheduled across {selectedSections.length} section{selectedSections.length !== 1 ? "s" : ""}
-                    {result.locked_sections_count ? ` · ${result.locked_sections_count} preserved` : ""}
-                    {result.runtime_seconds ? ` · Solved in ${result.runtime_seconds}s` : ""}
-                    {result.version_id ? ` · Live Version #${result.version_id}` : ""}
+                  <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-1 space-y-0.5">
+                    <div>
+                      {result.entries_count ?? 0} teaching slots scheduled across {selectedSections.length} section{selectedSections.length !== 1 ? "s" : ""}
+                      {result.locked_sections_count ? ` · ${result.locked_sections_count} locked section(s) preserved` : ""}
+                      {result.runtime_seconds ? ` · Solved in ${result.runtime_seconds}s` : ""}
+                      {result.version_id ? ` · Live Version #${result.version_id}` : ""}
+                    </div>
+                    {(result.created_at_ist || result.version_created_at_ist) && (
+                      <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-900 dark:text-emerald-200 pt-0.5">
+                        <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span>Created: {formatIndian12Hour(result.created_at_ist || result.version_created_at_ist)} IST</span>
+                        {result.locked_sections_count ? (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 opacity-90">
+                            (Preserved {result.locked_sections_count} sections under same locked version)
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -776,10 +790,18 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               </span>
             </div>
             {workingVersion?.version_id ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                <Check className="w-2.5 h-2.5" />
-                V#{workingVersion.version_id}
-              </span>
+              <div className="flex flex-col items-end gap-0.5">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <Check className="w-2.5 h-2.5" />
+                  V#{workingVersion.version_id} ({workingVersion.version_label || "Draft"})
+                </span>
+                {workingVersion.created_at_ist && (
+                  <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                    <Clock className="w-2.5 h-2.5 text-blue-500 shrink-0" />
+                    {formatIndian12Hour(workingVersion.created_at_ist, false)}
+                  </span>
+                )}
+              </div>
             ) : (
               <span className="text-[10px] text-slate-400">No active version</span>
             )}
@@ -815,17 +837,28 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               </button>
 
               {showScheduledList && (
-                <div className="mt-2 flex flex-wrap gap-1 max-h-32 overflow-y-auto pr-1">
-                  {workingVersion?.scheduled_sections?.map((item) => (
-                    <span
-                      key={item.name}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                    >
-                      <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
-                      <span>{item.name}</span>
-                      <span className="text-[9px] text-emerald-600 opacity-80">({item.slots_count ?? item.slots ?? 0}s)</span>
-                    </span>
-                  ))}
+                <div className="mt-2 space-y-1 max-h-48 overflow-y-auto pr-1">
+                  {workingVersion?.scheduled_sections?.map((item) => {
+                    const secTs = item.created_at_ist || workingVersion?.section_timestamps?.[item.name] || workingVersion?.created_at_ist;
+                    return (
+                      <div
+                        key={item.name}
+                        className="flex items-center justify-between p-1.5 rounded-lg text-[10px] font-semibold bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/80"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                          <span className="font-bold">{item.name}</span>
+                          <span className="text-[9px] text-emerald-600 dark:text-emerald-400 opacity-80">({item.slots_count ?? item.slots ?? 0}s)</span>
+                        </div>
+                        {secTs && (
+                          <span className="flex items-center gap-1 text-[9px] font-mono text-emerald-700 dark:text-emerald-300 bg-white/80 dark:bg-slate-900/80 px-1.5 py-0.5 rounded border border-emerald-300/40 dark:border-emerald-700/40">
+                            <Clock className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                            {formatIndian12Hour(secTs, false)}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -875,14 +908,14 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               <div className="flex items-center justify-between gap-1 mb-1">
                 <div className="flex items-center gap-1.5 font-black text-xs text-slate-900 dark:text-white">
                   <Lock className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Incremental Mode</span>
+                  <span>Incremental Mode (Lock &amp; Append)</span>
                 </div>
                 <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  0 Clashes
+                  Zero Clashes
                 </span>
               </div>
               <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-normal">
-                Locks {scheduledCount} existing section(s) in V#{workingVersion?.version_id ?? 72}. Reserves rooms/teachers to guarantee zero room or faculty clashes.
+                Locks all {scheduledCount} previously scheduled section(s) in V#{workingVersion?.version_id ?? 72} at their exact slots, rooms, and faculty. Generates the new sections around them with ZERO clashes and appends them to this locked version. Each section retains its own recorded creation timestamp.
               </p>
               {generationMode === "incremental" && (
                 <label className="mt-2 pt-2 border-t border-blue-200/60 dark:border-blue-800/60 flex items-center gap-2 text-[10px] font-bold text-blue-800 dark:text-blue-300 cursor-pointer">
@@ -909,14 +942,14 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               <div className="flex items-center justify-between gap-1 mb-1">
                 <div className="flex items-center gap-1.5 font-black text-xs text-slate-900 dark:text-white">
                   <Layers className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Fresh Timetable</span>
+                  <span>Fresh Timetable (New Version)</span>
                 </div>
                 <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
                   Clean Slate
                 </span>
               </div>
               <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-normal">
-                Generates a completely independent new version from scratch. Recommended for initial setup or total redesign.
+                Generates a completely independent new timetable version from scratch with a new version number. Existing versions remain untouched.
               </p>
             </div>
           </div>

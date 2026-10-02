@@ -1,0 +1,47 @@
+from datetime import datetime, timezone, timedelta, date
+from typing import Optional, Union
+
+# Indian Standard Time (UTC+05:30)
+IST_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+
+
+def now_ist() -> datetime:
+    """Return the current datetime in Indian Standard Time (IST)."""
+    return datetime.now(IST_TIMEZONE)
+
+
+def format_indian_12h(
+    dt: Optional[Union[datetime, date]], 
+    include_tz: bool = False
+) -> Optional[str]:
+    """
+    Format a datetime object into Indian 12-hour format:
+    e.g., '02-10-2026, 09:24:55 PM' (or '... PM IST' if include_tz=True).
+    Handles naive datetimes (assumed UTC) and timezone-aware datetimes cleanly.
+    """
+    if dt is None:
+        return None
+    if isinstance(dt, date) and not isinstance(dt, datetime):
+        return dt.strftime("%d-%m-%Y")
+    
+    # If naive datetime, assume UTC
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    
+    ist_dt = dt.astimezone(IST_TIMEZONE)
+    tz_suffix = " IST" if include_tz else ""
+    return ist_dt.strftime(f"%d-%m-%Y, %I:%M:%S %p{tz_suffix}")
+
+
+def format_indian_date(dt: Optional[Union[datetime, date]]) -> Optional[str]:
+    """
+    Format a date or datetime object into Indian date format:
+    e.g., '02-10-2026'.
+    """
+    if dt is None:
+        return None
+    if isinstance(dt, datetime):
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(IST_TIMEZONE).strftime("%d-%m-%Y")
+    return dt.strftime("%d-%m-%Y")

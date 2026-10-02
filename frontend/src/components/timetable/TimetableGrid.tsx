@@ -35,6 +35,7 @@ import {
   FileSpreadsheet
 } from "lucide-react";
 import { VfstrLogo } from "@/components/ui/VfstrLogo";
+import { formatIndian12Hour } from "@/lib/dateUtils";
 import { TimetableToolbar } from "./TimetableToolbar";
 import { TimetableRoster, SubjectEntry } from "./TimetableRoster";
 export type { SubjectEntry };
@@ -256,6 +257,20 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
   const [showRoster, setShowRoster] = useState<boolean>(true);
   const [selectedSlot, setSelectedSlot] = useState<SlotEntry | null>(null);
   const [highlightSubject, setHighlightSubject] = useState<string | null>(null);
+
+  const currentVersion = useMemo(() => {
+    if (!versions || !selectedVersionId) return null;
+    return versions.find((v) => v.id === selectedVersionId);
+  }, [versions, selectedVersionId]);
+
+  const createdTimeDisplay = useMemo(() => {
+    const firstEntryCreated = entries && entries.length > 0 ? (entries[0] as any).created_at_ist : null;
+    if (firstEntryCreated) return formatIndian12Hour(firstEntryCreated);
+    if (currentVersion?.created_at_ist) return formatIndian12Hour(currentVersion.created_at_ist);
+    if (currentVersion?.created_at) return formatIndian12Hour(currentVersion.created_at);
+    if (currentVersion?.effective_date) return currentVersion.effective_date;
+    return null;
+  }, [entries, currentVersion]);
 
   const slotMap = useMemo(() => {
     const map = new Map<string, SlotEntry>();
@@ -584,6 +599,12 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                   ACTIVE
                 </span>
+                {createdTimeDisplay && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/10 text-indigo-200 border border-white/15 flex items-center gap-1.5 shadow-2xs" title="Schedule Creation Timestamp (IST)">
+                    <Clock className="w-3 h-3 text-indigo-300 shrink-0" />
+                    <span>Created: <strong>{createdTimeDisplay}</strong></span>
+                  </span>
+                )}
               </div>
             </div>
           </div>

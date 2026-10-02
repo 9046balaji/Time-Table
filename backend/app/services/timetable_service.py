@@ -103,8 +103,15 @@ class TimetableService:
 
         result = []
         actual_v_id = await TimetableService._resolve_version_id(db, version_id)
+        v_obj = None
+        section_timestamps: Dict[str, str] = {}
         if db is not None and actual_v_id is not None:
             try:
+                from app.models.timetable import TimetableVersion
+                from app.core.datetime_utils import format_indian_12h
+                v_res = await db.execute(select(TimetableVersion).where(TimetableVersion.id == actual_v_id))
+                v_obj = v_res.scalar_one_or_none()
+
                 stmt = select(TimetableEntry)\
                     .options(
                         selectinload(TimetableEntry.section),
@@ -139,6 +146,10 @@ class TimetableService:
                         fac_ids = e.faculty_ids if isinstance(e.faculty_ids, list) else []
                         fac_names = [faculty_names_by_id[fid] for fid in fac_ids if fid in faculty_names_by_id]
 
+                    c_ist = format_indian_12h(getattr(e, "created_at", None))
+                    if c_ist and sec_name not in section_timestamps:
+                        section_timestamps[sec_name] = c_ist
+
                     result.append({
                         "id": e.id,
                         "section": sec_name,
@@ -148,7 +159,8 @@ class TimetableService:
                         "room": room_val,
                         "faculty": fac_names,
                         "entry_type": e.entry_type or "L",
-                        "span_periods": e.span_periods or 1
+                        "span_periods": e.span_periods or 1,
+                        "created_at_ist": c_ist
                     })
             except Exception as ex:
                 logger.exception("get_version_timetable DB read failed for version %s: %s", version_id, ex)
@@ -159,10 +171,19 @@ class TimetableService:
             seed = get_seed_data()
             result = list(seed.get("entries", []))
 
+        from app.core.datetime_utils import format_indian_12h
+        created_at_ist = format_indian_12h(getattr(v_obj, "created_at", None)) if v_obj else None
+        updated_at_ist = format_indian_12h(getattr(v_obj, "updated_at", None)) if v_obj else None
+        version_label = getattr(v_obj, "version_label", f"V{version_id}")
+
         # Always warm full version cache in Redis so all sections & faculty views are primed
         if result:
             full_ret = {
                 "version_id": version_id,
+                "version_label": version_label,
+                "created_at_ist": created_at_ist,
+                "updated_at_ist": updated_at_ist,
+                "section_timestamps": section_timestamps,
                 "count": len(result),
                 "entries": result,
                 "slots": result
@@ -180,6 +201,10 @@ class TimetableService:
 
         ret = {
             "version_id": version_id,
+            "version_label": version_label,
+            "created_at_ist": created_at_ist,
+            "updated_at_ist": updated_at_ist,
+            "section_timestamps": section_timestamps,
             "count": len(sliced_result),
             "entries": sliced_result,
             "slots": sliced_result

@@ -202,11 +202,13 @@ class LayaDecisionEngine:
 
     @property
     def device(self) -> str:
-        return getattr(self._router, "device", "cpu") if self._router else "none"
+        dev = getattr(self._router, "device", "cpu") if self._router else "none"
+        return str(dev)
 
     @property
     def gpu_name(self) -> str:
-        return getattr(self._router, "gpu_name", "none") if self._router else "none"
+        gpu = getattr(self._router, "gpu_name", "none") if self._router else "none"
+        return str(gpu)
 
 
     # -----------------------------------------------------------------

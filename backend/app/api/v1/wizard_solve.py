@@ -20,6 +20,7 @@ from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from sqlalchemy import select, delete, update, func
 from sqlalchemy.orm import selectinload
 from app.services.advisory_lock_manager import AdvisoryLockManager
+from app.core.datetime_utils import format_indian_12h, now_ist
 
 router = APIRouter()
 
@@ -88,7 +89,12 @@ async def get_working_version_summary():
             )
 
         sec_counts_q = await db_session.execute(
-            select(Section.name, func.count(TimetableEntry.id))
+            select(
+                Section.name,
+                func.count(TimetableEntry.id),
+                func.min(TimetableEntry.created_at),
+                func.max(TimetableEntry.created_at)
+            )
             .join(Section, TimetableEntry.section_id == Section.id)
             .where(TimetableEntry.timetable_version_id == working_ver.id)
             .group_by(Section.name)
@@ -96,10 +102,22 @@ async def get_working_version_summary():
         )
         scheduled_list = []
         scheduled_names = set()
+        section_timestamps: Dict[str, str] = {}
         total_entries = 0
-        for s_name, s_count in sec_counts_q.all():
-            scheduled_list.append({"name": str(s_name).strip(), "slots": s_count})
-            scheduled_names.add(str(s_name).strip())
+        for s_name, s_count, s_min_dt, s_max_dt in sec_counts_q.all():
+            clean_name = str(s_name).strip()
+            c_ist = format_indian_12h(s_min_dt) or format_indian_12h(working_ver.created_at)
+            u_ist = format_indian_12h(s_max_dt) or c_ist
+            scheduled_list.append({
+                "name": clean_name,
+                "slots": s_count,
+                "slots_count": s_count,
+                "created_at_ist": c_ist,
+                "updated_at_ist": u_ist,
+            })
+            if c_ist:
+                section_timestamps[clean_name] = c_ist
+            scheduled_names.add(clean_name)
             total_entries += s_count
 
         pending_list = [s for s in all_sections if s not in scheduled_names]
@@ -113,7 +131,10 @@ async def get_working_version_summary():
             pending_sections=pending_list,
             total_entries=total_entries,
             is_current=working_ver.is_current,
-            notes=working_ver.notes
+            notes=working_ver.notes,
+            created_at_ist=format_indian_12h(working_ver.created_at),
+            updated_at_ist=format_indian_12h(working_ver.updated_at),
+            section_timestamps=section_timestamps
         )
 
 
@@ -789,6 +810,46 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             unanimous = is_ok
             passed_agents = 0  # No agents voted — error path
 
+    version_sec_timestamps: Dict[str, str] = {}
+    locked_sections_info: List[Dict[str, Any]] = []
+    ver_created_at_val = None
+    ver_updated_at_val = None
+
+    if db_version_id:
+        try:
+            async with async_session_factory() as db_session:
+                sec_ts_q = await db_session.execute(
+                    select(
+                        Section.name,
+                        func.count(TimetableEntry.id),
+                        func.min(TimetableEntry.created_at)
+                    )
+                    .join(Section, TimetableEntry.section_id == Section.id)
+                    .where(TimetableEntry.timetable_version_id == db_version_id)
+                    .group_by(Section.name)
+                    .order_by(Section.name)
+                )
+                for sn, cnt, s_min in sec_ts_q.all():
+                    clean_sn = str(sn).strip()
+                    t_ist = format_indian_12h(s_min)
+                    if t_ist:
+                        version_sec_timestamps[clean_sn] = t_ist
+                    if clean_sn in locked_sections:
+                        locked_sections_info.append({
+                            "name": clean_sn,
+                            "slots": cnt,
+                            "slots_count": cnt,
+                            "created_at_ist": t_ist,
+                            "status": "LOCKED"
+                        })
+
+                t_ver_obj = await db_session.get(TimetableVersion, db_version_id)
+                if t_ver_obj:
+                    ver_created_at_val = t_ver_obj.created_at
+                    ver_updated_at_val = t_ver_obj.updated_at
+        except Exception as ex_ts:
+            print(f"[Section Timestamps Read Warning] {ex_ts}")
+
     total_version_secs = len(locked_sections) + len(req.sections)
     msg = (
         f"✓ 100% Clash-Free Timetable Generated! ({len(req.sections)} section(s) scheduled, {len(locked_sections)} existing section(s) protected)"
@@ -810,9 +871,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         generation_mode="incremental" if is_incremental else "fresh",
         locked_sections_count=len(locked_sections),
         locked_sections=sorted(list(locked_sections)),
+        locked_sections_info=locked_sections_info,
         newly_scheduled_sections=req.sections,
         total_version_sections=total_version_secs,
         laya_hints_count=len(warm_start_hints) if warm_start_hints else 0,
+        created_at_ist=format_indian_12h(now_ist()),
+        version_created_at_ist=format_indian_12h(ver_created_at_val or now_ist()),
+        version_updated_at_ist=format_indian_12h(ver_updated_at_val or now_ist()),
+        section_timestamps=version_sec_timestamps,
         agent_audit={
             "critiques_count": sum(v.violations_detected for v in all_agent_votes) if all_agent_votes else 0,
             "hard_vetoes": sum(v.violations_detected for v in all_agent_votes if v.has_veto_power) if all_agent_votes else result.get("hard_violations", 0),

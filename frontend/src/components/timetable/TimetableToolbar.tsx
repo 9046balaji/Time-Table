@@ -17,6 +17,7 @@ import {
   Grid,
   GraduationCap,
 } from 'lucide-react';
+import { formatIndian12Hour } from '@/lib/dateUtils';
 
 interface TimetableToolbarProps {
   activeFilter: string;
@@ -130,14 +131,17 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                 <select
                   value={selectedVersionId}
                   onChange={(e) => onSelectVersionId(Number(e.target.value))}
-                  className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[125px] truncate"
+                  className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[210px] truncate"
                   title="Select Timetable Version Track"
                 >
-                  {versions.map((v) => (
-                    <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                      V-{v.version_label} ({v.hard_violations_count} Clashes)
-                    </option>
-                  ))}
+                  {versions.map((v) => {
+                    const timeStr = v.created_at_ist ? ` • ${formatIndian12Hour(v.created_at_ist, false)}` : '';
+                    return (
+                      <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+                        V-{v.version_label} ({v.hard_violations_count} Clashes){timeStr}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
             )}

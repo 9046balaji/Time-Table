@@ -32,6 +32,7 @@ async def get_agent_session(session_id: int, db: AsyncSession = Depends(get_db))
 
 
 _last_simulation_times: Dict[int, float] = {}
+_in_progress_simulations: set = set()
 
 @router.get("/health/data-integrity", response_model=Dict[str, Any])
 async def get_data_integrity_health(
@@ -57,9 +58,11 @@ async def simulate_room_failure(
     import time
     s_id = int(session_id)
     now = time.time()
-    if s_id in _last_simulation_times and (now - _last_simulation_times[s_id]) < 1.0:
+    if s_id in _in_progress_simulations or (
+        s_id in _last_simulation_times and (now - _last_simulation_times[s_id]) < 1.0
+    ):
         raise HTTPException(status_code=429, detail="Simulation cooldown active. Please wait 1 second before triggering consecutive disruptions.")
-    _last_simulation_times[s_id] = now
+    _in_progress_simulations.add(s_id)
 
     try:
         return await AgentService.simulate_room_failure(
@@ -71,6 +74,9 @@ async def simulate_room_failure(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        _last_simulation_times[s_id] = time.time()
+        _in_progress_simulations.discard(s_id)
 
 
 @router.post("/sessions/{session_id}/repair-suggestion", response_model=Dict[str, Any])
@@ -347,9 +353,11 @@ async def simulate_disruption_scenario(
     import time
     s_id = int(session_id)
     now = time.time()
-    if s_id in _last_simulation_times and (now - _last_simulation_times[s_id]) < 1.0:
+    if s_id in _in_progress_simulations or (
+        s_id in _last_simulation_times and (now - _last_simulation_times[s_id]) < 1.0
+    ):
         raise HTTPException(status_code=429, detail="Simulation cooldown active. Please wait 1 second before triggering consecutive disruptions.")
-    _last_simulation_times[s_id] = now
+    _in_progress_simulations.add(s_id)
 
     from app.services.mission_simulator import MissionSimulator
     try:
@@ -357,12 +365,15 @@ async def simulate_disruption_scenario(
             db,
             session_id=int(session_id),
             scenario_type=scenario_type,
-            target_code=payload.get("target_code"),
+            target_code=payload.get("target_code") or payload.get("room_code") or payload.get("faculty_name"),
             affected_sections=payload.get("affected_sections") or [],
             payload_extra=payload.get("extra") or {}
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        _last_simulation_times[s_id] = time.time()
+        _in_progress_simulations.discard(s_id)
 
 
 @router.get("/stream/{session_id}", response_model=Dict[str, Any])

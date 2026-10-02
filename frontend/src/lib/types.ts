@@ -147,12 +147,17 @@ export interface WorkingVersionSummary {
     name: string;
     slots_count?: number;
     slots?: number;
+    created_at_ist?: string;
+    updated_at_ist?: string;
   }>;
   available_sections: string[];
   pending_sections: string[];
   total_entries: number;
   is_current?: boolean;
   notes?: string | null;
+  created_at_ist?: string;
+  updated_at_ist?: string;
+  section_timestamps?: Record<string, string>;
 }
 
 export interface TimetableGenerationRequest {
@@ -185,8 +190,19 @@ export interface WizardGenerationResponse {
   generation_mode?: string;
   locked_sections_count?: number;
   locked_sections?: string[];
+  locked_sections_info?: Array<{
+    name: string;
+    slots?: number;
+    slots_count?: number;
+    created_at_ist?: string;
+    status?: string;
+  }>;
   newly_scheduled_sections?: string[];
   total_version_sections?: number;
+  created_at_ist?: string;
+  version_created_at_ist?: string;
+  version_updated_at_ist?: string;
+  section_timestamps?: Record<string, string>;
   agent_audit?: {
     critiques_count: number;
     hard_vetoes: number;
@@ -214,6 +230,7 @@ export interface WizardGenerationResponse {
     faculty?: string;
     day?: string;
     period?: number;
+    created_at_ist?: string;
   }>;
 }
 
@@ -224,7 +241,10 @@ export interface TimetableVersionInfo {
   hard_violations_count?: number;
   notes?: string;
   created_at?: string;
+  created_at_ist?: string;
+  updated_at_ist?: string;
   is_current?: boolean;
+  slots_count?: number;
 }
 
 export interface CohortGroupInfo {

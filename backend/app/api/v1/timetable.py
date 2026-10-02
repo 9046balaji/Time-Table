@@ -51,11 +51,14 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
     ]
     if not valid_versions:
         return []
+    from app.core.datetime_utils import format_indian_12h
     result = [
         {
             "id": v.id,
             "version_label": v.version_label,
             "effective_date": _safe_format_date(v.valid_from or getattr(v, "created_at", None)),
+            "created_at_ist": format_indian_12h(getattr(v, "created_at", None)),
+            "updated_at_ist": format_indian_12h(getattr(v, "updated_at", None)),
             "is_active": v.is_current,
             "hard_violations_count": getattr(v, "hard_violations_count", 51 if v.version_label == "V5" else 0),
             "notes": f"{v.notes or ''} ({cnt} slots)".strip(),
@@ -166,125 +169,122 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
             from app.models.faculty import Faculty
             from app.models.timetable_entry_faculty import TimetableEntryFaculty
 
-            from app.services.concurrency.advisory_lock_manager import AdvisoryLockManager
-            from app.services.cache.redis_cache_manager import RedisCacheManager
-            await AdvisoryLockManager.acquire_version_lock(db, version_id)
-            if sec_name:
-                await AdvisoryLockManager.acquire_multi_section_lock(db, [sec_name])
+            from app.services.advisory_lock_manager import AdvisoryLockManager
+            from app.core.redis_cache import RedisCacheManager
+            async with AdvisoryLockManager.acquire_version_lock(db, version_id):
+                # Find matching section & time slot
+                sec_res = await db.execute(select(Section).where(Section.name == sec_name))
+                sec_obj = sec_res.scalar_one_or_none()
 
-            # Find matching section & time slot
-            sec_res = await db.execute(select(Section).where(Section.name == sec_name))
-            sec_obj = sec_res.scalar_one_or_none()
+                ts_res = await db.execute(select(TimeSlot).where(TimeSlot.day == day, TimeSlot.period == period))
+                ts_obj = ts_res.scalar_one_or_none()
 
-            ts_res = await db.execute(select(TimeSlot).where(TimeSlot.day == day, TimeSlot.period == period))
-            ts_obj = ts_res.scalar_one_or_none()
+                rm_obj = None
+                if room_code:
+                    rm_res = await db.execute(select(Room).where(Room.code == room_code))
+                    rm_obj = rm_res.scalar_one_or_none()
 
-            rm_obj = None
-            if room_code:
-                rm_res = await db.execute(select(Room).where(Room.code == room_code))
-                rm_obj = rm_res.scalar_one_or_none()
-
-            from app.models.subject import Subject
-            clean_subj = subj_code.split("(")[0].strip()
-            sub_res = await db.execute(
-                select(Subject).where((Subject.code == clean_subj) | (Subject.code == subj_code))
-            )
-            sub_obj = sub_res.scalar_one_or_none()
-
-            entry_obj = None
-            if entry_id and str(entry_id).isdigit():
-                ent_res = await db.execute(
-                    select(TimetableEntry)
-                    .where(TimetableEntry.id == int(entry_id))
-                    .with_for_update()
+                from app.models.subject import Subject
+                clean_subj = subj_code.split("(")[0].strip()
+                sub_res = await db.execute(
+                    select(Subject).where((Subject.code == clean_subj) | (Subject.code == subj_code))
                 )
-                entry_obj = ent_res.scalar_one_or_none()
+                sub_obj = sub_res.scalar_one_or_none()
 
-            # If entry_obj was not found by entry_id, look up by (timetable_version_id, section_id, time_slot_id)
-            if not entry_obj and sec_obj and ts_obj:
-                slot_lookup = await db.execute(
-                    select(TimetableEntry)
-                    .where(
-                        TimetableEntry.timetable_version_id == version_id,
-                        TimetableEntry.section_id == sec_obj.id,
-                        TimetableEntry.time_slot_id == ts_obj.id,
+                entry_obj = None
+                if entry_id and str(entry_id).isdigit():
+                    ent_res = await db.execute(
+                        select(TimetableEntry)
+                        .where(TimetableEntry.id == int(entry_id))
+                        .with_for_update()
                     )
-                    .with_for_update()
-                )
-                entry_obj = slot_lookup.scalar_one_or_none()
+                    entry_obj = ent_res.scalar_one_or_none()
 
-            if entry_obj:
-                if req.get("subject_code"):
-                    entry_obj.raw_subject_text = subj_code
-                    entry_obj.subject_id = sub_obj.id if sub_obj else entry_obj.subject_id
-                    entry_obj.entry_type = "P" if "(P)" in subj_code else ("T" if "(T)" in subj_code else "L")
-                if req.get("room_code") is not None:
-                    entry_obj.raw_room_text = room_code
-                    entry_obj.room_id = rm_obj.id if rm_obj else None
-                if sec_obj:
-                    entry_obj.section_id = sec_obj.id
-                if ts_obj:
-                    entry_obj.time_slot_id = ts_obj.id
-            elif sec_obj and ts_obj:
-                entry_obj = TimetableEntry(
-                    timetable_version_id=version_id,
-                    section_id=sec_obj.id,
-                    subject_id=sub_obj.id if sub_obj else None,
-                    time_slot_id=ts_obj.id,
-                    room_id=rm_obj.id if rm_obj else None,
-                    raw_subject_text=subj_code,
-                    raw_room_text=room_code,
-                    entry_type="P" if "(P)" in subj_code else ("T" if "(T)" in subj_code else "L")
-                )
-                db.add(entry_obj)
+                # If entry_obj was not found by entry_id, look up by (timetable_version_id, section_id, time_slot_id)
+                if not entry_obj and sec_obj and ts_obj:
+                    slot_lookup = await db.execute(
+                        select(TimetableEntry)
+                        .where(
+                            TimetableEntry.timetable_version_id == version_id,
+                            TimetableEntry.section_id == sec_obj.id,
+                            TimetableEntry.time_slot_id == ts_obj.id,
+                        )
+                        .with_for_update()
+                    )
+                    entry_obj = slot_lookup.scalar_one_or_none()
+
+                if entry_obj:
+                    if req.get("subject_code"):
+                        entry_obj.raw_subject_text = subj_code
+                        entry_obj.subject_id = sub_obj.id if sub_obj else entry_obj.subject_id
+                        entry_obj.entry_type = "P" if "(P)" in subj_code else ("T" if "(T)" in subj_code else "L")
+                    if req.get("room_code") is not None:
+                        entry_obj.raw_room_text = room_code
+                        entry_obj.room_id = rm_obj.id if rm_obj else None
+                    if sec_obj:
+                        entry_obj.section_id = sec_obj.id
+                    if ts_obj:
+                        entry_obj.time_slot_id = ts_obj.id
+                elif sec_obj and ts_obj:
+                    entry_obj = TimetableEntry(
+                        timetable_version_id=version_id,
+                        section_id=sec_obj.id,
+                        subject_id=sub_obj.id if sub_obj else None,
+                        time_slot_id=ts_obj.id,
+                        room_id=rm_obj.id if rm_obj else None,
+                        raw_subject_text=subj_code,
+                        raw_room_text=room_code,
+                        entry_type="P" if "(P)" in subj_code else ("T" if "(T)" in subj_code else "L")
+                    )
+                    db.add(entry_obj)
+                    await db.flush()
+
+                # Sync normalized TimetableEntryFaculty join records & faculty_ids
+                if entry_obj and fac_names:
+                    from sqlalchemy import delete
+                    await db.execute(
+                        delete(TimetableEntryFaculty).where(
+                            TimetableEntryFaculty.timetable_entry_id == entry_obj.id
+                        )
+                    )
+                    f_ids = []
+                    for idx, fn in enumerate(fac_names):
+                        fac_q = await db.execute(select(Faculty).where(Faculty.name.ilike(f"%{fn}%")))
+                        f_record = fac_q.scalar_one_or_none()
+                        if f_record:
+                            f_ids.append(f_record.id)
+                            role = "LEAD" if idx == 0 else "CO_INSTRUCTOR"
+                            db.add(TimetableEntryFaculty(
+                                timetable_entry_id=entry_obj.id,
+                                faculty_id=f_record.id,
+                                role_type=role
+                            ))
+                    entry_obj.faculty_ids = f_ids
+
                 await db.flush()
 
-            # Sync normalized TimetableEntryFaculty join records & faculty_ids
-            if entry_obj and fac_names:
-                from sqlalchemy import delete
-                await db.execute(
-                    delete(TimetableEntryFaculty).where(
-                        TimetableEntryFaculty.timetable_entry_id == entry_obj.id
-                    )
-                )
-                f_ids = []
-                for idx, fn in enumerate(fac_names):
-                    fac_q = await db.execute(select(Faculty).where(Faculty.name.ilike(f"%{fn}%")))
-                    f_record = fac_q.scalar_one_or_none()
-                    if f_record:
-                        f_ids.append(f_record.id)
-                        role = "LEAD" if idx == 0 else "CO_INSTRUCTOR"
-                        db.add(TimetableEntryFaculty(
-                            timetable_entry_id=entry_obj.id,
-                            faculty_id=f_record.id,
-                            role_type=role
-                        ))
-                entry_obj.faculty_ids = f_ids
+                # Transactional Conflict Validation (Bottleneck 2.2 fix from problems.md)
+                all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+                try:
+                    from backend.solver.conflict_checker import ConflictChecker
+                except ImportError:
+                    from solver.conflict_checker import ConflictChecker
+                checker = ConflictChecker()
+                report = checker.detect(all_tt.get("entries", []))
+                baseline_tolerance = 51 if version_id == 5 else 0
+                if report.total_hard_violations > baseline_tolerance:
+                    await db.rollback()
+                    return {
+                        "success": False,
+                        "error": "CONFLICT_REJECTED",
+                        "message": f"Manual slot update rejected: Introduces new hard constraint clash(es) (total: {report.total_hard_violations}).",
+                        "hard_violations": report.total_hard_violations,
+                        "room_clashes": report.room_clashes,
+                        "faculty_clashes": report.faculty_clashes
+                    }
 
-            await db.flush()
-
-            # Transactional Conflict Validation (Bottleneck 2.2 fix from problems.md)
-            all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
-            try:
-                from backend.solver.conflict_checker import ConflictChecker
-            except ImportError:
-                from solver.conflict_checker import ConflictChecker
-            checker = ConflictChecker()
-            report = checker.detect(all_tt.get("entries", []))
-            baseline_tolerance = 51 if version_id == 5 else 0
-            if report.total_hard_violations > baseline_tolerance:
-                await db.rollback()
-                return {
-                    "success": False,
-                    "error": "CONFLICT_REJECTED",
-                    "message": f"Manual slot update rejected: Introduces new hard constraint clash(es) (total: {report.total_hard_violations}).",
-                    "hard_violations": report.total_hard_violations,
-                    "room_clashes": report.room_clashes,
-                    "faculty_clashes": report.faculty_clashes
-                }
-
-            await db.commit()
-            await RedisCacheManager.invalidate_version_cache(version_id)
+                await db.commit()
+                await RedisCacheManager.invalidate_version_cache(version_id)
         except Exception as ex:
             await db.rollback()
             import logging
@@ -324,8 +324,8 @@ async def delete_timetable_slot(
     from sqlalchemy import select, delete
     from app.models.timetable import TimetableEntry
     from app.models.timetable_entry_faculty import TimetableEntryFaculty
-    from app.services.concurrency.advisory_lock_manager import AdvisoryLockManager
-    from app.services.cache.redis_cache_manager import RedisCacheManager
+    from app.services.advisory_lock_manager import AdvisoryLockManager
+    from app.core.redis_cache import RedisCacheManager
 
     try:
         entry_res = await db.execute(
@@ -341,13 +341,13 @@ async def delete_timetable_slot(
     v_id = entry.timetable_version_id or version_id
 
     try:
-        await AdvisoryLockManager.acquire_version_lock(db, v_id)
-        await db.execute(
-            delete(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id == entry_id)
-        )
-        await db.delete(entry)
-        await db.commit()
-        await RedisCacheManager.invalidate_version_cache(v_id)
+        async with AdvisoryLockManager.acquire_version_lock(db, v_id):
+            await db.execute(
+                delete(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id == entry_id)
+            )
+            await db.delete(entry)
+            await db.commit()
+            await RedisCacheManager.invalidate_version_cache(v_id)
     except Exception as ex:
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to delete slot {entry_id}: {ex}")
