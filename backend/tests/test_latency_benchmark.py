@@ -5,11 +5,15 @@ Measures latency across Laya GPU, PgBouncer, Redis, FastAPI endpoints, and ident
 
 import asyncio
 import json
+import logging
 import os
+from pathlib import Path
 import sys
 import time
 from typing import Dict, Any, List
 import statistics
+
+logger = logging.getLogger(__name__)
 
 # Set paths
 sys.path.insert(0, "/app")
@@ -68,9 +72,9 @@ async def benchmark_redis_latency() -> Dict[str, Any]:
         print(f"  Redis Ping:    p50={results['ping_p50_ms']}ms, p95={results['ping_p95_ms']}ms")
         print(f"  Redis SetJSON: p50={results['set_json_p50_ms']}ms, p95={results['set_json_p95_ms']}ms")
         print(f"  Redis GetJSON: p50={results['get_json_p50_ms']}ms, p95={results['get_json_p95_ms']}ms")
-    except Exception as e:
-        results["error"] = str(e)
-        print(f"  Redis benchmark error: {e}")
+    except Exception as exc:  # noqa: BLE001 - benchmark must return an error report
+        results["error"] = str(exc)
+        logger.warning("Redis benchmark failed", exc_info=exc)
         
     return results
 
@@ -124,9 +128,9 @@ async def benchmark_pgbouncer_latency() -> Dict[str, Any]:
         print(f"  PgBouncer SELECT 1:    p50={results['select_1_p50_ms']}ms, p95={results['select_1_p95_ms']}ms")
         print(f"  PgBouncer Query 44Sec: p50={results['query_sections_p50_ms']}ms, p95={results['query_sections_p95_ms']}ms")
         print(f"  PgBouncer 5K Scan:     p50={results['scan_5000_entries_p50_ms']}ms, rows={len(rows)}")
-    except Exception as e:
-        results["error"] = str(e)
-        print(f"  PgBouncer benchmark error: {e}")
+    except Exception as exc:  # noqa: BLE001 - benchmark must return an error report
+        results["error"] = str(exc)
+        logger.warning("PgBouncer benchmark failed", exc_info=exc)
         
     return results
 
@@ -160,7 +164,7 @@ async def benchmark_laya_gpu_latency() -> Dict[str, Any]:
         for i in range(20):
             p = prompts[i % len(prompts)]
             t0 = time.perf_counter()
-            res = laya_engine.classify_intent(p)
+            _ = laya_engine.classify_intent(p)
             warm_times.append((time.perf_counter() - t0) * 1000)
             
         results["warm_intent_p50_ms"] = round(statistics.median(warm_times), 2)
@@ -195,9 +199,9 @@ async def benchmark_laya_gpu_latency() -> Dict[str, Any]:
         print(f"  Warm Intent p50:  {results['warm_intent_p50_ms']}ms (p95={results['warm_intent_p95_ms']}ms, min={results['warm_intent_min_ms']}ms)")
         print(f"  Repair Risk p50:  {results['repair_risk_p50_ms']}ms")
         print(f"  Substitute p50:   {results['substitute_p50_ms']}ms")
-    except Exception as e:
-        results["error"] = str(e)
-        print(f"  Laya GPU benchmark error: {e}")
+    except Exception as exc:  # noqa: BLE001 - benchmark must return an error report
+        results["error"] = str(exc)
+        logger.warning("Laya GPU benchmark failed", exc_info=exc)
         
     return results
 
@@ -236,9 +240,9 @@ async def benchmark_api_endpoints_latency() -> Dict[str, Any]:
                 results[f"{key}_status"] = status_code
                 print(f"  {path:35s}: status={status_code}, p50={results[f'{key}_p50_ms']}ms, p95={results[f'{key}_p95_ms']}ms")
                 
-    except Exception as e:
-        results["error"] = str(e)
-        print(f"  API benchmark error: {e}")
+    except Exception as exc:  # noqa: BLE001 - benchmark must return an error report
+        results["error"] = str(exc)
+        logger.warning("API benchmark failed", exc_info=exc)
         
     return results
 
@@ -261,13 +265,13 @@ async def main():
         "api": api_res,
     }
     
-    out_path = "/tmp/latency_benchmark_report.json"
+    out_path = Path("/tmp/latency_benchmark_report.json")
     try:
-        with open(out_path, "w", encoding="utf-8") as f:
+        with out_path.open("w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
         print(f"\n[OK] Latency profile exported to {out_path}")
-    except Exception:
-        pass
+    except OSError as exc:
+        logger.warning("Could not export latency profile to %s", out_path, exc_info=exc)
     
     return report
 

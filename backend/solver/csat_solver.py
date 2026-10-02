@@ -1,5 +1,8 @@
+import logging
 import re
 import time
+
+logger = logging.getLogger(__name__)
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import List, Dict, Any, Tuple, Optional, Set, FrozenSet
@@ -1007,8 +1010,8 @@ class CPSATSolver:
                     time_slots=time_slots,
                     laya_router=getattr(laya_engine, "_router", None)
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - optional warm-start integration
+                logger.debug("Warm-start hint generation failed", exc_info=exc)
 
         if warm_start_hints:
             for hint in warm_start_hints:
@@ -1040,8 +1043,8 @@ class CPSATSolver:
                     if var is not None:
                         model.add_hint(var, 1)
                         hinted_slots.add((s_id, t_id))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - warm-start hints are optional
+            logger.debug("Graph warm-start hint generation failed", exc_info=exc)
 
         solver: Any = cp_model.CpSolver()
         params = solver.parameters

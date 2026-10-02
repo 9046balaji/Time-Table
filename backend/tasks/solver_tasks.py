@@ -1,11 +1,14 @@
-import time
 import json
-import redis
+import logging
 import os
-from typing import Dict, Any, List, Optional
+import time
+from typing import Any, Dict, List, Optional
+import redis
 from backend.tasks.celery_app import celery_app
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from backend.solver.genetic_algorithm import GeneticAlgorithmOptimizer
+
+logger = logging.getLogger(__name__)
 
 REDIS_URL = os.getenv("REDIS_URL", os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0"))
 
@@ -19,12 +22,14 @@ def _hydrate_constraints() -> None:
         import asyncio
         from app.core.database import AsyncSessionLocal
         from app.services.constraint_context_service import ConstraintContextService
+
         async def _do_refresh():
             async with AsyncSessionLocal() as db:
                 await ConstraintContextService.refresh_if_needed(db)
+
         asyncio.run(_do_refresh())
-    except Exception as ex:
-        print(f"[Celery Worker Constraint Refresh] {ex}")
+    except Exception as exc:  # noqa: BLE001 - worker startup must remain available
+        logger.warning("Constraint refresh failed", exc_info=exc)
 
 
 @celery_app.task(bind=True, name="run_solver_task")
@@ -46,21 +51,23 @@ def run_solver_task(
     r_client = None
     try:
         r_client = redis.Redis(connection_pool=_redis_pool)
-    except Exception as ex:
-        print(f"[Celery Worker Redis Warning] Could not connect to Redis Pub/Sub: {ex}")
+    except redis.RedisError as exc:
+        logger.warning("Could not initialize Redis Pub/Sub client", exc_info=exc)
+    except Exception as exc:  # noqa: BLE001 - defensive fallback if redis init raises generic exception
+        logger.warning("Could not initialize Redis Pub/Sub client", exc_info=exc)
 
     def publish_progress(meta_dict: dict) -> None:
         try:
             self.update_state(state="PROGRESS", meta=meta_dict)
-        except Exception as ex:
-            import logging
-            logging.getLogger(__name__).debug("[Celery update_state Warning] %s", ex)
+        except Exception as exc:  # noqa: BLE001 - progress reporting must not fail the task
+            logger.debug("Celery update_state failed", exc_info=exc)
         if r_client:
             try:
                 r_client.publish(f"solver_progress:{task_id}", json.dumps(meta_dict))
-            except Exception as ex:
-                import logging
-                logging.getLogger(__name__).debug("[Celery Worker Pub/Sub Warning] %s", ex)
+            except redis.RedisError as exc:
+                logger.debug("Redis progress publish failed", exc_info=exc)
+            except Exception as exc:  # noqa: BLE001 - progress publishing must not fail the task
+                logger.debug("Redis progress publish failed", exc_info=exc)
 
     publish_progress({
         "type": "status",

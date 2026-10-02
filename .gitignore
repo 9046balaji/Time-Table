@@ -37,6 +37,7 @@ files/
 log.txt
 time_table
 data/findings
+logs_*/
 # Node / Next.js
 frontend/node_modules/
 frontend/.next/

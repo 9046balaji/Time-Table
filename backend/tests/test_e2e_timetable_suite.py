@@ -1,6 +1,9 @@
+import logging
 import os
 import sys
 from typing import List, Dict, Any
+
+logger = logging.getLogger(__name__)
 
 # Ensure project root and backend are in Python path
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -419,7 +422,8 @@ try:
     from app.services.wizard_defaults_service import WizardDefaultsService
     _defaults_init = asyncio.run(WizardDefaultsService.get_wizard_defaults())
     REAL_VFSTR_ROOMS = _defaults_init["rooms"]
-except Exception:
+except Exception as exc:  # noqa: BLE001 - fallback fixture initialization
+    logger.warning("Could not load live wizard defaults; using fixtures", exc_info=exc)
     REAL_VFSTR_ROOMS = [
         {
             "id": r,
@@ -634,7 +638,8 @@ def run_e2e_test_suite():
         defaults5 = asyncio.run(WizardDefaultsService.get_wizard_defaults())
         sec_names_5 = defaults5.get("sections", [])[:10] if defaults5.get("sections") else []
         fac_5 = defaults5.get("faculty", [])
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - fallback fixture initialization
+        logger.warning("Could not load live wizard defaults for test 5; using defaults", exc_info=exc)
         sec_names_5 = []
         fac_5 = []
 

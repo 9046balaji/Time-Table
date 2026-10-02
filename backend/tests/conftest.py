@@ -74,17 +74,21 @@ async def setup_test_db_overrides(async_test_engine):
 
     try:
         from app.api.v1.agent import _last_simulation_times
+    except ImportError:
+        _last_simulation_times = None
+
+    if _last_simulation_times is not None:
         _last_simulation_times.clear()
-    except Exception:
-        pass
 
     yield
 
     try:
         from app.api.v1.agent import _last_simulation_times
+    except ImportError:
+        _last_simulation_times = None
+
+    if _last_simulation_times is not None:
         _last_simulation_times.clear()
-    except Exception:
-        pass
 
     fastapi_app.dependency_overrides.pop(get_db, None)
     db_mod.engine = orig_engine

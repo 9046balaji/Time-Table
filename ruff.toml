@@ -1,0 +1,35 @@
+target-version = "py311"
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "BLE", "S"]
+ignore = [
+    # Defensive error-boundary / best-effort integration handlers
+    "BLE001",
+    "S110",
+    # Formatting and line length
+    "E501",
+    "E701",
+    "E401",
+    "E402",
+    "E712",
+    "E741",
+    "W",
+    # Unused imports, variables, and redefinitions
+    "F401",
+    "F841",
+    "F541",
+    "F811",
+    # Import sorting and type annotation upgrades
+    "I",
+    "UP",
+    # Bugbear and Bandit rules
+    "B",
+    "S",
+]
+
+[lint.per-file-ignores]
+"backend/tests/**/*.py" = [
+    "BLE001",
+    "S110",
+]

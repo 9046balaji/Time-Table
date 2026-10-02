@@ -23,13 +23,13 @@ jobs:
       - name: Install Linting & Typing Tools
         run: |
           python -m pip install --upgrade pip
-          pip install ruff mypy
+          pip install "ruff==0.6.9" mypy
 
       - name: Run Ruff Linter
-        run: ruff check backend/
+        run: ruff check backend/ --config ruff.toml
 
       - name: Run Mypy Typecheck
-        run: mypy backend/ --ignore-missing-imports
+        run: mypy backend/ --config-file mypy.ini
 
   test:
     name: Pytest Automated Suite

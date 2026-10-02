@@ -17,17 +17,31 @@ if "asyncpg" in settings.DATABASE_URL:
     }
 
 
-engine = create_async_engine(
-    settings.DATABASE_URL,
-    echo=False,
-    future=True,
-    pool_pre_ping=True,
-    pool_size=settings.DB_POOL_SIZE,
-    max_overflow=settings.DB_MAX_OVERFLOW,
-    pool_timeout=settings.DB_POOL_TIMEOUT,
-    pool_recycle=settings.DB_POOL_RECYCLE,
-    connect_args=connect_args,
-)
+from typing import Any, Dict
+
+engine_kwargs: Dict[str, Any] = {
+    "echo": False,
+    "future": True,
+}
+
+if "sqlite" in settings.DATABASE_URL:
+    from sqlalchemy.pool import StaticPool
+    connect_args = {"check_same_thread": False}
+    engine_kwargs.update({
+        "connect_args": connect_args,
+        "poolclass": StaticPool,
+    })
+else:
+    engine_kwargs.update({
+        "pool_pre_ping": True,
+        "pool_size": settings.DB_POOL_SIZE,
+        "max_overflow": settings.DB_MAX_OVERFLOW,
+        "pool_timeout": settings.DB_POOL_TIMEOUT,
+        "pool_recycle": settings.DB_POOL_RECYCLE,
+        "connect_args": connect_args,
+    })
+
+engine = create_async_engine(settings.DATABASE_URL, **engine_kwargs)
 
 _default_sessionmaker = async_sessionmaker(
     bind=engine,
