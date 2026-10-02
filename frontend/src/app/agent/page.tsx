@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Activity, AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, RotateCcw,
-  Bot, Zap, UserCheck, Calendar, Radio, Compass, Download,
+  Bot, Zap, UserCheck, Calendar, Radio, Compass,
   Cpu, Database, Users, Workflow, ChevronUp, ChevronDown
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
@@ -295,378 +295,141 @@ export default function AgentConsolePage() {
   const eventList = (session?.events || []) as any[];
 
   return (
-    <div className="space-y-6 w-full max-w-full px-2 sm:px-4 pb-16 font-sans">
-      {/* Console Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+    <div className="space-y-3 w-full max-w-full pb-10 font-sans">
+
+      {/* ── Header ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold border border-indigo-200 dark:border-indigo-800">
-            <Activity className="w-3.5 h-3.5" />
-            VFSTR AI Timetable Assistant
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold border border-indigo-200 dark:border-indigo-800 mb-1">
+            <Activity className="w-3 h-3" /> VFSTR AI Timetable Assistant
           </div>
-          <h1 className="mt-2 text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-            Automated Scheduling Studio
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Generate, test, and manage clash-free schedules with intelligent multi-agent automation.
-          </p>
+          <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">Automated Scheduling Studio</h1>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Clash-free schedules with intelligent multi-agent automation.</p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAgentTopology((prev) => !prev)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold text-xs hover:bg-indigo-100 transition-all shadow-xs"
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" onClick={() => setShowAgentTopology((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold text-xs hover:bg-indigo-100 transition-all"
           >
-            <Workflow className="w-3.5 h-3.5" />
-            Agent Network
-            {showAgentTopology ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            <Workflow className="w-3.5 h-3.5" /> Network {showAgentTopology ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => createSession()}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-50 transition-all shadow-xs"
+          <button type="button" disabled={loading} onClick={() => createSession()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-50 transition-all"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            New Session
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> New Session
           </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={observeState}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold text-xs hover:bg-indigo-100 transition-all shadow-xs"
+          <button type="button" disabled={loading} onClick={observeState}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold text-xs hover:bg-indigo-100 transition-all"
           >
-            <Activity className="w-3.5 h-3.5" />
-            Refresh Status
+            <Activity className="w-3.5 h-3.5" /> Refresh
           </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={executeRollback}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 font-semibold text-xs hover:bg-red-100 transition-all shadow-xs"
+          <button type="button" disabled={loading} onClick={executeRollback}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 font-semibold text-xs hover:bg-red-100 transition-all"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Undo Changes
+            <RotateCcw className="w-3.5 h-3.5" /> Rollback
           </button>
         </div>
       </div>
 
-      {/* Overview Status Cards - Balanced High-Density Telemetry */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* Card 1: Fast AI Solver */}
-        <div className="p-3.5 rounded-2xl border border-purple-200/80 dark:border-purple-900/60 bg-gradient-to-br from-purple-50/70 via-white to-indigo-50/40 dark:from-purple-950/30 dark:via-slate-900 dark:to-indigo-950/20 shadow-xs flex flex-col justify-between">
+      {/* ── 4 Stat Cards ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        {/* Card 1 */}
+        <div className="p-2.5 rounded-xl border border-purple-200/80 dark:border-purple-900/60 bg-gradient-to-br from-purple-50/60 via-white to-purple-50/20 dark:from-purple-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold tracking-wider text-purple-700 dark:text-purple-300 uppercase flex items-center gap-1.5">
-              <Cpu className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-              Fast AI Engine
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 dark:bg-purple-900/80 text-purple-800 dark:text-purple-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              ACTIVE
-            </span>
+            <span className="text-[10px] font-bold tracking-wider text-purple-700 dark:text-purple-300 uppercase flex items-center gap-1"><Cpu className="w-3.5 h-3.5" /> Fast AI Engine</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-purple-100 dark:bg-purple-900/80 text-purple-800 dark:text-purple-200 flex items-center gap-0.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />ACTIVE</span>
           </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <div className="text-sm font-black text-slate-900 dark:text-white">Sub-35ms Decisions</div>
-            <div className="text-[11px] text-purple-700 dark:text-purple-300 font-semibold">Instant AI Repair</div>
-          </div>
-          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
-            <span>ModernBERT 421M</span>
-            <span>Non-Autoregressive</span>
-          </div>
+          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">Sub-35ms Decisions</div>
+          <div className="text-[10px] text-slate-400">ModernBERT 421M · Non-Autoregressive</div>
         </div>
-
-        {/* Card 2: Memory Cache */}
-        <div className="p-3.5 rounded-2xl border border-amber-200/80 dark:border-amber-900/60 bg-gradient-to-br from-amber-50/70 via-white to-orange-50/40 dark:from-amber-950/30 dark:via-slate-900 dark:to-orange-950/20 shadow-xs flex flex-col justify-between">
+        {/* Card 2 */}
+        <div className="p-2.5 rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-gradient-to-br from-amber-50/60 via-white to-amber-50/20 dark:from-amber-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold tracking-wider text-amber-700 dark:text-amber-300 uppercase flex items-center gap-1.5">
-              <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-              Memory Speed
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-200">
-              HIGH SPEED
-            </span>
+            <span className="text-[10px] font-bold tracking-wider text-amber-700 dark:text-amber-300 uppercase flex items-center gap-1"><Zap className="w-3.5 h-3.5" /> Memory Speed</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-200">HIGH SPEED</span>
           </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <div className="text-sm font-black text-slate-900 dark:text-white">99.4% Cache Hit Rate</div>
-            <div className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">&lt; 1 ms Load</div>
-          </div>
-          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
-            <span>Redis 7 In-Memory</span>
-            <span>Zero DB Bottleneck</span>
-          </div>
+          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">99.4% Cache Hit</div>
+          <div className="text-[10px] text-slate-400">Redis 7 · &lt;1ms Load</div>
         </div>
-
-        {/* Card 3: Database Safety */}
-        <div className="p-3.5 rounded-2xl border border-blue-200/80 dark:border-blue-900/60 bg-gradient-to-br from-blue-50/70 via-white to-cyan-50/40 dark:from-blue-950/30 dark:via-slate-900 dark:to-cyan-950/20 shadow-xs flex flex-col justify-between">
+        {/* Card 3 */}
+        <div className="p-2.5 rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-gradient-to-br from-blue-50/60 via-white to-blue-50/20 dark:from-blue-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold tracking-wider text-blue-700 dark:text-blue-300 uppercase flex items-center gap-1.5">
-              <Database className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              Database Safety
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-800 dark:text-blue-200">
-              LOCKED &amp; SAFE
-            </span>
+            <span className="text-[10px] font-bold tracking-wider text-blue-700 dark:text-blue-300 uppercase flex items-center gap-1"><Database className="w-3.5 h-3.5" /> DB Safety</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-800 dark:text-blue-200">LOCKED</span>
           </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <div className="text-sm font-black text-slate-900 dark:text-white">Zero Conflict Writes</div>
-            <div className="text-[11px] text-blue-700 dark:text-blue-300 font-semibold">5,000 req/s</div>
-          </div>
-          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
-            <span>Row Locks (40P01 Safe)</span>
-            <span>PostgreSQL 16 ACID</span>
-          </div>
+          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">Zero Conflict Writes</div>
+          <div className="text-[10px] text-slate-400">PG16 ACID · 40P01 Safe</div>
         </div>
-
-        {/* Card 4: Zero-Clash Gate */}
-        <div className="p-3.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/40 dark:from-emerald-950/30 dark:via-slate-900 dark:to-teal-950/20 shadow-xs flex flex-col justify-between">
+        {/* Card 4 */}
+        <div className="p-2.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/60 via-white to-emerald-50/20 dark:from-emerald-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold tracking-wider text-emerald-700 dark:text-emerald-300 uppercase flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              University Rules
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200">
-              0 CLASHES
-            </span>
+            <span className="text-[10px] font-bold tracking-wider text-emerald-700 dark:text-emerald-300 uppercase flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> Rules Gate</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200">0 CLASHES</span>
           </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <div className="text-sm font-black text-slate-900 dark:text-white">15 Rules Enforced</div>
-            <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">100% Validated</div>
-          </div>
-          <div className="mt-1 text-[10px] text-slate-400 flex items-center justify-between">
-            <span>ConflictChecker Gate</span>
-            <span>Math Provable</span>
-          </div>
+          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">15 Rules Enforced</div>
+          <div className="text-[10px] text-slate-400">ConflictChecker · Math Proven</div>
         </div>
       </div>
 
-      {/* Expandable System Components Matrix */}
+      {/* ── Agent Topology (collapsible) ── */}
       {showAgentTopology && (
-        <div className="p-5 rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 shadow-md space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-            <div>
-              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                <Workflow className="w-4 h-4 text-indigo-600" />
-                Automated Scheduling System Components
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                How our automated services coordinate to guarantee zero conflicts, balanced workloads, and fast emergency fixes.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAgentTopology(false)}
-              className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold cursor-pointer"
-            >
-              Close ✕
-            </button>
+        <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 shadow-sm space-y-2">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+            <h2 className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5"><Workflow className="w-3.5 h-3.5 text-indigo-600" /> System Components</h2>
+            <button type="button" onClick={() => setShowAgentTopology(false)} className="text-[11px] text-slate-400 hover:text-slate-600 font-bold cursor-pointer">Close ✕</button>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            {/* Layer 1: Monitoring & Alerts */}
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-2.5">
-              <div className="font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
-                <Radio className="w-3.5 h-3.5" />
-                1. Monitoring &amp; Alerts
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+            {[
+              { color: 'blue', Icon: Radio, title: '1. Monitoring', items: [{ name: 'Room & Venue Sizing', tag: 'Facilities', desc: 'Monitors capacity & ensures sufficient seats.' }, { name: 'Substitute Finder', tag: 'WhatsApp', desc: 'Checks workloads & sends substitution invites.' }] },
+              { color: 'indigo', Icon: Users, title: '2. Academic Rules', items: [{ name: 'Curriculum Requirements', tag: 'Quotas', desc: 'Enforces weekly hours (Yr2:36h, Yr3:45h, Yr4:39h).' }, { name: 'Teacher Workload', tag: 'Caps', desc: 'Prevents fatigue by capping daily classes.' }, { name: 'Lab & Venue Matching', tag: 'Facilities', desc: 'Assigns GPU labs; minimises campus walking.' }] },
+              { color: 'purple', Icon: Cpu, title: '3. Conflict Resolution', items: [{ name: 'Conflict Resolver', tag: 'Triage', desc: 'Identifies root causes of room/instructor clashes.' }, { name: 'Fast Decision Engine', tag: '<35ms', desc: 'Evaluates candidates in under 35 milliseconds.' }, { name: 'Safety Verification', tag: 'Consensus', desc: 'Confirms agreement across all constraint agents.' }] },
+              { color: 'emerald', Icon: ShieldCheck, title: '4. Verification', items: [{ name: 'Zero-Clash Validator', tag: '0 Clashes', desc: 'Verifies zero room & teacher overlaps.' }, { name: 'Safe Storage Guard', tag: 'Protected', desc: 'Ensures writes never corrupt active data.' }, { name: 'System Integration', tag: 'MCP', desc: 'Standardized interfaces for all engines.' }] },
+            ].map(({ color, Icon, title, items }) => (
+              <div key={title} className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-1.5">
+                <div className={`font-bold text-${color}-600 dark:text-${color}-400 uppercase tracking-wider text-[10px] flex items-center gap-1`}>
+                  <Icon className="w-3 h-3" /> {title}
+                </div>
+                {items.map(({ name, tag, desc }) => (
+                  <div key={name} className="p-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
+                    <div className={`flex items-center justify-between font-bold text-slate-900 dark:text-white text-[10px]`}>
+                      <span>{name}</span><span className={`text-[9px] text-${color}-600 font-mono`}>{tag}</span>
+                    </div>
+                    <p className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">{desc}</p>
+                  </div>
+                ))}
               </div>
-              <div className="space-y-2">
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Room &amp; Venue Sizing</span>
-                    <span className="text-[10px] text-blue-600 font-mono">Facilities</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Monitors classroom capacity and ensures rooms have enough seats for class size.</p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Substitute Finder</span>
-                    <span className="text-[10px] text-emerald-600 font-mono">WhatsApp</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Checks teacher workloads and manages automated WhatsApp substitution invites.</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Layer 2: Academic Rules */}
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-2.5">
-              <div className="font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
-                <Users className="w-3.5 h-3.5" />
-                2. Academic Rules &amp; Workload
-              </div>
-              <div className="space-y-2">
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Curriculum Requirements</span>
-                    <span className="text-[10px] text-indigo-600 font-mono">Quotas</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Enforces required weekly hours (Yr 2: 36h, Yr 3: 45h, Yr 4: 39h) and specialized sessions.</p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Teacher Workload</span>
-                    <span className="text-[10px] text-indigo-600 font-mono">Caps</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Prevents teacher fatigue by capping daily classes and balancing weekly hours.</p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Lab &amp; Venue Matching</span>
-                    <span className="text-[10px] text-indigo-600 font-mono">Facilities</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Assigns suitable computer and GPU labs for practicals and minimizes campus walking.</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Layer 3: Conflict Resolution */}
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-2.5">
-              <div className="font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] flex items-center gap-1.5 text-purple-600 dark:text-purple-400">
-                <Cpu className="w-3.5 h-3.5" />
-                3. Conflict Resolution
-              </div>
-              <div className="space-y-2">
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Conflict Resolver</span>
-                    <span className="text-[10px] text-purple-600 font-mono">Triage</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Identifies root causes when two courses need the same room or instructor.</p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Fast Decision Engine</span>
-                    <span className="text-[10px] text-purple-600 font-mono">&lt;35ms</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Instantly evaluates candidate schedule choices in under 35 milliseconds.</p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Safety Verification</span>
-                    <span className="text-[10px] text-purple-600 font-mono">Consensus</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Confirms agreement across curriculum, constraints, and room availability.</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Layer 4: Verification & Safe Storage */}
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-2.5">
-              <div className="font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                4. Verification &amp; Safe Storage
-              </div>
-              <div className="space-y-2">
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Zero-Clash Validator</span>
-                    <span className="text-[10px] text-emerald-600 font-mono">0 Clashes</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Mathematically verifies zero room overlaps and zero teacher clashes.</p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>Safe Storage Guard</span>
-                    <span className="text-[10px] text-emerald-600 font-mono">Protected</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Ensures safe database updates so active timetable data is never corrupted.</p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                    <span>System Integration</span>
-                    <span className="text-[10px] text-emerald-600 font-mono">Connected</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Standardized interfaces connecting all engines directly to the database.</p>
-                </div>
-              </div>
-            </div>
+            ))}
           </div>
         </div>
       )}
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 p-4 text-xs font-semibold text-red-700 dark:text-red-300">
-          {error}
-        </div>
+        <div className="rounded-lg border border-red-200 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300">{error}</div>
       )}
 
-      {/* Workspace Navigation Tabs & Live Environment Strip */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-1.5 bg-slate-100/90 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('synthesis')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'synthesis'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <Bot className="w-4 h-4" />
-            Auto Generator
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('simulation')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'simulation'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <Zap className="w-4 h-4" />
-            Emergency Drills
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('substitute')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'substitute'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <UserCheck className="w-4 h-4" />
-            Substitute Faculty
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('exam')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'exam'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <Calendar className="w-4 h-4" />
-            Exam Timetable
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('pareto')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'pareto'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <Compass className="w-4 h-4" />
-            Schedule Quality
-          </button>
+      {/* ── Tab Bar ── */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-1 p-1 bg-slate-100/90 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-0.5">
+          {([
+            { id: 'synthesis',  Icon: Bot,       label: 'Auto Generator' },
+            { id: 'simulation', Icon: Zap,        label: 'Emergency Drills' },
+            { id: 'substitute', Icon: UserCheck,  label: 'Substitute' },
+            { id: 'exam',       Icon: Calendar,   label: 'Exam Timetable' },
+            { id: 'pareto',     Icon: Compass,    label: 'Schedule Quality' },
+          ] as const).map(({ id, Icon, label }) => (
+            <button key={id} type="button" onClick={() => setActiveTab(id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === id ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" /> {label}
+            </button>
+          ))}
         </div>
-
-        {/* Live System Stats Pill Filling the Right Space */}
-        <div className="hidden sm:flex items-center gap-2.5 px-3 py-1 bg-white/70 dark:bg-slate-900/60 rounded-xl border border-slate-200/60 dark:border-slate-750 text-xs font-medium text-slate-500 dark:text-slate-400">
-          <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            Live DB
-          </span>
+        <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 bg-white/70 dark:bg-slate-900/60 rounded-lg border border-slate-200/60 dark:border-slate-700 text-[10px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+          <span className="flex items-center gap-1 font-bold text-slate-800 dark:text-slate-200"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live DB</span>
+          <span className="text-slate-300 dark:text-slate-700">•</span><span>44 Sections · 39 Venues</span>
           <span className="text-slate-300 dark:text-slate-700">•</span>
-          <span>44 Sections</span>
-          <span className="text-slate-300 dark:text-slate-700">•</span>
-          <span>39 Venues</span>
-          <span className="text-slate-300 dark:text-slate-700">•</span>
-          <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400 font-bold">
-            {originalEntries.length > 0 ? `${originalEntries.length} Slots` : '1,000 Slots/Wk'}
-          </span>
+          <span className="font-mono text-indigo-600 dark:text-indigo-400 font-bold">{originalEntries.length > 0 ? `${originalEntries.length} Slots` : '1,000 Slots/Wk'}</span>
         </div>
       </div>
 
@@ -682,15 +445,15 @@ export default function AgentConsolePage() {
         />
       )}
 
-      {/* Tab Panel 2: Disruption Simulator */}
+      {/* Tab 2: Emergency Drills */}
       {activeTab === 'simulation' && (
-        <div className="space-y-6">
+        <div className="space-y-3">
           <MissionSimulator onTriggerScenario={triggerScenario} loading={loading} />
 
           {session && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Decision Trace Log */}
-              <div className="lg:col-span-2 space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+              {/* Left: trace + diff/placeholder */}
+              <div className="lg:col-span-2 space-y-3">
                 <DecisionTrace events={eventList} currentStep={session.current_step} status={session.status} />
                 {repairedEntries.length > 0 ? (
                   <DiffView
@@ -703,172 +466,79 @@ export default function AgentConsolePage() {
                     loading={loading}
                   />
                 ) : (
-                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 shadow-sm font-sans space-y-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5">
+                    <div className="flex items-center justify-between">
                       <div>
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 mb-2">
-                          <Radio className="w-3 h-3 animate-pulse" />
-                          READY FOR TESTING
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 mb-1">
+                          <Radio className="w-2.5 h-2.5 animate-pulse" /> READY FOR TESTING
                         </div>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                          Test How the System Handles Emergencies
-                        </h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed max-w-xl">
-                          In everyday college life, unforeseen problems happen (a broken room projector, or a teacher falling ill). Test how the automated AI society detects the problem and safely repairs the timetable in milliseconds without affecting other classes.
-                        </p>
+                        <h3 className="text-xs font-bold text-slate-900 dark:text-white">Emergency Drill Simulator</h3>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Test how the AI detects problems and repairs the timetable in milliseconds.</p>
                       </div>
-                      <div className="text-left sm:text-right font-mono text-[11px] bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700 shrink-0">
-                        <div className="text-slate-400">Current Schedule:</div>
-                        <div className="font-bold text-slate-700 dark:text-slate-200">
-                          {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : activeVersionId ? `Active Version #${activeVersionId}` : 'Loading Schedule...'}
-                        </div>
-                        <div className="text-emerald-600 dark:text-emerald-400 text-[10px] font-semibold">44 Sections &bull; 39 Venues</div>
+                      <div className="text-right font-mono text-[10px] bg-slate-50 dark:bg-slate-800 p-2 rounded-lg border border-slate-100 dark:border-slate-700 shrink-0">
+                        <div className="text-slate-400">Schedule:</div>
+                        <div className="font-bold text-slate-700 dark:text-slate-200">{originalEntries.length > 0 ? `${originalEntries.length} Slots` : activeVersionId ? `V#${activeVersionId}` : 'Loading…'}</div>
+                        <div className="text-emerald-600 dark:text-emerald-400 text-[9px]">44 Secs · 39 Venues</div>
                       </div>
                     </div>
-
-                    {/* How It Operates */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
-                      <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850/60">
-                        <div className="flex items-center gap-2 mb-1.5 font-bold text-slate-800 dark:text-slate-200">
-                          <Zap className="w-4 h-4 text-amber-500" />
-                          Instant Smart Fix
-                        </div>
-                        <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
-                          Rather than redoing the whole timetable, the system only adjusts the impacted classes to keep things simple.
-                        </p>
-                      </div>
-
-                      <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850/60">
-                        <div className="flex items-center gap-2 mb-1.5 font-bold text-slate-800 dark:text-slate-200">
-                          <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                          Minimal Changes
-                        </div>
-                        <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
-                          Over 98% of classes remain untouched so students and teachers experience zero unnecessary changes.
-                        </p>
-                      </div>
-
-                      <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850/60">
-                        <div className="flex items-center gap-2 mb-1.5 font-bold text-slate-800 dark:text-slate-200">
-                          <CheckCircle2 className="w-4 h-4 text-indigo-500" />
-                          Zero Conflicts
-                        </div>
-                        <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
-                          Every suggestion is checked against all 15 institutional rules before showing it to you.
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Quick Trigger Call-to-Action */}
-                    <div className="p-4 rounded-xl border border-indigo-100 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20">
-                      <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-bold text-indigo-900 dark:text-indigo-300">
-                          Try a Quick Emergency Drill:
-                        </span>
-                        <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">Click to test &rarr;</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => triggerScenario('room_failure')}
-                          className="py-2.5 px-3 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50 cursor-pointer"
-                        >
-                          <span>🔴 Room Closed for Repairs</span>
-                          <span className="text-[10px] font-mono text-red-500 font-bold">&rarr;</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => triggerScenario('faculty_absence')}
-                          className="py-2.5 px-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50 cursor-pointer"
-                        >
-                          <span>👤 Teacher on Leave</span>
-                          <span className="text-[10px] font-mono text-amber-500 font-bold">&rarr;</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => triggerScenario('gpu_lab_failure')}
-                          className="py-2.5 px-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-left text-xs font-semibold transition-all shadow-xs flex items-center justify-between disabled:opacity-50 cursor-pointer"
-                        >
-                          <span>💻 Computer Lab Outage</span>
-                          <span className="text-[10px] font-mono text-rose-500 font-bold">&rarr;</span>
-                        </button>
-                      </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button type="button" disabled={loading} onClick={() => triggerScenario('room_failure')}
+                        className="py-2 px-3 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 hover:bg-red-50 text-left text-xs font-semibold transition-all flex items-center justify-between disabled:opacity-50 cursor-pointer"
+                      ><span>🔴 Room Closed</span><span className="text-red-500">→</span></button>
+                      <button type="button" disabled={loading} onClick={() => triggerScenario('faculty_absence')}
+                        className="py-2 px-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 hover:bg-amber-50 text-left text-xs font-semibold transition-all flex items-center justify-between disabled:opacity-50 cursor-pointer"
+                      ><span>👤 Teacher on Leave</span><span className="text-amber-500">→</span></button>
+                      <button type="button" disabled={loading} onClick={() => triggerScenario('gpu_lab_failure')}
+                        className="py-2 px-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 text-left text-xs font-semibold transition-all flex items-center justify-between disabled:opacity-50 cursor-pointer"
+                      ><span>💻 Lab Outage</span><span className="text-rose-500">→</span></button>
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Action & Approval Controls */}
-              <div className="space-y-6">
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">Current Session Details</h3>
-                    <span className="text-xs font-mono font-bold text-slate-400">#{session.id}</span>
+              {/* Right: controls */}
+              <div className="space-y-2.5">
+                {/* Session Details */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm">
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white">Session Details</h3>
+                    <span className="text-[10px] font-mono font-bold text-slate-400">#{session.id}</span>
                   </div>
-
-                  <div className="space-y-2.5 text-xs">
-                    <div className="flex justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                      <span className="text-slate-500">Current Step:</span>
+                  <div className="space-y-1.5 text-[10px]">
+                    <div className="flex justify-between p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800">
+                      <span className="text-slate-500">Step:</span>
                       <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono">{session.current_step.toUpperCase()}</span>
                     </div>
-                    <div className="flex justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                      <span className="text-slate-500">Session Status:</span>
+                    <div className="flex justify-between p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800">
+                      <span className="text-slate-500">Status:</span>
                       <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">{session.status.toUpperCase()}</span>
                     </div>
-                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                      <span className="text-slate-500 block mb-1">Status Summary:</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200 leading-relaxed block">{session.summary || 'Ready for testing.'}</span>
+                    <div className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800">
+                      <span className="text-slate-500 block mb-0.5">Summary:</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{session.summary || 'Ready for testing.'}</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Review & Apply Box */}
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
-                  <div className="flex items-center gap-2 mb-3">
-                    <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">Review & Apply Changes</h3>
+                {/* Review & Apply */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm">
+                  <div className="flex items-center gap-1.5 mb-2">
+                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white">Review & Apply</h3>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 leading-relaxed">
-                    Review and confirm repairs before saving them to the master schedule.
-                  </p>
-
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => decideRepair('approved')}
-                      className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      Accept &amp; Save Changes
-                    </button>
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={validateRepair}
-                      className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2"
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      Run Conflict Check
-                    </button>
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => decideRepair('rejected')}
-                      className="w-full py-2.5 px-4 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-bold hover:bg-red-100 transition-all flex items-center justify-center gap-2"
-                    >
-                      <AlertTriangle className="w-4 h-4" />
-                      Reject &amp; Undo Changes
-                    </button>
-                    <Link
-                      href="/schedule"
-                      className="w-full block text-center py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-all mt-2"
-                    >
-                      Open Full Timetable View &rarr;
-                    </Link>
+                  <div className="space-y-1.5">
+                    <button type="button" disabled={loading} onClick={() => decideRepair('approved')}
+                      className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    ><CheckCircle2 className="w-3.5 h-3.5" /> Accept & Save</button>
+                    <button type="button" disabled={loading} onClick={validateRepair}
+                      className="w-full py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    ><ShieldCheck className="w-3.5 h-3.5" /> Run Conflict Check</button>
+                    <button type="button" disabled={loading} onClick={() => decideRepair('rejected')}
+                      className="w-full py-1.5 px-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-bold hover:bg-red-100 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    ><AlertTriangle className="w-3.5 h-3.5" /> Reject & Undo</button>
+                    <Link href="/schedule"
+                      className="w-full block text-center py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
+                    >Open Full Timetable →</Link>
                   </div>
                 </div>
               </div>
