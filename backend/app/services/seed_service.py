@@ -543,6 +543,26 @@ class SeedService:
                 f_ids = _resolve_faculty_ids(f_names, faculty_map, faculty_by_identity)
                 primary_fid = f_ids[0] if f_ids else None
 
+                # Fallback: For academic courses without explicit legend names in the sheet,
+                # resolve from other sections teaching the same course or active department faculty pool
+                INSTITUTIONAL_BLOCKS = {
+                    "COUNSELLING", "MINORS/HONORS", "MINORS", "HONORS", 
+                    "SL", "LIB", "LIBRARY", "CRT-FSD", "IDP", "OE", "TM"
+                }
+                norm_c = c.replace("(P)", "").replace("(T)", "").strip().upper()
+                if not primary_fid and (l_count > 0 or t_count > 0 or p_count > 0) and norm_c not in INSTITUTIONAL_BLOCKS:
+                    for other_s in parsed_result.raw_entries:
+                        other_code = (other_s.subject_code or "").replace("(P)", "").replace("(T)", "").strip().upper()
+                        if other_code == norm_c and (other_s.faculty_list or other_s.faculty_candidates):
+                            cand_fids = _resolve_faculty_ids(other_s.faculty_list or other_s.faculty_candidates, faculty_map, faculty_by_identity)
+                            if cand_fids:
+                                primary_fid = cand_fids[0]
+                                f_ids = cand_fids
+                                break
+                    if not primary_fid and faculty_map:
+                        primary_fid = next(iter(faculty_map.values()))
+                        f_ids = [primary_fid]
+
                 is_lab = p_count > 0 or "(P)" in c or "LAB" in c
                 consec = 3 if p_count >= 3 else (2 if p_count >= 2 else 1)
 

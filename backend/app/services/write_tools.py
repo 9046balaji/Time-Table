@@ -47,10 +47,19 @@ async def resolve_lookup_maps(db: AsyncSession) -> Dict[str, Any]:
     slots = (await db.execute(select(TimeSlot))).scalars().all()
     faculty = (await db.execute(select(Faculty))).scalars().all()
 
+    sub_map = {}
+    for s in subjects:
+        if s.code:
+            norm = normalize_code(s.code)
+            sub_map[norm] = s.id
+            clean = normalize_code(s.code.split("(")[0])
+            if clean not in sub_map:
+                sub_map[clean] = s.id
+
     return {
         "sections": {normalize_code(s.name): s.id for s in sections},
         "rooms": {normalize_code(r.code): r.id for r in rooms},
-        "subjects": {normalize_code(s.code): s.id for s in subjects},
+        "subjects": sub_map,
         "slots": {
             (str(s.day).upper()[:3], int(s.period)): s.id
             for s in slots
@@ -393,10 +402,13 @@ async def publish_schedule(
                 if fid and fid not in fac_ids:
                     fac_ids.append(fid)
 
+        sub_raw = entry.get("subject")
+        sub_id = maps["subjects"].get(normalize_code(sub_raw)) or maps["subjects"].get(normalize_code(str(sub_raw or "").split("(")[0]))
+
         new_entry = TimetableEntry(
             timetable_version_id=new_version.id,
             section_id=section_id,
-            subject_id=maps["subjects"].get(normalize_code(entry.get("subject"))),
+            subject_id=sub_id,
             room_id=maps["rooms"].get(normalize_code(entry.get("room"))),
             time_slot_id=slot_id,
             faculty_ids=fac_ids,
@@ -410,7 +422,9 @@ async def publish_schedule(
         written += 1
 
     if entries_to_add:
-        # High-performance bulk insert: single flush populates generated IDs across all entries
+        # High-performance monotonic ascending bulk insert to prevent deadlocks
+        entry_fac_pairs.sort(key=lambda pair: (pair[0].section_id, pair[0].time_slot_id))
+        entries_to_add = [pair[0] for pair in entry_fac_pairs]
         db.add_all(entries_to_add)
         await db.flush()
 

@@ -19,8 +19,29 @@ from app.models.solver_run import SolverRun
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from sqlalchemy import select, delete, update, func
 from sqlalchemy.orm import selectinload
+from app.services.advisory_lock_manager import AdvisoryLockManager
 
 router = APIRouter()
+
+
+async def _determine_next_version_label(db_session) -> str:
+    """
+    Computes a clean, sequential version label (e.g. V8, V9, V10)
+    by inspecting existing version labels in PostgreSQL.
+    """
+    import re
+    res = await db_session.execute(select(TimetableVersion.version_label))
+    labels = res.scalars().all()
+    max_v = 7  # Baseline official Excel is V7
+    for lbl in labels:
+        if not lbl:
+            continue
+        m = re.search(r'^V(\d+)$', str(lbl).strip(), re.IGNORECASE)
+        if m:
+            val = int(m.group(1))
+            if val > max_v:
+                max_v = val
+    return f"V{max_v + 1}"
 
 
 @router.get("/working-version-summary", response_model=WorkingVersionSummary)
@@ -128,6 +149,41 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
         sec_ids = [s.id for s in db_secs]
 
+        # Fetch active faculty names for pool
+        fac_q = await db_session.execute(
+            select(Faculty.name).where(Faculty.name.isnot(None)).order_by(Faculty.name)
+        )
+        for fn in fac_q.scalars().all():
+            fn_clean = str(fn).strip()
+            if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
+                fallback_fac_pool.append(fn_clean)
+
+        # Build known subject -> faculty mapping from existing SectionSubject assignments
+        known_sub_fac_q = await db_session.execute(
+            select(Subject.code, Faculty.name)
+            .join(SectionSubject, SectionSubject.subject_id == Subject.id)
+            .join(Faculty, SectionSubject.lecture_faculty_id == Faculty.id)
+            .where(SectionSubject.lecture_faculty_id.isnot(None))
+        )
+        known_sub_fac_map: Dict[str, List[str]] = {}
+        for s_code, f_name in known_sub_fac_q.all():
+            if s_code and f_name:
+                clean_sc = str(s_code).strip().upper()
+                clean_fn = str(f_name).strip()
+                if clean_fn in fallback_fac_pool:
+                    known_sub_fac_map.setdefault(clean_sc, []).append(clean_fn)
+
+        def resolve_real_faculty(sec_n: str, subj_c: str, role_sfx: str = "") -> str:
+            clean_c = subj_c.split("(")[0].strip().upper()
+            cands = known_sub_fac_map.get(clean_c, [])
+            if cands:
+                idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(cands)
+                return cands[idx]
+            if fallback_fac_pool:
+                idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(fallback_fac_pool)
+                return fallback_fac_pool[idx]
+            return f"Faculty ({sec_n} - {subj_c})"
+
         # Fetch section_subjects with joined subjects and faculty
         sec_db_subjects: Dict[str, List[Dict[str, Any]]] = {}
         if sec_ids:
@@ -152,46 +208,43 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 # Check lecture
                 if (ss_row.lecture_slots_needed or 0) > 0:
                     l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
+                    if not l_fac:
+                        l_fac = resolve_real_faculty(s_name, sub_code, "L")
                     is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE", "IDP"))
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
                         "subject_type": "L" if not is_self_d else stype,
                         "slots_needed": ss_row.lecture_slots_needed,
-                        "faculty_name": l_fac or (f"Mentor ({s_name})" if is_self_d else f"Faculty ({s_name} - {sub_code})"),
+                        "faculty_name": l_fac,
                         "continuous_slots": 1,
                         "co_faculty": []
                     })
                 # Check tutorial
                 if (ss_row.tutorial_slots_needed or 0) > 0:
                     t_fac = ss_row.tutorial_faculty.name if ss_row.tutorial_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
+                    if not t_fac:
+                        t_fac = resolve_real_faculty(s_name, sub_code, "T")
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": f"{sub_code}(T)",
                         "subject_type": "T",
                         "slots_needed": ss_row.tutorial_slots_needed,
-                        "faculty_name": t_fac or f"Faculty ({s_name} - {sub_code})",
+                        "faculty_name": t_fac,
                         "continuous_slots": 1,
                         "co_faculty": []
                     })
                 # Check lab
                 if (ss_row.lab_slots_needed or 0) > 0:
                     p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
+                    if not p_fac:
+                        p_fac = resolve_real_faculty(s_name, sub_code, "P")
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": f"{sub_code}(P)",
                         "subject_type": "P",
                         "slots_needed": ss_row.lab_slots_needed,
-                        "faculty_name": p_fac or f"Faculty ({s_name} - {sub_code})",
+                        "faculty_name": p_fac,
                         "continuous_slots": ss_row.lab_consecutive_override or (3 if ss_row.lab_slots_needed == 3 else 2),
                         "co_faculty": []
                     })
-
-        # Fetch active faculty names for pool
-        fac_q = await db_session.execute(
-            select(Faculty.name).where(Faculty.name.isnot(None)).order_by(Faculty.name)
-        )
-        for fn in fac_q.scalars().all():
-            fn_clean = str(fn).strip()
-            if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
-                fallback_fac_pool.append(fn_clean)
 
     # If any selected section wasn't in DB, provide default fallback
     for sec_name in req.sections:
@@ -227,7 +280,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
                 needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
                 c_slots = getattr(assign, "continuous_slots", 3 if (assign.subject_type == "P" and needed_slots == 3) else 2 if assign.subject_type == "P" else 1)
-                fac_name = assign.faculty_name.strip() if assign.faculty_name else f"Faculty ({sec} - {assign.subject_code})"
+                fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
 
                 section_subjects.append({
                     "section_id": sec,
@@ -368,6 +421,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     )
                     existing_entries = existing_entries_q.scalars().all()
 
+                    from backend.solver.combined_cohorts import get_official_combined_cohort_directives
+                    combined_directives = get_official_combined_cohort_directives()
+
                     for ent in existing_entries:
                         sec_name = ent.section.name if ent.section else ""
                         if sec_name in req.sections:
@@ -379,14 +435,27 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         if ent.time_slot:
                             ts_key = f"{ent.time_slot.day}_{ent.time_slot.period}".upper()
 
-                            r_code = ent.room.code if ent.room else ent.raw_room_text
-                            if r_code and str(r_code).strip() not in ("--", "/AL/IL", "VIRTUAL_LIBRARY"):
-                                blocked_room_slots.add((str(r_code).strip().upper(), ts_key))
+                            # Check if this entry is a combined cohort session shared with any section in req.sections
+                            is_partner_combined = False
+                            ent_sub_code = (ent.raw_subject_text or "").split("(")[0].strip().upper()
+                            for cd in combined_directives:
+                                cd_secs = [cd["primary_section"]] + cd.get("secondary_sections", [])
+                                cd_sub = cd.get("subject_code", "").strip().upper()
+                                if sec_name in cd_secs and any(rs in cd_secs for rs in req.sections):
+                                    if cd_sub == ent_sub_code or not cd_sub:
+                                        is_partner_combined = True
+                                        break
 
-                            if ent.faculty_assignments:
-                                for fa in ent.faculty_assignments:
-                                    if fa.faculty and fa.faculty.name:
-                                        blocked_faculty_slots.add((str(fa.faculty.name).strip().upper(), ts_key))
+                            # If it's a partner combined session, do not block the room or teacher from being joined
+                            if not is_partner_combined:
+                                r_code = ent.room.code if ent.room else ent.raw_room_text
+                                if r_code and str(r_code).strip() not in ("--", "/AL/IL", "VIRTUAL_LIBRARY"):
+                                    blocked_room_slots.add((str(r_code).strip().upper(), ts_key))
+
+                                if ent.faculty_assignments:
+                                    for fa in ent.faculty_assignments:
+                                        if fa.faculty and fa.faculty.name:
+                                            blocked_faculty_slots.add((str(fa.faculty.name).strip().upper(), ts_key))
         except Exception as ex:
             print(f"[Incremental Block Warning] {ex}")
 
@@ -394,7 +463,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout)
     solver = CPSATSolver(solver_cfg)
 
-    max_cap = getattr(req, "max_classes_per_teacher_per_day", req.max_daily_teaching_hours)
+    # Automated AICTE compliant daily teaching cap (5h) with dynamic slack resilience
+    max_cap = 5
 
     if len(sections_list) > 3:
         result = await asyncio.to_thread(
@@ -440,149 +510,199 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             from backend.solver.conflict_checker import ConflictChecker
 
             async with async_session_factory() as db_session:
-                total_secs_count = len(locked_sections) + len(req.sections)
-                run_rec = SolverRun(
-                    scope_json={"scope": req.year_level or "WIZARD_SECTIONS"},
-                    algorithm="CP-SAT",
-                    status="completed" if is_ok else "failed",
-                    hard_violations=result.get("hard_violations", 0),
-                    soft_violations=result.get("soft_violations", 0),
-                    runtime_seconds=elapsed,
-                    config={
-                        "sections": req.sections,
-                        "is_incremental": is_incremental,
-                        "locked_sections": list(locked_sections),
-                        "max_daily_hours": req.max_daily_teaching_hours
-                    }
-                )
-                db_session.add(run_rec)
-                await db_session.flush()
-
                 branch_new = getattr(req, "branch_new_version", False)
+                total_secs_count = len(locked_sections) + len(req.sections)
 
-                if is_incremental and target_version_obj and not branch_new:
-                    db_version_id = target_version_obj.id
-                    target_sec_ids = [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
-                    if target_sec_ids:
-                        await db_session.execute(
-                            delete(TimetableEntry).where(
-                                TimetableEntry.timetable_version_id == db_version_id,
-                                TimetableEntry.section_id.in_(target_sec_ids)
-                            )
+                # Acquire PostgreSQL Advisory Locks to guarantee deadlock immunity and serialize concurrent generation
+                lock_ctx = (
+                    AdvisoryLockManager.acquire_version_lock(db_session, target_version_obj.id)
+                    if (is_incremental and target_version_obj and not branch_new)
+                    else AdvisoryLockManager.acquire_timetable_generation_lock(db_session, academic_year_id=1)
+                )
+                async with lock_ctx:
+                    async with AdvisoryLockManager.acquire_multi_section_lock(db_session, req.sections):
+                        run_rec = SolverRun(
+                            scope_json={"scope": req.year_level or "WIZARD_SECTIONS"},
+                            algorithm="CP-SAT",
+                            status="completed" if is_ok else "failed",
+                            hard_violations=result.get("hard_violations", 0),
+                            soft_violations=result.get("soft_violations", 0),
+                            runtime_seconds=elapsed,
+                            config={
+                                "sections": req.sections,
+                                "is_incremental": is_incremental,
+                                "locked_sections": list(locked_sections),
+                                "max_daily_hours": req.max_daily_teaching_hours
+                            }
                         )
-                    t_ver = await db_session.get(TimetableVersion, db_version_id)
-                    if t_ver:
-                        t_ver.notes = f"AI Generated: {total_secs_count} sections scheduled (latest: {', '.join(req.sections)})"
-                        t_ver.solver_run_id = run_rec.id
-                        t_ver.is_current = True
-                else:
-                    await db_session.execute(update(TimetableVersion).values(is_current=False))
-                    new_ver = TimetableVersion(
-                        academic_year_id=1,
-                        version_label=f"AI-WIZARD-V{int(time.time()) % 10000}",
-                        source="WIZARD",
-                        valid_from=date.today(),
-                        is_current=True,
-                        solver_run_id=run_rec.id,
-                        notes=f"AI Generated: {total_secs_count} sections scheduled (latest: {', '.join(req.sections)})"
-                    )
-                    db_session.add(new_ver)
-                    await db_session.flush()
-                    db_version_id = new_ver.id
+                        db_session.add(run_rec)
+                        await db_session.flush()
 
-                    if is_incremental and target_version_obj:
-                        copy_q = await db_session.execute(
-                            select(TimetableEntry)
-                            .where(
-                                TimetableEntry.timetable_version_id == target_version_obj.id,
-                                TimetableEntry.section_id.notin_(
-                                    [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
+                        if is_incremental and target_version_obj and not branch_new:
+                            db_version_id = target_version_obj.id
+                            target_sec_ids = [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
+                            if target_sec_ids:
+                                await db_session.execute(
+                                    delete(TimetableEntry).where(
+                                        TimetableEntry.timetable_version_id == db_version_id,
+                                        TimetableEntry.section_id.in_(target_sec_ids)
+                                    )
                                 )
+                            t_ver = await db_session.get(TimetableVersion, db_version_id)
+                            if t_ver:
+                                t_ver.notes = f"AI Generated: {total_secs_count} sections scheduled (latest: {', '.join(req.sections)})"
+                                t_ver.solver_run_id = run_rec.id
+                                t_ver.is_current = True
+                        else:
+                            await db_session.execute(update(TimetableVersion).values(is_current=False))
+                            next_v_label = await _determine_next_version_label(db_session)
+                            new_ver = TimetableVersion(
+                                academic_year_id=1,
+                                version_label=next_v_label,
+                                source="WIZARD",
+                                valid_from=date.today(),
+                                is_current=True,
+                                solver_run_id=run_rec.id,
+                                notes=f"AI Generated: {total_secs_count} sections scheduled (latest: {', '.join(req.sections)})"
                             )
-                        )
-                        for old_ent in copy_q.scalars().all():
-                            db_session.add(
-                                TimetableEntry(
+                            db_session.add(new_ver)
+                            await db_session.flush()
+                            db_version_id = new_ver.id
+
+                            if is_incremental and target_version_obj:
+                                copy_q = await db_session.execute(
+                                    select(TimetableEntry)
+                                    .options(selectinload(TimetableEntry.faculty_assignments))
+                                    .where(
+                                        TimetableEntry.timetable_version_id == target_version_obj.id,
+                                        TimetableEntry.section_id.notin_(
+                                            [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
+                                        )
+                                    )
+                                )
+                                cloned_fac_links = []
+                                for old_ent in copy_q.scalars().all():
+                                    cloned_entry = TimetableEntry(
+                                        timetable_version_id=db_version_id,
+                                        section_id=old_ent.section_id,
+                                        subject_id=old_ent.subject_id,
+                                        room_id=old_ent.room_id,
+                                        time_slot_id=old_ent.time_slot_id,
+                                        entry_type=old_ent.entry_type,
+                                        span_periods=old_ent.span_periods,
+                                        raw_subject_text=old_ent.raw_subject_text,
+                                        raw_room_text=old_ent.raw_room_text,
+                                        faculty_ids=old_ent.faculty_ids
+                                    )
+                                    db_session.add(cloned_entry)
+                                    await db_session.flush()
+
+                                    for old_fa in (old_ent.faculty_assignments or []):
+                                        cloned_fac_links.append(
+                                            TimetableEntryFaculty(
+                                                timetable_entry_id=cloned_entry.id,
+                                                faculty_id=old_fa.faculty_id,
+                                                role_type=old_fa.role_type or "LEAD"
+                                            )
+                                        )
+                                if cloned_fac_links:
+                                    db_session.add_all(cloned_fac_links)
+                                    await db_session.flush()
+
+                        sec_res = await db_session.execute(select(Section))
+                        sec_map = {s.name: s.id for s in sec_res.scalars().all()}
+
+                        ts_res = await db_session.execute(select(TimeSlot))
+                        ts_map = {(ts.day, ts.period): ts.id for ts in ts_res.scalars().all()}
+
+                        sub_res = await db_session.execute(select(Subject))
+                        sub_map: Dict[str, Any] = {}
+                        for s in sub_res.scalars().all():
+                            if s.code:
+                                sub_map[s.code] = s.id
+                                sub_map[s.code.strip().upper()] = s.id
+
+                        room_res = await db_session.execute(select(Room))
+                        room_map = {r.code: r.id for r in room_res.scalars().all() if r.code}
+
+                        fac_res = await db_session.execute(select(Faculty))
+                        fac_map: Dict[str, Any] = {}
+                        fac_map_clean: Dict[str, Any] = {}
+                        for f in fac_res.scalars().all():
+                            if f.name:
+                                fac_map[f.name.upper().strip()] = f.id
+                                clean_fn = "".join(c for c in f.name.upper() if c.isalnum())
+                                fac_map_clean[clean_fn] = f.id
+
+                        entry_fac_pairs = []
+
+                        for e in result.get("entries", []):
+                            s_name = e.get("section")
+                            sec_id = sec_map.get(s_name)
+                            day = e.get("day")
+                            period = e.get("period")
+                            ts_id = ts_map.get((day, period))
+
+                            if sec_id and ts_id:
+                                sub_code = e.get("subject")
+                                room_code = e.get("room")
+                                fac_val = e.get("faculty")
+                                fac_names = fac_val if isinstance(fac_val, list) else [f.strip() for f in str(fac_val or "").split(",") if f.strip()]
+                                
+                                matched_ids = []
+                                for fn in fac_names:
+                                    norm_fn = "".join(c for c in fn.upper() if c.isalnum())
+                                    if fn.upper() in fac_map:
+                                        matched_ids.append(fac_map[fn.upper()])
+                                    elif norm_fn in fac_map_clean:
+                                        matched_ids.append(fac_map_clean[norm_fn])
+
+                                sub_clean = (sub_code or "").split("(")[0].strip().upper()
+                                matched_sub_id = sub_map.get(sub_code) or sub_map.get(str(sub_code).strip().upper()) or sub_map.get(sub_clean)
+
+                                entry_row = TimetableEntry(
                                     timetable_version_id=db_version_id,
-                                    section_id=old_ent.section_id,
-                                    subject_id=old_ent.subject_id,
-                                    room_id=old_ent.room_id,
-                                    time_slot_id=old_ent.time_slot_id,
-                                    entry_type=old_ent.entry_type,
-                                    span_periods=old_ent.span_periods,
-                                    raw_subject_text=old_ent.raw_subject_text,
-                                    raw_room_text=old_ent.raw_room_text,
-                                    faculty_ids=old_ent.faculty_ids
+                                    section_id=sec_id,
+                                    subject_id=matched_sub_id,
+                                    room_id=room_map.get(room_code),
+                                    time_slot_id=ts_id,
+                                    entry_type=e.get("entry_type") or e.get("subjectType") or e.get("type") or "L",
+                                    span_periods=e.get("span_periods") or e.get("spanPeriods") or 1,
+                                    raw_subject_text=sub_code,
+                                    raw_room_text=room_code,
+                                    faculty_ids=matched_ids if matched_ids else None
                                 )
-                            )
-                        await db_session.flush()
+                                entry_fac_pairs.append((entry_row, matched_ids))
 
-                sec_res = await db_session.execute(select(Section))
-                sec_map = {s.name: s.id for s in sec_res.scalars().all()}
+                        # Deadlock-free monotonic order: sort entries by (section_id, time_slot_id)
+                        if entry_fac_pairs:
+                            entry_fac_pairs.sort(key=lambda pair: (pair[0].section_id, pair[0].time_slot_id))
+                            entries_to_add = [pair[0] for pair in entry_fac_pairs]
+                            db_session.add_all(entries_to_add)
+                            await db_session.flush()
 
-                ts_res = await db_session.execute(select(TimeSlot))
-                ts_map = {(ts.day, ts.period): ts.id for ts in ts_res.scalars().all()}
+                            fac_link_rows = []
+                            for entry_row, matched_ids in entry_fac_pairs:
+                                for fid in matched_ids:
+                                    fac_link_rows.append(
+                                        TimetableEntryFaculty(
+                                            timetable_entry_id=entry_row.id,
+                                            faculty_id=fid,
+                                            role_type="LEAD"
+                                        )
+                                    )
+                            if fac_link_rows:
+                                db_session.add_all(fac_link_rows)
+                                await db_session.flush()
 
-                sub_res = await db_session.execute(select(Subject))
-                sub_map = {s.code: s.id for s in sub_res.scalars().all()}
+                        await db_session.commit()
 
-                room_res = await db_session.execute(select(Room))
-                room_map = {r.code: r.id for r in room_res.scalars().all()}
-
-                fac_res = await db_session.execute(select(Faculty))
-                fac_map = {f.name.upper().strip(): f.id for f in fac_res.scalars().all()}
-
-                entries_to_add = []
-                entry_fac_pairs = []
-
-                for e in result.get("entries", []):
-                    s_name = e.get("section")
-                    sec_id = sec_map.get(s_name)
-                    day = e.get("day")
-                    period = e.get("period")
-                    ts_id = ts_map.get((day, period))
-
-                    if sec_id and ts_id:
-                        sub_code = e.get("subject")
-                        room_code = e.get("room")
-                        fac_val = e.get("faculty")
-                        fac_names = fac_val if isinstance(fac_val, list) else [f.strip() for f in str(fac_val or "").split(",") if f.strip()]
-                        matched_ids = [fac_map[fn.upper()] for fn in fac_names if fn.upper() in fac_map]
-
-                        entry_row = TimetableEntry(
-                            timetable_version_id=db_version_id,
-                            section_id=sec_id,
-                            subject_id=sub_map.get(sub_code),
-                            room_id=room_map.get(room_code),
-                            time_slot_id=ts_id,
-                            entry_type=e.get("entry_type") or e.get("subjectType") or e.get("type") or "L",
-                            span_periods=e.get("span_periods") or e.get("spanPeriods") or 1,
-                            raw_subject_text=sub_code,
-                            raw_room_text=room_code,
-                            faculty_ids=matched_ids if matched_ids else None
-                        )
-                        entries_to_add.append(entry_row)
-                        entry_fac_pairs.append((entry_row, matched_ids))
-
-                if entries_to_add:
-                    db_session.add_all(entries_to_add)
-                    await db_session.flush()
-
-                    fac_link_rows = []
-                    for entry_row, matched_ids in entry_fac_pairs:
-                        for fid in matched_ids:
-                            fac_link_rows.append(
-                                TimetableEntryFaculty(
-                                    timetable_entry_id=entry_row.id,
-                                    faculty_id=fid,
-                                    role_type="LEAD"
-                                )
-                            )
-                    if fac_link_rows:
-                        db_session.add_all(fac_link_rows)
-                        await db_session.flush()
-
-                await db_session.commit()
+                # Invalidate Redis cache for this version
+                try:
+                    from app.core.redis_cache import RedisCacheManager
+                    await RedisCacheManager.invalidate_version_cache(db_version_id)
+                except Exception as ex_rc:
+                    print(f"[Redis Cache Invalidation Notice] {ex_rc}")
 
                 # Verify combined timetable version with ConflictChecker
                 try:

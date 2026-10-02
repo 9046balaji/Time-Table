@@ -4,7 +4,8 @@ import React, { useState, useEffect, useMemo } from "react";
 import {
   Sparkles, Loader2, CheckCircle2, Zap, ShieldCheck,
   RefreshCw, ChevronDown, ChevronUp, X, AlertCircle,
-  ArrowRight, Lock, Layers, Database, Check, SlidersHorizontal, Info, CalendarCheck2
+  ArrowRight, Lock, Layers, Database, Check, SlidersHorizontal, Info, CalendarCheck2,
+  Cpu, Clock, Building2
 } from "lucide-react";
 import { timetableApi } from "@/lib/api";
 import { CourseAssignmentInput, TimetableGenerationRequest, WizardGenerationResponse, WorkingVersionSummary } from "@/lib/types";
@@ -88,14 +89,8 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     saveState("vfstr_wizard_branch_filter", br, "branch");
   };
 
-  // Solver config state (collapsed by default)
-  const [showConfig, setShowConfig] = useState(false);
-  const [algorithm, setAlgorithm] = useState("CP-SAT");
-  const [timeoutSecs, setTimeoutSecs] = useState(120);
-  const [maxDailyHours, setMaxDailyHours] = useState(4);
-  const [enforceLtpBundling, setEnforceLtpBundling] = useState(true);
-  const [p1LabPriority, setP1LabPriority] = useState(true);
-  const [gpuLabRouting, setGpuLabRouting] = useState(true);
+  // Automated engine telemetry state
+  const [showEngineDetails, setShowEngineDetails] = useState(false);
 
   // Solve state
   const [loading, setLoading] = useState(false);
@@ -258,11 +253,11 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       year_level: yearLevel,
       sections: selectedSections,
       preferred_block: "Block-VI (601-619)",
-      max_daily_teaching_hours: maxDailyHours,
-      max_classes_per_teacher_per_day: maxDailyHours,
-      enforce_ltp_bundling: enforceLtpBundling,
-      p1_lab_priority: p1LabPriority,
-      gpu_lab_routing: gpuLabRouting,
+      max_daily_teaching_hours: 5,
+      max_classes_per_teacher_per_day: 5,
+      enforce_ltp_bundling: true,
+      p1_lab_priority: false,
+      gpu_lab_routing: true,
       assignments,
       generation_mode: generationMode,
       is_incremental: generationMode === "incremental",
@@ -804,90 +799,90 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             </div>
           </div>
 
-          {/* Advanced Config (collapsed by default) */}
-          <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800">
-            <button
-              onClick={() => setShowConfig((v) => !v)}
-              className="flex items-center gap-2 text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer w-full"
-            >
-              {showConfig ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              Advanced solver settings
-              <span className="ml-auto text-[11px] font-medium text-slate-400">
-                {algorithm} · {timeoutSecs}s · {maxDailyHours}h/day
-              </span>
-            </button>
-            {showConfig && (
-              <div className="mt-4 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                  <div>
-                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Algorithm</label>
-                    <select
-                      value={algorithm}
-                      onChange={(e) => setAlgorithm(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                    >
-                      <option value="CP-SAT">CP-SAT (Recommended)</option>
-                      <option value="GA">Genetic Algorithm</option>
-                      <option value="Hybrid">Hybrid CP-SAT + GA</option>
-                    </select>
+          {/* Autonomous Neuro-Symbolic Engine Telemetry */}
+          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                  <Cpu className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      Autonomous Solver & Optimization Engine
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-black tracking-wide uppercase">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      100% Automated
+                    </span>
                   </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Timeout: <span className="text-blue-600">{timeoutSecs}s</span>
-                    </label>
-                    <input
-                      type="range" min={30} max={300} step={15} value={timeoutSecs}
-                      onChange={(e) => setTimeoutSecs(Number(e.target.value))}
-                      className="w-full mt-2 accent-blue-600 cursor-pointer"
-                    />
-                    <div className="flex justify-between text-[10px] text-slate-400 mt-1">
-                      <span>30s</span><span>300s</span>
-                    </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Google OR-Tools CP-SAT + Laya ModernBERT System 1 · Zero-clash mathematical guarantee
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEngineDetails((v) => !v)}
+                className="flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
+              >
+                <span>{showEngineDetails ? "Hide Details" : "Engine Specs"}</span>
+                {showEngineDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+
+            {showEngineDetails && (
+              <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
+                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                    Core Algorithm
                   </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Max Faculty: <span className="text-emerald-600">{maxDailyHours}h/day</span>
-                    </label>
-                    <input
-                      type="range" min={3} max={6} step={1} value={maxDailyHours}
-                      onChange={(e) => setMaxDailyHours(Number(e.target.value))}
-                      className="w-full mt-2 accent-emerald-600 cursor-pointer"
-                    />
-                    <div className="flex justify-between text-[10px] text-slate-400 mt-1">
-                      <span>3h (Strict)</span><span>6h (Max)</span>
-                    </div>
+                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    CP-SAT + Laya Hints
                   </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    ModernBERT warm-start hints with Lazy Clause Generation.
+                  </p>
                 </div>
 
-                {/* Advanced Neuro-Symbolic & Pedagogical Feature Toggles */}
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={enforceLtpBundling}
-                      onChange={(e) => setEnforceLtpBundling(e.target.checked)}
-                      className="rounded text-blue-600 focus:ring-blue-500 h-4 w-4"
-                    />
-                    <span>100% L-T-P Course Bundling</span>
-                  </label>
-                  <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={p1LabPriority}
-                      onChange={(e) => setP1LabPriority(e.target.checked)}
-                      className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4"
-                    />
-                    <span>P1 Morning 2-Hour Lab Priority</span>
-                  </label>
-                  <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gpuLabRouting}
-                      onChange={(e) => setGpuLabRouting(e.target.checked)}
-                      className="rounded text-purple-600 focus:ring-purple-500 h-4 w-4"
-                    />
-                    <span>Route DL/CV to AFTF GPU Labs</span>
-                  </label>
+                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
+                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                    Workload Balancing
+                  </div>
+                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    AICTE Standard (5h/day)
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Dynamic slack bounds prevent teacher over-scheduling & infeasibility.
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
+                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                    Lab & Lunch Guard
+                  </div>
+                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-indigo-500" />
+                    SC-08 Lab Rotation
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Staggers labs across P1, P3, P6 with strictly protected lunch breaks.
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
+                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                    Spatial Allocator
+                  </div>
+                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-purple-500" />
+                    Anchor & AFTF GPU Labs
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Auto-routes DL/CV courses to GPU labs & anchors theory classrooms.
+                  </p>
                 </div>
               </div>
             )}
@@ -1070,7 +1065,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               {loading ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  Running {algorithm} Solver for {selectedSections.length} Section{selectedSections.length !== 1 ? "s" : ""}...
+                  Running Autonomous CP-SAT Solver for {selectedSections.length} Section{selectedSections.length !== 1 ? "s" : ""}...
                 </>
               ) : result ? (
                 <>

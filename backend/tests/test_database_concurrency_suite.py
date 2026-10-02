@@ -202,3 +202,27 @@ def test_timetable_entry_model_has_version_token_and_indexes():
     assert "idx_tt_entries_covering" in index_names
     assert "idx_tt_entries_room_version" in index_names
     assert "idx_tt_entries_faculty_ids_gin" in index_names
+
+
+@pytest.mark.asyncio
+async def test_advisory_lock_manager_extended_locks():
+    """Verify generation lock, version lock, and sorted multi-section lock."""
+    mock_db = AsyncMock()
+    mock_db.bind.dialect.name = "postgresql"
+    mock_res = MagicMock()
+    mock_res.scalar.return_value = True
+    mock_db.execute = AsyncMock(return_value=mock_res)
+
+    async with AdvisoryLockManager.acquire_timetable_generation_lock(mock_db, academic_year_id=1):
+        assert mock_db.execute.called
+
+    mock_db.execute.reset_mock()
+    async with AdvisoryLockManager.acquire_version_lock(mock_db, version_id=46):
+        assert mock_db.execute.called
+
+    mock_db.execute.reset_mock()
+    # Sections should be locked in sorted alphabetical order
+    sections = ["II CS-B", "II AIML-A", "II CSBS"]
+    async with AdvisoryLockManager.acquire_multi_section_lock(mock_db, sections):
+        assert mock_db.execute.call_count == 3
+

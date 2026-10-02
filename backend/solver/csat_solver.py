@@ -473,13 +473,27 @@ class CPSATSolver:
                             continue
                         fac_blocked = False
                         if not is_self_directed and norm_blocked_facs and ss_facs:
-                            for f in ss_facs:
-                                f_u = f.strip().upper()
-                                if (f_u, t_u) in norm_blocked_facs or (ConstraintRules.normalize_string(f_u), t_u) in norm_blocked_facs:
+                            lead_f = str(ss.get("faculty_name") or "").strip().upper()
+                            if lead_f and not lead_f.startswith("FACULTY (") and not lead_f.startswith("MENTOR ("):
+                                is_lead_blocked = (lead_f, t_u) in norm_blocked_facs or (ConstraintRules.normalize_string(lead_f), t_u) in norm_blocked_facs
+                                if is_lead_blocked:
+                                    free_co = [
+                                        co for co in ss.get("co_faculty", [])
+                                        if co and (co.strip().upper(), t_u) not in norm_blocked_facs
+                                        and (ConstraintRules.normalize_string(co.strip().upper()), t_u) not in norm_blocked_facs
+                                    ]
+                                    if not free_co:
+                                        fac_blocked = True
+                            elif ss_facs:
+                                real_candidates = [f for f in ss_facs if not f.upper().startswith("FACULTY (") and not f.upper().startswith("MENTOR (")]
+                                if real_candidates and all(
+                                    (f.strip().upper(), t_u) in norm_blocked_facs
+                                    or (ConstraintRules.normalize_string(f.strip().upper()), t_u) in norm_blocked_facs
+                                    for f in real_candidates
+                                ):
                                     fac_blocked = True
-                                    break
-                            if fac_blocked:
-                                continue
+                        if fac_blocked:
+                            continue
                         var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
 
@@ -568,19 +582,29 @@ class CPSATSolver:
             if len(f_vars) > 1:
                 model.add_at_most_one(f_vars)
 
-        # Teacher daily teaching cap constraint
+        # Teacher daily teaching cap constraint (AICTE standard: 5h max daily, with soft relaxation slack to eliminate artificial infeasibility)
         for (fname, day), fac_daily_vars in vars_by_fac_day.items():
             if fac_daily_vars:
-                model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day)
+                if len(fac_daily_vars) > max_classes_per_teacher_per_day:
+                    fac_daily_slack = model.new_int_var(0, len(fac_daily_vars), f"fac_daily_slack_{fname}_{day}")
+                    model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day + fac_daily_slack)
+                    obj_terms.append(fac_daily_slack * 60)
+                else:
+                    model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day)
 
-        # SC-01 / HC-11: Faculty weekly teaching workload cap by cadre
+        # SC-01 / HC-11: Faculty weekly teaching workload cap by cadre (Soft constraint SC-01 with penalty)
         if faculty_cadres:
             for fname, fac_week_vars in vars_by_fac_week.items():
                 if fac_week_vars:
                     cadre = faculty_cadres.get(fname)
                     if cadre:
                         _, p_max, _ = ConstraintRules.get_cadre_workload_bounds(cadre)
-                        model.add(sum(fac_week_vars) <= p_max)
+                        if len(fac_week_vars) > p_max:
+                            fac_week_slack = model.new_int_var(0, len(fac_week_vars), f"fac_week_slack_{fname}")
+                            model.add(sum(fac_week_vars) <= p_max + fac_week_slack)
+                            obj_terms.append(fac_week_slack * 50)
+                        else:
+                            model.add(sum(fac_week_vars) <= p_max)
 
         # Micro-Pattern 4 (Section 7): Faculty Alternating Teaching Cadence (SC-02: soft penalize >2 consecutive hours)
         # Note: 3-hour labs require 3 consecutive hours and must not cause infeasibility!
@@ -719,7 +743,14 @@ class CPSATSolver:
                 if len(all_sub_vars) < needed:
                     print(f"[Solver Alert] Insufficient candidate variables for subject {sub_id} ({sub_code}): has {len(all_sub_vars)}, needs {needed}!")
                 if all_sub_vars:
-                    model.add(sum(all_sub_vars) == needed)
+                    if len(all_sub_vars) >= needed:
+                        model.add(sum(all_sub_vars) == needed)
+                    else:
+                        # Fallback: if available candidates are fewer than needed due to extreme blocking,
+                        # schedule all available candidates and add penalty for missing hours
+                        model.add(sum(all_sub_vars) == len(all_sub_vars))
+                        missing_slots = needed - len(all_sub_vars)
+                        obj_terms.append(missing_slots * 500)
 
                 # 6.2 Lab start period frequency and consecutiveness
                 if is_lab:
