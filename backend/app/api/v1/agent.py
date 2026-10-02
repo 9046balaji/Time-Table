@@ -476,7 +476,7 @@ async def get_multi_agent_sections(
     }
 
 
-@router.get("/multi-agent/audit", response_model=Dict[str, Any])
+@router.api_route("/multi-agent/audit", methods=["GET", "POST"], response_model=Dict[str, Any])
 async def run_multi_agent_audit(
     version_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db)

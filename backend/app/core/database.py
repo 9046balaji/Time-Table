@@ -62,11 +62,23 @@ async def ensure_database() -> None:
         async with engine.connect() as conn:
             if conn.dialect.name == "postgresql":
                 from sqlalchemy import text
+                import asyncio
                 
-                # Acquire advisory lock to prevent concurrent migrations & deadlocks across containers
-                # Blocking wait ensures secondary workers wait for migrations to complete before serving requests
-                await conn.execute(text("SELECT pg_advisory_lock(84729103);"))
-                await conn.commit()
+                # Acquire advisory lock non-blockingly to prevent query cancellation timeouts under PgBouncer
+                acquired = False
+                for _ in range(20):
+                    try:
+                        res = await conn.execute(text("SELECT pg_try_advisory_lock(84729103);"))
+                        row = res.fetchone()
+                        if row and row[0]:
+                            acquired = True
+                            break
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0.5)
+
+                if not acquired:
+                    return
 
                 try:
                     await conn.run_sync(Base.metadata.create_all)
@@ -171,8 +183,12 @@ async def ensure_database() -> None:
                     except Exception:
                         pass
                 finally:
-                    await conn.execute(text("SELECT pg_advisory_unlock(84729103);"))
-                    await conn.commit()
+                    if acquired:
+                        try:
+                            await conn.execute(text("SELECT pg_advisory_unlock(84729103);"))
+                            await conn.commit()
+                        except Exception:
+                            pass
             else:
                 await conn.run_sync(Base.metadata.create_all)
                 await conn.commit()

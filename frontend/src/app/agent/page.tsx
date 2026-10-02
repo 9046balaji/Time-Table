@@ -330,45 +330,7 @@ export default function AgentConsolePage() {
         </div>
       </div>
 
-      {/* ── 4 Stat Cards ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-        {/* Card 1 */}
-        <div className="p-2.5 rounded-xl border border-purple-200/80 dark:border-purple-900/60 bg-gradient-to-br from-purple-50/60 via-white to-purple-50/20 dark:from-purple-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-purple-700 dark:text-purple-300 uppercase flex items-center gap-1"><Cpu className="w-3.5 h-3.5" /> Fast AI Engine</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-purple-100 dark:bg-purple-900/80 text-purple-800 dark:text-purple-200 flex items-center gap-0.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />ACTIVE</span>
-          </div>
-          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">Sub-35ms Decisions</div>
-          <div className="text-[10px] text-slate-400">ModernBERT 421M · Non-Autoregressive</div>
-        </div>
-        {/* Card 2 */}
-        <div className="p-2.5 rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-gradient-to-br from-amber-50/60 via-white to-amber-50/20 dark:from-amber-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-amber-700 dark:text-amber-300 uppercase flex items-center gap-1"><Zap className="w-3.5 h-3.5" /> Memory Speed</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-200">HIGH SPEED</span>
-          </div>
-          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">99.4% Cache Hit</div>
-          <div className="text-[10px] text-slate-400">Redis 7 · &lt;1ms Load</div>
-        </div>
-        {/* Card 3 */}
-        <div className="p-2.5 rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-gradient-to-br from-blue-50/60 via-white to-blue-50/20 dark:from-blue-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-blue-700 dark:text-blue-300 uppercase flex items-center gap-1"><Database className="w-3.5 h-3.5" /> DB Safety</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-800 dark:text-blue-200">LOCKED</span>
-          </div>
-          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">Zero Conflict Writes</div>
-          <div className="text-[10px] text-slate-400">PG16 ACID · 40P01 Safe</div>
-        </div>
-        {/* Card 4 */}
-        <div className="p-2.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/60 via-white to-emerald-50/20 dark:from-emerald-950/30 dark:via-slate-900 shadow-xs flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-emerald-700 dark:text-emerald-300 uppercase flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> Rules Gate</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200">0 CLASHES</span>
-          </div>
-          <div className="text-sm font-black text-slate-900 dark:text-white leading-tight">15 Rules Enforced</div>
-          <div className="text-[10px] text-slate-400">ConflictChecker · Math Proven</div>
-        </div>
-      </div>
+
 
       {/* ── Agent Topology (collapsible) ── */}
       {showAgentTopology && (
@@ -466,31 +428,16 @@ export default function AgentConsolePage() {
                     loading={loading}
                   />
                 ) : (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5">
-                    <div className="flex items-center justify-between">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <Radio className="w-4 h-4 text-indigo-500 animate-pulse" />
                       <div>
-                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 mb-1">
-                          <Radio className="w-2.5 h-2.5 animate-pulse" /> READY FOR TESTING
-                        </div>
-                        <h3 className="text-xs font-bold text-slate-900 dark:text-white">Emergency Drill Simulator</h3>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Test how the AI detects problems and repairs the timetable in milliseconds.</p>
-                      </div>
-                      <div className="text-right font-mono text-[10px] bg-slate-50 dark:bg-slate-800 p-2 rounded-lg border border-slate-100 dark:border-slate-700 shrink-0">
-                        <div className="text-slate-400">Schedule:</div>
-                        <div className="font-bold text-slate-700 dark:text-slate-200">{originalEntries.length > 0 ? `${originalEntries.length} Slots` : activeVersionId ? `V#${activeVersionId}` : 'Loading…'}</div>
-                        <div className="text-emerald-600 dark:text-emerald-400 text-[9px]">44 Secs · 39 Venues</div>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">Emergency Drill Ready</span>
+                        <p className="text-[11px] text-slate-400 mt-0.5">Click any drill scenario above to simulate disruptions and test autonomous repair.</p>
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <button type="button" disabled={loading} onClick={() => triggerScenario('room_failure')}
-                        className="py-2 px-3 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 hover:bg-red-50 text-left text-xs font-semibold transition-all flex items-center justify-between disabled:opacity-50 cursor-pointer"
-                      ><span>🔴 Room Closed</span><span className="text-red-500">→</span></button>
-                      <button type="button" disabled={loading} onClick={() => triggerScenario('faculty_absence')}
-                        className="py-2 px-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 hover:bg-amber-50 text-left text-xs font-semibold transition-all flex items-center justify-between disabled:opacity-50 cursor-pointer"
-                      ><span>👤 Teacher on Leave</span><span className="text-amber-500">→</span></button>
-                      <button type="button" disabled={loading} onClick={() => triggerScenario('gpu_lab_failure')}
-                        className="py-2 px-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 text-left text-xs font-semibold transition-all flex items-center justify-between disabled:opacity-50 cursor-pointer"
-                      ><span>💻 Lab Outage</span><span className="text-rose-500">→</span></button>
+                    <div className="text-right text-[11px] font-mono text-slate-500 shrink-0">
+                      {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : 'Live Timetable Active'}
                     </div>
                   </div>
                 )}

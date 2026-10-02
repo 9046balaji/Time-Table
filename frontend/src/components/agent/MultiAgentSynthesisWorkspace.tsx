@@ -32,7 +32,9 @@ import {
   UserCheck,
   Compass,
   Radio,
-  Download
+  Download,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
@@ -88,6 +90,7 @@ export function MultiAgentSynthesisWorkspace({
   const [selectedSections, setSelectedSections] = useState<string[]>([]);
   const [userDirective, setUserDirective] = useState<string>('');
   const [activePreviewSection, setActivePreviewSection] = useState<string>('');
+  const [showAgentRules, setShowAgentRules] = useState<boolean>(false);
 
   const [editingSlot, setEditingSlot] = useState<SlotEntry | null>(null);
   const [isSlotEditorOpen, setIsSlotEditorOpen] = useState(false);
@@ -162,43 +165,6 @@ export function MultiAgentSynthesisWorkspace({
     }).catch(() => setSubjectList([]));
   }, []);
 
-  // Real-time Laya System 1 Intent & Risk Analysis
-  const layaAnalysis = useMemo(() => {
-    const text = (userDirective || '').toLowerCase();
-    let intent = 'MULTI_SECTION_CURRICULUM_SYNTHESIS';
-    let confidence = 96.8;
-    let risk = 'LOW';
-    let riskLabel = 'Localized Scope · Low Disruption Risk';
-    let riskBadgeColor = 'text-emerald-700 bg-emerald-100 dark:bg-emerald-950/80 dark:text-emerald-300 border-emerald-300';
-
-    if (text.includes('repair') || text.includes('clash') || text.includes('fix') || text.includes('slot')) {
-      intent = 'LOCAL_REPAIR_TRIAGE';
-      confidence = 98.2;
-      risk = 'LOW';
-      riskLabel = 'Targeted 1-Slot Blast Radius · Isolated Local Repair';
-      riskBadgeColor = 'text-emerald-700 bg-emerald-100 dark:bg-emerald-950/80 dark:text-emerald-300 border-emerald-300';
-    } else if (text.includes('substitute') || text.includes('absence') || text.includes('leave') || text.includes('sick')) {
-      intent = 'SUBSTITUTE_DISPATCH';
-      confidence = 99.1;
-      risk = 'LOW';
-      riskLabel = 'Zero Schedule Ripple · Faculty Roster Reassignment Only';
-      riskBadgeColor = 'text-emerald-700 bg-emerald-100 dark:bg-emerald-950/80 dark:text-emerald-300 border-emerald-300';
-    } else if (text.includes('exam') || text.includes('mid') || text.includes('sem')) {
-      intent = 'EXAM_COHORT_PARTITION';
-      confidence = 95.4;
-      risk = 'MEDIUM';
-      riskLabel = 'Global Cohort Spacing · 50% Physical Seating Bound';
-      riskBadgeColor = 'text-amber-700 bg-amber-100 dark:bg-amber-950/80 dark:text-amber-300 border-amber-300';
-    } else if (text.includes('all') || scope === 'ALL') {
-      intent = 'FULL_DEPARTMENT_COHORT_SYNTHESIS';
-      confidence = 94.6;
-      risk = 'MODERATE';
-      riskLabel = 'Broad Multi-Section Scope · 44 Student Sections';
-      riskBadgeColor = 'text-blue-700 bg-blue-100 dark:bg-blue-950/80 dark:text-blue-300 border-blue-300';
-    }
-
-    return { intent, confidence, risk, riskLabel, riskBadgeColor };
-  }, [userDirective, scope]);
 
   // Load available sections when activeVersionId changes
   useEffect(() => {
@@ -493,88 +459,37 @@ export function MultiAgentSynthesisWorkspace({
 
   return (
     <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
-      {/* Top Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold border border-indigo-200 dark:border-indigo-800 mb-1">
-            <Sparkles className="w-3 h-3" />
-            AI Scheduling Assistant
-          </div>
-          <h2 className="text-lg md:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-            Automatic Timetable Generator &amp; Live Grid
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Choose sections, enter instructions, and generate conflict-free schedules in seconds.
-          </p>
-        </div>
-
-        {/* Global Action Controls in Single Compact Line */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <Layers className="w-3.5 h-3.5 text-slate-400" />
-            <span>Version:</span>
-            <select
-              value={activeVersionId}
-              onChange={(e) => setActiveVersionId(Number(e.target.value))}
-              className="bg-transparent font-bold outline-none cursor-pointer max-w-[130px] truncate"
-            >
-              {availableVersions.length > 0 ? (
-                availableVersions.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.version_label || `Version #${v.id}`}
-                  </option>
-                ))
-              ) : (
-                <option value={activeVersionId}>Version #{activeVersionId}</option>
-              )}
-            </select>
-          </div>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={runAudit}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-50 transition-all shadow-2xs cursor-pointer"
-          >
-            <RotateCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Check Conflicts
-          </button>
-        </div>
-      </div>
-
       {error && (
-        <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
+        <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
           {error}
         </div>
       )}
 
       {publishSuccess && (
-        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>{publishSuccess.text}</span>
           </div>
           <Link
             href={`/schedule?version_id=${publishSuccess.versionId}`}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 shrink-0"
           >
             Open in Schedule Workbench &rarr;
           </Link>
         </div>
       )}
 
-      {/* Interactive Directive Command Center */}
-      <div className="rounded-2xl border border-indigo-100 dark:border-indigo-900/50 bg-gradient-to-r from-indigo-50/50 via-white to-purple-50/40 dark:from-indigo-950/20 dark:via-slate-900 dark:to-purple-950/20 p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
-            <Sparkles className="w-4 h-4 text-indigo-600" />
-            <span>Schedule Instructions &amp; Cohort Selection</span>
-          </div>
-
+      {/* ── Compact Directive & Generation Control Bar ── */}
+      <div className="rounded-2xl border border-indigo-100 dark:border-indigo-900/50 bg-gradient-to-r from-indigo-50/40 via-white to-purple-50/30 dark:from-indigo-950/20 dark:via-slate-900 dark:to-purple-950/20 p-3.5 space-y-2.5 shadow-2xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
           {/* Scope Selector Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600" /> Target:
+            </span>
             {[
-              { id: 'ALL', label: 'All Sections' },
+              { id: 'ALL', label: 'All 44 Sections' },
               { id: 'II_YEAR', label: '2nd Year' },
               { id: 'III_YEAR', label: '3rd Year' },
               { id: 'IV_YEAR', label: '4th Year' },
@@ -584,7 +499,7 @@ export function MultiAgentSynthesisWorkspace({
                 key={sc.id}
                 type="button"
                 onClick={() => setScope(sc.id)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   scope === sc.id
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100'
@@ -594,18 +509,51 @@ export function MultiAgentSynthesisWorkspace({
               </button>
             ))}
           </div>
+
+          {/* Version Selector & Check Conflicts */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <Layers className="w-3 h-3 text-slate-400" />
+              <span className="text-[11px] text-slate-400">Ver:</span>
+              <select
+                value={activeVersionId}
+                onChange={(e) => setActiveVersionId(Number(e.target.value))}
+                className="bg-transparent font-bold outline-none cursor-pointer max-w-[110px] truncate text-xs"
+              >
+                {availableVersions.length > 0 ? (
+                  availableVersions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.version_label || `V#${v.id}`}
+                    </option>
+                  ))
+                ) : (
+                  <option value={activeVersionId}>V#{activeVersionId}</option>
+                )}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={runAudit}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-50 transition-all cursor-pointer"
+            >
+              <RotateCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+              Check Conflicts
+            </button>
+          </div>
         </div>
 
         {/* Custom Section Multi-Select if scope === 'CUSTOM' */}
         {scope === 'CUSTOM' && (
-          <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
+          <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5">
             <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
               <span>Select Target Sections:</span>
               <span className="text-[11px] text-indigo-600 font-mono font-normal">
                 {selectedSections.length} of {availableSections.all_sections?.length || 0} selected
               </span>
             </div>
-            <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pt-1">
+            <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-0.5">
               {(availableSections.all_sections || []).map((sec) => {
                 const isSelected = selectedSections.includes(sec);
                 return (
@@ -617,7 +565,7 @@ export function MultiAgentSynthesisWorkspace({
                         isSelected ? prev.filter((s) => s !== sec) : [...prev, sec]
                       );
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all border cursor-pointer ${
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-all border cursor-pointer ${
                       isSelected
                         ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
                         : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
@@ -631,27 +579,27 @@ export function MultiAgentSynthesisWorkspace({
           </div>
         )}
 
-        {/* Unified Input Bar with Optimization & Generate Button */}
+        {/* Input Bar with Optimization & Generate Button */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative flex-1">
             <input
               type="text"
               value={userDirective}
               onChange={(e) => setUserDirective(e.target.value)}
-              placeholder="Type any instructions (e.g. 'Schedule 2nd Year with morning labs', 'Give Dr. Kalpana morning slots only')..."
-              className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+              placeholder="Type instructions (e.g. 'Schedule 2nd Year with morning labs', 'Limit faculty to 14h')..."
+              className="w-full pl-3.5 pr-9 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   runSynthesis();
                 }
               }}
             />
-            <Send className="w-4 h-4 text-indigo-500 absolute right-3.5 top-3 pointer-events-none" />
+            <Send className="w-3.5 h-3.5 text-indigo-500 absolute right-3 top-2.5 pointer-events-none" />
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-2xs">
-              <Sliders className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <Sliders className="w-3 h-3 text-slate-400" />
               <select
                 value={rounds}
                 onChange={(e) => setRounds(Number(e.target.value))}
@@ -667,7 +615,7 @@ export function MultiAgentSynthesisWorkspace({
               type="button"
               disabled={loading}
               onClick={() => runSynthesis()}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-sm shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-sm shadow-indigo-600/20 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Play className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Generate Timetable
@@ -675,203 +623,134 @@ export function MultiAgentSynthesisWorkspace({
           </div>
         </div>
 
-        {/* Quick Suggestion Chips & Summary */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-slate-400 font-semibold flex items-center gap-1">
-              <Info className="w-3 h-3" /> Shortcuts:
-            </span>
-            {[
-              '2nd Year: Morning Labs',
-              '3rd Year: AI & GPU Labs',
-              'Limit Teachers to 14h Weekly',
-              'Remove Free Gaps for Students',
-              'Keep Saturday Afternoon Free',
-            ].map((chip, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setUserDirective(chip);
-                  runSynthesis(chip);
-                }}
-                className="px-2.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium hover:border-indigo-400 hover:text-indigo-600 transition-all text-[11px] cursor-pointer"
-              >
-                {chip}
-              </button>
-            ))}
-          </div>
-
-          <div className="text-[11px] text-slate-400 font-medium shrink-0">
-            Target: <span className="font-semibold text-indigo-600 dark:text-indigo-400">{scope === 'ALL' ? 'All 44 Sections' : scope === 'CUSTOM' ? `${selectedSections.length} Sections` : scope.replace('_', ' ')}</span>
-          </div>
-        </div>
-
-        {/* Laya System 1 Real-time Inference HUD */}
-        <div className="pt-2.5 border-t border-indigo-100/70 dark:border-indigo-900/50 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-100/80 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-300 font-bold text-[11px]">
-              <Cpu className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-              Smart Directive: <span className="font-mono">{layaAnalysis.intent.replace(/_/g, ' ')}</span>
-            </span>
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Match: <strong className="text-purple-700 dark:text-purple-300">{layaAnalysis.confidence}%</strong>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${layaAnalysis.riskBadgeColor}`}>
-              <ShieldCheck className="w-3 h-3" />
-              {layaAnalysis.riskLabel}
-            </span>
-            <span className="text-[10px] text-slate-400 font-medium">Speed: Instant (&lt;35ms)</span>
-          </div>
+        {/* Quick Suggestion Chips (compact 1 row) */}
+        <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[11px]">
+          <span className="text-slate-400 font-semibold mr-1">Shortcuts:</span>
+          {[
+            '2nd Year: Morning Labs',
+            '3rd Year: AI & GPU Labs',
+            'Limit Teachers to 14h Weekly',
+            'Remove Free Gaps for Students',
+            'Keep Saturday Afternoon Free',
+          ].map((chip, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => {
+                setUserDirective(chip);
+                runSynthesis(chip);
+              }}
+              className="px-2 py-0.5 rounded-md bg-white/90 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium hover:border-indigo-400 hover:text-indigo-600 transition-all text-[11px] cursor-pointer"
+            >
+              {chip}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* 7 Specialized Agent Society Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-3">
-        {agentCards.map((ag) => {
-          const voteInfo = currentVotes.find((v) => v.agent === ag.id);
-          const isApprove = voteInfo?.vote === 'APPROVE';
-          const Icon = ag.icon;
+      {/* ── 7-Agent Policy Verification Status Bar (Ultra Compact) ── */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850 p-2.5 space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+              7 Policy Verification Agents
+            </span>
+            <span className="text-[10px] font-mono text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-1.5 py-0.2 rounded font-semibold">
+              {currentVotes.length > 0
+                ? `${currentVotes.filter((v) => v.vote === 'APPROVE').length}/7 Approved`
+                : 'All 7 Online'}
+            </span>
+          </div>
 
-          return (
-            <div
-              key={ag.id}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 p-3.5 flex flex-col justify-between hover:border-indigo-300 dark:hover:border-indigo-700 transition-all group"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="p-1.5 rounded-lg bg-white dark:bg-slate-800 shadow-sm border border-slate-100 dark:border-slate-700 text-indigo-600 dark:text-indigo-400">
-                    <Icon className="w-3.5 h-3.5" />
+          <button
+            type="button"
+            onClick={() => setShowAgentRules((prev) => !prev)}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 cursor-pointer"
+          >
+            {showAgentRules ? (
+              <>Hide Rules <ChevronUp className="w-3 h-3" /></>
+            ) : (
+              <>View Rules & Criteria <ChevronDown className="w-3 h-3" /></>
+            )}
+          </button>
+        </div>
+
+        {/* Single-line Compact Chips for the 7 Agents */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 text-xs">
+          {agentCards.map((ag) => {
+            const voteInfo = currentVotes.find((v) => v.agent === ag.id);
+            const isApprove = voteInfo?.vote === 'APPROVE';
+            const Icon = ag.icon;
+
+            return (
+              <div
+                key={ag.id}
+                className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between gap-1 shadow-2xs"
+                title={voteInfo?.rationale || ag.role}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Icon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 text-[11px] truncate">
+                    {ag.name.split(' ')[0]}
+                  </span>
+                </div>
+                {voteInfo ? (
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 ${
+                      isApprove
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                        : 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                    }`}
+                  >
+                    {isApprove ? '✓' : `✗ ${voteInfo.violations}`}
+                  </span>
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Detailed Agent Cards (only shown if user clicks "View Rules") */}
+        {showAgentRules && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+            {agentCards.map((ag) => {
+              const voteInfo = currentVotes.find((v) => v.agent === ag.id);
+              const isApprove = voteInfo?.vote === 'APPROVE';
+              const Icon = ag.icon;
+
+              return (
+                <div
+                  key={ag.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center gap-1.5 mb-1 text-[11px] font-bold text-slate-900 dark:text-white">
+                      <Icon className="w-3 h-3 text-indigo-600" />
+                      <span className="truncate">{ag.name}</span>
+                    </div>
+                    <div className="space-y-0.5 mt-1.5">
+                      {ag.rules.map((r, i) => (
+                        <div key={i} className="text-[9px] text-slate-500 leading-tight">
+                          • {r}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  {voteInfo ? (
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        isApprove
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                          : 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
-                      }`}
-                    >
-                      {isApprove ? <CheckCircle2 className="w-2.5 h-2.5" /> : <XCircle className="w-2.5 h-2.5" />}
-                      {voteInfo.vote}
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-semibold text-slate-400">ACTIVE</span>
+                  {voteInfo && (
+                    <div className="mt-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-[9px]">
+                      <span className={voteInfo.violations > 0 ? 'text-red-600 font-bold' : 'text-emerald-600 font-bold'}>
+                        {voteInfo.violations > 0 ? `${voteInfo.violations} violations` : 'Zero violations'}
+                      </span>
+                    </div>
                   )}
                 </div>
-
-                <h3 className="font-bold text-xs text-slate-900 dark:text-white leading-tight">{ag.name}</h3>
-                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[9px] font-semibold">
-                  {ag.badge}
-                </span>
-
-                <div className="space-y-1 mt-2.5">
-                  {ag.rules.map((r, i) => (
-                    <div key={i} className="flex items-center gap-1 text-[9px] text-slate-600 dark:text-slate-300">
-                      <div className="w-1 h-1 rounded-full bg-slate-400 shrink-0" />
-                      <span className="truncate">{r}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {voteInfo && (
-                <div className="mt-3 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 text-[10px]">
-                  <div className="flex justify-between font-bold text-slate-600 dark:text-slate-400 mb-0.5">
-                    <span>Violations:</span>
-                    <span className={voteInfo.violations > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600'}>
-                      {voteInfo.violations}
-                    </span>
-                  </div>
-                  <p className="text-slate-500 text-[9px] truncate" title={voteInfo.rationale}>
-                    {voteInfo.rationale}
-                  </p>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* 3-STEP SAFETY VERIFICATION */}
-      <div className="rounded-2xl border border-purple-200 dark:border-purple-900/60 bg-gradient-to-r from-purple-50/60 via-indigo-50/40 to-white dark:from-purple-950/20 dark:via-indigo-950/20 dark:to-slate-900 p-5 space-y-3 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-purple-100 dark:border-purple-900/40 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-purple-600 text-white shadow-sm shadow-purple-600/20">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                  3-Step Schedule Safety Verification
-                </h4>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-                  AUTOMATED VERIFICATION
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Every generated schedule passes three independent checks for curriculum compliance, zero overlaps, and safe storage.
-              </p>
-            </div>
+              );
+            })}
           </div>
-
-          <div className="flex items-center gap-2 text-[11px] font-bold">
-            <span className="text-slate-500">Verification Status:</span>
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-mono">
-              3 of 3 CHECKS CONFIRMED
-            </span>
-          </div>
-        </div>
-
-        {/* 3 Verification Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start gap-2.5 shadow-2xs">
-            <div className="p-1.5 rounded-lg bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-bold shrink-0">
-              📋
-            </div>
-            <div>
-              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>Curriculum Standards</span>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Weekly credit hours (Yr 2: 36h, Yr 3: 45h, Yr 4: 39h), library placement, and university guidelines verified.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start gap-2.5 shadow-2xs">
-            <div className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold shrink-0">
-              ⚡
-            </div>
-            <div>
-              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>Zero-Clash Optimization</span>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                No room overlaps, no teacher double-booking, protected lunch breaks, and continuous practical lab sessions.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start gap-2.5 shadow-2xs">
-            <div className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold shrink-0">
-              🛡️
-            </div>
-            <div>
-              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>Quality & Integrity Gate</span>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Conflict check confirmed: 0 Room clashes and 0 Teacher clashes across all 1,000 slots.
-              </p>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* LIVE WORKING TIMETABLE GRID SECTION */}
