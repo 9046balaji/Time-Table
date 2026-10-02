@@ -634,3 +634,133 @@ class ToolRegistry:
             execution_time_ms=elapsed_ms
         )
         return res
+
+    @staticmethod
+    async def synthesize_mus_explanation(
+        db: AsyncSession,
+        session_id: int,
+        clashes: List[Dict[str, Any]],
+        context: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """Synthesizes raw conflict sets into natural language academic explanations with remedies."""
+        from app.services.mus_synthesizer import MUSSynthesizer
+        start = time.time()
+        report = MUSSynthesizer.synthesize_mus_report(clashes, context)
+        elapsed_ms = int((time.time() - start) * 1000)
+        await ToolRegistry.log_action(
+            db,
+            session_id=session_id,
+            tool_name="synthesize_mus_explanation",
+            arguments={"clash_count": len(clashes)},
+            result=report,
+            execution_time_ms=elapsed_ms
+        )
+        return report
+
+    @staticmethod
+    async def select_adaptive_lns_operator(
+        db: AsyncSession,
+        session_id: int,
+        disrupted_slot: Dict[str, Any],
+        clash_type: str,
+        all_entries: List[Dict[str, Any]],
+        max_unfrozen: int = 8
+    ) -> Dict[str, Any]:
+        """Dynamically formulates the minimal LNS destruction operator based on clash topology."""
+        from app.services.adaptive_lns_engine import AdaptiveLNSEngine
+        start = time.time()
+        plan = AdaptiveLNSEngine.select_adaptive_operator(disrupted_slot, clash_type, all_entries, max_unfrozen)
+        res = plan.model_dump()
+        elapsed_ms = int((time.time() - start) * 1000)
+        await ToolRegistry.log_action(
+            db,
+            session_id=session_id,
+            tool_name="select_adaptive_lns_operator",
+            arguments={"target_slot": disrupted_slot.get("id"), "clash_type": clash_type},
+            result=res,
+            execution_time_ms=elapsed_ms
+        )
+        return res
+
+    @staticmethod
+    async def evaluate_colmad_debate(
+        db: AsyncSession,
+        session_id: int,
+        current_penalties: Dict[str, float],
+        proposed_penalties: Dict[str, float]
+    ) -> Dict[str, Any]:
+        """Conducts a Collaborative Multi-Agent Debate with Pareto welfare evaluation."""
+        from app.services.colmad_debate_engine import ColMADDebateEngine
+        start = time.time()
+        verdict = ColMADDebateEngine.evaluate_colmad_debate(current_penalties, proposed_penalties)
+        res = verdict.model_dump()
+        elapsed_ms = int((time.time() - start) * 1000)
+        await ToolRegistry.log_action(
+            db,
+            session_id=session_id,
+            tool_name="evaluate_colmad_debate",
+            arguments={"current_penalties": current_penalties, "proposed_penalties": proposed_penalties},
+            result=res,
+            execution_time_ms=elapsed_ms
+        )
+        return res
+
+    @staticmethod
+    async def run_a2a_dual_auction(
+        db: AsyncSession,
+        session_id: int,
+        resource_id: str,
+        bids_data: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """Clears an A2A venue auction using LP relaxation dual shadow prices."""
+        from app.services.a2a_protocol_engine import A2AProtocolEngine, A2AMessageEnvelope
+        start = time.time()
+        envelopes = []
+        for b in bids_data:
+            envelopes.append(A2AMessageEnvelope(
+                sender=b.get("agent_name", "UnknownAgent"),
+                receiver="MasterArbiter",
+                performative="PROPOSE",
+                resource_id=resource_id,
+                payload=b
+            ))
+        clearing = A2AProtocolEngine.clear_a2a_auction(resource_id, envelopes)
+        elapsed_ms = int((time.time() - start) * 1000)
+        await ToolRegistry.log_action(
+            db,
+            session_id=session_id,
+            tool_name="run_a2a_dual_auction",
+            arguments={"resource_id": resource_id, "bids_count": len(bids_data)},
+            result=clearing,
+            execution_time_ms=elapsed_ms
+        )
+        return clearing
+
+    @staticmethod
+    async def forecast_campus_digital_twin(
+        db: AsyncSession,
+        session_id: int,
+        current_headcounts: Dict[str, float],
+        scheduled_enrollments: Dict[str, int]
+    ) -> Dict[str, Any]:
+        """Runs spatio-temporal campus graph diffusion to forecast classroom utilization."""
+        from app.services.campus_digital_twin_service import CampusDigitalTwinService
+        start = time.time()
+        forecasts = CampusDigitalTwinService.forecast_occupancy(current_headcounts, scheduled_enrollments)
+        res = {
+            "forecasts": [f.model_dump() for f in forecasts],
+            "ghost_predicted_count": len([f for f in forecasts if f.status == "GHOST_PREDICTED"]),
+            "overcrowded_count": len([f for f in forecasts if f.status == "OVERCROWDED"]),
+            "reclaimable_rooms": [f.room_code for f in forecasts if f.status in ("GHOST_PREDICTED", "UNDERUTILIZED")]
+        }
+        elapsed_ms = int((time.time() - start) * 1000)
+        await ToolRegistry.log_action(
+            db,
+            session_id=session_id,
+            tool_name="forecast_campus_digital_twin",
+            arguments={"headcount_samples": len(current_headcounts)},
+            result=res,
+            execution_time_ms=elapsed_ms
+        )
+        return res
+
