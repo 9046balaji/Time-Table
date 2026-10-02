@@ -4,11 +4,16 @@ import React, { useState, useEffect, useMemo } from "react";
 import {
   Sparkles, Loader2, CheckCircle2, Zap, ShieldCheck,
   RefreshCw, ChevronDown, ChevronUp, X, AlertCircle,
-  ArrowRight, Lock, Layers, Database, Check, SlidersHorizontal, Info, CalendarCheck2,
-  Cpu, Clock, Building2
+  ArrowRight, Lock, Layers, Database, Check, SlidersHorizontal,
+  Search, Cpu, Clock, Building2, CheckSquare, Square
 } from "lucide-react";
 import { timetableApi } from "@/lib/api";
-import { CourseAssignmentInput, TimetableGenerationRequest, WizardGenerationResponse, WorkingVersionSummary } from "@/lib/types";
+import {
+  CourseAssignmentInput,
+  TimetableGenerationRequest,
+  WizardGenerationResponse,
+  WorkingVersionSummary
+} from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
 import { getSavedState, saveState } from "@/lib/persistence";
 import Link from "next/link";
@@ -34,14 +39,15 @@ const HARD_CONSTRAINTS = [
 const YEAR_FILTERS = ["All", "II Year", "III Year", "IV Year"];
 const BRANCH_FILTERS = ["All", "AIML", "CS", "DS", "CSBS", "IOT", "BS(DS)", "MSC(DS)"];
 
-function matchesFilters(sec: string, year: string, branch: string): boolean {
+function matchesFilters(sec: string, year: string, branch: string, search: string): boolean {
   const up = sec.toUpperCase();
   const yearMatch = year === "All" ||
     (year === "II Year" && up.startsWith("II ")) ||
     (year === "III Year" && up.startsWith("III ")) ||
     (year === "IV Year" && up.startsWith("IV "));
   const branchMatch = branch === "All" || up.includes(branch.toUpperCase());
-  return yearMatch && branchMatch;
+  const searchMatch = !search.trim() || up.includes(search.trim().toUpperCase());
+  return yearMatch && branchMatch && searchMatch;
 }
 
 const NON_CORE_CODES_SET = new Set([
@@ -53,8 +59,8 @@ const NON_CORE_CODES_SET = new Set([
 export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSuccess }) => {
   // Data state
   const [availableSections, setAvailableSections] = useState<string[]>([]);
-  const [facultyPool, setFacultyPool] = useState<string[]>([]);
-  const [roomsPool, setRoomsPool] = useState<any[]>([]);
+  const [, setFacultyPool] = useState<string[]>([]);
+  const [, setRoomsPool] = useState<any[]>([]);
   const [curriculaMap, setCurriculaMap] = useState<Record<string, CourseAssignmentInput[]>>({});
   const [sectionCurriculaMap, setSectionCurriculaMap] = useState<Record<string, CourseAssignmentInput[]>>({});
   const [sectionCoreCounts, setSectionCoreCounts] = useState<Record<string, number>>({});
@@ -63,6 +69,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   // Working Timetable & Incremental state
   const [workingVersion, setWorkingVersion] = useState<WorkingVersionSummary | null>(null);
   const [loadingWorkingVersion, setLoadingWorkingVersion] = useState(false);
+  const [showScheduledList, setShowScheduledList] = useState(false);
   const [generationMode, setGenerationModeState] = useState<"incremental" | "fresh">(() =>
     getSavedState<"incremental" | "fresh">("vfstr_wizard_gen_mode", "mode", "incremental")
   );
@@ -72,8 +79,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   };
   const [branchNewVersion, setBranchNewVersion] = useState(false);
 
-  // Selection state
+  // Selection & filter state
   const [selectedSections, setSelectedSections] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [yearFilter, setYearFilterState] = useState<string>(() =>
     getSavedState("vfstr_wizard_year_filter", "year", "All")
   );
@@ -133,17 +141,16 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     fetchWorkingVersion();
   }, []);
 
-  // Filtered section list based on year+branch filter
+  // Filtered section list based on year + branch + search query
   const visibleSections = useMemo(
-    () => availableSections.filter((s) => matchesFilters(s, yearFilter, branchFilter)),
-    [availableSections, yearFilter, branchFilter]
+    () => availableSections.filter((s) => matchesFilters(s, yearFilter, branchFilter, searchQuery)),
+    [availableSections, yearFilter, branchFilter, searchQuery]
   );
 
   const toggleSection = (sec: string) => {
     setSelectedSections((prev) =>
       prev.includes(sec) ? prev.filter((s) => s !== sec) : [...prev, sec]
     );
-    // Clear previous result when scope changes
     setResult(null);
     setError(null);
   };
@@ -183,24 +190,22 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     let totalSlots = 0;
 
     selectedSections.forEach((sec) => {
-      // Detect year from section name
       const up = sec.toUpperCase();
       const yearKey = up.startsWith("IV ") ? "IV Year" : up.startsWith("III ") ? "III Year" : "II Year";
       const curriculum = sectionCurriculaMap[sec] || curriculaMap[sec] || curriculaMap[yearKey] || [];
-      curriculum.forEach((course) => {
-        const rawCode = (course.subject_code || "").trim().toUpperCase();
-        const baseCode = rawCode.replace(/\(P\)|\(T\)$/i, '');
-        subjectSet.add(baseCode);
+
+      curriculum.forEach((c) => {
+        const rawCode = (c.subject_code || "").trim();
+        const baseCode = rawCode.replace(/\(P\)|\(T\)$/i, '').trim().toUpperCase();
+        subjectSet.add(rawCode);
         if (!NON_CORE_CODES_SET.has(baseCode)) {
           coreSubjectSet.add(baseCode);
         }
-        if (course.faculty_name) facultySet.add(course.faculty_name);
-        (course.co_faculty || []).forEach((f: string) => facultySet.add(f));
-        totalSlots += course.weekly_hours || 0;
+        if (c.faculty_name) facultySet.add(c.faculty_name);
+        totalSlots += c.weekly_hours || 3;
       });
     });
 
-    // Accurate count of core academic courses (e.g., 4 to 6 for a section)
     const subjectCount = coreSubjectSet.size || subjectSet.size || (selectedSections.length > 0 ? 5 : 0);
     const facultyCount = facultySet.size || (selectedSections.length > 0 ? Math.round(selectedSections.length * 1.5) : 0);
     const slots = totalSlots || selectedSections.length * 36;
@@ -222,14 +227,12 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     setPreviewSection(null);
     setPreviewEntries([]);
 
-    // Determine year scope from selected sections
     const hasII = selectedSections.some((s) => s.toUpperCase().startsWith("II "));
     const hasIII = selectedSections.some((s) => s.toUpperCase().startsWith("III "));
     const hasIV = selectedSections.some((s) => s.toUpperCase().startsWith("IV "));
     const yearLevel = hasII && hasIII && hasIV ? "Entire Department"
       : hasIV ? "IV Year" : hasIII ? "III Year" : "II Year";
 
-    // Collect section-specific curriculum assignments for selected sections
     let assignments: CourseAssignmentInput[] = [];
     selectedSections.forEach((sec) => {
       const up = sec.toUpperCase();
@@ -275,11 +278,8 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       } else {
         setResult(res.data);
         onSuccess?.(res.data);
-        // Refresh working version summary so badges and progress update dynamically
         fetchWorkingVersion();
-        // Auto-download Excel with timestamped filename
         triggerExcelDownload(res.data.version_id);
-        // Auto-load preview for first section
         if (selectedSections.length > 0) {
           loadPreview(selectedSections[0], res.data.version_id, res.data);
         }
@@ -300,7 +300,6 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     }
   };
 
-  // Auto-download generated Excel with timestamp filename
   const triggerExcelDownload = async (versionId?: number) => {
     if (!versionId) return;
     setDownloadStatus('downloading');
@@ -384,714 +383,670 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
 
   if (loadingDefaults) {
     return (
-      <div className="flex flex-col items-center justify-center p-16 gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <div className="flex flex-col items-center justify-center p-16 gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
         <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-        <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Loading department data — faculty, rooms & curricula...</span>
+        <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
+          Loading department data — faculty, rooms & curricula...
+        </span>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      {/* ── PHASE 0: Working Timetable Context & Pipeline Status ── */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6 space-y-5">
-        {/* Top Header Row */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                <Database className="w-3 h-3" />
-                Working Timetable Context
-              </span>
-              {workingVersion?.version_id ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  <Check className="w-3 h-3" />
-                  Version #{workingVersion.version_id} ({workingVersion.version_label || "Active"})
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start w-full">
+      {/* ─────────────────────────────────────────────────────────────
+          LEFT COLUMN (Main Canvas, 8 Cols):
+          1. Interactive Cohort Section Selector with Quick Filters & Search
+          2. Generated Timetable Preview & Multi-Model HUD (when generated)
+         ───────────────────────────────────────────────────────────── */}
+      <div className="lg:col-span-8 space-y-5">
+        {/* Section Picker Card */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+          {/* Header */}
+          <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Student Cohorts & Sections
+                </h2>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                  {selectedSections.length} of {availableSections.length} Selected
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500">
-                  No active version yet
-                </span>
-              )}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Pick sections to generate simultaneously with 100% zero-clash coexistence
+              </p>
             </div>
-            <h2 className="text-lg font-black text-slate-900 dark:text-white">
-              Academic Timetable Pipeline
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {scheduledCount} of {totalSectionsCount} Sections Scheduled ({progressPercent}%) · {workingVersion?.total_entries || 0} Slots currently active in database
-            </p>
-          </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={fetchWorkingVersion}
-              disabled={loadingWorkingVersion}
-              title="Refresh working version status"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingWorkingVersion ? "animate-spin text-blue-600" : ""}`} />
-              Sync Status
-            </button>
-            {workingVersion?.version_id && (
-              <Link
-                href={`/schedule?version_id=${workingVersion.version_id}`}
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-xl border border-blue-200 dark:border-blue-900 transition-colors"
+            {/* Quick Actions */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={selectVisible}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 rounded-lg border border-blue-200 dark:border-blue-900 transition-colors cursor-pointer"
               >
-                View Grid <ArrowRight className="w-3 h-3" />
-              </Link>
-            )}
-          </div>
-        </div>
-
-        {/* Progress bar */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400">
-            <span>Overall Scheduling Progress</span>
-            <span className="font-bold text-slate-900 dark:text-white">{progressPercent}% Completed</span>
-          </div>
-          <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-blue-600 to-emerald-500 rounded-full transition-all duration-500"
-              style={{ width: `${Math.max(progressPercent, 2)}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Scheduled sections preview pill list if any */}
-        {scheduledCount > 0 && (
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-800/80">
-            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2 flex items-center justify-between flex-wrap gap-2">
-              <span>Already Scheduled Sections in Version #{workingVersion?.version_id} ({scheduledCount}):</span>
-              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3" />
-                Preserved with zero room & faculty clashes
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
-              {workingVersion?.scheduled_sections?.map((item) => (
-                <span
-                  key={item.name}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                <CheckSquare className="w-3 h-3" />
+                Select Visible ({visibleSections.length})
+              </button>
+              {selectedSections.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearVisible}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
                 >
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="font-bold">{item.name}</span>
-                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400">({item.slots_count ?? item.slots ?? 0} slots)</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Mode Selector Cards */}
-        <div className="pt-2">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2.5 flex items-center gap-1.5">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
-            Generation Mode
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* Incremental Mode Option */}
-            <div
-              onClick={() => setGenerationMode("incremental")}
-              className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                generationMode === "incremental"
-                  ? "border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 text-blue-900 dark:text-blue-100 shadow-sm"
-                  : "border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/40 text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-lg ${generationMode === "incremental" ? "bg-blue-600 text-white" : "bg-slate-100 dark:bg-slate-700 text-slate-500"}`}>
-                      <Lock className="w-4 h-4" />
-                    </div>
-                    <span className="text-xs font-black text-slate-900 dark:text-white">
-                      Incremental Mode (Lock & Build)
-                    </span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                    Recommended · 0 Clashes
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Locks all {scheduledCount} previously scheduled section(s) in Version #{workingVersion?.version_id ?? 48}.
-                  The CP-SAT solver reserves occupied rooms and teachers, ensuring 100% mathematical zero-clash coexistence for newly added sections.
-                </p>
-              </div>
-
-              {generationMode === "incremental" && (
-                <div className="mt-3 pt-3 border-t border-blue-200/60 dark:border-blue-800/60 flex items-center gap-2">
-                  <label className="flex items-center gap-2 text-[11px] font-semibold text-blue-800 dark:text-blue-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={branchNewVersion}
-                      onChange={(e) => setBranchNewVersion(e.target.checked)}
-                      className="rounded text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
-                    />
-                    <span>Branch to a new version snapshot (preserves V{workingVersion?.version_id})</span>
-                  </label>
-                </div>
+                  <Square className="w-3 h-3" />
+                  Clear
+                </button>
               )}
             </div>
+          </div>
 
-            {/* Fresh Timetable Option */}
-            <div
-              onClick={() => setGenerationMode("fresh")}
-              className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                generationMode === "fresh"
-                  ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-100 shadow-sm"
-                  : "border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/40 text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-lg ${generationMode === "fresh" ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-700 text-slate-500"}`}>
-                      <Layers className="w-4 h-4" />
-                    </div>
-                    <span className="text-xs font-black text-slate-900 dark:text-white">
-                      Fresh Timetable Mode
-                    </span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                    Clean Slate
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Generates an independent new timetable version from scratch without blocking against any prior version entries.
-                  Ideal when performing a full departmental re-generation.
-                </p>
+          <div className="p-4 sm:p-5 space-y-3.5">
+            {/* Filter Toolbar: Search + Year + Branch */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              {/* Search Bar */}
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Filter sections (e.g. AIML, DS, III)..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Year Filter Pills */}
+              <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 shrink-0">
+                {YEAR_FILTERS.map((y) => (
+                  <button
+                    key={y}
+                    onClick={() => setYearFilter(y)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+                      yearFilter === y
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    {y}
+                  </button>
+                ))}
               </div>
             </div>
-          </div>
-        </div>
-      </div>
 
-      {/* ── PHASE 1: Section Picker ───────────────────────────── */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Select Sections to Generate</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Pick one section or many — all constraints apply automatically</p>
-          </div>
-          {selectedSections.length > 0 && (
-            <span className="px-3 py-1 bg-blue-600 text-white text-xs font-extrabold rounded-full shadow-sm">
-              {selectedSections.length} selected
-            </span>
-          )}
-        </div>
-
-        <div className="p-6 space-y-5">
-          {/* Filter Pills */}
-          <div className="space-y-3">
-            {/* Year filter */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide w-14 shrink-0">Year</span>
-              {YEAR_FILTERS.map((y) => (
-                <button
-                  key={y}
-                  onClick={() => setYearFilter(y)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                    yearFilter === y
-                      ? "bg-blue-600 text-white shadow-sm"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
-                  }`}
-                >
-                  {y}
-                </button>
-              ))}
-            </div>
-            {/* Branch filter */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide w-14 shrink-0">Branch</span>
+            {/* Branch Filter Pills */}
+            <div className="flex items-center gap-1 overflow-x-auto pb-1 shrink-0">
+              <span className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-wider mr-1">
+                Branch:
+              </span>
               {BRANCH_FILTERS.map((b) => (
                 <button
                   key={b}
                   onClick={() => setBranchFilter(b)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer shrink-0 ${
                     branchFilter === b
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
                   }`}
                 >
                   {b}
                 </button>
               ))}
             </div>
-          </div>
 
-          {/* Quick select / clear for visible */}
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {visibleSections.length} section{visibleSections.length !== 1 ? "s" : ""} shown
-            </span>
-            <div className="flex items-center gap-3">
-              <button onClick={selectVisible} className="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer">
-                Select all visible ({visibleSections.length})
-              </button>
-              <span className="text-slate-300 dark:text-slate-700">|</span>
-              <button onClick={clearVisible} className="text-[11px] font-bold text-slate-500 hover:underline cursor-pointer">
-                Clear visible
-              </button>
-            </div>
-          </div>
-
-          {/* Section Grid */}
-          {visibleSections.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-400 dark:text-slate-600 font-medium">
-              No sections match the current filters.
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-              {visibleSections.map((sec) => {
-                const isSelected = selectedSections.includes(sec);
-                const up = sec.toUpperCase();
-                const yearKey = up.startsWith("IV ") ? "IV Year" : up.startsWith("III ") ? "III Year" : "II Year";
-                const secNorm = sec.toUpperCase().replace(/[\s\-]/g, "");
-                const isScheduled = scheduledMap.has(secNorm);
-                const slotsCount = scheduledMap.get(secNorm) || 0;
-                const coreCount = sectionCoreCounts[sec] || (() => {
-                  const cur = sectionCurriculaMap[sec] || curriculaMap[sec];
-                  if (cur && cur.length > 0) {
-                    const cores = new Set(
-                      cur
-                        .map((c) => c.subject_code.replace(/\(P\)|\(T\)$/i, '').trim().toUpperCase())
-                        .filter((c) => !NON_CORE_CODES_SET.has(c))
-                    );
-                    return cores.size;
-                  }
-                  return up.startsWith("IV ") ? 5 : up.startsWith("III ") ? 5 : 6;
-                })();
-
-                return (
-                  <button
-                    key={sec}
-                    onClick={() => toggleSection(sec)}
-                    title={
-                      isScheduled
-                        ? `${sec} is already scheduled (${slotsCount} slots). Click to ${isSelected ? "deselect" : "re-optimize in current version"}`
-                        : `${sec} is pending (${coreCount} core subjects). Click to ${isSelected ? "deselect" : "select"}`
-                    }
-                    className={`relative flex flex-col items-start justify-between p-3 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer group ${
-                      isSelected
-                        ? "border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-100 shadow-sm ring-2 ring-blue-500/20"
-                        : isScheduled
-                        ? "border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/20 text-slate-800 dark:text-slate-200 hover:border-emerald-400"
-                        : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/30 dark:hover:bg-blue-950/20"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between w-full gap-1">
-                      <span className="truncate">{sec}</span>
-                      {isSelected && (
-                        <span className="w-2 h-2 rounded-full bg-blue-500 shadow-sm shrink-0" />
-                      )}
-                    </div>
-
-                    <div className="mt-2 flex items-center justify-between w-full text-[10px] font-semibold gap-1">
-                      {isScheduled ? (
-                        <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-900/50 px-1.5 py-0.5 rounded shrink-0">
-                          <Check className="w-2.5 h-2.5" />
-                          <span>{slotsCount} slots</span>
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-700/50 px-1.5 py-0.5 rounded shrink-0">
-                          Pending
-                        </span>
-                      )}
-
-                      {coreCount > 0 && (
-                        <span className={`truncate text-right ${isSelected ? "text-blue-600 dark:text-blue-400" : "text-slate-400 dark:text-slate-500"}`}>
-                          {coreCount} subj
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Selected tags strip */}
-          {selectedSections.length > 0 && (
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Selected:</span>
-                {selectedSections.map((sec) => {
+            {/* Section Grid */}
+            {visibleSections.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400 dark:text-slate-600 font-medium bg-slate-50/50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+                No sections match &quot;{searchQuery || `${yearFilter} · ${branchFilter}`}&quot;
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2 max-h-[380px] overflow-y-auto pr-1">
+                {visibleSections.map((sec) => {
+                  const isSelected = selectedSections.includes(sec);
+                  const up = sec.toUpperCase();
                   const secNorm = sec.toUpperCase().replace(/[\s\-]/g, "");
                   const isScheduled = scheduledMap.has(secNorm);
+                  const slotsCount = scheduledMap.get(secNorm) || 0;
+                  const coreCount = sectionCoreCounts[sec] || (() => {
+                    const cur = sectionCurriculaMap[sec] || curriculaMap[sec];
+                    if (cur && cur.length > 0) {
+                      const cores = new Set(
+                        cur
+                          .map((c) => c.subject_code.replace(/\(P\)|\(T\)$/i, '').trim().toUpperCase())
+                          .filter((c) => !NON_CORE_CODES_SET.has(c))
+                      );
+                      return cores.size;
+                    }
+                    return up.startsWith("IV ") ? 5 : up.startsWith("III ") ? 5 : 6;
+                  })();
+
                   return (
-                    <span
+                    <button
                       key={sec}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                      onClick={() => toggleSection(sec)}
+                      title={
                         isScheduled
-                          ? "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
-                          : "bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border-blue-200 dark:border-blue-800"
+                          ? `${sec} is already scheduled (${slotsCount} slots). Click to ${isSelected ? "deselect" : "re-optimize in current version"}`
+                          : `${sec} is pending (${coreCount} core subjects). Click to ${isSelected ? "deselect" : "select"}`
+                      }
+                      className={`relative flex flex-col items-start justify-between p-2.5 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer group ${
+                        isSelected
+                          ? "border-blue-500 bg-blue-50/90 dark:bg-blue-950/70 text-blue-900 dark:text-blue-100 shadow-xs ring-2 ring-blue-500/20"
+                          : isScheduled
+                          ? "border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/20 text-slate-800 dark:text-slate-200 hover:border-emerald-400"
+                          : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/30 dark:hover:bg-blue-950/20"
                       }`}
                     >
-                      <span>{sec}</span>
-                      {isScheduled && (
-                        <span className="text-[9px] font-bold uppercase bg-amber-200 dark:bg-amber-900 text-amber-900 dark:text-amber-100 px-1 py-0.2 rounded">
-                          Re-optimizing
-                        </span>
-                      )}
-                      <button onClick={() => toggleSection(sec)} className="hover:text-red-500 cursor-pointer ml-0.5">
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
+                      <div className="flex items-center justify-between w-full gap-1">
+                        <span className="truncate text-xs font-black">{sec}</span>
+                        {isSelected ? (
+                          <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 shadow-xs shrink-0" />
+                        ) : isScheduled ? (
+                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        ) : null}
+                      </div>
+
+                      <div className="mt-1.5 flex items-center justify-between w-full text-[10px] font-semibold gap-1">
+                        {isScheduled ? (
+                          <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-900/50 px-1.5 py-0.5 rounded-md shrink-0">
+                            {slotsCount} slots
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-700/50 px-1.5 py-0.5 rounded-md shrink-0">
+                            Pending
+                          </span>
+                        )}
+
+                        {coreCount > 0 && (
+                          <span className={`truncate text-right ${isSelected ? "text-blue-600 dark:text-blue-400" : "text-slate-400 dark:text-slate-500"}`}>
+                            {coreCount} subj
+                          </span>
+                        )}
+                      </div>
+                    </button>
                   );
                 })}
+              </div>
+            )}
+
+            {/* Selected Tags Strip */}
+            {selectedSections.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap max-h-20 overflow-y-auto pr-1">
+                  <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider shrink-0">
+                    Selected:
+                  </span>
+                  {selectedSections.map((sec) => (
+                    <span
+                      key={sec}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
+                    >
+                      <span>{sec}</span>
+                      <button onClick={() => toggleSection(sec)} className="hover:text-red-500 cursor-pointer">
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
                 <button
-                  onClick={() => { setSelectedSections([]); setResult(null); setError(null); }}
-                  className="text-[11px] font-bold text-red-500 hover:underline cursor-pointer"
+                  type="button"
+                  onClick={() => setSelectedSections([])}
+                  className="text-[11px] font-bold text-red-500 hover:text-red-600 hover:underline cursor-pointer shrink-0"
                 >
-                  Clear all
+                  Clear All ({selectedSections.length})
                 </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ── PHASE 2: Scope Summary + Generate ────────────────── */}
-      {selectedSections.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-          {/* Scope Summary */}
-          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Generation Scope</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-blue-50 dark:bg-blue-950/40 rounded-xl p-3 text-center border border-blue-100 dark:border-blue-900">
-                <div className="text-xl font-black text-blue-700 dark:text-blue-300">{scopeSummary.sections}</div>
-                <div className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">Sections</div>
-              </div>
-              <div className="bg-purple-50 dark:bg-purple-950/40 rounded-xl p-3 text-center border border-purple-100 dark:border-purple-900">
-                <div className="text-xl font-black text-purple-700 dark:text-purple-300">{scopeSummary.subjects || "~8"}</div>
-                <div className="text-[11px] font-semibold text-purple-600 dark:text-purple-400">Subjects</div>
-              </div>
-              <div className="bg-indigo-50 dark:bg-indigo-950/40 rounded-xl p-3 text-center border border-indigo-100 dark:border-indigo-900">
-                <div className="text-xl font-black text-indigo-700 dark:text-indigo-300">{scopeSummary.faculty || "~" + Math.round(selectedSections.length * 1.5)}</div>
-                <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">Faculty</div>
-              </div>
-              <div className="bg-emerald-50 dark:bg-emerald-950/40 rounded-xl p-3 text-center border border-emerald-100 dark:border-emerald-900">
-                <div className="text-xl font-black text-emerald-700 dark:text-emerald-300">~{scopeSummary.slots}</div>
-                <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Slots/Week</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Hard Constraints */}
-          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-2 mb-3">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">All 10 Hard Constraints Locked & Enforced</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {HARD_CONSTRAINTS.map((hc) => (
-                <span
-                  key={hc.id}
-                  title={hc.label}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-md text-[11px] font-bold"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                  {hc.id}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {/* Autonomous Neuro-Symbolic Engine Telemetry */}
-          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                  <Cpu className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Autonomous Solver & Optimization Engine
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-black tracking-wide uppercase">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      100% Automated
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Google OR-Tools CP-SAT + Laya ModernBERT System 1 · Zero-clash mathematical guarantee
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowEngineDetails((v) => !v)}
-                className="flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
-              >
-                <span>{showEngineDetails ? "Hide Details" : "Engine Specs"}</span>
-                {showEngineDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
-            </div>
-
-            {showEngineDetails && (
-              <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
-                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                    Core Algorithm
-                  </div>
-                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                    CP-SAT + Laya Hints
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    ModernBERT warm-start hints with Lazy Clause Generation.
-                  </p>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
-                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                    Workload Balancing
-                  </div>
-                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                    AICTE Standard (5h/day)
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Dynamic slack bounds prevent teacher over-scheduling & infeasibility.
-                  </p>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
-                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                    Lab & Lunch Guard
-                  </div>
-                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-indigo-500" />
-                    SC-08 Lab Rotation
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Staggers labs across P1, P3, P6 with strictly protected lunch breaks.
-                  </p>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
-                  <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                    Spatial Allocator
-                  </div>
-                  <div className="mt-1 font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-purple-500" />
-                    Anchor & AFTF GPU Labs
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Auto-routes DL/CV courses to GPU labs & anchors theory classrooms.
-                  </p>
-                </div>
               </div>
             )}
           </div>
+        </div>
 
-          {/* Error */}
+        {/* ── GENERATED TIMETABLE INLINE PREVIEW ──────────────────── */}
+        {result && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden space-y-4 p-5">
+            {/* Success banner */}
+            <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-emerald-600 rounded-lg text-white shrink-0 shadow-xs">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-black text-emerald-900 dark:text-emerald-200 flex items-center gap-2 flex-wrap">
+                    <span>100% Zero-Clash Timetable Generated</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-200 dark:bg-emerald-800 text-emerald-900 dark:text-emerald-100 text-[10px] font-extrabold uppercase tracking-wider">
+                      {result.hard_violations ?? 0} Hard Violations
+                    </span>
+                    {result.generation_mode === "incremental" && (
+                      <span className="px-2 py-0.5 rounded-full bg-blue-200 dark:bg-blue-800 text-blue-900 dark:text-blue-100 text-[10px] font-extrabold uppercase tracking-wider">
+                        Incremental Lock Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    {result.entries_count ?? 0} teaching slots scheduled across {selectedSections.length} section{selectedSections.length !== 1 ? "s" : ""}
+                    {result.locked_sections_count ? ` · ${result.locked_sections_count} preserved` : ""}
+                    {result.runtime_seconds ? ` · Solved in ${result.runtime_seconds}s` : ""}
+                    {result.version_id ? ` · Live Version #${result.version_id}` : ""}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {result.version_id != null && (
+                  <button
+                    type="button"
+                    onClick={() => triggerExcelDownload(result.version_id!)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer"
+                  >
+                    <Zap className="w-3.5 h-3.5 text-amber-300" />
+                    {downloadStatus === 'downloading' ? 'Downloading...' : 'Export Excel (.xlsx)'}
+                  </button>
+                )}
+                {result.version_id != null && (
+                  <Link
+                    href={`/schedule?version_id=${result.version_id}`}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 rounded-lg text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/60 transition-colors"
+                  >
+                    Grid <ArrowRight className="w-3 h-3" />
+                  </Link>
+                )}
+              </div>
+            </div>
+
+            {/* Multi-Model Multi-Agent Verification HUD */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="p-3 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/30 flex items-start gap-2">
+                <span className="p-1 rounded-md bg-blue-600 text-white text-[10px] font-bold shrink-0">⚡</span>
+                <div>
+                  <div className="text-[11px] font-black text-blue-900 dark:text-blue-200">
+                    Laya ModernBERT 421M
+                  </div>
+                  <p className="text-[10px] text-blue-700 dark:text-blue-300 mt-0.5">
+                    {result.laya_hints_count ?? 0} warm start hints injected
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/30 flex items-start gap-2">
+                <span className="p-1 rounded-md bg-indigo-600 text-white text-[10px] font-bold shrink-0">🛡️</span>
+                <div>
+                  <div className="text-[11px] font-black text-indigo-900 dark:text-indigo-200">
+                    15-Agent Consensus
+                  </div>
+                  <p className="text-[10px] text-indigo-700 dark:text-indigo-300 mt-0.5">
+                    {result.agent_audit
+                      ? `${result.agent_audit.agents_passed ?? 0}/${result.agent_audit.total_agents ?? 7} Passed · ${result.agent_audit.hard_vetoes ?? 0} Vetoes`
+                      : '0 Hard Vetoes Verified'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/30 flex items-start gap-2">
+                <span className="p-1 rounded-md bg-emerald-600 text-white text-[10px] font-bold shrink-0">📊</span>
+                <div>
+                  <div className="text-[11px] font-black text-emerald-900 dark:text-emerald-200">
+                    48/48 Period Integrity
+                  </div>
+                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300 mt-0.5">
+                    Full diurnal rhythm & quiet hours active
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Section tabs & Inline Grid */}
+            <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide shrink-0">
+                  Preview:
+                </span>
+                {selectedSections.map((sec) => (
+                  <button
+                    key={sec}
+                    onClick={() => loadPreview(sec, (result as any).version_id)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                      previewSection === sec
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    {sec}
+                  </button>
+                ))}
+              </div>
+
+              {loadingPreview ? (
+                <div className="flex items-center justify-center py-10 gap-2 text-xs font-bold text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  Loading timetable for {previewSection}...
+                </div>
+              ) : previewSection ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                  <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Generated Timetable — {previewSection}
+                    </span>
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      {previewEntries.length} scheduled slots
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto p-1">
+                    {previewEntries.length > 0 ? (
+                      <TimetableGrid
+                        sectionName={previewSection}
+                        entries={previewEntries}
+                      />
+                    ) : (
+                      <div className="py-8 text-center text-xs text-slate-400 font-medium">
+                        No timetable entries found for {previewSection}.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ─────────────────────────────────────────────────────────────
+          RIGHT COLUMN (Sticky Control Rail, 4 Cols):
+          1. Working Timetable Context & Pipeline Progress
+          2. Generation Mode Selector (Segmented Cards)
+          3. Generation Scope KPI Summary + Generate Button
+          4. Autonomous Engine Specs & Hard Constraints
+         ───────────────────────────────────────────────────────────── */}
+      <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-14">
+        {/* Card 1: Working Timetable Pipeline Context */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="p-1 rounded-md bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
+                <Database className="w-3.5 h-3.5" />
+              </span>
+              <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                Pipeline Context
+              </span>
+            </div>
+            {workingVersion?.version_id ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                <Check className="w-2.5 h-2.5" />
+                V#{workingVersion.version_id}
+              </span>
+            ) : (
+              <span className="text-[10px] text-slate-400">No active version</span>
+            )}
+          </div>
+
+          {/* Progress bar */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-400">
+              <span>{scheduledCount} of {totalSectionsCount} Sections ({progressPercent}%)</span>
+              <span className="text-slate-900 dark:text-white">{workingVersion?.total_entries || 0} Slots</span>
+            </div>
+            <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-blue-600 to-emerald-500 rounded-full transition-all duration-500"
+                style={{ width: `${Math.max(progressPercent, 2)}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Scheduled sections preview toggle */}
+          {scheduledCount > 0 && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
+              <button
+                type="button"
+                onClick={() => setShowScheduledList((v) => !v)}
+                className="w-full flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  Preserved Sections ({scheduledCount})
+                </span>
+                {showScheduledList ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+
+              {showScheduledList && (
+                <div className="mt-2 flex flex-wrap gap-1 max-h-32 overflow-y-auto pr-1">
+                  {workingVersion?.scheduled_sections?.map((item) => (
+                    <span
+                      key={item.name}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                    >
+                      <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                      <span>{item.name}</span>
+                      <span className="text-[9px] text-emerald-600 opacity-80">({item.slots_count ?? item.slots ?? 0}s)</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Footer actions */}
+          <div className="flex items-center justify-between pt-1 text-[11px]">
+            <button
+              type="button"
+              onClick={fetchWorkingVersion}
+              disabled={loadingWorkingVersion}
+              className="inline-flex items-center gap-1 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 font-semibold cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${loadingWorkingVersion ? "animate-spin text-blue-600" : ""}`} />
+              Sync Status
+            </button>
+            {workingVersion?.version_id && (
+              <Link
+                href={`/schedule?version_id=${workingVersion.version_id}`}
+                className="inline-flex items-center gap-1 font-bold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                View Full Grid <ArrowRight className="w-3 h-3" />
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* Card 2: Generation Mode Selector */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+              Generation Mode
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {/* Incremental Mode */}
+            <div
+              onClick={() => setGenerationMode("incremental")}
+              className={`p-3 rounded-xl border-2 transition-all cursor-pointer ${
+                generationMode === "incremental"
+                  ? "border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 text-blue-900 dark:text-blue-100 shadow-xs"
+                  : "border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/40 text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <div className="flex items-center gap-1.5 font-black text-xs text-slate-900 dark:text-white">
+                  <Lock className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Incremental Mode</span>
+                </div>
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  0 Clashes
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-normal">
+                Locks {scheduledCount} existing section(s) in V#{workingVersion?.version_id ?? 72}. Reserves rooms/teachers to guarantee zero room or faculty clashes.
+              </p>
+              {generationMode === "incremental" && (
+                <label className="mt-2 pt-2 border-t border-blue-200/60 dark:border-blue-800/60 flex items-center gap-2 text-[10px] font-bold text-blue-800 dark:text-blue-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={branchNewVersion}
+                    onChange={(e) => setBranchNewVersion(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500 h-3 w-3"
+                  />
+                  <span>Branch to new snapshot (preserves V{workingVersion?.version_id})</span>
+                </label>
+              )}
+            </div>
+
+            {/* Fresh Timetable Mode */}
+            <div
+              onClick={() => setGenerationMode("fresh")}
+              className={`p-3 rounded-xl border-2 transition-all cursor-pointer ${
+                generationMode === "fresh"
+                  ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-100 shadow-xs"
+                  : "border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/40 text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <div className="flex items-center gap-1.5 font-black text-xs text-slate-900 dark:text-white">
+                  <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Fresh Timetable</span>
+                </div>
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                  Clean Slate
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-normal">
+                Generates a completely independent new version from scratch. Recommended for initial setup or total redesign.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 3: Live Scope KPI Summary + Generate Action */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
+              Solver Launchpad
+            </span>
+            <span className="text-[10px] font-bold text-slate-400">
+              OR-Tools CP-SAT
+            </span>
+          </div>
+
+          {/* Scope Metrics Grid */}
+          <div className="grid grid-cols-4 gap-2">
+            <div className="bg-blue-50 dark:bg-blue-950/40 rounded-xl p-2 text-center border border-blue-100 dark:border-blue-900/60">
+              <div className="text-base font-black text-blue-700 dark:text-blue-300">{scopeSummary.sections}</div>
+              <div className="text-[9px] font-bold text-blue-600/80 dark:text-blue-400">Sections</div>
+            </div>
+            <div className="bg-purple-50 dark:bg-purple-950/40 rounded-xl p-2 text-center border border-purple-100 dark:border-purple-900/60">
+              <div className="text-base font-black text-purple-700 dark:text-purple-300">{scopeSummary.subjects || "~8"}</div>
+              <div className="text-[9px] font-bold text-purple-600/80 dark:text-purple-400">Subjects</div>
+            </div>
+            <div className="bg-indigo-50 dark:bg-indigo-950/40 rounded-xl p-2 text-center border border-indigo-100 dark:border-indigo-900/60">
+              <div className="text-base font-black text-indigo-700 dark:text-indigo-300">{scopeSummary.faculty || "~" + Math.round(selectedSections.length * 1.5)}</div>
+              <div className="text-[9px] font-bold text-indigo-600/80 dark:text-indigo-400">Faculty</div>
+            </div>
+            <div className="bg-emerald-50 dark:bg-emerald-950/40 rounded-xl p-2 text-center border border-emerald-100 dark:border-emerald-900/60">
+              <div className="text-base font-black text-emerald-700 dark:text-emerald-300">~{scopeSummary.slots}</div>
+              <div className="text-[9px] font-bold text-emerald-600/80 dark:text-emerald-400">Slots</div>
+            </div>
+          </div>
+
+          {/* Error Message if any */}
           {error && (
-            <div className="mx-6 mt-4 flex items-start gap-2 rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-700 dark:text-red-300">
+            <div className="flex items-start gap-2 rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* ── GENERATED TIMETABLE INLINE PREVIEW ──────────────────── */}
-          {result && (
-            <div className="border-t border-slate-100 dark:border-slate-800 space-y-4">
-              {/* Success banner */}
-              <div className="mx-6 mt-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start sm:items-center gap-3">
-                  <div className="p-2.5 bg-emerald-600 rounded-xl text-white shrink-0 shadow-sm">
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <div className="text-base font-extrabold text-emerald-900 dark:text-emerald-200 flex items-center gap-2 flex-wrap">
-                      <span>✓ 100% Zero-Clash Timetable Generated</span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-200 dark:bg-emerald-800 text-emerald-900 dark:text-emerald-100 text-[10px] font-black uppercase tracking-wider">
-                        {result.hard_violations ?? 0} Hard Violations
-                      </span>
-                      {result.generation_mode === "incremental" && (
-                        <span className="px-2 py-0.5 rounded-full bg-blue-200 dark:bg-blue-800 text-blue-900 dark:text-blue-100 text-[10px] font-black uppercase tracking-wider">
-                          Incremental Lock Active
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-1">
-                      {result.entries_count ?? 0} teaching slots scheduled across {selectedSections.length} section{selectedSections.length !== 1 ? "s" : ""}
-                      {result.locked_sections_count ? ` · ${result.locked_sections_count} existing section(s) preserved` : ""}
-                      {result.runtime_seconds ? ` · Solved in ${result.runtime_seconds}s` : ""}
-                      {result.version_id ? ` · Live Version #${result.version_id}` : ""}
-                    </div>
-                  </div>
-                </div>
+          {/* Primary Generate Button */}
+          <button
+            type="button"
+            onClick={result ? () => { setResult(null); setError(null); handleGenerate(); } : handleGenerate}
+            disabled={loading || selectedSections.length === 0}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 px-4 py-3 text-xs font-black text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all uppercase tracking-wider"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Running CP-SAT Solver...</span>
+              </>
+            ) : result ? (
+              <>
+                <RefreshCw className="h-4 w-4" />
+                <span>Re-Generate Timetable</span>
+              </>
+            ) : selectedSections.length === 0 ? (
+              <span>Pick Sections to Begin</span>
+            ) : (
+              <>
+                <Zap className="h-4 w-4 text-amber-300" />
+                <span>Generate ({selectedSections.length} Sections)</span>
+              </>
+            )}
+          </button>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {result.version_id != null && (
-                    <button
-                      type="button"
-                      onClick={() => triggerExcelDownload(result.version_id!)}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition-all cursor-pointer"
-                    >
-                      <Zap className="w-3.5 h-3.5 text-amber-300" />
-                      {downloadStatus === 'downloading' ? 'Downloading...' : 'Download Production Excel (.xlsx)'}
-                    </button>
-                  )}
-                  {result.version_id != null && (
-                    <Link
-                      href={`/agent?version_id=${result.version_id}`}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
-                    >
-                      15-Agent Studio <ArrowRight className="w-3 h-3" />
-                    </Link>
-                  )}
-                  {result.version_id != null && (
-                    <Link
-                      href={`/schedule?version_id=${result.version_id}`}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/60 transition-colors"
-                    >
-                      Open Workbench <ArrowRight className="w-3 h-3" />
-                    </Link>
-                  )}
+          {/* Hard Constraints Verification Badge */}
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              10/10 Hard Constraints Locked
+            </span>
+            <span className="text-slate-400">Zero-Clash Verified</span>
+          </div>
+        </div>
+
+        {/* Card 4: Autonomous Engine Specs (Collapsible Accordion) */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4">
+          <button
+            type="button"
+            onClick={() => setShowEngineDetails((v) => !v)}
+            className="w-full flex items-center justify-between text-xs font-black text-slate-800 dark:text-slate-200 cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5">
+              <Cpu className="w-3.5 h-3.5 text-blue-600" />
+              <span>Optimization Engine Specs</span>
+            </div>
+            {showEngineDetails ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+          </button>
+
+          {showEngineDetails && (
+            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-[11px]">
+              <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60">
+                <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-amber-500" />
+                  <span>OR-Tools CP-SAT + Laya System 1</span>
                 </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Non-autoregressive ModernBERT 421M warm-starts the CP-SAT Lazy Clause Generation graph.
+                </p>
               </div>
 
-              {/* Multi-Model Multi-Agent Verification HUD */}
-              <div className="mx-6 grid grid-cols-1 md:grid-cols-3 gap-3">
-                {/* Laya System 1 Model Card */}
-                <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/30 flex items-start gap-2.5">
-                  <span className="p-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold shrink-0">⚡</span>
-                  <div>
-                    <div className="text-xs font-bold text-blue-900 dark:text-blue-200">
-                      Laya System 1 Model (ModernBERT 421M)
-                    </div>
-                    <p className="text-[11px] text-blue-700 dark:text-blue-300 mt-0.5">
-                      Injected {result.laya_hints_count ?? 0} warm start hints into CP-SAT solver · Sub-35ms evaluation
-                    </p>
-                  </div>
+              <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60">
+                <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-indigo-500" />
+                  <span>AICTE Standard & SC-08 Lab Rotation</span>
                 </div>
-
-                {/* 15-Agent Society Consensus Audit */}
-                <div className="p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/30 flex items-start gap-2.5">
-                  <span className="p-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold shrink-0">🛡️</span>
-                  <div>
-                    <div className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                      15-Agent Society Consensus Audit
-                    </div>
-                    <p className="text-[11px] text-indigo-700 dark:text-indigo-300 mt-0.5">
-                      {result.agent_audit
-                        ? `${result.agent_audit.agents_passed ?? 0}/${result.agent_audit.total_agents ?? 7} Agents Passed (${result.agent_audit.consensus || 'PENDING'} Consensus) · ${result.agent_audit.hard_vetoes ?? 0} Vetoes`
-                        : 'Agent consensus data unavailable for this run.'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* 48-Slot Population Verification */}
-                <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/30 flex items-start gap-2.5">
-                  <span className="p-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold shrink-0">📊</span>
-                  <div>
-                    <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                      48/48 Period Full Slot Integrity
-                    </div>
-                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
-                      Contact sessions + Free Study & Quiet Hours balanced across MON–SAT
-                    </p>
-                  </div>
-                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  5h daily faculty fatigue limit; 3h labs locked to P3 or P6 with lunch guard (12:40–13:40).
+                </p>
               </div>
 
-              {/* Section selector pills */}
-              <div className="px-6 pt-4">
-                <div className="flex items-center gap-2 mb-3">
-                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Preview Section:</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedSections.map((sec) => (
-                      <button
-                        key={sec}
-                        onClick={() => loadPreview(sec, (result as any).version_id)}
-                        className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                          previewSection === sec
-                            ? "bg-blue-600 text-white shadow-sm"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
-                        }`}
-                      >
-                        {sec}
-                      </button>
-                    ))}
-                  </div>
+              <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60">
+                <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
+                  <Building2 className="w-3 h-3 text-purple-500" />
+                  <span>Campus Graph & GPU Lab Routing</span>
                 </div>
-
-                {/* Inline timetable grid */}
-                {loadingPreview ? (
-                  <div className="flex items-center justify-center py-12 gap-2 text-xs font-bold text-slate-500">
-                    <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
-                    Loading timetable for {previewSection}...
-                  </div>
-                ) : previewSection ? (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-                    <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                        Generated Timetable — {previewSection}
-                      </span>
-                      <span className="text-[11px] text-slate-400 font-medium">
-                        {previewEntries.length} scheduled slots
-                      </span>
-                    </div>
-                    <div className="overflow-x-auto">
-                      {previewEntries.length > 0 ? (
-                        <TimetableGrid
-                          sectionName={previewSection}
-                          entries={previewEntries}
-                        />
-                      ) : (
-                        <div className="py-10 text-center text-xs text-slate-400 font-medium">
-                          No timetable entries found for {previewSection}. The solver may have saved to a different version — try opening the Full Grid.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : null}
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Auto-routes DL/CV courses to AFTF-12..14 and anchors student theory sessions in Block-VI.
+                </p>
               </div>
             </div>
           )}
-
-          {/* Generate Button */}
-          <div className="px-6 py-5">
-            <button
-              onClick={result ? () => { setResult(null); setError(null); handleGenerate(); } : handleGenerate}
-              disabled={loading || selectedSections.length === 0}
-              className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 px-6 py-4 text-sm font-black text-white shadow-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all uppercase tracking-wider"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                  Running Autonomous CP-SAT Solver for {selectedSections.length} Section{selectedSections.length !== 1 ? "s" : ""}...
-                </>
-              ) : result ? (
-                <>
-                  <RefreshCw className="h-5 w-5" />
-                  Re-Generate Timetable
-                </>
-              ) : (
-                <>
-                  <Zap className="h-5 w-5 text-amber-300" />
-                  Generate Timetable — {selectedSections.length} Section{selectedSections.length !== 1 ? "s" : ""}
-                </>
-              )}
-            </button>
-            <p className="text-center text-[11px] text-slate-400 dark:text-slate-600 mt-2">
-              All 10 hard constraints enforced · 0-clash guarantee · OR-Tools CP-SAT engine
-            </p>
-          </div>
         </div>
-      )}
-
-      {/* Empty state when nothing selected */}
-      {selectedSections.length === 0 && !loadingDefaults && (
-        <div className="text-center py-8 text-slate-400 dark:text-slate-600 text-sm font-medium">
-          Select at least one section above to configure and generate a timetable.
-        </div>
-      )}
+      </div>
     </div>
   );
 };
