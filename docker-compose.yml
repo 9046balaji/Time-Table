@@ -119,6 +119,7 @@ services:
       - ./backend/tests:/app/tests:ro
       - ./backend/parser:/app/parser:ro
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
+      - ./logs:/app/logs:rw
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
@@ -166,6 +167,7 @@ services:
       - ./backend/tests:/app/tests:ro
       - ./backend/parser:/app/parser:ro
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
+      - ./logs:/app/logs:rw
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
@@ -245,6 +247,7 @@ services:
       - /var/run:rw,noexec,nosuid,size=10m
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./logs/nginx:/var/log/nginx:rw
     depends_on:
       frontend:
         condition: service_healthy

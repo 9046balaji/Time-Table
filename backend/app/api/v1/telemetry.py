@@ -294,3 +294,49 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
         ],
         "python_version": sys.version.split()[0]
     }
+
+
+# ---------------------------------------------------------------------------
+# Application Logs Inspection Endpoints
+# ---------------------------------------------------------------------------
+@router.get("/logs", tags=["Telemetry & Health"])
+async def list_logs():
+    """List all available application log files and their metadata."""
+    from app.core.logging_config import list_available_log_files, get_log_dir
+    return {
+        "status": "success",
+        "log_directory": str(get_log_dir()),
+        "files": list_available_log_files(),
+    }
+
+
+@router.get("/logs/latest", tags=["Telemetry & Health"])
+async def get_latest_logs(lines: int = 100):
+    """Retrieve the most recent log lines from the latest backend log file."""
+    from app.core.logging_config import read_recent_log_lines, get_latest_log_file
+    latest_file = get_latest_log_file()
+    lines_content = read_recent_log_lines(lines=lines, target_file=latest_file)
+    return {
+        "file": latest_file.name if latest_file else "unknown",
+        "total_lines_returned": len(lines_content),
+        "lines": lines_content,
+    }
+
+
+@router.get("/logs/view", tags=["Telemetry & Health"])
+async def view_specific_log(filename: str, lines: int = 200):
+    """View lines from a specific log file by filename."""
+    from app.core.logging_config import read_recent_log_lines, get_log_dir
+    log_dir = get_log_dir()
+    safe_name = os.path.basename(filename)
+    target = log_dir / safe_name
+    if not target.exists() or not target.is_file():
+        return {"error": f"Log file '{safe_name}' not found."}
+
+    lines_content = read_recent_log_lines(lines=lines, target_file=target)
+    return {
+        "file": safe_name,
+        "total_lines_returned": len(lines_content),
+        "lines": lines_content,
+    }
+

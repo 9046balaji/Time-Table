@@ -1,0 +1,333 @@
+"""
+VFSTR ACSE Automated Timetable Scheduler — Enterprise Logging Infrastructure
+=============================================================================
+Provides production-grade, file-based structured logging for the backend.
+
+Key Features:
+- Timestamped log file created automatically on EVERY application startup:
+    logs/backend_YYYYMMDD_HHMMSS.log
+- Active pointer/duplicate mirror:
+    logs/backend_latest.log
+- Captures Root, Uvicorn, Uvicorn Access/Error, FastAPI, SQLAlchemy, and App loggers.
+- Uncaught exception hook (sys.excepthook) and threading exception hook.
+- HTTP Request & Error Logging Middleware capturing full request context and stack traces.
+- Automatic retention policy (keeps recent log files, cleans stale ones).
+"""
+
+import os
+import sys
+import glob
+import time
+import logging
+import threading
+import traceback
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, List, Dict, Any
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import Response
+
+# Determine Repo Root and Logs Directory
+_CURRENT_FILE = Path(__file__).resolve()
+# parents: [0]=core, [1]=app, [2]=backend, [3]=repo_root
+REPO_ROOT = _CURRENT_FILE.parents[3] if len(_CURRENT_FILE.parents) >= 4 else _CURRENT_FILE.parent
+DEFAULT_LOG_DIR = REPO_ROOT / "logs"
+
+# Global references to current run's log files
+_CURRENT_LOG_FILE: Optional[Path] = None
+_LATEST_LOG_FILE: Optional[Path] = None
+_LOGGING_INITIALIZED: bool = False
+_LOCK = threading.Lock()
+
+
+def get_log_dir() -> Path:
+    """Return the resolved Path for log files."""
+    env_dir = os.getenv("LOG_DIR")
+    if env_dir:
+        p = Path(env_dir)
+        return p if p.is_absolute() else REPO_ROOT / p
+    return DEFAULT_LOG_DIR
+
+
+def get_current_log_file() -> Optional[Path]:
+    """Return path to the active timestamped log file for this run."""
+    return _CURRENT_LOG_FILE
+
+
+def get_latest_log_file() -> Optional[Path]:
+    """Return path to the latest log file."""
+    return _LATEST_LOG_FILE
+
+
+def cleanup_old_logs(log_dir: Path, max_files: int = 50, prefix: str = "backend_") -> None:
+    """Keep the most recent log files and remove older ones to prevent disk bloat."""
+    try:
+        matching = sorted(
+            [f for f in log_dir.glob(f"{prefix}*.log") if not f.name.endswith("_latest.log")],
+            key=lambda x: x.stat().st_mtime,
+            reverse=True,
+        )
+        for old_file in matching[max_files:]:
+            try:
+                old_file.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+class TwelveHourFormatter(logging.Formatter):
+    """Formats timestamps with 12-hour AM/PM and millisecond precision: YYYY-MM-DD hh:mm:ss.mmm AM/PM."""
+
+    def formatTime(self, record, datefmt=None):
+        dt = datetime.fromtimestamp(record.created)
+        return f"{dt.strftime('%Y-%m-%d %I:%M:%S')}.{int(record.msecs):03d} {dt.strftime('%p')}"
+
+
+def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = False) -> Path:
+    """
+    Initializes unified backend file and console logging.
+    Creates a new timestamped log file for EVERY application start.
+    Returns the path to the newly created log file.
+    """
+    global _CURRENT_LOG_FILE, _LATEST_LOG_FILE, _LOGGING_INITIALIZED
+
+    with _LOCK:
+        if not force_new and _LOGGING_INITIALIZED and _CURRENT_LOG_FILE and _CURRENT_LOG_FILE.exists():
+            return _CURRENT_LOG_FILE
+
+        log_dir = get_log_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+
+        # Cleanup old logs beyond retention threshold
+        cleanup_old_logs(log_dir, max_files=50, prefix="backend_")
+
+        # 1. Generate unique timestamped filename for this start (12-hour separated numbers: YYYY-MM-DD_hh-mm-ss-AM/PM)
+        start_ts = datetime.now().strftime("%Y-%m-%d_%I-%M-%S-%p")
+        log_file = log_dir / f"backend_{start_ts}.log"
+        latest_file = log_dir / "backend_latest.log"
+
+        _CURRENT_LOG_FILE = log_file
+        _LATEST_LOG_FILE = latest_file
+
+        # 2. Determine Log Level
+        level_str = (log_level or os.getenv("LOG_LEVEL", "INFO")).upper()
+        numeric_level = getattr(logging, level_str, logging.INFO)
+
+        # 3. Formatters with 12-hour time and separated numbers
+        file_formatter = TwelveHourFormatter(
+            fmt="[%(asctime)s] [%(levelname)-8s] [pid:%(process)d] [%(name)s:%(lineno)d] %(message)s"
+        )
+        console_formatter = TwelveHourFormatter(
+            fmt="%(asctime)s | %(levelname)-8s | [%(name)s:%(lineno)d] %(message)s"
+        )
+
+        # 4. Handlers
+        # Main timestamped file handler (UTF-8)
+        run_file_handler = logging.FileHandler(str(log_file), mode="a", encoding="utf-8")
+        run_file_handler.setLevel(numeric_level)
+        run_file_handler.setFormatter(file_formatter)
+
+        # Latest file handler (overwritten with fresh run header, then appended)
+        latest_file_handler = logging.FileHandler(str(latest_file), mode="w", encoding="utf-8")
+        latest_file_handler.setLevel(numeric_level)
+        latest_file_handler.setFormatter(file_formatter)
+
+        # Console stream handler
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setLevel(numeric_level)
+        console_handler.setFormatter(console_formatter)
+
+        # Write Startup Banner directly to the new log files
+        human_start_time = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
+        startup_banner = (
+            f"\n{'=' * 80}\n"
+            f"VFSTR ACSE Automated Timetable Scheduler — Backend Application Service\n"
+            f"Start Timestamp   : {human_start_time} IST\n"
+            f"Log File Path     : {log_file.resolve()}\n"
+            f"Latest File Alias : {latest_file.resolve()}\n"
+            f"Python Runtime    : {sys.version.split()[0]} ({sys.executable})\n"
+            f"Process ID        : {os.getpid()}\n"
+            f"Log Level         : {level_str}\n"
+            f"{'=' * 80}\n"
+        )
+        try:
+            if run_file_handler.stream:
+                run_file_handler.stream.write(startup_banner)
+                run_file_handler.flush()
+            if latest_file_handler.stream:
+                latest_file_handler.stream.write(startup_banner)
+                latest_file_handler.flush()
+        except Exception:
+            pass
+
+        # 5. Root Logger Setup
+        root_logger = logging.getLogger()
+        root_logger.setLevel(numeric_level)
+
+        # Remove previous existing handlers to avoid duplicates on reloads
+        for h in list(root_logger.handlers):
+            root_logger.removeHandler(h)
+
+        root_logger.addHandler(run_file_handler)
+        root_logger.addHandler(latest_file_handler)
+        root_logger.addHandler(console_handler)
+
+        # 6. Configure specific subsystems to ensure full coverage
+        subsystem_loggers = [
+            "uvicorn",
+            "uvicorn.error",
+            "uvicorn.access",
+            "fastapi",
+            "app",
+            "backend",
+            "solver",
+            "tasks",
+            "celery",
+        ]
+        for name in subsystem_loggers:
+            sub_logger = logging.getLogger(name)
+            sub_logger.setLevel(numeric_level)
+            sub_logger.propagate = True
+
+        # Keep database query logging at WARNING by default to avoid flooding log files
+        sql_log_level = getattr(logging, os.getenv("SQL_LOG_LEVEL", "WARNING").upper(), logging.WARNING)
+        logging.getLogger("sqlalchemy.engine").setLevel(sql_log_level)
+        logging.getLogger("sqlalchemy.engine").propagate = True
+
+        # 7. Uncaught Global Exception Hooks
+        def handle_uncaught_exception(exc_type, exc_value, exc_traceback):
+            if issubclass(exc_type, KeyboardInterrupt):
+                sys.__excepthook__(exc_type, exc_value, exc_traceback)
+                return
+            root_logger.critical(
+                "CRITICAL UNCAUGHT EXCEPTION: %s",
+                exc_value,
+                exc_info=(exc_type, exc_value, exc_traceback),
+            )
+
+        def handle_thread_exception(args: threading.ExceptHookArgs):
+            if issubclass(args.exc_type, KeyboardInterrupt):
+                return
+            root_logger.critical(
+                "CRITICAL UNCAUGHT THREAD EXCEPTION in thread [%s]: %s",
+                args.thread.name,
+                args.exc_value,
+                exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+            )
+
+        sys.excepthook = handle_uncaught_exception
+        if hasattr(threading, "excepthook"):
+            threading.excepthook = handle_thread_exception
+
+        _LOGGING_INITIALIZED = True
+        root_logger.info("Logging infrastructure initialized successfully: %s", log_file.name)
+        return log_file
+
+
+class RequestAndErrorLoggingMiddleware(BaseHTTPMiddleware):
+    """
+    FastAPI / Starlette Middleware that intercepts all requests, responses,
+    and unhandled errors, ensuring full stack traces and diagnostic context
+    are written directly to the active log file.
+    """
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.logger = logging.getLogger("app.middleware.logging")
+
+    async def dispatch(self, request: Request, call_next):
+        start_time = time.perf_counter()
+        client_ip = request.client.host if request.client else "unknown"
+        method = request.method
+        url_path = request.url.path
+        query_str = f"?{request.url.query}" if request.url.query else ""
+
+        # Log incoming request
+        self.logger.debug("--> [HTTP REQ] %s %s%s from %s", method, url_path, query_str, client_ip)
+
+        try:
+            response: Response = await call_next(request)
+            duration_ms = (time.perf_counter() - start_time) * 1000.0
+
+            if response.status_code >= 500:
+                self.logger.error(
+                    "<-- [HTTP 5xx ERROR] %s %s%s status=%d duration=%.2fms client=%s",
+                    method,
+                    url_path,
+                    query_str,
+                    response.status_code,
+                    duration_ms,
+                    client_ip,
+                )
+            elif response.status_code >= 400:
+                self.logger.warning(
+                    "<-- [HTTP 4xx WARN] %s %s%s status=%d duration=%.2fms client=%s",
+                    method,
+                    url_path,
+                    query_str,
+                    response.status_code,
+                    duration_ms,
+                    client_ip,
+                )
+            else:
+                self.logger.info(
+                    "<-- [HTTP RES] %s %s%s status=%d duration=%.2fms client=%s",
+                    method,
+                    url_path,
+                    query_str,
+                    response.status_code,
+                    duration_ms,
+                    client_ip,
+                )
+
+            return response
+
+        except Exception as exc:
+            duration_ms = (time.perf_counter() - start_time) * 1000.0
+            self.logger.exception(
+                "[UNHANDLED EXCEPTION] %s %s%s failed after %.2fms client=%s: %s",
+                method,
+                url_path,
+                query_str,
+                duration_ms,
+                client_ip,
+                str(exc),
+            )
+            # Re-raise so exception handlers or RFC7807 handler can respond
+            raise exc
+
+
+def read_recent_log_lines(lines: int = 100, target_file: Optional[Path] = None) -> List[str]:
+    """Read the last N lines from the active or specified log file."""
+    file_path = target_file or _LATEST_LOG_FILE or _CURRENT_LOG_FILE
+    if not file_path or not file_path.exists():
+        return [f"[No log file found at {file_path}]"]
+
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            all_lines = f.readlines()
+            return all_lines[-lines:] if len(all_lines) > lines else all_lines
+    except Exception as e:
+        return [f"[Error reading log file: {e}]"]
+
+
+def list_available_log_files(target_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """List all log files in the log directory with metadata."""
+    log_dir = target_dir or get_log_dir()
+    if not log_dir.exists():
+        return []
+
+    results = []
+    for f in sorted(log_dir.glob("*.log"), key=lambda x: x.stat().st_mtime, reverse=True):
+        stat = f.stat()
+        results.append({
+            "filename": f.name,
+            "size_bytes": stat.st_size,
+            "size_formatted": f"{stat.st_size / 1024:.1f} KB",
+            "modified_time": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            "is_latest": f.name.endswith("_latest.log"),
+            "absolute_path": str(f.resolve()),
+        })
+    return results
