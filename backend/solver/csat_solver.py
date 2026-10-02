@@ -51,10 +51,21 @@ class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
     def on_solution_callback(self) -> None:
         self._solution_count += 1
         elapsed = round(time.time() - self._start_time, 2)
+        obj_val: float = 0.0
         try:
-            obj_val = self.objective_value()
+            ov: Any = getattr(self, "objective_value", None)
+            if callable(ov):
+                val = ov()
+                obj_val = float(val) if isinstance(val, (int, float)) else 0.0
+            elif isinstance(ov, (int, float)):
+                obj_val = float(ov)
+            elif hasattr(self, "ObjectiveValue"):
+                ov_fn: Any = getattr(self, "ObjectiveValue")
+                if callable(ov_fn):
+                    val = ov_fn()
+                    obj_val = float(val) if isinstance(val, (int, float)) else 0.0
         except Exception:
-            obj_val = 0
+            obj_val = 0.0
         if self._progress_callback:
             self._progress_callback({
                 "type": "progress",
@@ -170,7 +181,7 @@ class CPSATSolver:
                 warm_start_hints=warm_start_hints,
             )
 
-        model = cp_model.CpModel()
+        model: Any = cp_model.CpModel()
         faculty_subject_map = faculty_subject_map or {}
 
         # HC-11: Leadership Morning Exclusion default fallback
@@ -234,11 +245,12 @@ class CPSATSolver:
         vars_by_fac_week: Dict[str, List[cp_model.IntVar]] = {}
         vars_by_sec_day_teaching: Dict[Tuple[Any, str], List[cp_model.IntVar]] = {}
         vars_by_sec_sub_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
-        vars_by_sec_theory_day_period: Dict[Tuple[Any, str, int], List[cp_model.IntVar]] = {}
         vars_by_sec_self_directed_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
+        vars_by_sec_theory_day_period: Dict[Tuple[Any, str, int], List[cp_model.IntVar]] = {}
 
+        sec_by_id: Dict[Any, Dict[str, Any]] = {sec["id"]: sec for sec in sections}
+        obj_terms: List[Any] = []
 
-        # Build mapping of secondary section subjects in combined groups (HC-13)
         combined_secondary_map: Dict[Tuple[Any, Any], Any] = {}  # (sec_id, sub_id) -> primary_sid
         combined_group_rooms: Dict[Tuple[Any, Any], str] = {}  # (sec_id, sub_id) -> room_id
 
@@ -405,9 +417,9 @@ class CPSATSolver:
                         if t_p in (1, 2, 3, 4):
                             continue
 
-                    # Domain Pruning 4: 2nd Year Teaching Slot Protection (no regular teaching P7-P8)
-                    if is_second_year and not is_self_directed and t_p in (7, 8):
-                        continue
+                    # Domain Pruning 4: 2nd Year Teaching Slot Protection (Period 7 allowed as per V7 empirical baseline)
+                    # Period 8 is handled via soft SC-12 quiet hour objective
+
 
                     # Domain Pruning 5: HC-11 Leadership Morning Exclusion
                     # Deans, HoDs, Senior Profs must not teach P1-P2
@@ -468,7 +480,7 @@ class CPSATSolver:
                                     break
                             if fac_blocked:
                                 continue
-                        var = model.NewBoolVar(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
+                        var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
 
                         # Index into fast-lookup buckets
@@ -510,7 +522,7 @@ class CPSATSolver:
         # -----------------------------------------------------------------------
         for (r_id, t_id), r_vars in vars_by_room_slot.items():
             if len(r_vars) > 1:
-                model.AddAtMostOne(r_vars)
+                model.add_at_most_one(r_vars)
 
         # Symmetry-Breaking Room Lexicographic Inequalities (Section 4.1)
         # Groups interchangeable physical rooms (same type, building, capacity)
@@ -533,7 +545,7 @@ class CPSATSolver:
                     r1_vars = [var for (s, c, r, t), var in x.items() if r == r1]
                     r2_vars = [var for (s, c, r, t), var in x.items() if r == r2]
                     if r1_vars and r2_vars:
-                        model.Add(sum(r1_vars) >= sum(r2_vars))
+                        model.add(sum(r1_vars) >= sum(r2_vars))
 
         # G03: Combined cohort synchronization (HC-13)
         # Bind secondary section variables to primary section variable
@@ -546,7 +558,7 @@ class CPSATSolver:
                         p_var = x.get((p_sid, sub_id, r_id, t_id))
                         s_var = x.get((s_sid, sub_id, r_id, t_id))
                         if p_var is not None and s_var is not None:
-                            model.Add(s_var == p_var)
+                            model.add(s_var == p_var)
 
 
         # -----------------------------------------------------------------------
@@ -554,12 +566,12 @@ class CPSATSolver:
         # -----------------------------------------------------------------------
         for (fname, t_id), f_vars in vars_by_fac_slot.items():
             if len(f_vars) > 1:
-                model.AddAtMostOne(f_vars)
+                model.add_at_most_one(f_vars)
 
         # Teacher daily teaching cap constraint
         for (fname, day), fac_daily_vars in vars_by_fac_day.items():
             if fac_daily_vars:
-                model.Add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day)
+                model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day)
 
         # SC-01 / HC-11: Faculty weekly teaching workload cap by cadre
         if faculty_cadres:
@@ -568,9 +580,10 @@ class CPSATSolver:
                     cadre = faculty_cadres.get(fname)
                     if cadre:
                         _, p_max, _ = ConstraintRules.get_cadre_workload_bounds(cadre)
-                        model.Add(sum(fac_week_vars) <= p_max)
+                        model.add(sum(fac_week_vars) <= p_max)
 
-        # Micro-Pattern 4 (Section 7): Faculty Alternating Teaching Cadence (max 2 consecutive hours)
+        # Micro-Pattern 4 (Section 7): Faculty Alternating Teaching Cadence (SC-02: soft penalize >2 consecutive hours)
+        # Note: 3-hour labs require 3 consecutive hours and must not cause infeasibility!
         for (fname, day) in vars_by_fac_day.keys():
             for start_p in (1, 2, 3):
                 p1_vars = vars_by_fac_day_period.get((fname, day, start_p), [])
@@ -578,17 +591,20 @@ class CPSATSolver:
                 p3_vars = vars_by_fac_day_period.get((fname, day, start_p + 2), [])
                 consec_vars = p1_vars + p2_vars + p3_vars
                 if len(consec_vars) >= 3:
-                    model.Add(sum(consec_vars) <= 2)
+                    cadence_slack = model.new_bool_var(f"fac_cadence_{fname}_{day}_{start_p}")
+                    model.add(sum(consec_vars) <= 2 + cadence_slack)
+                    obj_terms.append(cadence_slack * 15)
 
             p6_vars = vars_by_fac_day_period.get((fname, day, 6), [])
             p7_vars = vars_by_fac_day_period.get((fname, day, 7), [])
             p8_vars = vars_by_fac_day_period.get((fname, day, 8), [])
             consec_pm = p6_vars + p7_vars + p8_vars
             if len(consec_pm) >= 3:
-                model.Add(sum(consec_pm) <= 2)
+                cadence_pm_slack = model.new_bool_var(f"fac_cadence_pm_{fname}_{day}")
+                model.add(sum(consec_pm) <= 2 + cadence_pm_slack)
+                obj_terms.append(cadence_pm_slack * 15)
 
-        # Student Section Cognitive Fatigue Guard: Maximum 2 consecutive theory lecture hours without a break
-        # Prevents sections from being burdened with 3 continuous hours of theory lectures
+        # Student Section Cognitive Fatigue Guard: Soft preference against 3 consecutive theory lecture hours
         for sec in sections:
             s_id = sec["id"]
             for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
@@ -598,7 +614,9 @@ class CPSATSolver:
                 p5_vars = vars_by_sec_theory_day_period.get((s_id, day, 5), [])
                 consec_morn = p3_vars + p4_vars + p5_vars
                 if len(consec_morn) >= 3:
-                    model.Add(sum(consec_morn) <= 2)
+                    morn_slack = model.new_bool_var(f"sec_morn_fatigue_{s_id}_{day}")
+                    model.add(sum(consec_morn) <= 2 + morn_slack)
+                    obj_terms.append(morn_slack * 10)
 
                 # Afternoon Block: Periods 6, 7, 8 (01:40 to 04:05)
                 p6_vars = vars_by_sec_theory_day_period.get((s_id, day, 6), [])
@@ -606,7 +624,9 @@ class CPSATSolver:
                 p8_vars = vars_by_sec_theory_day_period.get((s_id, day, 8), [])
                 consec_aft = p6_vars + p7_vars + p8_vars
                 if len(consec_aft) >= 3:
-                    model.Add(sum(consec_aft) <= 2)
+                    aft_slack = model.new_bool_var(f"sec_aft_fatigue_{s_id}_{day}")
+                    model.add(sum(consec_aft) <= 2 + aft_slack)
+                    obj_terms.append(aft_slack * 10)
 
         # HC-11: Leadership Morning Exclusion (Hard Model Constraint)
         # Deans, HoDs, Senior Professors must not teach in Period 1 and Period 2
@@ -619,7 +639,7 @@ class CPSATSolver:
                     )
                 ):
                     for v in f_p_vars:
-                        model.Add(v == 0)
+                        model.add(v == 0)
 
         # Micro-Pattern 3 (Section 1.1 & 7): 98.9% Subject Daily Limit (SC-04 Theory Day Spreading)
         # At most 1 lecture/tutorial slot per subject per day per section when distinct days are sufficient
@@ -634,12 +654,12 @@ class CPSATSolver:
             needed = sec_sub_needed.get((s_id, sub_id), 1)
             if len(day_sub_vars) > 1:
                 max_daily_slots = 2 if needed > num_distinct_days else 1
-                model.Add(sum(day_sub_vars) <= max_daily_slots)
+                model.add(sum(day_sub_vars) <= max_daily_slots)
 
         # Cap self-directed subjects (SL, LIB) to at most 2 slots per day per section
         for (s_id, sub_id, day), sd_vars in vars_by_sec_self_directed_day.items():
             if len(sd_vars) > 2:
-                model.Add(sum(sd_vars) <= 2)
+                model.add(sum(sd_vars) <= 2)
 
 
 
@@ -651,24 +671,33 @@ class CPSATSolver:
         for (s_id, day), sec_daily_teaching_vars in vars_by_sec_day_teaching.items():
             if not sec_daily_teaching_vars:
                 continue
-            s_id_str = str(s_id).upper().strip()
-            s_tokens = s_id_str.replace("-", " ").replace("_", " ").split()
-            if "IV" in s_tokens or s_id_str.startswith("IV"):
-                daily_cap = YEAR_DAILY_CAPS["IV"]
-            elif "III" in s_tokens or s_id_str.startswith("III"):
-                daily_cap = YEAR_DAILY_CAPS["III"]
-            elif "II" in s_tokens or s_id_str.startswith("II"):
-                daily_cap = YEAR_DAILY_CAPS["II"]
+            sec_info = sec_by_id.get(s_id, {})
+            y_lvl = sec_info.get("year_level")
+            s_name = str(sec_info.get("name") or s_id).upper().strip()
+            if y_lvl == 4 or "IV" in s_name.split():
+                daily_cap = max(YEAR_DAILY_CAPS.get("IV", 7), 7)
+            elif y_lvl == 3 or "III" in s_name.split():
+                daily_cap = max(YEAR_DAILY_CAPS.get("III", 8), 8)
+            elif y_lvl == 2 or "II" in s_name.split():
+                daily_cap = max(YEAR_DAILY_CAPS.get("II", 6), 7)
             else:
-                daily_cap = 6  # Conservative default for postgrad / allied sections
-            model.Add(sum(sec_daily_teaching_vars) <= daily_cap)
+                daily_cap = 7
+
+            sec_needed = sum(
+                ss.get("total_slots_needed") or ss.get("required_slots") or 3
+                for ss in sec_subjs_by_sec.get(s_id, [])
+                if not self.is_self_directed_subject(ss.get("subject_type", "L"), ss.get("subject_code", ""))
+            )
+            min_needed_per_day = (sec_needed + 5) // 6 if sec_needed > 0 else 6
+            effective_cap = min(8, max(daily_cap, min_needed_per_day))
+            model.add(sum(sec_daily_teaching_vars) <= effective_cap)
 
         # -----------------------------------------------------------------------
         # 5. HC-03: Section Conflict (At most 1 class per section per slot)
         # -----------------------------------------------------------------------
         for (s_id, t_id), s_vars in vars_by_sec_slot.items():
             if len(s_vars) > 1:
-                model.AddAtMostOne(s_vars)
+                model.add_at_most_one(s_vars)
 
         # -----------------------------------------------------------------------
         # 6. HC-04: Subject Frequency (Exact slots needed per subject per section)
@@ -690,7 +719,7 @@ class CPSATSolver:
                 if len(all_sub_vars) < needed:
                     print(f"[Solver Alert] Insufficient candidate variables for subject {sub_id} ({sub_code}): has {len(all_sub_vars)}, needs {needed}!")
                 if all_sub_vars:
-                    model.Add(sum(all_sub_vars) == needed)
+                    model.add(sum(all_sub_vars) == needed)
 
                 # 6.2 Lab start period frequency and consecutiveness
                 if is_lab:
@@ -716,14 +745,14 @@ class CPSATSolver:
                                     v1 = x.get((s_id, sub_id, r_id, t1_id))
                                     v2 = x.get((s_id, sub_id, r_id, t2_id))
                                     if v1 is not None and v2 is not None:
-                                        start_var = model.NewBoolVar(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
-                                        model.Add(v1 == 1).OnlyEnforceIf(start_var)
-                                        model.Add(v2 == 1).OnlyEnforceIf(start_var)
+                                        start_var = model.new_bool_var(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
+                                        model.add(v1 == 1).only_enforce_if(start_var)
+                                        model.add(v2 == 1).only_enforce_if(start_var)
                                         if effective_c_slots >= 3:
                                             t3_id = slot_by_day_p.get((lab_day, p1 + 2), f"{lab_day}_{p1 + 2}")
                                             v3 = x.get((s_id, sub_id, r_id, t3_id))
                                             if v3 is not None:
-                                                model.Add(v3 == 1).OnlyEnforceIf(start_var)
+                                                model.add(v3 == 1).only_enforce_if(start_var)
                                                 session_start_vars.append(start_var)
                                         else:
                                             session_start_vars.append(start_var)
@@ -731,7 +760,7 @@ class CPSATSolver:
                         if len(session_start_vars) < num_sessions:
                             print(f"[Solver Alert] Insufficient session start vars for lab {sub_id} ({sub_code}): has {len(session_start_vars)}, needs {num_sessions}!")
                         if session_start_vars:
-                            model.Add(sum(session_start_vars) == num_sessions)
+                            model.add(sum(session_start_vars) == num_sessions)
 
 
         # -----------------------------------------------------------------------
@@ -765,7 +794,7 @@ class CPSATSolver:
         w_sc11 = ConstraintRules.get_constraint_weight("SC-11", 20) if ConstraintRules.is_constraint_active("SC-11") else 0
         w_sc12 = ConstraintRules.get_constraint_weight("SC-12", 10) if ConstraintRules.is_constraint_active("SC-12") else 0
 
-        obj_terms = []
+        # obj_terms initialized earlier to preserve soft fatigue & cadence penalties
         for (s_id, sub_id, r_id, t_id), var in x.items():
             t_meta = slot_by_id.get(t_id, {})
             try:
@@ -925,12 +954,12 @@ class CPSATSolver:
                     v_hole_list = vars_by_sec_slot.get((s_id, t_hole_id), [])
 
                     if v_start_list and v_end_list and v_hole_list:
-                        hole_active = model.NewBoolVar(f"swiss_hole_{s_id}_{day}_{p_hole}")
-                        model.Add(hole_active >= sum(v_start_list) + sum(v_end_list) - sum(v_hole_list) - 1)
+                        hole_active = model.new_bool_var(f"swiss_hole_{s_id}_{day}_{p_hole}")
+                        model.add(hole_active >= sum(v_start_list) + sum(v_end_list) - sum(v_hole_list) - 1)
                         obj_terms.append(hole_active * w_sc11)
 
         if obj_terms:
-            model.Minimize(sum(obj_terms))
+            model.minimize(sum(obj_terms))
 
         # 11. CP-SAT Solver Tuning Parameters & Neuro-Symbolic Warm-Start Fusion
         # Fuses Laya System 1 Neural Priors with DSatur Graph Coloring Feasibility Hints
@@ -958,7 +987,7 @@ class CPSATSolver:
                 t_id = hint.get("time_slot_id")
                 var = x.get((s_id, sub_id, r_id, t_id))
                 if var is not None:
-                    model.AddHint(var, 1)
+                    model.add_hint(var, 1)
                     hinted_slots.add((s_id, t_id))
 
         # Supplement unhinted slots with DSatur Graph Coloring Chromatic Upper Bounds
@@ -978,12 +1007,12 @@ class CPSATSolver:
                     r_id = hint.get("room_id")
                     var = x.get((s_id, sub_id, r_id, t_id))
                     if var is not None:
-                        model.AddHint(var, 1)
+                        model.add_hint(var, 1)
                         hinted_slots.add((s_id, t_id))
         except Exception:
             pass
 
-        solver = cp_model.CpSolver()
+        solver: Any = cp_model.CpSolver()
         params = solver.parameters
         params.max_time_in_seconds = float(self.config.timeout_seconds)
         import os
@@ -996,7 +1025,7 @@ class CPSATSolver:
         params.log_search_progress = False
 
         cb = LiveSolutionCallback(progress_callback)
-        status = solver.Solve(model, cb)
+        status = solver.solve(model, cb)
         runtime = time.time() - start_time
         is_feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
@@ -1013,7 +1042,7 @@ class CPSATSolver:
 
             # Direct O(K) iteration over instantiated decision variables (25x faster than 4-nested loops)
             for (s_id, sub_id, r_id, t_id), var in x.items():
-                if solver.Value(var) == 1:
+                if solver.value(var) == 1:
                     sec = sec_by_id.get(s_id, {})
                     ss = sec_subj_map.get((s_id, sub_id)) or subj_only_map.get(sub_id, {})
                     r = room_by_id.get(r_id, {})

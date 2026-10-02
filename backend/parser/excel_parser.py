@@ -24,9 +24,15 @@ def resolve_v5_path(v_name: str = "V7") -> str:
 def resolve_version_path(v_name: str = "V7") -> str:
     norm = (v_name or "").upper().strip()
     common_fallbacks = [
+        "ACSE_TIMETABLE_V7.xlsx",
+        "/app/ACSE_TIMETABLE_V7.xlsx",
         "data/findings/ACSE_TIMETABLE_V7.xlsx",
         "../data/findings/ACSE_TIMETABLE_V7.xlsx",
         "/app/data/findings/ACSE_TIMETABLE_V7.xlsx",
+        "data/ACSE_TIMETABLE_V7.xlsx",
+        "/app/data/ACSE_TIMETABLE_V7.xlsx",
+        "time_table/ACSE_TIMETABLE_V7.xlsx",
+        "/app/time_table/ACSE_TIMETABLE_V7.xlsx",
         "time_table/VFSTR_ACSE_Timetable_V52.xlsx",
         "../time_table/VFSTR_ACSE_Timetable_V52.xlsx",
         "/app/time_table/VFSTR_ACSE_Timetable_V52.xlsx",

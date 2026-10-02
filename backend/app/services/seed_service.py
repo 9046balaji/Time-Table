@@ -3,9 +3,10 @@ import os
 import json
 from datetime import time, date
 from typing import Dict, List, Tuple, Optional, Any
+from collections import defaultdict
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, delete, update
 
 from app.models.department import Department
 from app.models.academic_year import AcademicYear
@@ -14,13 +15,22 @@ from app.models.section import Section
 from app.models.faculty import Faculty
 from app.models.room import Room
 from app.models.subject import Subject
+from app.models.section_subject import SectionSubject
 from app.models.time_slot import TimeSlot
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
+from app.models.clash_report import ClashReport
+from app.models.combined_cohort import CombinedCohort
+from app.models.block_transit_cost import BlockTransitCost
+from app.models.institutional_slot_lock import InstitutionalSlotLock
 
-from parser.excel_parser import ExcelTimetableParser
+from parser.excel_parser import ExcelTimetableParser, resolve_v5_path, resolve_version_path
 from backend.solver.conflict_checker import faculty_identity_key
-from backend.solver.combined_cohorts import get_section_anchor_room
+from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES, get_section_anchor_room
+from backend.solver.campus_spatial_matrix import _TRANSIT_COST
+from backend.parser.normalizer import SUBJECT_TITLE_TO_CODE
+from app.services.constraint_context_service import ConstraintContextService
+from app.core.seed_cache import get_seed_data
 
 V5_FILE_PATH = "time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx"
 
@@ -41,7 +51,7 @@ class SeedService:
     @staticmethod
     async def auto_seed_if_empty(db: AsyncSession, force: bool = False) -> bool:
         if not force:
-            # Check if sections, faculty, and rooms tables have full records
+            # Check if sections, faculty, rooms, subjects, and section_subjects tables have full records
             res_sec = await db.execute(select(func.count(Section.id)))
             sec_count = res_sec.scalar() or 0
 
@@ -51,26 +61,25 @@ class SeedService:
             res_rm = await db.execute(select(func.count(Room.id)))
             room_count = res_rm.scalar() or 0
 
-            if sec_count >= 40 and fac_count >= 80 and room_count >= 30:
-                print(f"[Auto-Seed] Database fully seeded ({sec_count} sections, {fac_count} faculty, {room_count} rooms). Skipping.")
+            res_sub = await db.execute(select(func.count(Subject.id)))
+            sub_count = res_sub.scalar() or 0
+
+            res_ss = await db.execute(select(func.count(SectionSubject.id)))
+            ss_count = res_ss.scalar() or 0
+
+            res_v7 = await db.execute(select(TimetableVersion).where(TimetableVersion.version_label == "V7"))
+            v7_version = res_v7.scalar_one_or_none()
+
+            if sec_count >= 40 and fac_count >= 80 and room_count >= 30 and sub_count >= 50 and ss_count >= 200 and v7_version:
+                print(f"[Auto-Seed] Database fully seeded with V7 baseline ({sec_count} sections, {fac_count} faculty, {room_count} rooms, {sub_count} subjects, {ss_count} curricula). Skipping.")
                 return False
 
-            print(f"[Auto-Seed] Incomplete database detected ({sec_count} sections, {fac_count} faculty, {room_count} rooms). Re-seeding full master dataset...")
+            print(f"[Auto-Seed] Incomplete or outdated database detected ({sec_count} sections, {fac_count} faculty, {room_count} rooms, {sub_count} subjects, {ss_count} curricula, V7={bool(v7_version)}). Re-seeding full V7 master dataset...")
         
-        from sqlalchemy import delete
-        from app.models.timetable_entry_faculty import TimetableEntryFaculty
-        from app.models.section_subject import SectionSubject
-        from app.models.multi_faculty_assignment import MultiFacultyAssignment
-        from app.models.clash_report import ClashReport
-        from app.models.subject import Subject
-        from app.models.combined_cohort import CombinedCohort
-        from app.models.block_transit_cost import BlockTransitCost
-        from app.models.institutional_slot_lock import InstitutionalSlotLock
-
         await db.execute(delete(TimetableEntryFaculty))
         await db.execute(delete(TimetableEntry))
+        await db.execute(delete(TimetableVersion))
         await db.execute(delete(SectionSubject))
-        await db.execute(delete(MultiFacultyAssignment))
         await db.execute(delete(ClashReport))
         await db.execute(delete(CombinedCohort))
         await db.execute(delete(BlockTransitCost))
@@ -136,7 +145,6 @@ class SeedService:
             branch_map[code] = br.id
 
         # 4. Parse V5 Excel file using resolve_v5_path
-        from parser.excel_parser import resolve_v5_path
         excel_path = resolve_v5_path()
         parser: Optional[ExcelTimetableParser] = None
         parsed_result = None
@@ -369,14 +377,14 @@ class SeedService:
         for sname, sec_id in section_map.items():
             anchor_c = get_section_anchor_room(sname)
             if anchor_c and anchor_c in room_map:
-                sec_obj = await db.get(Section, sec_id)
-                if sec_obj:
-                    sec_obj.anchor_room_id = room_map[anchor_c]
+                await db.execute(
+                    update(Section)
+                    .where(Section.id == sec_id)
+                    .values(anchor_room_id=room_map[anchor_c])
+                )
         await db.commit()
 
         # Seed Combined Cohorts (The 26 Directives)
-        from app.models.combined_cohort import CombinedCohort
-        from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES
         for d in OFFICIAL_COMBINED_COHORT_DIRECTIVES:
             p_sec_id = section_map.get(d["primary_section"])
             d_rm_id = room_map.get(d.get("designated_room"))
@@ -396,8 +404,6 @@ class SeedService:
         await db.commit()
 
         # Seed Campus Block Transit Costs
-        from app.models.block_transit_cost import BlockTransitCost
-        from backend.solver.campus_spatial_matrix import _TRANSIT_COST
         for (b_from, b_to), penalty in _TRANSIT_COST.items():
             walk_min = 8 if penalty >= 40 else 0
             tc = BlockTransitCost(
@@ -410,7 +416,6 @@ class SeedService:
         await db.commit()
 
         # Seed Institutional Slot Locks
-        from app.models.institutional_slot_lock import InstitutionalSlotLock
         locks_data: List[Tuple[str, str, int, Optional[int], str]] = [
             ("COUNSELLING", "WED", 5, None, "Wednesday Period 5 locked for Student Mentoring & Counselling"),
             ("MINORS_HONORS", "WED", 7, None, "Wednesday Period 7 locked for Minors & Honors"),
@@ -438,7 +443,6 @@ class SeedService:
 
         # Invalidate constraint context cache so it refreshes with freshly seeded data
         try:
-            from app.services.constraint_context_service import ConstraintContextService
             ConstraintContextService.invalidate_cache()
         except Exception:
             pass
@@ -483,25 +487,116 @@ class SeedService:
                         slot_map[(d, p)] = ts.id
 
 
-        # 9. Create Timetable Versions (V5 and V3)
-        from parser.excel_parser import resolve_version_path
+        # 9. Seed Subjects & Section Curriculum Mappings (from parsed V7)
+        subject_map: Dict[str, int] = {}
+        for slot in parsed_result.raw_entries:
+            code = (slot.subject_code or "UNKNOWN").strip()
+            if not code or code in subject_map:
+                continue
+            stype = slot.subject_type or "L"
+            fname = SUBJECT_TITLE_TO_CODE.get(code, code)
+            is_lab = (stype in ("P", "LAB")) or "LAB" in code or "(P)" in code
+            gpu = "AFTF" in (slot.room or "")
+            sub = Subject(
+                dept_id=dept.id,
+                code=code,
+                full_name=fname,
+                lecture_hours=2 if not is_lab and stype == "L" else 0,
+                tutorial_hours=2 if not is_lab and stype == "T" else 0,
+                lab_hours=2 if is_lab else 0,
+                is_lab=is_lab,
+                gpu_required=gpu,
+                slot_type=stype,
+                requires_consecutive=2 if is_lab else 1
+            )
+            db.add(sub)
+            await db.commit()
+            await db.refresh(sub)
+            subject_map[code] = sub.id
 
-        from datetime import date
+        # Seed SectionSubject mappings per section
+        for sname, sec_slots in parsed_result.sections.items():
+            sec_id = section_map.get(sname)
+            if not sec_id:
+                continue
 
-        # Seed V5 (Version ID 5)
+            slots_by_sub: Dict[str, List[Any]] = defaultdict(list)
+            for sl in sec_slots:
+                c = (sl.subject_code or "").strip()
+                if c:
+                    slots_by_sub[c].append(sl)
+
+            for c, s_list in slots_by_sub.items():
+                sub_id = subject_map.get(c)
+                if not sub_id:
+                    continue
+
+                l_count = sum(1 for s in s_list if s.subject_type == "L")
+                t_count = sum(1 for s in s_list if s.subject_type == "T")
+                p_count = sum(1 for s in s_list if s.subject_type in ("P", "LAB"))
+
+                f_names = []
+                for s in s_list:
+                    for fn in (s.faculty_list or s.faculty_candidates):
+                        if fn and fn not in f_names:
+                            f_names.append(fn)
+                f_ids = _resolve_faculty_ids(f_names, faculty_map, faculty_by_identity)
+                primary_fid = f_ids[0] if f_ids else None
+
+                is_lab = p_count > 0 or "(P)" in c or "LAB" in c
+                consec = 3 if p_count >= 3 else (2 if p_count >= 2 else 1)
+
+                ss_obj = SectionSubject(
+                    section_id=sec_id,
+                    subject_id=sub_id,
+                    lecture_slots_needed=l_count,
+                    tutorial_slots_needed=t_count,
+                    lab_slots_needed=p_count,
+                    lecture_faculty_id=primary_fid if l_count > 0 else None,
+                    tutorial_faculty_id=primary_fid if t_count > 0 else None,
+                    lab_lead_faculty_id=primary_fid if p_count > 0 else None,
+                    lab_co_faculty_ids=f_ids[1:] if len(f_ids) > 1 else [],
+                    lab_consecutive_override=consec if is_lab else None
+                )
+                db.add(ss_obj)
+        await db.commit()
+
+        # 10. Create Timetable Versions (V7 Current Baseline, V5 and V3 Historical)
+        # Unset any current active version before setting V7 as current
+        await db.execute(
+            update(TimetableVersion)
+            .where(TimetableVersion.academic_year_id == ay.id)
+            .values(is_current=False)
+        )
+        await db.commit()
+
+        # Seed V7 (Active Baseline)
+        tv7 = TimetableVersion(
+            academic_year_id=ay.id,
+            version_label="V7",
+            valid_from=date(2026, 8, 17),
+            is_current=True,
+            source="IMPORTED",
+            notes="Official baseline imported from V7 Excel dataset (ACSE_TIMETABLE_V7.xlsx)"
+        )
+        db.add(tv7)
+        await db.commit()
+        await db.refresh(tv7)
+
+        # Seed V5 (Historical)
         tv5 = TimetableVersion(
             academic_year_id=ay.id,
             version_label="V5",
             valid_from=date(2026, 7, 15),
-            is_current=True,
+            is_current=False,
             source="IMPORTED",
-            notes="Current baseline imported from V5 Excel dataset"
+            notes="Historical baseline imported from V5 Excel dataset"
         )
         db.add(tv5)
         await db.commit()
         await db.refresh(tv5)
 
-        # Seed V3 (Version ID 3)
+        # Seed V3 (Historical)
         tv3 = TimetableVersion(
             academic_year_id=ay.id,
             version_label="V3",
@@ -514,20 +609,21 @@ class SeedService:
         await db.commit()
         await db.refresh(tv3)
 
-
-        # 10. Seed Timetable Entries for V5
+        # 11. Seed Timetable Entries for V7 (Current Baseline)
         entries_count = 0
         for slot in parsed_result.raw_entries:
             sec_id = section_map.get(slot.section)
             ts_id = slot_map.get((slot.day, slot.period))
             rm_id = room_map.get(slot.room) if slot.room else None
+            sub_id = subject_map.get((slot.subject_code or "").strip())
 
             if sec_id and ts_id:
                 entry = TimetableEntry(
-                    timetable_version_id=tv5.id,
+                    timetable_version_id=tv7.id,
                     section_id=sec_id,
                     time_slot_id=ts_id,
                     room_id=rm_id,
+                    subject_id=sub_id,
                     entry_type=slot.subject_type,
                     raw_subject_text=slot.subject_code,
                     raw_room_text=slot.room or "",
@@ -548,6 +644,7 @@ class SeedService:
                     )
                     db.add(tef)
                 entries_count += 1
+        await db.commit()
 
         # 11. Seed Timetable Entries for V3
         v3_path = resolve_version_path("V3")
@@ -602,14 +699,6 @@ class SeedService:
         Graceful fallback seeder: Uses git-tracked master JSON (data/seed/demo_timetable_seed.json)
         when baseline Excel files are absent (e.g. fresh clones, Docker environments, collaborator PCs).
         """
-        from app.core.seed_cache import get_seed_data
-        from app.models.timetable_entry_faculty import TimetableEntryFaculty
-        from app.models.combined_cohort import CombinedCohort
-        from app.models.block_transit_cost import BlockTransitCost
-        from app.models.institutional_slot_lock import InstitutionalSlotLock
-        from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES, get_section_anchor_room
-        from backend.solver.campus_spatial_matrix import _TRANSIT_COST
-
         seed_data = get_seed_data()
         if not seed_data or not seed_data.get("sections"):
             print("[Auto-Seed Error] Master seed JSON could not be loaded!")
@@ -736,9 +825,11 @@ class SeedService:
         for sname, sec_id in section_map.items():
             anchor_c = get_section_anchor_room(sname)
             if anchor_c and anchor_c in room_map:
-                sec_obj = await db.get(Section, sec_id)
-                if sec_obj:
-                    sec_obj.anchor_room_id = room_map[anchor_c]
+                await db.execute(
+                    update(Section)
+                    .where(Section.id == sec_id)
+                    .values(anchor_room_id=room_map[anchor_c])
+                )
         await db.flush()
 
         # 3. Seed Faculty
@@ -946,7 +1037,6 @@ class SeedService:
         print(f"[Auto-Seed Complete] Loaded {entries_count} timetable entries from master JSON seed into PostgreSQL.")
 
         try:
-            from app.services.constraint_context_service import ConstraintContextService
             ConstraintContextService.invalidate_cache()
         except Exception:
             pass

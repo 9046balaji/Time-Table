@@ -124,6 +124,8 @@ services:
       - ./backend/solver:/app/solver:ro
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
+      - ./backend/parser:/app/parser:ro
+      - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
@@ -169,6 +171,8 @@ services:
       - ./backend/solver:/app/solver:ro
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
+      - ./backend/parser:/app/parser:ro
+      - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
