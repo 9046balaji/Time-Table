@@ -128,7 +128,7 @@ class CPSATSolver:
         """Extracts the underlying course code by removing modality suffixes (P, T, L, LAB, etc.)."""
         if not code:
             return ""
-        s = str(code).strip().upper()
+        s = code.strip().upper()
         s = re.sub(r'\(.*?\)', '', s)
         s = re.sub(r'[-_](P|T|L|LAB|TUT|THEORY)$', '', s)
         return s.strip()
@@ -138,8 +138,8 @@ class CPSATSolver:
         """Normalizes and checks if two room codes refer to the exact same physical venue."""
         if not code1 or not code2:
             return False
-        c1_str = str(code1).strip().upper()
-        c2_str = str(code2).strip().upper()
+        c1_str = code1.strip().upper()
+        c2_str = code2.strip().upper()
         if c1_str == c2_str:
             return True
         c1 = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', c1_str)
