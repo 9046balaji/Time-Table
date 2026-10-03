@@ -226,6 +226,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 sub_code = sub_row.code.strip().upper()
                 stype = getattr(sub_row, "slot_type", "L") or "L"
 
+                # HC-14: 3rd and 4th years receive exactly 0 library slots
+                if sec_obj and sec_obj.year_level in (3, 4) and any(k in sub_code for k in ("LIB", "LIBRARY")):
+                    continue
+
                 # Check lecture
                 if (ss_row.lecture_slots_needed or 0) > 0:
                     l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
@@ -297,6 +301,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         else:
             # Fall back to user-provided assignments
             for idx, assign in enumerate(req.assignments, start=101):
+                # HC-14: 3rd and 4th years receive exactly 0 library slots
+                sec_match = next((s for s in db_secs if s.name == sec or s.id == sec), None)
+                if sec_match and sec_match.year_level in (3, 4) and any(k in assign.subject_code.upper() for k in ("LIB", "LIBRARY")):
+                    continue
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
                 needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)

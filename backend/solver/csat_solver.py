@@ -123,6 +123,31 @@ class CPSATSolver:
         fname = ss.get("faculty_name")
         return bool(fname and str(fname).strip())
 
+    @staticmethod
+    def get_base_subject_code(code: str) -> str:
+        """Extracts the underlying course code by removing modality suffixes (P, T, L, LAB, etc.)."""
+        if not code:
+            return ""
+        s = str(code).strip().upper()
+        s = re.sub(r'\(.*?\)', '', s)
+        s = re.sub(r'[-_](P|T|L|LAB|TUT|THEORY)$', '', s)
+        return s.strip()
+
+    @staticmethod
+    def is_room_code_match(code1: str, code2: str) -> bool:
+        """Normalizes and checks if two room codes refer to the exact same physical venue."""
+        if not code1 or not code2:
+            return False
+        c1_str = str(code1).strip().upper()
+        c2_str = str(code2).strip().upper()
+        if c1_str == c2_str:
+            return True
+        c1 = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', c1_str)
+        c2 = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', c2_str)
+        c1 = c1.replace("-", "").replace("_", "").replace(" ", "")
+        c2 = c2.replace("-", "").replace("_", "").replace(" ", "")
+        return bool(c1 and c2 and c1 == c2)
+
     def solve(
         self,
         sections: List[Dict[str, Any]],
@@ -248,6 +273,9 @@ class CPSATSolver:
         vars_by_fac_week: Dict[str, List[cp_model.IntVar]] = {}
         vars_by_sec_day_teaching: Dict[Tuple[Any, str], List[cp_model.IntVar]] = {}
         vars_by_sec_sub_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
+        vars_by_sec_base_sub_day: Dict[Tuple[Any, str, str], List[cp_model.IntVar]] = {}
+        lab_starts_by_sec_day: Dict[Tuple[Any, str], List[Any]] = defaultdict(list)
+        lab_starts_by_sec_base_day: Dict[Tuple[Any, str, str], List[Any]] = defaultdict(list)
         vars_by_sec_self_directed_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
         vars_by_sec_theory_day_period: Dict[Tuple[Any, str, int], List[cp_model.IntVar]] = {}
 
@@ -313,9 +341,11 @@ class CPSATSolver:
         for sec in sections:
 
             s_id = sec["id"]
-            s_id_str = str(s_id).upper()
-            is_fourth_year = "IV " in s_id_str or "IV_" in s_id_str or "IV-" in s_id_str or "IV" in s_id_str.split()
-            is_second_year = "II " in s_id_str or "II_" in s_id_str or "II-" in s_id_str or "II" in s_id_str.split()
+            y_lvl = sec.get("year_level")
+            s_id_str = str(sec.get("name") or s_id).upper()
+            is_fourth_year = y_lvl == 4 or "IV " in s_id_str or "IV_" in s_id_str or "IV-" in s_id_str or "IV" in s_id_str.split()
+            is_third_year = y_lvl == 3 or "III " in s_id_str or "III_" in s_id_str or "III-" in s_id_str or "III" in s_id_str.split()
+            is_second_year = y_lvl == 2 or "II " in s_id_str or "II_" in s_id_str or "II-" in s_id_str or "II" in s_id_str.split()
             sec_subjs = sec_subjs_by_sec.get(s_id, [])
 
             for ss in sec_subjs:
@@ -439,18 +469,26 @@ class CPSATSolver:
                             continue
 
                     # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
-                    # WED P5 is reserved globally for Student Mentoring & Self-Learning
-                    if t_day == "WED" and t_p == 5 and not any(k in sub_code for k in ("COUNSELLING", "COUNSELING", "MENTORING", "SL", "LIB")):
+                    # WED P5 is reserved globally for Student Mentoring & Counselling
+                    is_counselling = any(k in sub_code for k in ("COUNSELLING", "COUNSELING", "MENTORING"))
+                    if is_counselling:
+                        # HC-15: Student Mentoring & Counselling is strictly locked to Wednesday Period 5
+                        if not (t_day == "WED" and t_p == 5):
+                            continue
+                    elif t_day == "WED" and t_p == 5 and not any(k in sub_code for k in ("CRT", "IIC", "ADVISORY")):
+                        # Only Counselling or designated institutional slots can occupy WED P5
                         continue
-
 
                     # Domain Pruning 7: Micro-Pattern 11 Tutorial Bookend — Period 8 Banned
                     if sub_type == "T" and t_p == 8:
                         continue
 
-                    # Domain Pruning 8: Micro-Pattern 6 Library Study Hours Architecture
+                    # Domain Pruning 8: HC-14 & Micro-Pattern 6 Library Study Hours Architecture
                     is_library = any(k in sub_code for k in ("LIB", "LIBRARY")) or sub_type in ("LIB", "LIBRARY")
                     if is_library:
+                        # HC-14: 3rd and 4th years receive exactly 0 library slots
+                        if is_third_year or is_fourth_year:
+                            continue
                         # Saturday library forbidden for 2nd Year
                         if is_second_year and t_day in ("SAT", "SATURDAY"):
                             continue
@@ -511,6 +549,8 @@ class CPSATSolver:
                         # Micro-Pattern 3: Theory Day Spreading (at most 1 lecture/tutorial per day)
                         if not is_lab and not is_self_directed:
                             vars_by_sec_sub_day.setdefault((s_id, sub_id, t_day), []).append(var)
+                            base_c = self.get_base_subject_code(sub_code)
+                            vars_by_sec_base_sub_day.setdefault((s_id, base_c, t_day), []).append(var)
                             vars_by_sec_theory_day_period.setdefault((s_id, t_day, t_p), []).append(var)
                         elif is_self_directed:
                             vars_by_sec_self_directed_day.setdefault((s_id, sub_id, t_day), []).append(var)
@@ -683,6 +723,13 @@ class CPSATSolver:
                 max_daily_slots = 2 if needed > num_distinct_days else 1
                 model.add(sum(day_sub_vars) <= max_daily_slots)
 
+        # Micro-Pattern 3 / SC-04: Base-level Theory & Tutorial Spreading
+        # Prevents same-day clustering of lecture + tutorial for the same core course (e.g. DL and DL(T))
+        for (s_id, base_code, day), base_theory_vars in vars_by_sec_base_sub_day.items():
+            is_self_d = any(k in base_code for k in ("SL", "LIB", "CRT", "PROJECT", "IDP", "OE", "MINOR", "HONOR"))
+            if not is_self_d and len(base_theory_vars) > 1:
+                model.add(sum(base_theory_vars) <= 1)
+
         # Cap self-directed subjects (SL, LIB) to at most 2 slots per day per section
         for (s_id, sub_id, day), sd_vars in vars_by_sec_self_directed_day.items():
             if len(sd_vars) > 2:
@@ -732,6 +779,11 @@ class CPSATSolver:
         # -----------------------------------------------------------------------
         for sec in sections:
             s_id = sec["id"]
+            y_lvl = sec.get("year_level")
+            s_id_str = str(sec.get("name") or s_id).upper()
+            is_fourth_year = y_lvl == 4 or "IV " in s_id_str or "IV_" in s_id_str or "IV-" in s_id_str or "IV" in s_id_str.split()
+            is_third_year = y_lvl == 3 or "III " in s_id_str or "III_" in s_id_str or "III-" in s_id_str or "III" in s_id_str.split()
+            is_second_year = y_lvl == 2 or "II " in s_id_str or "II_" in s_id_str or "II-" in s_id_str or "II" in s_id_str.split()
             sec_subjs = sec_subjs_by_sec.get(s_id, [])
             for ss in sec_subjs:
                 sub_id = ss["subject_id"]
@@ -740,6 +792,11 @@ class CPSATSolver:
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
                 is_lab = (sub_type in ("P", "LAB")) and not is_self_directed
+
+                # HC-14: 3rd and 4th years receive exactly 0 library slots
+                is_lib = any(k in sub_code for k in ("LIB", "LIBRARY")) or sub_type in ("LIB", "LIBRARY")
+                if is_lib and (is_third_year or is_fourth_year):
+                    needed = 0
 
                 # 6.1 Exact frequency equality for ALL subjects (theory, lab, self-directed)
                 all_sub_vars = vars_by_sec_sub.get((s_id, sub_id), [])
@@ -782,19 +839,38 @@ class CPSATSolver:
                                         start_var = model.new_bool_var(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
                                         model.add(v1 == 1).only_enforce_if(start_var)
                                         model.add(v2 == 1).only_enforce_if(start_var)
+                                        b_code = self.get_base_subject_code(sub_code)
                                         if effective_c_slots >= 3:
                                             t3_id = slot_by_day_p.get((lab_day, p1 + 2), f"{lab_day}_{p1 + 2}")
                                             v3 = x.get((s_id, sub_id, r_id, t3_id))
                                             if v3 is not None:
                                                 model.add(v3 == 1).only_enforce_if(start_var)
                                                 session_start_vars.append(start_var)
+                                                lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
+                                                lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
                                         else:
                                             session_start_vars.append(start_var)
+                                            lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
+                                            lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
 
                         if len(session_start_vars) < num_sessions:
                             print(f"[Solver Alert] Insufficient session start vars for lab {sub_id} ({sub_code}): has {len(session_start_vars)}, needs {num_sessions}!")
                         if session_start_vars:
                             model.add(sum(session_start_vars) == num_sessions)
+
+        # 6.3 Maximum 1 Practical Lab Session per Day per Section
+        for (s_id, lab_day), day_lab_starts in lab_starts_by_sec_day.items():
+            if len(day_lab_starts) > 1:
+                model.add(sum(day_lab_starts) <= 1)
+
+        # 6.4 Cross-Modality Same-Day Subject Isolation (SC-04 Theory + Lab Spreading)
+        # If section has a lab of base subject (e.g. DL(P)) on a day, it CANNOT have theory/tut (DL) on that same day!
+        for (s_id, base_code, lab_day), base_lab_starts in lab_starts_by_sec_base_day.items():
+            theory_tut_day_vars = vars_by_sec_base_sub_day.get((s_id, base_code, lab_day), [])
+            if theory_tut_day_vars and base_lab_starts:
+                for b_start in base_lab_starts:
+                    for t_var in theory_tut_day_vars:
+                        model.add(t_var == 0).only_enforce_if(b_start)
 
 
         # -----------------------------------------------------------------------
@@ -815,8 +891,8 @@ class CPSATSolver:
         sec_index_map: Dict[Any, int] = {sec["id"]: idx for idx, sec in enumerate(sections)}
 
         # Lab period rotation: rotate preferred lab start period per section
-        # so different sections land on different lab blocks.
-        LAB_PERIOD_ROTATION = [1, 3, 6, 4, 7, 3, 1, 6]  # Cycle through valid starts
+        # so different sections land on different lab blocks (afternoons P6 and mid-mornings P3 prioritized).
+        LAB_PERIOD_ROTATION = [6, 3, 6, 3, 7, 4]  # Cycle through valid starts
 
         spatial_matrix = CampusSpatialMatrix()
         # Dynamic Soft Constraint Weights from PostgreSQL Database
@@ -857,14 +933,18 @@ class CPSATSolver:
             # Section n: rotated so each section prefers a DIFFERENT period band
             # ----------------------------------------------------------------
             if sub_type in ("P", "LAB"):
-                # For labs: each section gets a preferred start period from the rotation.
+                # For labs: cycle through preferred afternoon (P6) and mid-morning (P3) starts
                 preferred_start = LAB_PERIOD_ROTATION[sec_idx % len(LAB_PERIOD_ROTATION)]
-                if p_num == preferred_start:
-                    cost = 5
-                elif p_num == preferred_start + 1:
-                    cost = 6
-                elif p_num in (1, 3, 4, 6, 7):
-                    cost = 20 + abs(p_num - preferred_start) * 8
+                if p_num in (6, 7):
+                    # Preferred afternoon lab block (P6-P8 or P6-P7)
+                    cost = 2 if (p_num == preferred_start or p_num == preferred_start + 1) else 6
+                elif p_num in (3, 4, 5):
+                    # Mid-morning lab block (P3-P5 or P3-P4)
+                    cost = 4 if (p_num == preferred_start or p_num == preferred_start + 1) else 10
+                elif p_num in (1, 2):
+                    # Soft penalty for starting labs at Period 1 (08:15 AM)
+                    # Reserve early morning periods for core theory lectures!
+                    cost = 45
                 else:
                     cost = 80
             else:
@@ -872,26 +952,28 @@ class CPSATSolver:
                 day_order = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                 day_idx = day_order.index(t_day) if t_day in day_order else 3
                 preferred_day_idx = (sec_idx * 2) % len(day_order)
-                day_cost = abs(day_idx - preferred_day_idx) * 3
+                day_cost = abs(day_idx - preferred_day_idx) * 2
 
                 if sub_type in ("L", "LECTURE"):
-                    if p_num in (3, 4, 5):
-                        period_cost = 0
+                    if p_num in (1, 2, 3, 4):
+                        period_cost = 0  # Morning core theory is preferred (0 penalty)
+                    elif p_num == 5:
+                        period_cost = 5  # Pre-lunch theory is acceptable
                     elif p_num in (6, 7):
+                        period_cost = 15 # Afternoon theory is acceptable but less preferred
+                    elif p_num == 8:
+                        period_cost = 35 # Period 8 quiet hour penalty
+                    else:
+                        period_cost = 10
+                elif sub_type == "T":
+                    if p_num in (1, 2, 6):
+                        period_cost = 0  # Bookends preferred for tutorials
+                    elif p_num in (3, 4, 7):
                         period_cost = 10
                     elif p_num == 8:
-                        period_cost = 20
+                        period_cost = 60 # Period 8 tutorial banned/penalized
                     else:
-                        period_cost = 40
-                elif sub_type == "T":
-                    if p_num in (1, 6):
-                        period_cost = 0
-                    elif p_num in (2, 7):
-                        period_cost = 8
-                    elif p_num == 8:
-                        period_cost = 60
-                    else:
-                        period_cost = 20
+                        period_cost = 15
                 elif any(k in sub_code for k in ("LIB", "LIBRARY")):
                     if p_num in (3, 4, 5):
                         period_cost = 0
@@ -902,7 +984,7 @@ class CPSATSolver:
                     else:
                         day_cost = 15
                 else:
-                    period_cost = p_num * 5
+                    period_cost = p_num * 3
 
                 cost = period_cost + day_cost
 
@@ -942,11 +1024,11 @@ class CPSATSolver:
             # SC-05: Section Home Room Anchoring
             sec_name = str(sec_meta.get("name") or s_id)
             anchor_room = get_section_anchor_room(sec_name)
-            if anchor_room and sub_type in ("L", "LECTURE", "T"):
-                if r_code == anchor_room:
-                    cost -= 25
+            if anchor_room and sub_type in ("L", "LECTURE", "T", "TUTORIAL"):
+                if self.is_room_code_match(r_code, anchor_room):
+                    cost -= 150  # Strong bonus for staying in section's assigned home classroom
                 else:
-                    cost += 10
+                    cost += 150  # Strong penalty for roaming to foreign classrooms
 
             # SC-07: Afternoon Room Load Balancing
             if sub_type in ("P", "LAB") and p_num in (6, 7):
@@ -961,7 +1043,8 @@ class CPSATSolver:
                 cost -= int(w_sc09 * 0.8)
 
             # SC-09 & Section 5.1: Junior & Contract Faculty Morning Loading Pattern
-            if p_num in (1, 2) and fname:
+            # Only apply to theory lectures and tutorials — NOT to labs!
+            if p_num in (1, 2) and fname and sub_type in ("L", "LECTURE", "T", "TUTORIAL"):
                 if ConstraintRules.is_leadership_faculty(fname):
                     cost += 500
                 elif faculty_cadres:
