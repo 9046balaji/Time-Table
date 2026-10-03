@@ -4,38 +4,47 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Sliders, CheckCircle2, Award, Zap, Compass, Activity } from 'lucide-react';
 import { getApiBaseUrl } from '@/lib/api';
 
-export const ParetoExplorerPanel: React.FC = () => {
-  const [versionId, setVersionId] = useState(0);
+export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?: (profileKey: string, profileName: string) => void }> = ({ versionId, onApplyProfile }) => {
+  const [activeVersionId, setActiveVersionId] = useState(versionId || 0);
   const [loading, setLoading] = useState(false);
   const [paretoData, setParetoData] = useState<any | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<string>('BALANCED_CONSENSUS');
   const [error, setError] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
 
   const apiBase = getApiBaseUrl();
 
   useEffect(() => {
-    fetch(`${apiBase}/api/v1/timetable/versions`)
-      .then(res => res.json())
-      .then(data => {
-        const vList = Array.isArray(data) ? data : [];
-        if (vList.length > 0) {
-          const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
-          const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
-          setVersionId(cur.id);
-        }
-      })
-      .catch(() => {});
-  }, [apiBase]);
+    if (versionId && versionId !== activeVersionId) {
+      setActiveVersionId(versionId);
+    }
+  }, [versionId, activeVersionId]);
+
+  useEffect(() => {
+    if (!versionId) {
+      fetch(`${apiBase}/api/v1/timetable/versions`)
+        .then(res => res.json())
+        .then(data => {
+          const vList = Array.isArray(data) ? data : [];
+          if (vList.length > 0) {
+            const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
+            const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
+            setActiveVersionId(cur.id);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [apiBase, versionId]);
 
   const handleEvaluate = useCallback(async () => {
-    if (!versionId) return;
+    if (!activeVersionId) return;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`${apiBase}/api/v1/agent/pareto/evaluate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version_id: Number(versionId) })
+        body: JSON.stringify({ version_id: Number(activeVersionId) })
       });
       if (!res.ok) {
         throw new Error('Failed to evaluate Pareto trade-offs');
@@ -47,7 +56,7 @@ export const ParetoExplorerPanel: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [apiBase, versionId]);
+  }, [apiBase, activeVersionId]);
 
   useEffect(() => {
     handleEvaluate();
@@ -157,6 +166,31 @@ export const ParetoExplorerPanel: React.FC = () => {
                 </div>
               ))}
             </div>
+
+            {onApplyProfile && (
+              <div className="mt-5 p-4 rounded-xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Zap className="w-4 h-4 text-amber-600" />
+                    Selected Priority: {paretoData.profile_scores[selectedProfile]?.name || selectedProfile}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {paretoData.profile_scores[selectedProfile]?.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prof = paretoData.profile_scores[selectedProfile];
+                    onApplyProfile(selectedProfile, prof?.name || selectedProfile);
+                  }}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Apply Priority to Timetable Generator &rarr;
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

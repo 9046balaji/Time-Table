@@ -499,7 +499,9 @@ async def run_multi_agent_audit(
         StudentWelfareAgent, LabTechInfraAgent
     )
     from backend.solver.conflict_checker import ConflictChecker
-    vid = version_id or 12
+    from app.services.timetable_service import TimetableService
+    resolved_vid = await TimetableService._resolve_version_id(db, version_id)
+    vid = resolved_vid if resolved_vid is not None else 12
     tt = await TimetableService.get_version_timetable(db, version_id=vid, section_name="ALL")
     slots = tt.get("entries", [])
 
@@ -577,7 +579,7 @@ async def find_substitute_candidates(
     day: Optional[str] = Query(None),
     period: Optional[int] = Query(None),
     subject: Optional[str] = Query(None),
-    version_id: Optional[int] = Query(5),
+    version_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
     """Identifies and ranks eligible substitute faculty adhering to AICTE hours and daily fatigue limits."""
@@ -587,13 +589,15 @@ async def find_substitute_candidates(
         raise HTTPException(status_code=400, detail="faculty_name is required")
 
     from app.services.substitute_dispatcher import SubstituteDispatcher
+    from app.services.timetable_service import TimetableService
+    resolved_v = await TimetableService._resolve_version_id(db, pl.get("version_id") or version_id)
     return await SubstituteDispatcher.find_candidate_substitutes(
         db=db,
         faculty_name=fn,
         day=pl.get("day") or day,
         period=pl.get("period") or period,
         subject_code=pl.get("subject") or subject,
-        version_id=int(pl.get("version_id") or version_id or 5)
+        version_id=resolved_v
     )
 
 
@@ -713,9 +717,11 @@ async def evaluate_pareto_frontier(
     """Evaluates multi-objective Pareto trade-offs across Faculty, Student, and Infrastructure profiles."""
     p = payload or {}
     from app.services.pareto_optimizer import ParetoOptimizer
+    from app.services.timetable_service import TimetableService
+    resolved_v = await TimetableService._resolve_version_id(db, p.get("version_id"))
     return await ParetoOptimizer.evaluate_timetable(
         db=db,
-        version_id=int(p.get("version_id", 5)),
+        version_id=resolved_v if resolved_v is not None else 5,
         candidate_entries=p.get("entries")
     )
 
@@ -741,16 +747,18 @@ async def record_room_telemetry(payload: Dict[str, Any]):
 async def audit_room_telemetry(
     day: str = Query("MON"),
     period: int = Query(3),
-    version_id: int = Query(5),
+    version_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
     """Audits scheduled classroom occupancy against edge sensor readings to detect ghost bookings."""
     from app.services.room_telemetry_agent import RoomTelemetryAgent
+    from app.services.timetable_service import TimetableService
+    resolved_v = await TimetableService._resolve_version_id(db, version_id)
     return await RoomTelemetryAgent.audit_room_utilization(
         db=db,
         day=day,
         period=period,
-        version_id=version_id
+        version_id=resolved_v if resolved_v is not None else 5
     )
 
 
@@ -783,9 +791,11 @@ async def solve_hierarchically(
     """Triggers V2 Hierarchical Domain Decomposition (Phase 1 Macro Locks -> Phase 2 Parallel Micro-Solvers)."""
     p = payload or {}
     from app.solver.hierarchical_decomposer import HierarchicalDecomposer
+    from app.services.timetable_service import TimetableService
+    resolved_v = await TimetableService._resolve_version_id(db, p.get("version_id"))
     return await HierarchicalDecomposer.solve_hierarchically(
         db=db,
-        version_id=int(p.get("version_id", 5)),
+        version_id=resolved_v if resolved_v is not None else 5,
         timeout_seconds=int(p.get("timeout_seconds", 30))
     )
 

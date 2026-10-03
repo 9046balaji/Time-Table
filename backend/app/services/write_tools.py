@@ -107,10 +107,8 @@ async def apply_timetable_change(
         sess = s_res.scalar_one_or_none()
         if sess and sess.context and sess.context.get("version_id"):
             version_id = int(sess.context["version_id"])
-        else:
-            v_res = await db.execute(select(TimetableVersion.id).where(TimetableVersion.is_current == True).limit(1))
-            active_v = v_res.scalar_one_or_none()
-            version_id = active_v or 5
+    resolved_v = await TimetableService._resolve_version_id(db, version_id)
+    version_id = resolved_v if resolved_v is not None else 5
 
     before = await TimetableService.get_version_timetable(
         db, version_id=version_id, section_name="ALL"

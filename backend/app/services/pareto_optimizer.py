@@ -244,8 +244,8 @@ class ParetoOptimizer:
         """
         start_time = time.time()
         if not candidate_entries:
-            res_v = await TimetableService._resolve_version_id(db, version_id if version_id > 0 else None)
-            resolved_v_id: int = res_v if res_v is not None else version_id
+            res_v = await TimetableService._resolve_version_id(db, version_id if (isinstance(version_id, int) and version_id > 0) else None)
+            resolved_v_id: int = res_v if res_v is not None else (version_id or 5)
             tt_res = await TimetableService.get_version_timetable(db, version_id=resolved_v_id, section_name="ALL")
             entries = tt_res.get("entries", [])
             version_id = resolved_v_id

@@ -52,6 +52,7 @@ export default function AgentConsolePage() {
   const [showAgentTopology, setShowAgentTopology] = useState(false);
   const [session, setSession] = useState<AgentSession | null>(null);
   const [activeVersionId, setActiveVersionId] = useState<number | undefined>(undefined);
+  const [appliedDirective, setAppliedDirective] = useState<string>('');
   const [originalEntries, setOriginalEntries] = useState<any[]>([]);
   const [repairedEntries, setRepairedEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -399,6 +400,7 @@ export default function AgentConsolePage() {
       {activeTab === 'synthesis' && (
         <MultiAgentSynthesisWorkspace
           versionId={activeVersionId}
+          initialDirective={appliedDirective}
           onSynthesisComplete={(entries) => {
             if (entries && entries.length > 0) {
               setRepairedEntries(entries);
@@ -496,17 +498,23 @@ export default function AgentConsolePage() {
 
       {/* Tab Panel 3: Substitute Dispatcher */}
       {activeTab === 'substitute' && (
-        <SubstituteDispatcherPanel sessionId={session?.id} />
+        <SubstituteDispatcherPanel sessionId={session?.id} versionId={activeVersionId} />
       )}
 
       {/* Tab Panel 4: Exam Scheduler */}
       {activeTab === 'exam' && (
-        <ExamSchedulerPanel />
+        <ExamSchedulerPanel versionId={activeVersionId} />
       )}
 
       {/* Tab Panel 5: Pareto Trade-offs */}
       {activeTab === 'pareto' && (
-        <ParetoExplorerPanel />
+        <ParetoExplorerPanel
+          versionId={activeVersionId}
+          onApplyProfile={(profileId, profileName) => {
+            setAppliedDirective(`Optimize schedule emphasizing ${profileName} profile (Focus ID: ${profileId})`);
+            setActiveTab('synthesis');
+          }}
+        />
       )}
     </div>
   );

@@ -62,21 +62,45 @@ class ExamSchedulerAgent:
         exam_dates = [(base_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(num_days)]
         sessions = ["MORNING", "AFTERNOON"]
 
-        # Query real section syllabus theory courses from database
+        # Query real section syllabus theory courses and assigned teachers from database
         from app.models.section_subject import SectionSubject
 
+        fac_id_to_name = {f["id"]: str(f["name"]).strip() for f in all_faculty}
+        sec_id_to_name = {s["id"]: s["name"] for s in all_sections}
+
         sec_subjs_query = (
-            select(SectionSubject.section_id, Subject.code, Subject.full_name)
+            select(
+                SectionSubject.section_id,
+                Subject.code,
+                Subject.full_name,
+                SectionSubject.lecture_faculty_id,
+                SectionSubject.tutorial_faculty_id,
+                SectionSubject.lab_lead_faculty_id
+            )
             .join(Subject, SectionSubject.subject_id == Subject.id)
             .where(Subject.is_lab == False)
         )
         sec_subjs_rows = (await db.execute(sec_subjs_query)).all()
         sec_to_subjs: Dict[int, List[str]] = {}
-        for s_id, s_code, s_name in sec_subjs_rows:
+        course_teachers: Dict[Tuple[str, str], Set[str]] = {}
+        subject_teachers: Dict[str, Set[str]] = {}
+
+        for s_id, s_code, s_name, lec_fid, tut_fid, lab_fid in sec_subjs_rows:
             subj_title = str(s_code or s_name or "").strip()
             if subj_title and subj_title.upper() not in ["COUNSELLING", "LIBRARY", "SPORTS"]:
                 if subj_title not in sec_to_subjs.setdefault(s_id, []):
                     sec_to_subjs[s_id].append(subj_title)
+
+                teachers = set()
+                for fid in (lec_fid, tut_fid, lab_fid):
+                    if fid and fid in fac_id_to_name:
+                        teachers.add(fac_id_to_name[fid])
+
+                s_name_str = sec_id_to_name.get(s_id, "")
+                if s_name_str and teachers:
+                    course_teachers.setdefault((s_name_str, subj_title), set()).update(teachers)
+                if teachers:
+                    subject_teachers.setdefault(subj_title, set()).update(teachers)
 
         sec_to_subjs_query = select(Subject.code).where(Subject.is_lab == False).order_by(Subject.id)
         all_db_theory = [str(c).strip() for c in (await db.execute(sec_to_subjs_query)).scalars().all() if str(c).strip()]
@@ -135,9 +159,9 @@ class ExamSchedulerAgent:
             fac_names = ["Dr. S. Srikantha Reddy", "Dr. P. Kalpana", "Dr. K. Srinivas", "Prof. M. Ramesh"]
 
         for task in exam_tasks:
-            sec_name = task["section_name"]
-            subj = task["subject"]
-            req_students = task["student_count"]
+            sec_name: str = str(task["section_name"])
+            subj: str = str(task["subject"])
+            req_students: int = int(task["student_count"])
 
             preferred_sessions = ["MORNING", "AFTERNOON"] if ("II " in sec_name or "IV " in sec_name) else ["AFTERNOON", "MORNING"]
 
@@ -201,12 +225,16 @@ class ExamSchedulerAgent:
                 allocated_rooms = ["601"]
                 seats_covered = 30
 
-            # Allocate Invigilators (EC-04: Non-clashing & Fair rotation)
+            # Allocate Invigilators (EC-04: Non-clashing & Fair rotation, EC-05: Prohibit self-invigilation)
             invigilators = []
-            # Prefer faculty with least invigilation count
+            own_teachers = course_teachers.get((sec_name, subj), set()).union(subject_teachers.get(subj, set()))
+            # Sort faculty by fewest duties
             sorted_fac = sorted(fac_names, key=lambda f: faculty_duties.get(f, 0))
 
+            # Pass 1: Assign invigilators who do NOT teach this subject (EC-05)
             for fac in sorted_fac:
+                if fac in own_teachers and len(sorted_fac) > len(own_teachers):
+                    continue
                 inv_key: Tuple[str, str, str] = (assigned_day or "MON", assigned_session or "MORNING", fac)
                 if inv_key not in slot_invigilator_assigned:
                     invigilators.append(fac)
@@ -214,6 +242,17 @@ class ExamSchedulerAgent:
                     faculty_duties[fac] = faculty_duties.get(fac, 0) + 1
                     if len(invigilators) >= len(allocated_rooms):
                         break
+
+            # Pass 2 fallback if not enough invigilators found in pass 1
+            if len(invigilators) < len(allocated_rooms):
+                for fac in sorted_fac:
+                    inv_key = (assigned_day or "MON", assigned_session or "MORNING", fac)
+                    if inv_key not in slot_invigilator_assigned and fac not in invigilators:
+                        invigilators.append(fac)
+                        slot_invigilator_assigned.add(inv_key)
+                        faculty_duties[fac] = faculty_duties.get(fac, 0) + 1
+                        if len(invigilators) >= len(allocated_rooms):
+                            break
 
             if not invigilators:
                 invigilators = [sorted_fac[0]]
@@ -228,7 +267,8 @@ class ExamSchedulerAgent:
                 "registered_students": req_students,
                 "allocated_rooms": allocated_rooms,
                 "seats_allocated": seats_covered,
-                "invigilators": invigilators
+                "invigilators": invigilators,
+                "course_teachers": list(own_teachers)
             })
 
         # 3. Audit Generated Exam Timetable
@@ -335,19 +375,31 @@ class ExamSchedulerAgent:
                 room_clashes += 1
                 violations.append(f"EC-03 Room Collision: Room {r} double-booked on {date} ({sess}) by: {', '.join(ex_list)}.")
 
-        # Check Invigilator Collisions
+        # Check Invigilator Collisions (EC-04)
         inv_clashes = 0
         for (date, sess, inv), ex_list in invigilator_slot_map.items():
             if len(ex_list) > 1:
                 inv_clashes += 1
                 violations.append(f"EC-04 Invigilator Clash: Faculty {inv} assigned to multiple rooms on {date} ({sess}): {', '.join(ex_list)}.")
 
-        total_hard = student_clashes + room_clashes + inv_clashes
+        # Check Self-Invigilation (EC-05)
+        self_inv_clashes = 0
+        for ex in exams:
+            sec = ex.get("section")
+            subj = ex.get("subject")
+            course_teachers = set(ex.get("course_teachers", []))
+            for inv in ex.get("invigilators", []):
+                if inv in course_teachers:
+                    self_inv_clashes += 1
+                    violations.append(f"EC-05 Self-Invigilation: Faculty {inv} assigned to invigilate their own subject {subj} for {sec}.")
+
+        total_hard = student_clashes + room_clashes + inv_clashes + self_inv_clashes
         return {
             "hard_violations": total_hard,
             "student_clashes": student_clashes,
             "room_clashes": room_clashes,
             "invigilator_clashes": inv_clashes,
+            "self_invigilation_clashes": self_inv_clashes,
             "is_valid": total_hard == 0,
             "violations": violations
         }

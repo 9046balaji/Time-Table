@@ -52,13 +52,14 @@ class ToolRegistry:
         return action
 
     @staticmethod
-    async def get_current_timetable(db: AsyncSession, version_id: int = 5) -> Dict[str, Any]:
+    async def get_current_timetable(db: AsyncSession, version_id: Optional[int] = None) -> Dict[str, Any]:
         """Fetch the full current timetable entries and summary metrics."""
         start = time.time()
-        res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+        resolved_vid = await TimetableService._resolve_version_id(db, version_id) if db else (version_id or 5)
+        res = await TimetableService.get_version_timetable(db, version_id=resolved_vid, section_name="ALL")
         elapsed = int((time.time() - start) * 1000)
         return {
-            "version_id": version_id,
+            "version_id": resolved_vid,
             "count": res.get("count", 0),
             "entries": res.get("entries", []),
             "execution_time_ms": elapsed
@@ -120,9 +121,10 @@ class ToolRegistry:
         ]
 
     @staticmethod
-    async def get_room_availability(db: AsyncSession, day: str, period: int, room_type: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_room_availability(db: AsyncSession, day: str, period: int, room_type: Optional[str] = None, version_id: Optional[int] = None) -> List[Dict[str, Any]]:
         """Queries available (unassigned) rooms for a given day and period slot using targeted indexed queries."""
         occupied_rooms = set()
+        resolved_vid = await TimetableService._resolve_version_id(db, version_id) if db else 5
         if db is not None:
             try:
                 from app.models.time_slot import TimeSlot
@@ -140,7 +142,7 @@ class ToolRegistry:
                         .join(TimetableEntry, TimetableEntry.room_id == Room.id)
                         .where(
                             TimetableEntry.time_slot_id.in_(slot_ids),
-                            TimetableEntry.timetable_version_id == 5
+                            TimetableEntry.timetable_version_id == resolved_vid
                         )
                     )
                     occupied_rooms = {str(code).strip().upper() for code in occ_q.scalars().all()}
@@ -148,7 +150,7 @@ class ToolRegistry:
                 pass
 
         if not occupied_rooms:
-            tt_data = await ToolRegistry.get_current_timetable(db)
+            tt_data = await ToolRegistry.get_current_timetable(db, version_id=resolved_vid)
             occupied_rooms = {
                 str(e.get("room")).strip().upper()
                 for e in tt_data.get("entries", [])
@@ -166,9 +168,10 @@ class ToolRegistry:
         return available
 
     @staticmethod
-    async def get_faculty_availability(db: AsyncSession, day: str, period: int) -> List[Dict[str, Any]]:
+    async def get_faculty_availability(db: AsyncSession, day: str, period: int, version_id: Optional[int] = None) -> List[Dict[str, Any]]:
         """Queries teaching faculty members with zero assignments in a given time slot using targeted indexed queries."""
         occupied_fac = set()
+        resolved_vid = await TimetableService._resolve_version_id(db, version_id) if db else 5
         if db is not None:
             try:
                 from app.models.time_slot import TimeSlot
@@ -188,7 +191,7 @@ class ToolRegistry:
                         .join(TimetableEntry, TimetableEntry.id == TimetableEntryFaculty.timetable_entry_id)
                         .where(
                             TimetableEntry.time_slot_id.in_(slot_ids),
-                            TimetableEntry.timetable_version_id == 5
+                            TimetableEntry.timetable_version_id == resolved_vid
                         )
                     )
                     occupied_fac = {str(name).strip().upper() for name in occ_q.scalars().all()}
@@ -196,7 +199,7 @@ class ToolRegistry:
                 pass
 
         if not occupied_fac:
-            tt_data = await ToolRegistry.get_current_timetable(db)
+            tt_data = await ToolRegistry.get_current_timetable(db, version_id=resolved_vid)
             for e in tt_data.get("entries", []):
                 if str(e.get("day")).upper() == day.upper() and int(e.get("period", 0)) == period:
                     facs = e.get("faculty") or []
@@ -525,11 +528,13 @@ class ToolRegistry:
         session_id: int,
         room_code: Optional[str] = None,
         faculty_name: Optional[str] = None,
-        affected_sections: Optional[List[str]] = None
+        affected_sections: Optional[List[str]] = None,
+        version_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """Runs minimal-disruption local repair using CP-SAT constraint logic."""
         start_time = time.time()
-        tt_data = await ToolRegistry.get_current_timetable(db)
+        resolved_vid = await TimetableService._resolve_version_id(db, version_id) if db else (version_id or 5)
+        tt_data = await ToolRegistry.get_current_timetable(db, version_id=resolved_vid)
         original_entries = tt_data.get("entries", [])
         rooms = await ToolRegistry.get_rooms(db)
 

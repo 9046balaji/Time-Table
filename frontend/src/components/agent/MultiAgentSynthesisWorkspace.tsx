@@ -75,9 +75,11 @@ const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
 export function MultiAgentSynthesisWorkspace({
   versionId,
+  initialDirective,
   onSynthesisComplete,
 }: {
   versionId?: number;
+  initialDirective?: string;
   onSynthesisComplete?: (entries: any[]) => void;
 }) {
   const [loading, setLoading] = useState(false);
@@ -88,9 +90,15 @@ export function MultiAgentSynthesisWorkspace({
     by_year: Record<string, string[]>;
   }>({ all_sections: [], by_year: {} });
   const [selectedSections, setSelectedSections] = useState<string[]>([]);
-  const [userDirective, setUserDirective] = useState<string>('');
+  const [userDirective, setUserDirective] = useState<string>(initialDirective || '');
   const [activePreviewSection, setActivePreviewSection] = useState<string>('');
   const [showAgentRules, setShowAgentRules] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialDirective) {
+      setUserDirective(initialDirective);
+    }
+  }, [initialDirective]);
 
   const [editingSlot, setEditingSlot] = useState<SlotEntry | null>(null);
   const [isSlotEditorOpen, setIsSlotEditorOpen] = useState(false);
@@ -272,6 +280,13 @@ export function MultiAgentSynthesisWorkspace({
     }
   };
 
+  // Keep activeVersionId synchronized if parent updates versionId
+  useEffect(() => {
+    if (versionId && versionId !== activeVersionId) {
+      setActiveVersionId(versionId);
+    }
+  }, [versionId, activeVersionId]);
+
   function str(val: any): string {
     return val ? String(val).trim() : '';
   }
@@ -279,7 +294,7 @@ export function MultiAgentSynthesisWorkspace({
   // Filter and map preview entries for the active section grid
   const mappedEntries = useMemo((): SlotEntry[] => {
     if (!activePreviewSection) return [];
-    const validTypes = new Set(['L', 'P', 'T', 'LIBRARY', 'IDP', 'MINORS_HONORS', 'SL_EL', 'OE', 'CRT', 'QALR', 'BREAK', 'LUNCH']);
+    const validTypes = new Set(['L', 'P', 'T', 'LIBRARY', 'IDP', 'MINORS_HONORS', 'SL_EL', 'OE', 'CRT', 'QALR', 'BREAK', 'LUNCH', 'COUNSELLING']);
     return previewEntries
       .filter((e) => {
         const sec = str(e.section || e.sectionName).toUpperCase();

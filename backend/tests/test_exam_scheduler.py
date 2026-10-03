@@ -44,3 +44,13 @@ def test_audit_exam_timetable_detects_clashes():
     clash_report = ExamSchedulerAgent.audit_exam_timetable(clash_exams)
     assert clash_report["is_valid"] is False
     assert clash_report["student_clashes"] == 1
+
+    # Test EC-05 self-invigilation clash
+    self_inv_exams = [
+        {"section": "II AIML-A", "subject": "DS", "date": "2026-10-12", "session": "MORNING", "allocated_rooms": ["601"], "invigilators": ["Dr. A"], "course_teachers": ["Dr. A"]},
+    ]
+    self_inv_report = ExamSchedulerAgent.audit_exam_timetable(self_inv_exams)
+    assert self_inv_report["is_valid"] is False
+    assert self_inv_report["self_invigilation_clashes"] == 1
+    assert "EC-05" in self_inv_report["violations"][0]
+

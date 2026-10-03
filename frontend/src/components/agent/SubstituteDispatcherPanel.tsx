@@ -14,10 +14,10 @@ type WhatsAppLogEvent = {
   payload: string;
 };
 
-export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ sessionId }) => {
+export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId?: number }> = ({ sessionId, versionId }) => {
   const [facultyName, setFacultyName] = useState('');
   const [facultyList, setFacultyList] = useState<any[]>([]);
-  const [activeVersionId, setActiveVersionId] = useState<number>(0);
+  const [activeVersionId, setActiveVersionId] = useState<number>(versionId || 0);
   const [day, setDay] = useState('MON');
   const [period, setPeriod] = useState(1);
   const [subject, setSubject] = useState('DS');
@@ -30,6 +30,12 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
   const [whatsappLogs, setWhatsappLogs] = useState<WhatsAppLogEvent[]>([]);
 
   const apiBase = getApiBaseUrl();
+
+  useEffect(() => {
+    if (versionId && versionId !== activeVersionId) {
+      setActiveVersionId(versionId);
+    }
+  }, [versionId, activeVersionId]);
 
   useEffect(() => {
     // Fetch live faculty members from DB
@@ -50,15 +56,17 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
       }
     }).catch(() => {});
 
-    // Fetch active version from DB
-    timetableApi.getVersions().then((res) => {
-      const vList = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
-      if (vList.length > 0) {
-        const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
-        const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
-        setActiveVersionId(cur.id);
-      }
-    }).catch(() => {});
+    // Fetch active version from DB if not passed via props
+    if (!versionId) {
+      timetableApi.getVersions().then((res) => {
+        const vList = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
+        if (vList.length > 0) {
+          const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
+          const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
+          setActiveVersionId(cur.id);
+        }
+      }).catch(() => {});
+    }
 
     // Fetch pending WhatsApp requests
     fetch(`${apiBase}/api/v1/agent/substitute/pending-requests`)
@@ -80,7 +88,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
         }
       })
       .catch(() => {});
-  }, [apiBase]);
+  }, [apiBase, versionId]);
 
   const handleSearch = async () => {
     setLoading(true);
@@ -117,7 +125,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number }> = ({ se
     try {
       const targetEntryId = candidatesData?.impacted_slot?.id;
       if (!targetEntryId) {
-        throw new Error('No impacted timetable entry identified for substitution.');
+        throw new Error(`Cannot dispatch substitution: ${facultyName} has no scheduled class on ${day} Period ${period}. Please select a day/period when this teacher is assigned to teach.`);
       }
       const res = await fetch(`${apiBase}/api/v1/agent/substitute/request-whatsapp`, {
         method: 'POST',

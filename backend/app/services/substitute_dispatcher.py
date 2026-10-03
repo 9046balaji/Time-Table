@@ -4,6 +4,7 @@ import re
 from typing import List, Dict, Any, Optional, Tuple, Set
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.models.agent import AgentSession, AgentEvent, AgentAction, AgentDecision
 from app.models.faculty import Faculty
@@ -12,6 +13,7 @@ from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.timetable_service import TimetableService
 from app.services.tool_registry import ToolRegistry
 from app.services import write_tools
+from app.core.redis_cache import RedisCacheManager
 from app.services.notification_gateway import get_notification_gateway, NotificationGatewayPort
 try:
     from backend.solver.constraints import ConstraintRules
@@ -313,8 +315,18 @@ class SubstituteDispatcher:
         """
         start_time = time.time()
 
-        # 1. Fetch target entry
-        stmt = select(TimetableEntry).where(TimetableEntry.id == entry_id)
+        # 1. Fetch target entry with eager relationships
+        stmt = (
+            select(TimetableEntry)
+            .options(
+                selectinload(TimetableEntry.time_slot),
+                selectinload(TimetableEntry.room),
+                selectinload(TimetableEntry.subject),
+                selectinload(TimetableEntry.section),
+                selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
+            )
+            .where(TimetableEntry.id == entry_id)
+        )
         res = await db.execute(stmt)
         entry = res.scalar_one_or_none()
         if not entry:
@@ -326,12 +338,13 @@ class SubstituteDispatcher:
         if not substitute:
             raise ValueError(f"Substitute faculty ID {substitute_faculty_id} not found")
 
-        # 3. Pre-validation: ensure substitute has no double-booking at that time slot
+        # 3. Pre-validation: ensure substitute has no double-booking at that time slot in the SAME timetable version
         slot_id = entry.time_slot_id
         check_stmt = (
             select(TimetableEntry)
             .join(TimetableEntryFaculty, TimetableEntry.id == TimetableEntryFaculty.timetable_entry_id)
             .where(
+                TimetableEntry.timetable_version_id == entry.timetable_version_id,
                 TimetableEntry.time_slot_id == slot_id,
                 TimetableEntryFaculty.faculty_id == substitute_faculty_id,
                 TimetableEntry.id != entry_id
@@ -416,7 +429,8 @@ class SubstituteDispatcher:
         await db.flush()
 
         # 6. Post-verification: ConflictChecker audit
-        verify_res = await TimetableService.get_version_timetable(db, version_id=entry.timetable_version_id, section_name="ALL")
+        await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
+        verify_res = await TimetableService.get_version_timetable(db, version_id=entry.timetable_version_id, section_name="ALL", bypass_cache=True)
         checker = ConflictChecker()
         report = checker.detect(verify_res.get("entries", []))
 
@@ -461,6 +475,7 @@ class SubstituteDispatcher:
         )
         db.add(decision)
         await db.commit()
+        await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
 
         elapsed_ms = int((time.time() - start_time) * 1000)
         return {
@@ -490,43 +505,28 @@ class SubstituteDispatcher:
         via NotificationGatewayPort. Preserves a fallback queue of qualified substitutes for automatic
         cascading if declined.
         """
-        # 1. Fetch entry to be substituted
-        res = await db.execute(select(TimetableEntry).where(TimetableEntry.id == entry_id))
+        # 1. Fetch entry to be substituted with eager relationships
+        stmt = (
+            select(TimetableEntry)
+            .options(
+                selectinload(TimetableEntry.time_slot),
+                selectinload(TimetableEntry.room),
+                selectinload(TimetableEntry.subject),
+                selectinload(TimetableEntry.section)
+            )
+            .where(TimetableEntry.id == entry_id)
+        )
+        res = await db.execute(stmt)
         entry = res.scalar_one_or_none()
         if not entry:
             raise ValueError(f"Timetable entry ID {entry_id} not found")
 
         # Extract slot metadata
-        from app.models.room import Room
-        from app.models.subject import Subject
-        from app.models.section import Section
-        from app.models.time_slot import TimeSlot
-
-        slot_day = "MON"
-        slot_period = 1
-        if entry.time_slot_id:
-            ts = (await db.execute(select(TimeSlot).where(TimeSlot.id == entry.time_slot_id))).scalar_one_or_none()
-            if ts:
-                slot_day = ts.day
-                slot_period = ts.period
-
-        room_name = entry.raw_room_text or "N/A"
-        if entry.room_id:
-            rm = (await db.execute(select(Room.code).where(Room.id == entry.room_id))).scalar_one_or_none()
-            if rm:
-                room_name = rm
-
-        subj_code = entry.raw_subject_text or "N/A"
-        if entry.subject_id:
-            sc = (await db.execute(select(Subject.code).where(Subject.id == entry.subject_id))).scalar_one_or_none()
-            if sc:
-                subj_code = sc
-
-        sec_name = "N/A"
-        if entry.section_id:
-            sn = (await db.execute(select(Section.name).where(Section.id == entry.section_id))).scalar_one_or_none()
-            if sn:
-                sec_name = sn
+        slot_day = entry.time_slot.day if entry.time_slot else "MON"
+        slot_period = entry.time_slot.period if entry.time_slot else 1
+        room_name = entry.room.code if entry.room else (entry.raw_room_text or "N/A")
+        subj_code = entry.subject.code if entry.subject else (entry.raw_subject_text or "N/A")
+        sec_name = entry.section.name if entry.section else "N/A"
 
         slot_info = {
             "entry_id": entry_id,

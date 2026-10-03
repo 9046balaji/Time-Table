@@ -69,40 +69,44 @@ class TimetableService:
     async def get_version_timetable(
         db: Optional[AsyncSession],
         version_id: int = 5,
-        section_name: Optional[str] = None
+        section_name: Optional[str] = None,
+        bypass_cache: bool = False
     ) -> Dict[str, Any]:
         """Fetch timetable entries from DB asynchronously with high-performance selectinload eager loading and Redis L1 caching."""
-        is_all_sections = not section_name or section_name.strip().upper() == "ALL"
-        if is_all_sections:
-            cached_data = await RedisCacheManager.get_version_timetable(version_id)
-            if cached_data is not None:
-                return cached_data
-        elif section_name:
-            # Check L1 section cache
-            sec_cached = await RedisCacheManager.get_section_timetable(version_id, section_name)
-            if sec_cached is not None:
-                return sec_cached
+        actual_v_id = await TimetableService._resolve_version_id(db, version_id) if db else version_id
+        target_vid = actual_v_id or version_id or 5
 
-            # Check if full version is cached; slice directly in memory (0.1ms)
-            full_cached = await RedisCacheManager.get_version_timetable(version_id)
-            if full_cached and full_cached.get("entries"):
-                target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
-                sliced = [
-                    e for e in full_cached["entries"]
-                    if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
-                ]
-                if sliced:
-                    ret = {
-                        "version_id": version_id,
-                        "count": len(sliced),
-                        "entries": sliced,
-                        "slots": sliced
-                    }
-                    await RedisCacheManager.set_section_timetable(version_id, section_name, ret)
-                    return ret
+        is_all_sections = not section_name or section_name.strip().upper() == "ALL"
+        if not bypass_cache:
+            if is_all_sections:
+                cached_data = await RedisCacheManager.get_version_timetable(target_vid)
+                if cached_data is not None:
+                    return cached_data
+            elif section_name:
+                # Check L1 section cache
+                sec_cached = await RedisCacheManager.get_section_timetable(target_vid, section_name)
+                if sec_cached is not None:
+                    return sec_cached
+
+                # Check if full version is cached; slice directly in memory (0.1ms)
+                full_cached = await RedisCacheManager.get_version_timetable(target_vid)
+                if full_cached and full_cached.get("entries"):
+                    target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
+                    sliced = [
+                        e for e in full_cached["entries"]
+                        if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
+                    ]
+                    if sliced:
+                        ret = {
+                            "version_id": target_vid,
+                            "count": len(sliced),
+                            "entries": sliced,
+                            "slots": sliced
+                        }
+                        await RedisCacheManager.set_section_timetable(target_vid, section_name, ret)
+                        return ret
 
         result = []
-        actual_v_id = await TimetableService._resolve_version_id(db, version_id)
         v_obj = None
         section_timestamps: Dict[str, str] = {}
         if db is not None and actual_v_id is not None:
@@ -150,20 +154,29 @@ class TimetableService:
                     if c_ist and sec_name not in section_timestamps:
                         section_timestamps[sec_name] = c_ist
 
+                    subj_code = e.subject.code if e.subject else (e.raw_subject_text or "DS")
+                    subj_name = (getattr(e.subject, "full_name", None) or getattr(e.subject, "name", None)) if e.subject else subj_code
+                    primary_fac = fac_names[0] if fac_names else ""
+
                     result.append({
                         "id": e.id,
                         "section": sec_name,
                         "day": day_val,
                         "period": period_val,
-                        "subject": e.subject.code if e.subject else (e.raw_subject_text or "DS"),
+                        "subject": subj_code,
+                        "subjectCode": subj_code,
+                        "subjectName": subj_name or subj_code,
                         "room": room_val,
+                        "roomCode": room_val,
                         "faculty": fac_names,
+                        "facultyNames": fac_names,
+                        "facultyName": primary_fac,
                         "entry_type": e.entry_type or "L",
                         "span_periods": e.span_periods or 1,
                         "created_at_ist": c_ist
                     })
             except Exception as ex:
-                logger.exception("get_version_timetable DB read failed for version %s: %s", version_id, ex)
+                logger.exception("get_version_timetable DB read failed for version %s: %s", target_vid, ex)
 
         # Fast memory seed cache fallback if DB entries are empty
         if not result:
@@ -174,12 +187,12 @@ class TimetableService:
         from app.core.datetime_utils import format_indian_12h
         created_at_ist = format_indian_12h(getattr(v_obj, "created_at", None)) if v_obj else None
         updated_at_ist = format_indian_12h(getattr(v_obj, "updated_at", None)) if v_obj else None
-        version_label = getattr(v_obj, "version_label", f"V{version_id}")
+        version_label = getattr(v_obj, "version_label", f"V{target_vid}")
 
         # Always warm full version cache in Redis so all sections & faculty views are primed
         if result:
             full_ret = {
-                "version_id": version_id,
+                "version_id": target_vid,
                 "version_label": version_label,
                 "created_at_ist": created_at_ist,
                 "updated_at_ist": updated_at_ist,
@@ -188,7 +201,7 @@ class TimetableService:
                 "entries": result,
                 "slots": result
             }
-            await RedisCacheManager.set_version_timetable(version_id, full_ret)
+            await RedisCacheManager.set_version_timetable(target_vid, full_ret)
 
         # If a specific section was requested, filter from the loaded entries
         sliced_result = result
@@ -200,7 +213,7 @@ class TimetableService:
             ]
 
         ret = {
-            "version_id": version_id,
+            "version_id": target_vid,
             "version_label": version_label,
             "created_at_ist": created_at_ist,
             "updated_at_ist": updated_at_ist,
@@ -210,7 +223,7 @@ class TimetableService:
             "slots": sliced_result
         }
         if section_name and section_name.upper() != "ALL":
-            await RedisCacheManager.set_section_timetable(version_id, section_name, ret)
+            await RedisCacheManager.set_section_timetable(target_vid, section_name, ret)
         return ret
 
     @staticmethod

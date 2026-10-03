@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Calendar, ShieldCheck, CheckCircle2, Clock, Users, Building, Play, Download } from 'lucide-react';
 import { getApiBaseUrl } from '@/lib/api';
 
-export const ExamSchedulerPanel: React.FC = () => {
+export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId }) => {
   const [examType, setExamType] = useState('MID_TERM_1');
   const [startDate, setStartDate] = useState('2026-10-12');
   const [numDays, setNumDays] = useState(6);
@@ -12,6 +12,9 @@ export const ExamSchedulerPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [examResult, setExamResult] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
 
   const apiBase = getApiBaseUrl();
 
@@ -34,12 +37,50 @@ export const ExamSchedulerPanel: React.FC = () => {
       }
       const data = await res.json();
       setExamResult(data);
+      setPage(1);
     } catch (err: any) {
       setError(err.message || 'Error generating exam schedule');
     } finally {
       setLoading(false);
     }
   };
+
+  const handleExportCSV = () => {
+    if (!examResult?.scheduled_exams) return;
+    const headers = ["Date", "Session", "Time Window", "Section", "Subject", "Exam Hall", "Invigilators"];
+    const rows = examResult.scheduled_exams.map((ex: any) => [
+      `"${ex.date}"`,
+      `"${ex.session}"`,
+      `"${ex.time_window || ''}"`,
+      `"${ex.section}"`,
+      `"${ex.subject}"`,
+      `"${(ex.allocated_rooms || []).join('; ')}"`,
+      `"${(ex.invigilators || []).join('; ')}"`
+    ]);
+    const csvContent = [headers.join(","), ...rows.map((r: any) => r.join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `VFSTR_${examType}_Exam_Timetable.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const filteredExams = (examResult?.scheduled_exams || []).filter((ex: any) => {
+    if (!searchQuery) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      (ex.section || '').toLowerCase().includes(q) ||
+      (ex.subject || '').toLowerCase().includes(q) ||
+      (ex.allocated_rooms || []).some((r: string) => r.toLowerCase().includes(q)) ||
+      (ex.invigilators || []).some((inv: string) => inv.toLowerCase().includes(q))
+    );
+  });
+
+  const totalPages = Math.max(1, Math.ceil(filteredExams.length / pageSize));
+  const currentExams = filteredExams.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm">
@@ -145,6 +186,34 @@ export const ExamSchedulerPanel: React.FC = () => {
             </div>
           </div>
 
+          {/* Table Header Filter & Export Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+            <div className="relative flex-1 max-w-sm">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search section, subject, room, or invigilator..."
+                className="w-full text-xs px-3 py-2 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500">
+                Showing {filteredExams.length} of {examResult.total_exams_scheduled} papers
+              </span>
+              <button
+                type="button"
+                onClick={handleExportCSV}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-bold text-xs hover:bg-purple-100 transition-all cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
+            </div>
+          </div>
+
           {/* Exam Table */}
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -159,7 +228,7 @@ export const ExamSchedulerPanel: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
-                {examResult.scheduled_exams.slice(0, 10).map((ex: any, idx: number) => (
+                {currentExams.map((ex: any, idx: number) => (
                   <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                     <td className="py-2 px-3 font-medium">{ex.date}</td>
                     <td className="py-2 px-3">
@@ -180,6 +249,33 @@ export const ExamSchedulerPanel: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {/* Pagination Controls */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between text-xs pt-2">
+              <span className="text-slate-500">
+                Page {page} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

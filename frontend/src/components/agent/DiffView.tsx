@@ -36,11 +36,20 @@ export const DiffView: React.FC<DiffViewProps> = ({
     return null;
   }
 
-  // Find changed slots with dual-key lookup (ID and Section+Day+Period)
+  // Multi-tier lookup mapping:
+  // Tier 1: exact ID match
+  // Tier 2: section + day + period coordinate match
+  // Tier 3: section + subject match for slots where the day or period was shifted
   const origMap = new Map<string, TimetableSlot>();
+  const origSecSubjMap = new Map<string, TimetableSlot[]>();
   originalEntries.forEach((e) => {
     if (e.id) origMap.set(String(e.id), e);
     origMap.set(`${e.section}_${e.day}_${e.period}`, e);
+    const subKey = `${e.section}_${e.subject}`;
+    if (!origSecSubjMap.has(subKey)) {
+      origSecSubjMap.set(subKey, []);
+    }
+    origSecSubjMap.get(subKey)!.push(e);
   });
 
   const getFacultyStr = (fac: any) => {
@@ -48,9 +57,20 @@ export const DiffView: React.FC<DiffViewProps> = ({
     return String(fac || '').trim();
   };
 
+  const usedOrigSlots = new Set<string>();
+
   const changedSlots = repairedEntries.filter((rep) => {
-    const orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
+    let orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
+    
+    // If not found by coordinate, check section + subject pool for relocated slots
+    if (!orig) {
+      const candidates = origSecSubjMap.get(`${rep.section}_${rep.subject}`) || [];
+      orig = candidates.find((c) => !usedOrigSlots.has(String(c.id || `${c.section}_${c.day}_${c.period}`)));
+    }
+
     if (!orig) return false;
+    usedOrigSlots.add(String(orig.id || `${orig.section}_${orig.day}_${orig.period}`));
+
     const roomChanged = String(orig.room || '').trim() !== String(rep.room || '').trim();
     const dayChanged = String(orig.day || '').trim() !== String(rep.day || '').trim();
     const periodChanged = Number(orig.period) !== Number(rep.period);

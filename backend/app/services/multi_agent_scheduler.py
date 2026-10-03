@@ -45,6 +45,22 @@ class AgentCritique:
     suggested_action: Optional[str] = None
     affected_slot: Optional[Dict[str, Any]] = None
 
+    def __init__(
+        self,
+        agent_name: str,
+        rule_id: str,
+        severity: str,
+        message: str,
+        suggested_action: Optional[str] = None,
+        affected_slot: Optional[Dict[str, Any]] = None,
+    ):
+        self.agent_name = agent_name
+        self.rule_id = rule_id
+        self.severity = severity
+        self.message = message
+        self.suggested_action = suggested_action
+        self.affected_slot = affected_slot
+
 
 @dataclass
 class AgentVote:
@@ -54,6 +70,22 @@ class AgentVote:
     violations_detected: int
     rationale: str
     metrics: Dict[str, Any] = field(default_factory=dict)
+
+    def __init__(
+        self,
+        agent_name: str,
+        vote: str,
+        has_veto_power: bool,
+        violations_detected: int,
+        rationale: str,
+        metrics: Optional[Dict[str, Any]] = None,
+    ):
+        self.agent_name = agent_name
+        self.vote = vote
+        self.has_veto_power = has_veto_power
+        self.violations_detected = violations_detected
+        self.rationale = rationale
+        self.metrics = metrics or {}
 
 
 class SectionCurriculumAgent:
@@ -815,6 +847,18 @@ class MasterArbiterAgent:
         )
 
         self._log_event(self.AGENT_NAME, "USER", "FINAL_DECISION", summary, {"unanimous": unanimous})
+
+        # Ensure full institutional schedule preservation:
+        # If synthesis ran on a subset scope (e.g. Year 2 only or picked sections),
+        # merge the synthesized sections with the untouched baseline sections so publishing preserves all 44 sections!
+        if len(candidate_entries) < len(all_entries):
+            synthesized_sec_names = {str(e.get("section") or "").upper().strip() for e in candidate_entries if e.get("section")}
+            merged_full_entries = list(candidate_entries)
+            for old_e in all_entries:
+                sec_name = str(old_e.get("section") or "").upper().strip()
+                if sec_name not in synthesized_sec_names:
+                    merged_full_entries.append(old_e)
+            candidate_entries = merged_full_entries
 
         # Persist decision trace and candidate entries in database if session exists
         if self.session_id:
