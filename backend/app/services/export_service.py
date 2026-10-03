@@ -193,7 +193,7 @@ class ExportService:
                 ]
             except Exception as ex:
                 print(f"[SectionPDF File Fallback Error] {ex}")
-                section_names = ["II AIML-A", "III CS", "IV DS"]
+                section_names = []
                 slots_list = []
 
         if target_sections:
@@ -488,20 +488,32 @@ class ExportService:
             spaceAfter=12
         )
 
-        seed = get_seed_data()
-        fac_list = seed.get("faculty", [])
-        
         valid_faculty = []
-        seen_names = set()
-        for f in fac_list:
-            fname = str(f.get("name", "")).strip()
-            if not fname or fname.startswith("*") or ":" in fname or fname in seen_names or len(fname) < 3 or fname.isdigit():
-                continue
-            seen_names.add(fname)
-            valid_faculty.append(f)
+        if db is not None:
+            try:
+                from sqlalchemy import select
+                from app.models.faculty import Faculty
+                fac_rows = (await db.execute(select(Faculty).order_by(Faculty.name))).scalars().all()
+                seen_names = set()
+                for f in fac_rows:
+                    fname = str(f.name or "").strip()
+                    if not fname or fname.startswith("*") or ":" in fname or fname in seen_names or len(fname) < 3 or fname.isdigit():
+                        continue
+                    seen_names.add(fname)
+                    valid_faculty.append({"id": f.id, "name": fname, "designation": f.designation or "Assistant Professor"})
+            except Exception as ex:
+                print(f"[ExportService Faculty PDF Query Error] {ex}")
 
         if not valid_faculty:
-            valid_faculty = [{"id": 1, "name": "Dr. S. Srikantha Reddy", "designation": "Associate Professor"}]
+            from app.core.seed_cache import get_seed_data
+            seed = get_seed_data()
+            seen_names = set()
+            for f in seed.get("faculty", []):
+                fname = str(f.get("name", "")).strip()
+                if not fname or fname.startswith("*") or ":" in fname or fname in seen_names or len(fname) < 3 or fname.isdigit():
+                    continue
+                seen_names.add(fname)
+                valid_faculty.append(f)
 
         total_faculty = len(valid_faculty)
 
@@ -612,8 +624,10 @@ class ExportService:
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
 
-        # Map rooms
-        all_rooms = ["601", "602", "603", "604", "605", "606", "607", "608", "609", "610", "611", "612", "613", "614", "615", "616", "617", "618", "619", "AFTF-12", "AFTF-13", "AFTF-14", "AFF-09", "AFF-10"]
+        # Map rooms from database
+        rooms_list = await ExportService._get_all_rooms(db)
+        room_dict = {r["code"]: r for r in rooms_list}
+        all_rooms = list(room_dict.keys())
         room_stats: Dict[str, Any] = {r: {"total": 0, "mon": 0, "tue": 0, "wed": 0, "other": 0} for r in all_rooms}
 
         for e in entries:
@@ -628,8 +642,9 @@ class ExportService:
 
         for idx, rm in enumerate(all_rooms, start=3):
             st = room_stats[rm]
-            rtype = "Computer Lab" if ("604" in rm or "AFTF" in rm or "611" in rm or "612" in rm) else "Classroom"
-            cap = 72 if "AFTF" in rm else (60 if "Lab" in rtype else 66)
+            r_obj = room_dict.get(rm, {})
+            rtype = r_obj.get("room_type") or "Classroom"
+            cap = r_obj.get("capacity") or 60
             util_pct = round((st["total"] / 48.0) * 100, 1)
 
             ws.append([rm, rtype, cap, st["total"], f"{util_pct}%", st["mon"], st["tue"], st["wed"], st["other"]])
@@ -976,19 +991,32 @@ class ExportService:
         from app.services.timetable_service import TimetableService
         from app.core.seed_cache import get_seed_data
 
-        seed = get_seed_data()
-        fac_list = seed.get("faculty", [])
         valid_faculty = []
-        seen = set()
-        for f in fac_list:
-            fname = str(f.get("name", "")).strip()
-            if not fname or fname.startswith("*") or ":" in fname or fname in seen or len(fname) < 3 or fname.isdigit():
-                continue
-            seen.add(fname)
-            valid_faculty.append(f)
+        if db is not None:
+            try:
+                from sqlalchemy import select
+                from app.models.faculty import Faculty
+                fac_rows = (await db.execute(select(Faculty).order_by(Faculty.name))).scalars().all()
+                seen = set()
+                for f in fac_rows:
+                    fname = str(f.name or "").strip()
+                    if not fname or fname.startswith("*") or ":" in fname or fname in seen or len(fname) < 3 or fname.isdigit():
+                        continue
+                    seen.add(fname)
+                    valid_faculty.append({"id": f.id, "name": fname, "designation": f.designation or "Assistant Professor"})
+            except Exception as ex:
+                print(f"[ExportService Faculty Excel Query Error] {ex}")
 
         if not valid_faculty:
-            valid_faculty = [{"id": 1, "name": "Dr. S. Srikantha Reddy", "designation": "Associate Professor"}]
+            from app.core.seed_cache import get_seed_data
+            seed = get_seed_data()
+            seen = set()
+            for f in seed.get("faculty", []):
+                fname = str(f.get("name", "")).strip()
+                if not fname or fname.startswith("*") or ":" in fname or fname in seen or len(fname) < 3 or fname.isdigit():
+                    continue
+                seen.add(fname)
+                valid_faculty.append(f)
 
         wb = openpyxl.Workbook()
         ws_dir = wb.active
@@ -1119,32 +1147,7 @@ class ExportService:
         rooms = seed.get("rooms", [])
         if rooms:
             return [{"code": r.get("code") or r.get("id"), "room_type": r.get("room_type", "classroom"), "capacity": r.get("capacity", 66)} for r in rooms]
-        return [
-            {"code": "601", "room_type": "classroom", "capacity": 66},
-            {"code": "602", "room_type": "classroom", "capacity": 66},
-            {"code": "603", "room_type": "classroom", "capacity": 66},
-            {"code": "604", "room_type": "computer_lab", "capacity": 60},
-            {"code": "605", "room_type": "classroom", "capacity": 66},
-            {"code": "606", "room_type": "classroom", "capacity": 66},
-            {"code": "607", "room_type": "classroom", "capacity": 66},
-            {"code": "608", "room_type": "classroom", "capacity": 66},
-            {"code": "609", "room_type": "classroom", "capacity": 66},
-            {"code": "610", "room_type": "classroom", "capacity": 66},
-            {"code": "611", "room_type": "computer_lab", "capacity": 60},
-            {"code": "612", "room_type": "computer_lab", "capacity": 60},
-            {"code": "613", "room_type": "classroom", "capacity": 66},
-            {"code": "614", "room_type": "classroom", "capacity": 66},
-            {"code": "615", "room_type": "classroom", "capacity": 66},
-            {"code": "616", "room_type": "classroom", "capacity": 66},
-            {"code": "617", "room_type": "classroom", "capacity": 66},
-            {"code": "618", "room_type": "classroom", "capacity": 66},
-            {"code": "619", "room_type": "classroom", "capacity": 66},
-            {"code": "AFTF-12", "room_type": "gpu_lab", "capacity": 72},
-            {"code": "AFTF-13", "room_type": "gpu_lab", "capacity": 72},
-            {"code": "AFTF-14", "room_type": "gpu_lab", "capacity": 72},
-            {"code": "AFF-09", "room_type": "classroom", "capacity": 66},
-            {"code": "AFF-10", "room_type": "classroom", "capacity": 66},
-        ]
+        return []
 
     @staticmethod
     async def generate_single_room_pdf(db: Any = None, room_code: str = "601", version_id: int = 5) -> bytes:

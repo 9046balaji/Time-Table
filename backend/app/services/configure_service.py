@@ -50,11 +50,12 @@ class ConfigureService:
         designation: Optional[str] = None,
         search: Optional[str] = None
     ) -> List[FacultyResponse]:
-        items = await self.faculty_repo.find_by_filters(dept_id=dept_id, designation=designation, search=search)
-        if items:
+        total_count = await self.faculty_repo.count()
+        if total_count > 0:
+            items = await self.faculty_repo.find_by_filters(dept_id=dept_id, designation=designation, search=search)
             return [FacultyResponse.model_validate(f) for f in items]
 
-        # Seed cache fallback if DB table is uninitialized
+        # Seed cache fallback only if DB table is completely empty/unseeded
         from app.core.seed_cache import get_seed_data
         seed = get_seed_data()
         fallback = [FacultyResponse(**f) for f in seed.get("faculty", [])]
@@ -94,11 +95,12 @@ class ConfigureService:
         gpu_capable: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[RoomResponse]:
-        items = await self.room_repo.find_by_filters(room_type=room_type, block=block, gpu_capable=gpu_capable, search=search)
-        if items:
+        total_count = await self.room_repo.count()
+        if total_count > 0:
+            items = await self.room_repo.find_by_filters(room_type=room_type, block=block, gpu_capable=gpu_capable, search=search)
             return [RoomResponse.model_validate(r) for r in items]
 
-        # Seed cache fallback
+        # Seed cache fallback only if DB table is completely empty/unseeded
         from app.core.seed_cache import get_seed_data
         seed = get_seed_data()
         fallback = [RoomResponse(**r) for r in seed.get("rooms", [])]
@@ -138,11 +140,12 @@ class ConfigureService:
         is_lab: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[SubjectResponse]:
-        items = await self.subject_repo.find_by_filters(slot_type=slot_type, is_lab=is_lab, search=search)
-        if items:
+        total_count = await self.subject_repo.count()
+        if total_count > 0:
+            items = await self.subject_repo.find_by_filters(slot_type=slot_type, is_lab=is_lab, search=search)
             return [SubjectResponse.model_validate(s) for s in items]
 
-        # Seed cache fallback
+        # Seed cache fallback only if DB table is completely empty/unseeded
         from app.core.seed_cache import get_seed_data
         seed = get_seed_data()
         fallback = [SubjectResponse(**s) for s in seed.get("subjects", [])]
@@ -180,11 +183,12 @@ class ConfigureService:
         branch_id: Optional[int] = None,
         search: Optional[str] = None
     ) -> List[SectionResponse]:
-        items = await self.section_repo.find_by_filters(year_level=year_level, branch_id=branch_id, search=search)
-        if items:
+        total_count = await self.section_repo.count()
+        if total_count > 0:
+            items = await self.section_repo.find_by_filters(year_level=year_level, branch_id=branch_id, search=search)
             return [SectionResponse.model_validate(s) for s in items]
 
-        # Seed cache fallback
+        # Seed cache fallback only if DB table is completely empty/unseeded
         from app.core.seed_cache import get_seed_data
         seed = get_seed_data()
         fallback = [SectionResponse(**s) for s in seed.get("sections", [])]

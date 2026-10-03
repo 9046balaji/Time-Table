@@ -178,11 +178,22 @@ class TimetableService:
             except Exception as ex:
                 logger.exception("get_version_timetable DB read failed for version %s: %s", target_vid, ex)
 
-        # Fast memory seed cache fallback if DB entries are empty
+        # Fast memory seed cache fallback only if running completely offline or on unseeded DB (e.g. SQLite test session)
         if not result:
-            from app.core.seed_cache import get_seed_data
-            seed = get_seed_data()
-            result = list(seed.get("entries", []))
+            should_seed = db is None
+            if db is not None:
+                try:
+                    from sqlalchemy import func
+                    from app.models.timetable import TimetableEntry
+                    total_db_entries = (await db.execute(select(func.count(TimetableEntry.id)))).scalar() or 0
+                    if total_db_entries == 0:
+                        should_seed = True
+                except Exception:
+                    pass
+            if should_seed:
+                from app.core.seed_cache import get_seed_data
+                seed = get_seed_data()
+                result = list(seed.get("entries", []))
 
         from app.core.datetime_utils import format_indian_12h
         created_at_ist = format_indian_12h(getattr(v_obj, "created_at", None)) if v_obj else None
@@ -350,21 +361,32 @@ class TimetableService:
             except Exception as ex:
                 logger.exception("get_faculty_timetable DB read failed for faculty %s: %s", faculty_id or target_name, ex)
 
-        # Fast memory seed cache fallback if DB data empty for this faculty
+        # Fast memory seed cache fallback only if running completely offline or on unseeded DB (e.g. SQLite test session)
         if not result:
-            from app.core.seed_cache import get_seed_data
-            seed = get_seed_data()
-            if not target_name and faculty_id:
-                facs = seed.get("faculty", [])
-                if facs and faculty_id <= len(facs):
-                    target_name = facs[faculty_id - 1].get("name", "")
+            should_seed = db is None
+            if db is not None:
+                try:
+                    from sqlalchemy import func
+                    from app.models.timetable import TimetableEntry
+                    total_db_entries = (await db.execute(select(func.count(TimetableEntry.id)))).scalar() or 0
+                    if total_db_entries == 0:
+                        should_seed = True
+                except Exception:
+                    pass
+            if should_seed:
+                from app.core.seed_cache import get_seed_data
+                seed = get_seed_data()
+                if not target_name and faculty_id:
+                    facs = seed.get("faculty", [])
+                    if facs and faculty_id <= len(facs):
+                        target_name = facs[faculty_id - 1].get("name", "")
 
-            for e in seed.get("entries", []):
-                fac_list = e.get("faculty") or e.get("faculty_candidates") or []
-                if isinstance(fac_list, str):
-                    fac_list = [fac_list]
-                if target_name and any(is_fac_match(target_name, str(f)) for f in fac_list):
-                    result.append(e)
+                for e in seed.get("entries", []):
+                    fac_list = e.get("faculty") or e.get("faculty_candidates") or []
+                    if isinstance(fac_list, str):
+                        fac_list = [fac_list]
+                    if target_name and any(is_fac_match(target_name, str(f)) for f in fac_list):
+                        result.append(e)
 
         max_hours = fac_obj.max_hours_per_week if fac_obj else 16
         assigned_hours = len(result)

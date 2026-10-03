@@ -20,6 +20,7 @@ import {
 import { useTheme } from '@/hooks/useTheme';
 import { NotificationDrawer } from '@/components/ui/NotificationDrawer';
 import { toast } from '@/hooks/useToast';
+import { getApiBaseUrl } from '@/lib/api';
 
 interface TopBarProps {
   isSidebarCollapsed?: boolean;
@@ -79,7 +80,7 @@ export function TopBar({
 }: TopBarProps) {
   const { resolvedTheme, toggleTheme } = useTheme();
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(3);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [activeRole, setActiveRole] = useState<StakeholderRole>('coordinator');
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
 
@@ -90,6 +91,16 @@ export function TopBar({
         setActiveRole(storedRole);
       }
     } catch (e) {}
+
+    // Fetch initial unread telemetry events from API
+    fetch(`${getApiBaseUrl()}/api/v1/telemetry/events`)
+      .then(res => res.json())
+      .then(data => {
+        if (Array.isArray(data)) {
+          setUnreadCount(data.filter((n: any) => !n.read).length);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleRoleSelect = (role: StakeholderRole) => {

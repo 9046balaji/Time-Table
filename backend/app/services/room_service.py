@@ -59,35 +59,32 @@ class RoomService:
                     stmt = stmt.where(Room.is_available == is_available)
                 res = await db.execute(stmt)
                 db_rooms = res.scalars().all()
-                if db_rooms:
-                    items = [
-                        {
-                            "id": r.id,
-                            "code": r.code,
-                            "type": r.room_type,
-                            "room_type": r.room_type,
-                            "capacity": r.capacity,
-                            "floor": r.floor,
-                            "block": r.block,
-                            "gpu_capable": r.gpu_capable,
-                            "is_available": r.is_available,
-                        }
-                        for r in db_rooms
-                    ]
+                items = [
+                    {
+                        "id": r.id,
+                        "code": r.code,
+                        "type": r.room_type,
+                        "room_type": r.room_type,
+                        "capacity": r.capacity,
+                        "floor": r.floor,
+                        "block": r.block,
+                        "gpu_capable": r.gpu_capable,
+                        "is_available": r.is_available,
+                    }
+                    for r in db_rooms
+                ]
             except Exception as ex:
                 print(f"[RoomService Warning] DB fetch error: {ex}")
-
-        if not items:
+        else:
             items = cls._get_seed_rooms()
-
-        if type_filter:
-            items = [r for r in items if r.get("type") == type_filter or r.get("room_type") == type_filter]
-        if block:
-            items = [r for r in items if r.get("block") == block]
-        if gpu_capable is not None:
-            items = [r for r in items if r.get("gpu_capable") == gpu_capable]
-        if is_available is not None:
-            items = [r for r in items if r.get("is_available") == is_available]
+            if type_filter:
+                items = [r for r in items if r.get("type") == type_filter or r.get("room_type") == type_filter]
+            if block:
+                items = [r for r in items if r.get("block") == block]
+            if gpu_capable is not None:
+                items = [r for r in items if r.get("gpu_capable") == gpu_capable]
+            if is_available is not None:
+                items = [r for r in items if r.get("is_available") == is_available]
 
         result = {
             "total": len(items),

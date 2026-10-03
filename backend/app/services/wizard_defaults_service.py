@@ -154,10 +154,10 @@ class WizardDefaultsService:
             curricula_map: Dict[str, List[Dict[str, Any]]] = dict(section_curricula)
 
             # 2. Map standard representative year keys ("II Year", "III Year", "IV Year")
-            # Using clean representative section curricula rather than pooling 25+ subjects
-            rep_sec_ii = next((s for s in ["II AIML-A", "II CS-A"] if s in section_curricula), year_to_sections.get(2, [None])[0])
-            rep_sec_iii = next((s for s in ["III AIML-A", "III CS", "III DS-A"] if s in section_curricula), year_to_sections.get(3, [None])[0])
-            rep_sec_iv = next((s for s in ["IV AIML-A", "IV CS"] if s in section_curricula), year_to_sections.get(4, [None])[0])
+            # Dynamically select first section of each year as representative
+            rep_sec_ii = year_to_sections.get(2, [None])[0]
+            rep_sec_iii = year_to_sections.get(3, [None])[0]
+            rep_sec_iv = year_to_sections.get(4, [None])[0]
 
             curricula_map["II Year"] = list(section_curricula.get(rep_sec_ii, [])) if rep_sec_ii else []
             curricula_map["III Year"] = list(section_curricula.get(rep_sec_iii, [])) if rep_sec_iii else []

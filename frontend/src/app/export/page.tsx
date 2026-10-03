@@ -49,14 +49,14 @@ export default function ExportPage() {
   } | null>(null);
   const [syncingSmartClass, setSyncingSmartClass] = useState(false);
   const [versions, setVersions] = useState<any[]>([]);
-  const [selectedVersionId, setSelectedVersionId] = useState<number>(5);
+  const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>(undefined);
 
   // Entities State
   const [cohortGroups, setCohortGroups] = useState<any[]>([]);
-  const [selectedCohortKey, setSelectedCohortKey] = useState<string>('II_AIML');
+  const [selectedCohortKey, setSelectedCohortKey] = useState<string>('');
 
   const [sectionList, setSectionList] = useState<Section[]>([]);
-  const [selectedSectionName, setSelectedSectionName] = useState<string>('II CSBS');
+  const [selectedSectionName, setSelectedSectionName] = useState<string>('');
   const [sectionSearchQuery, setSectionSearchQuery] = useState('');
 
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
@@ -64,7 +64,7 @@ export default function ExportPage() {
   const [facultySearchQuery, setFacultySearchQuery] = useState('');
 
   const [roomList, setRoomList] = useState<Room[]>([]);
-  const [selectedRoomCode, setSelectedRoomCode] = useState<string>('601');
+  const [selectedRoomCode, setSelectedRoomCode] = useState<string>('');
   const [roomSearchQuery, setRoomSearchQuery] = useState('');
 
   const [selectedYear, setSelectedYear] = useState<'YEAR_2' | 'YEAR_3' | 'YEAR_4'>('YEAR_2');
@@ -101,37 +101,28 @@ export default function ExportPage() {
   useEffect(() => {
     timetableApi.getVersions()
       .then(res => {
-        const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [
-          { id: 5, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline imported from V5 Excel dataset' },
-          { id: 3, version_label: 'V3', effective_date: '13-07-2026', hard_violations_count: 64, notes: 'Previous revision imported from V3 Excel dataset' }
-        ];
+        const vList = Array.isArray(res.data) ? res.data : [];
         setVersions(vList);
-        setSelectedVersionId(vList[0].id);
+        if (vList.length > 0) {
+          const savedVer = getSavedState('vfstr_selected_version', 'version', '');
+          const matched = savedVer ? vList.find((v: any) => String(v.id) === String(savedVer)) : null;
+          const activeVer = matched ? matched.id : vList[0].id;
+          setSelectedVersionId(activeVer);
+          saveState('vfstr_selected_version', String(activeVer), 'version');
+        }
       })
       .catch(() => {
-        setVersions([
-          { id: 5, version_label: 'V5', effective_date: '15-07-2026', hard_violations_count: 51, notes: 'Current baseline' },
-          { id: 3, version_label: 'V3', effective_date: '13-07-2026', hard_violations_count: 64, notes: 'Previous revision' }
-        ]);
-        setSelectedVersionId(5);
+        setVersions([]);
       });
 
     timetableApi.getCohortGroups()
       .then(res => {
         const groups = Array.isArray(res.data) ? res.data : [];
-        const initial = groups.length > 0 ? groups : [
-          { key: "II_AIML", label: "B.Tech II Year AIML (12 Sections)", sections_count: 12 },
-          { key: "III_AIML", label: "B.Tech III Year AIML (7 Sections)", sections_count: 7 },
-          { key: "IV_AIML", label: "B.Tech IV Year AIML (5 Sections)", sections_count: 5 },
-          { key: "CS_DS", label: "B.Tech CS & DS (All Years)", sections_count: 9 },
-          { key: "CSBS_IOT", label: "B.Tech CSBS & IOT (All Years)", sections_count: 5 },
-          { key: "SPECIAL_PG", label: "Special Programs & Minor/Honors", sections_count: 4 }
-        ];
-        setCohortGroups(initial);
-        if (initial.length > 0) {
+        setCohortGroups(groups);
+        if (groups.length > 0) {
           const savedCohort = getSavedState('vfstr_selected_cohort', 'cohort', '');
-          const matched = savedCohort ? initial.find((c: any) => c.key === savedCohort) : null;
-          const activeKey = matched ? matched.key : initial[0].key;
+          const matched = savedCohort ? groups.find((c: any) => c.key === savedCohort) : null;
+          const activeKey = matched ? matched.key : groups[0].key;
           setSelectedCohortKey(activeKey);
           saveState('vfstr_selected_cohort', activeKey, 'cohort');
         }
@@ -189,25 +180,14 @@ export default function ExportPage() {
   }, [facultyList, facultySearchQuery]);
 
   const displaySections = useMemo(() => {
-    const list = sectionList.length > 0 ? sectionList.map(s => s.name) : [
-      'II AIML-A', 'II AIML-B', 'II AIML-C', 'II AIML-D', 'II AIML-E', 'II AIML-F',
-      'II AIML-G', 'II AIML-H', 'II AIML-I', 'II AIML-J', 'II AIML-K', 'II AIML-L',
-      'II CS-A', 'II CS-B', 'II CSBS', 'II DS-A', 'II DS-B', 'II IOT', 'II BS(DS)', 'II MSC (DS)',
-      'III AIML-A', 'III AIML-B', 'III AIML-C', 'III AIML-D', 'III AIML-E', 'III AIML-F', 'III AIML-G',
-      'III CS', 'III CSBS', 'III DS-A', 'III DS-B', 'III IOT', 'III BS(DS)',
-      'IV AIML-A', 'IV AIML-B', 'IV AIML-C', 'IV AIML-D', 'IV AIML-E', 'IV CS', 'IV - CSBS', 'IV DS'
-    ];
+    const list = sectionList.map(s => s.name);
     if (!sectionSearchQuery) return list;
     const q = sectionSearchQuery.toLowerCase();
     return list.filter(s => s.toLowerCase().includes(q));
   }, [sectionList, sectionSearchQuery]);
 
   const displayRooms = useMemo(() => {
-    const list = roomList.length > 0 ? roomList.map(r => r.code) : [
-      '601', '602', '603', '604', '605', '606', '607', '608', '609', '610',
-      '611', '612', '613', '614', '615', '616', '617', '618', '619',
-      'AFTF-12', 'AFTF-13', 'AFTF-14', 'AFF-09', 'AFF-10'
-    ];
+    const list = roomList.map(r => r.code);
     if (!roomSearchQuery) return list;
     const q = roomSearchQuery.toLowerCase();
     return list.filter(r => r.toLowerCase().includes(q));
@@ -678,7 +658,7 @@ export default function ExportPage() {
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">Active Version:</span>
               <select
-                value={selectedVersionId}
+                value={selectedVersionId ?? ''}
                 onChange={(e) => setSelectedVersionId(Number(e.target.value))}
                 className="bg-transparent text-slate-900 dark:text-slate-100 text-xs font-bold focus:outline-none cursor-pointer"
               >

@@ -76,26 +76,26 @@ class ValidateService:
                 "details": details_list,
             }
 
-        # Fallback: no DB entries seeded yet (offline unit test)
-        fallback_clash_dist = [
+        # No DB entries found for this version: return real zero-state report
+        empty_clash_dist = [
             {
                 "day": d,
-                "roomClashes": 9 if (version_id == 5 and d in ("MON", "TUE", "WED", "THU", "FRI")) else (6 if version_id == 5 else 0),
+                "roomClashes": 0,
                 "facultyClashes": 0,
                 "sectionClashes": 0,
-                "total": 9 if (version_id == 5 and d in ("MON", "TUE", "WED", "THU", "FRI")) else (6 if version_id == 5 else 0),
+                "total": 0,
             }
             for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
         ]
         return {
             "version_id": version_id,
             "version_label": f"V{version_id}",
-            "hard_violations": 51 if version_id == 5 else 0,
-            "soft_violations": 12 if version_id == 5 else 0,
-            "room_clashes": 51 if version_id == 5 else 0,
+            "hard_violations": 0,
+            "soft_violations": 0,
+            "room_clashes": 0,
             "faculty_clashes": 0,
-            "status": "NEEDS_FIX" if version_id == 5 else "VALID",
-            "clash_distribution": fallback_clash_dist,
+            "status": "EMPTY",
+            "clash_distribution": empty_clash_dist,
             "details": [],
         }
 

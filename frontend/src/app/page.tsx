@@ -26,14 +26,15 @@ import {
   Radio,
   ExternalLink
 } from 'lucide-react';
-import { getApiBaseUrl } from '@/lib/api';
+import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
 import { getSavedState, saveState } from '@/lib/persistence';
 
 export default function DashboardPage() {
+  const [availableVersions, setAvailableVersions] = useState<any[]>([]);
   const [selectedVersion, setSelectedVersionState] = useState<number>(() => {
-    const saved = getSavedState('vfstr_dashboard_version', 'version_id', '69');
-    return Number(saved) || 69;
+    const saved = getSavedState('vfstr_dashboard_version', 'version_id', '');
+    return saved ? Number(saved) : 46;
   });
   const setSelectedVersion = (v: number) => {
     setSelectedVersionState(v);
@@ -87,8 +88,27 @@ export default function DashboardPage() {
         setStats(prev => ({ ...prev, loading: false }));
       });
 
-    // Fetch live solver trajectory
-    fetch(`${apiBase}/api/v1/analytics/solver?version_id=69`)
+    // Fetch dynamic versions from database
+    timetableApi.getVersions()
+      .then(res => {
+        const vList = Array.isArray(res.data) ? res.data : [];
+        setAvailableVersions(vList);
+        if (vList.length > 0) {
+          const saved = getSavedState('vfstr_dashboard_version', 'version_id', '');
+          const matched = saved ? vList.find((v: any) => String(v.id) === String(saved)) : null;
+          const targetId = matched ? matched.id : vList[0].id;
+          setSelectedVersionState(targetId);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Fetch live solver trajectory & conflict statistics when selected version changes
+  useEffect(() => {
+    if (!selectedVersion) return;
+    const apiBase = getApiBaseUrl();
+
+    fetch(`${apiBase}/api/v1/analytics/solver?version_id=${selectedVersion}`)
       .then(res => res.json())
       .then(data => {
         if (data?.revision_trajectory) {
@@ -96,11 +116,7 @@ export default function DashboardPage() {
         }
       })
       .catch(() => {});
-  }, []);
 
-  // Fetch timetable version conflict statistics when selected version changes
-  useEffect(() => {
-    const apiBase = getApiBaseUrl();
     fetch(`${apiBase}/api/v1/validate/report/${selectedVersion}`)
       .then(res => res.json())
       .then(data => {
@@ -108,8 +124,8 @@ export default function DashboardPage() {
         if (data) {
           setStats(prev => ({
             ...prev,
-            hardViolations: data.hard_violations ?? (selectedVersion === 5 ? 51 : 0),
-            roomClashes: data.room_clashes ?? (selectedVersion === 5 ? 51 : 0),
+            hardViolations: data.hard_violations ?? 0,
+            roomClashes: data.room_clashes ?? 0,
             facultyClashes: data.faculty_clashes ?? 0,
           }));
         }
@@ -240,23 +256,29 @@ export default function DashboardPage() {
               </div>
 
               {/* Dataset Selector Tabs */}
-              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl shrink-0">
-                <button
-                  onClick={() => setSelectedVersion(69)}
-                  className={`px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                    selectedVersion === 69 ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                >
-                  Active Solved (0 Clashes)
-                </button>
-                <button
-                  onClick={() => setSelectedVersion(5)}
-                  className={`px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                    selectedVersion === 5 ? 'bg-white dark:bg-slate-900 text-red-600 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                >
-                  V5 Baseline (51 Clashes)
-                </button>
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl shrink-0 overflow-x-auto max-w-[280px] sm:max-w-none">
+                {availableVersions.length > 0 ? (
+                  availableVersions.slice(0, 4).map(v => (
+                    <button
+                      key={v.id}
+                      onClick={() => setSelectedVersion(v.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
+                        selectedVersion === v.id
+                          ? 'bg-white dark:bg-slate-900 text-blue-600 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      {v.version_label || `V${v.id}`} ({v.hard_violations_count ?? 0} Clashes)
+                    </button>
+                  ))
+                ) : (
+                  <button
+                    onClick={() => setSelectedVersion(selectedVersion)}
+                    className="px-3 py-1 rounded-lg text-xs font-black bg-white dark:bg-slate-900 text-blue-600 shadow-xs cursor-pointer"
+                  >
+                    Version {selectedVersion}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -296,7 +318,7 @@ export default function DashboardPage() {
             ) : (
               <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 p-2.5 rounded-xl flex items-center gap-2 text-xs font-bold text-red-900 dark:text-red-200">
                 <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                <span>V5 Baseline contains 51 physical room clashes. Run CP-SAT solver to automatically produce a 0-clash schedule.</span>
+                <span>Selected schedule contains {stats.hardViolations} hard violations ({stats.roomClashes} room clashes). Run CP-SAT solver to automatically produce a 0-clash schedule.</span>
               </div>
             )}
 
