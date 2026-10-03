@@ -66,6 +66,71 @@ class SubstituteDispatcher:
         return impacted
 
     @staticmethod
+    async def get_faculty_schedule_summary(
+        db: AsyncSession,
+        faculty_name: str,
+        version_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """
+        Retrieves chronological teaching schedule, subjects taught, and assigned sections
+        for a specific faculty member from the active timetable version.
+        Enables one-click selection of scheduled classes for substitution.
+        """
+        resolved_v_id = await TimetableService._resolve_version_id(db, version_id)
+        v_id: int = resolved_v_id if resolved_v_id is not None else 0
+        tt_res = await TimetableService.get_version_timetable(db, version_id=v_id, section_name="ALL")
+        all_entries = tt_res.get("entries", [])
+        f_key = faculty_identity_key(faculty_name)
+
+        day_order = {"MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6, "SUN": 7}
+        matched_slots = []
+        subjects_taught = set()
+        sections_taught = set()
+
+        for e in all_entries:
+            facs = e.get("faculty") or e.get("facultyNames") or []
+            if isinstance(facs, str):
+                fac_list = [f.strip() for f in facs.split(",") if f.strip()]
+            else:
+                fac_list = [str(f).strip() for f in facs if str(f).strip()]
+
+            if any(faculty_identity_key(f) == f_key for f in fac_list):
+                day = str(e.get("day", "")).upper()[:3]
+                period = int(e.get("period", 1))
+                subj = str(e.get("subject") or e.get("subjectCode") or "General").strip()
+                subj_name = str(e.get("subjectName") or subj).strip()
+                sec = str(e.get("section") or e.get("sectionName") or "General").strip()
+                room = str(e.get("room") or e.get("roomCode") or "Room").strip()
+                time_w = str(e.get("time_window") or f"Period {period}")
+
+                subjects_taught.add(subj)
+                sections_taught.add(sec)
+
+                matched_slots.append({
+                    "entry_id": e.get("id"),
+                    "day": day,
+                    "period": period,
+                    "subject": subj,
+                    "subject_name": subj_name,
+                    "section": sec,
+                    "room": room,
+                    "time_window": time_w,
+                    "display_text": f"[{day} P{period}] {subj} — {sec} ({room})"
+                })
+
+        # Sort chronologically by day of week then period number
+        matched_slots.sort(key=lambda s: (day_order.get(s["day"], 99), s["period"]))
+
+        return {
+            "faculty_name": faculty_name,
+            "version_id": v_id,
+            "total_slots": len(matched_slots),
+            "subjects_taught": sorted(list(subjects_taught)),
+            "sections_taught": sorted(list(sections_taught)),
+            "slots": matched_slots
+        }
+
+    @staticmethod
     def rank_substitute_candidates(
         all_faculty: List[Dict[str, Any]],
         impacted_faculty_name: str,

@@ -1,7 +1,11 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { UserCheck, AlertTriangle, ShieldCheck, UserX, Clock, BookOpen, CheckCircle, ArrowRight, Smartphone, CheckCheck, Send } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { 
+  UserCheck, AlertTriangle, ShieldCheck, UserX, Clock, BookOpen, 
+  CheckCircle, ArrowRight, Smartphone, CheckCheck, Send, Search, 
+  Calendar, MapPin, Sparkles, RefreshCw, ChevronDown
+} from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 
 type WhatsAppLogEvent = {
@@ -14,14 +18,43 @@ type WhatsAppLogEvent = {
   payload: string;
 };
 
+type TeachingSlot = {
+  entry_id: number;
+  day: string;
+  period: number;
+  subject: string;
+  subject_name: string;
+  section: string;
+  room: string;
+  time_window: string;
+  display_text: string;
+};
+
+type FacultyScheduleSummary = {
+  faculty_name: string;
+  version_id: number;
+  total_slots: number;
+  subjects_taught: string[];
+  sections_taught: string[];
+  slots: TeachingSlot[];
+};
+
 export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId?: number }> = ({ sessionId, versionId }) => {
   const [facultyName, setFacultyName] = useState('');
+  const [facultySearch, setFacultySearch] = useState('');
   const [facultyList, setFacultyList] = useState<any[]>([]);
   const [activeVersionId, setActiveVersionId] = useState<number>(versionId || 0);
+  
   const [day, setDay] = useState('MON');
   const [period, setPeriod] = useState(1);
-  const [subject, setSubject] = useState('DS');
+  const [subject, setSubject] = useState('');
+  const [subjectSearch, setSubjectSearch] = useState('');
   const [subjectList, setSubjectList] = useState<any[]>([]);
+  
+  const [facultySchedule, setFacultySchedule] = useState<FacultyScheduleSummary | null>(null);
+  const [loadingSchedule, setLoadingSchedule] = useState(false);
+  const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
+
   const [loading, setLoading] = useState(false);
   const [dispatching, setDispatching] = useState<number | null>(null);
   const [candidatesData, setCandidatesData] = useState<any | null>(null);
@@ -37,26 +70,50 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
     }
   }, [versionId, activeVersionId]);
 
+  // Load faculty members and subjects on mount
   useEffect(() => {
-    // Fetch live faculty members from DB
+    // 1. Fetch faculty
     timetableApi.getFaculty().then((res) => {
       const facs = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
-      setFacultyList(facs);
       if (facs.length > 0) {
-        setFacultyName(facs[0].name);
+        setFacultyList(facs);
+        // Default to first faculty member if none selected
+        if (!facultyName) {
+          setFacultyName(facs[0].name);
+        }
       }
-    }).catch(() => {});
+    }).catch(() => {
+      fetch(`${apiBase}/api/v1/configure/faculty`)
+        .then(r => r.json())
+        .then(data => {
+          const facs = Array.isArray(data) ? data : data?.items || [];
+          if (facs.length > 0) {
+            setFacultyList(facs);
+            if (!facultyName) setFacultyName(facs[0].name);
+          }
+        }).catch(() => {});
+    });
 
-    // Fetch live subjects from DB
-    fetch(`${apiBase}/api/v1/subjects`).then(r => r.json()).then(data => {
-      const subs = Array.isArray(data) ? data : data?.items || [];
-      setSubjectList(subs);
+    // 2. Fetch subjects
+    timetableApi.getSubjects().then((res) => {
+      const subs = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
       if (subs.length > 0) {
-        setSubject(subs[0].code || subs[0].name || 'DS');
+        setSubjectList(subs);
+        if (!subject) setSubject(subs[0].code || 'DS');
       }
-    }).catch(() => {});
+    }).catch(() => {
+      fetch(`${apiBase}/api/v1/configure/subjects`)
+        .then(r => r.json())
+        .then(data => {
+          const subs = Array.isArray(data) ? data : data?.items || [];
+          if (subs.length > 0) {
+            setSubjectList(subs);
+            if (!subject) setSubject(subs[0].code || 'DS');
+          }
+        }).catch(() => {});
+    });
 
-    // Fetch active version from DB if not passed via props
+    // 3. Fetch active version if not passed
     if (!versionId) {
       timetableApi.getVersions().then((res) => {
         const vList = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
@@ -68,7 +125,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       }).catch(() => {});
     }
 
-    // Fetch pending WhatsApp requests
+    // 4. Fetch pending WhatsApp requests
     fetch(`${apiBase}/api/v1/agent/substitute/pending-requests`)
       .then((r) => r.json())
       .then((data) => {
@@ -90,6 +147,67 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       .catch(() => {});
   }, [apiBase, versionId]);
 
+  // When facultyName changes, fetch their actual teaching slots
+  useEffect(() => {
+    if (!facultyName) return;
+    setLoadingSchedule(true);
+    setSelectedSlotId(null);
+
+    const vParam = activeVersionId ? `&version_id=${activeVersionId}` : '';
+    fetch(`${apiBase}/api/v1/agent/substitute/faculty-slots?faculty_name=${encodeURIComponent(facultyName)}${vParam}`)
+      .then((r) => {
+        if (!r.ok) throw new Error('Schedule not found');
+        return r.json();
+      })
+      .then((data: FacultyScheduleSummary) => {
+        setFacultySchedule(data);
+        if (data.slots && data.slots.length > 0) {
+          // Auto-select the first slot
+          const firstSlot = data.slots[0];
+          setSelectedSlotId(firstSlot.entry_id);
+          setDay(firstSlot.day);
+          setPeriod(firstSlot.period);
+          if (firstSlot.subject) {
+            setSubject(firstSlot.subject);
+          }
+        }
+      })
+      .catch(() => {
+        setFacultySchedule(null);
+      })
+      .finally(() => {
+        setLoadingSchedule(false);
+      });
+  }, [facultyName, activeVersionId, apiBase]);
+
+  // Filtered faculty list for autocomplete / dropdown
+  const filteredFaculty = useMemo(() => {
+    if (!facultySearch) return facultyList;
+    const q = facultySearch.toLowerCase();
+    return facultyList.filter((f) => 
+      (f.name || '').toLowerCase().includes(q) || 
+      (f.designation || '').toLowerCase().includes(q) ||
+      (f.employee_id || '').toLowerCase().includes(q)
+    );
+  }, [facultyList, facultySearch]);
+
+  // Filtered subjects list
+  const filteredSubjects = useMemo(() => {
+    if (!subjectSearch) return subjectList;
+    const q = subjectSearch.toLowerCase();
+    return subjectList.filter((s) => 
+      (s.code || '').toLowerCase().includes(q) || 
+      (s.full_name || s.name || '').toLowerCase().includes(q)
+    );
+  }, [subjectList, subjectSearch]);
+
+  const handleSlotClick = (slot: TeachingSlot) => {
+    setSelectedSlotId(slot.entry_id);
+    setDay(slot.day);
+    setPeriod(slot.period);
+    setSubject(slot.subject);
+  };
+
   const handleSearch = async () => {
     setLoading(true);
     setError(null);
@@ -107,7 +225,8 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
         })
       });
       if (!res.ok) {
-        throw new Error('Failed to fetch substitute candidates');
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Failed to fetch substitute candidates');
       }
       const data = await res.json();
       setCandidatesData(data);
@@ -123,9 +242,9 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
     setError(null);
     setDispatchSuccess(null);
     try {
-      const targetEntryId = candidatesData?.impacted_slot?.id;
+      const targetEntryId = selectedSlotId || candidatesData?.impacted_slot?.id;
       if (!targetEntryId) {
-        throw new Error(`Cannot dispatch substitution: ${facultyName} has no scheduled class on ${day} Period ${period}. Please select a day/period when this teacher is assigned to teach.`);
+        throw new Error(`Cannot dispatch substitution: ${facultyName} has no scheduled class on ${day} Period ${period}. Please select one of their scheduled classes above.`);
       }
       const res = await fetch(`${apiBase}/api/v1/agent/substitute/request-whatsapp`, {
         method: 'POST',
@@ -145,7 +264,6 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       const result = await res.json();
       setDispatchSuccess(`Successfully dispatched WhatsApp substitution request to ${substituteName}!`);
 
-      // Record in WhatsApp Webhook Activity Stream with real backend data
       const now = new Date().toLocaleTimeString();
       const newLog: WhatsAppLogEvent = {
         id: result.dispatch_record?.message_id || `wa_${Date.now()}`,
@@ -227,176 +345,349 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   };
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm">
-      <div className="flex items-center gap-3 mb-6">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-6">
+      {/* Header */}
+      <div className="flex items-center gap-3">
         <div className="p-2.5 bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 rounded-lg">
           <UserCheck className="w-6 h-6" />
         </div>
         <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Find Substitute Faculty</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            Substitute Faculty Dispatcher
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+              Live Database Active
+            </span>
+          </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Instantly find and contact qualified replacement teachers who are free during that period and within weekly workload limits.
+            Select an absent teacher to instantly view their scheduled teaching classes, inspect qualified replacement candidates, and dispatch WhatsApp substitution requests.
           </p>
         </div>
       </div>
 
-      {/* Query Form */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg mb-6 border border-slate-200 dark:border-slate-700">
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Absent Teacher</label>
+      {/* Main Selection & Form */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700">
+        {/* Absent Teacher Selector */}
+        <div className="space-y-1.5 md:col-span-1">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+            <span>Absent Teacher</span>
+            <span className="text-[10px] text-slate-400">{facultyList.length} Teachers</span>
+          </label>
+          <div className="relative">
+            <select
+              className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
+              value={facultyName}
+              onChange={(e) => {
+                setFacultyName(e.target.value);
+                setFacultySearch('');
+              }}
+            >
+              {facultyList.map((f: any) => (
+                <option key={f.id || f.name} value={f.name}>
+                  {f.name} {f.designation ? `(${f.designation})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
           <input
             type="text"
-            list="db-faculty-options"
-            placeholder="Select teacher..."
-            className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
-            value={facultyName}
-            onChange={(e) => setFacultyName(e.target.value)}
+            placeholder="Quick search teacher..."
+            value={facultySearch}
+            onChange={(e) => {
+              setFacultySearch(e.target.value);
+              const matched = facultyList.find((f) => 
+                (f.name || '').toLowerCase().includes(e.target.value.toLowerCase())
+              );
+              if (matched) {
+                setFacultyName(matched.name);
+              }
+            }}
+            className="w-full text-[11px] px-2.5 py-1.5 border rounded-md dark:bg-slate-850 dark:border-slate-700 text-slate-800 dark:text-slate-200 placeholder-slate-400"
           />
-          <datalist id="db-faculty-options">
-            {facultyList.map((f: any) => (
-              <option key={f.id || f.name} value={f.name}>
-                {f.name} {f.designation ? `(${f.designation})` : ''}
-              </option>
-            ))}
-          </datalist>
         </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Day of Week</label>
+
+        {/* Day of Week */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Day of Week
+          </label>
           <select
-            className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
+            className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
             value={day}
-            onChange={(e) => setDay(e.target.value)}
+            onChange={(e) => {
+              setDay(e.target.value);
+              setSelectedSlotId(null);
+            }}
           >
             {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((d) => (
               <option key={d} value={d}>{d}</option>
             ))}
           </select>
+          <span className="block text-[11px] text-slate-400">Class day</span>
         </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Period</label>
+
+        {/* Period */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Period Number
+          </label>
           <select
-            className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
+            className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
             value={period}
-            onChange={(e) => setPeriod(Number(e.target.value))}
+            onChange={(e) => {
+              setPeriod(Number(e.target.value));
+              setSelectedSlotId(null);
+            }}
           >
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
-              <option key={p} value={p}>Period {p}</option>
+            {[
+              { p: 1, time: '08:15 – 09:05' },
+              { p: 2, time: '09:05 – 09:55' },
+              { p: 3, time: '10:10 – 11:00' },
+              { p: 4, time: '11:00 – 11:50' },
+              { p: 5, time: '11:50 – 12:40' },
+              { p: 6, time: '13:40 – 14:30' },
+              { p: 7, time: '14:30 – 15:20' },
+              { p: 8, time: '15:20 – 16:10' }
+            ].map(({ p, time }) => (
+              <option key={p} value={p}>
+                Period {p} ({time})
+              </option>
             ))}
           </select>
+          <span className="block text-[11px] text-slate-400">Class period window</span>
         </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Subject</label>
+
+        {/* Subject & Search Button */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+            <span>Subject</span>
+            <span className="text-[10px] text-slate-400">{subjectList.length} Courses</span>
+          </label>
           <div className="flex gap-2">
-            <input
-              type="text"
-              list="db-subject-options"
-              placeholder="Select subject..."
-              className="w-full text-sm px-3 py-2 border rounded-md dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white"
+            <select
+              className="w-full text-xs px-2.5 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-            />
-            <datalist id="db-subject-options">
+            >
               {subjectList.map((s: any) => (
                 <option key={s.id || s.code} value={s.code}>
-                  {s.code} {s.name ? `(${s.name})` : ''}
+                  {s.code} {s.full_name || s.name ? `— ${s.full_name || s.name}` : ''}
                 </option>
               ))}
-            </datalist>
+            </select>
             <button
               onClick={handleSearch}
               disabled={loading}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap shadow-xs flex items-center gap-1.5"
             >
-              {loading ? 'Searching...' : 'Find Substitutes'}
+              {loading ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  Finding...
+                </>
+              ) : (
+                <>
+                  <Search className="w-3.5 h-3.5" />
+                  Find Substitutes
+                </>
+              )}
             </button>
           </div>
+          <input
+            type="text"
+            placeholder="Quick search subject code..."
+            value={subjectSearch}
+            onChange={(e) => {
+              setSubjectSearch(e.target.value);
+              const matched = subjectList.find((s) => 
+                (s.code || '').toLowerCase().includes(e.target.value.toLowerCase()) ||
+                (s.full_name || s.name || '').toLowerCase().includes(e.target.value.toLowerCase())
+              );
+              if (matched) {
+                setSubject(matched.code);
+              }
+            }}
+            className="w-full text-[11px] px-2.5 py-1.5 border rounded-md dark:bg-slate-850 dark:border-slate-700 text-slate-800 dark:text-slate-200 placeholder-slate-400"
+          />
         </div>
       </div>
 
+      {/* SCHEDULED TEACHING SLOTS FOR SELECTED TEACHER */}
+      {facultyName && (
+        <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-blue-100 dark:border-blue-900/40 pb-2">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                Assigned Teaching Slots for {facultyName}
+              </h3>
+            </div>
+            {facultySchedule && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200 font-bold text-[11px]">
+                  {facultySchedule.total_slots} Weekly Classes
+                </span>
+                <span className="text-slate-500 dark:text-slate-400 text-[11px]">
+                  Subjects: {facultySchedule.subjects_taught.join(', ') || 'N/A'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {loadingSchedule ? (
+            <div className="py-4 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-500" />
+              Loading {facultyName}&apos;s timetable from database...
+            </div>
+          ) : facultySchedule && facultySchedule.slots.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                Click any scheduled class below to automatically target that exact period, subject, section, and room:
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
+                {facultySchedule.slots.map((s) => {
+                  const isSelected = selectedSlotId === s.entry_id || (day === s.day && period === s.period && subject === s.subject);
+                  return (
+                    <button
+                      key={s.entry_id}
+                      type="button"
+                      onClick={() => handleSlotClick(s)}
+                      className={`p-2.5 rounded-lg border text-left text-xs transition-all cursor-pointer ${
+                        isSelected
+                          ? 'border-blue-600 bg-white dark:bg-blue-950 shadow-sm ring-2 ring-blue-500/40 text-blue-900 dark:text-blue-100 font-semibold'
+                          : 'border-blue-200 dark:border-blue-800/60 bg-white/80 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <span className="font-bold text-blue-700 dark:text-blue-400">
+                          {s.day} P{s.period}
+                        </span>
+                        {isSelected && (
+                          <CheckCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        )}
+                      </div>
+                      <div className="font-bold text-slate-900 dark:text-white truncate">
+                        {s.subject}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1 mt-0.5">
+                        <MapPin className="w-2.5 h-2.5" /> {s.room} • {s.section}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="py-3 px-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
+              No assigned classes found for {facultyName} in active Version #{activeVersionId}. You can still manually choose Day, Period, and Subject above.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Error & Success Alerts */}
       {error && (
-        <div className="p-3 mb-4 rounded-md bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm border border-red-200 dark:border-red-800 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4" />
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm border border-red-200 dark:border-red-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
           {error}
         </div>
       )}
 
       {dispatchSuccess && (
-        <div className="p-3 mb-4 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-sm border border-emerald-200 dark:border-emerald-800 flex items-center gap-2">
-          <CheckCircle className="w-4 h-4" />
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-sm border border-emerald-200 dark:border-emerald-800 flex items-center gap-2">
+          <CheckCircle className="w-4 h-4 shrink-0" />
           {dispatchSuccess}
         </div>
       )}
 
-      {/* Candidates List */}
+      {/* CANDIDATES LIST */}
       {candidatesData && (
-        <div>
+        <div className="space-y-4 pt-2">
+          {/* Impacted Slot Header */}
           {candidatesData.impacted_slot && (
-            <div className="mb-4 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-indigo-700 dark:text-indigo-300">Class Affected:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  {candidatesData.impacted_slot.section || 'N/A'} • {candidatesData.impacted_slot.subject || subject} • Room {candidatesData.impacted_slot.room || 'N/A'}
+                <span className="font-bold text-indigo-700 dark:text-indigo-300">Target Absence Class:</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {candidatesData.impacted_slot.section || 'N/A'} • {candidatesData.impacted_slot.subject || subject} • Room {candidatesData.impacted_slot.room || 'N/A'} ({day} Period {period})
                 </span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold">
-                Timetable Slot #{candidatesData.impacted_slot.id}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900 text-indigo-800 dark:text-indigo-200 font-mono text-[10px] font-bold">
+                  Entry #{candidatesData.impacted_slot.id}
+                </span>
+              </div>
             </div>
           )}
 
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              Available Teachers for {day} Period {period} ({candidatesData.eligible_candidates_count} available of {candidatesData.total_candidates} checked)
+          {/* Results Summary */}
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              Qualified Substitute Candidates ({candidatesData.eligible_candidates_count} available of {candidatesData.total_candidates} instructors evaluated)
             </h3>
-            <span className="text-xs text-slate-500">Checked in {candidatesData.execution_time_ms}ms</span>
+            <span className="text-xs text-slate-500 font-mono">
+              Solver Execution: {candidatesData.execution_time_ms}ms
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {candidatesData.candidates.slice(0, 6).map((c: any) => (
+          {/* Candidate Cards Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {candidatesData.candidates.slice(0, 9).map((c: any) => (
               <div
                 key={c.id}
-                className={`p-4 rounded-lg border transition-all ${
+                className={`p-4 rounded-xl border transition-all ${
                   c.is_eligible
-                    ? 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30'
-                    : 'border-slate-200 dark:border-slate-800 opacity-60 bg-slate-100/50 dark:bg-slate-900'
+                    ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xs hover:border-blue-400'
+                    : 'border-slate-200 dark:border-slate-800 opacity-60 bg-slate-50 dark:bg-slate-850'
                 }`}
               >
                 <div className="flex justify-between items-start mb-2">
                   <div>
-                    <h4 className="font-semibold text-slate-900 dark:text-white text-sm">{c.name}</h4>
+                    <h4 className="font-bold text-slate-900 dark:text-white text-sm">{c.name}</h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400">{c.designation}</p>
                   </div>
                   <span
-                    className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                       c.status === 'RECOMMENDED'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300'
                         : c.status === 'ELIGIBLE'
-                        ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                        ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-300'
                         : 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
                     }`}
                   >
-                    {c.status === 'RECOMMENDED' ? 'Best Match' : (c.status === 'ELIGIBLE' ? 'Available' : 'Unavailable')}
+                    {c.status === 'RECOMMENDED' ? '★ Best Match' : (c.status === 'ELIGIBLE' ? 'Available' : 'Unavailable')}
                   </span>
                 </div>
 
                 <div className="space-y-1.5 my-3 text-xs text-slate-600 dark:text-slate-300">
                   <div className="flex justify-between">
-                    <span>Weekly Teaching Hours:</span>
-                    <span className="font-semibold">{c.current_weekly_hours} / {c.max_weekly_hours}h</span>
+                    <span>Weekly AICTE Workload:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {c.current_weekly_hours} / {c.max_weekly_hours}h
+                    </span>
                   </div>
                   <div className="flex justify-between">
                     <span>Classes on {day}:</span>
-                    <span className="font-semibold">{c.daily_hours_at_target_day} classes</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {c.daily_hours_at_target_day} classes
+                    </span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Match Score:</span>
-                    <span className="font-bold text-blue-600 dark:text-blue-400">{c.suitability_score}%</span>
+                    <span>Subject Match:</span>
+                    <span className={`font-semibold ${c.teaches_subject ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
+                      {c.teaches_subject ? 'Yes (Teaches course)' : 'General Faculty'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-slate-100 dark:border-slate-700/60">
+                    <span>Suitability Score:</span>
+                    <span className="font-bold text-blue-600 dark:text-blue-400">
+                      {c.suitability_score}%
+                    </span>
                   </div>
                 </div>
 
                 {c.rejection_reasons.length > 0 && (
-                  <p className="text-xs text-red-600 dark:text-red-400 mb-3">
-                    Unavailable: {c.rejection_reasons.join(', ')}
+                  <p className="text-[11px] text-red-600 dark:text-red-400 mb-3 font-medium">
+                    Constraint Block: {c.rejection_reasons.join(', ')}
                   </p>
                 )}
 
@@ -404,17 +695,26 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                   <button
                     onClick={() => handleDispatch(c.id, c.name)}
                     disabled={dispatching === c.id}
-                    className="w-full mt-2 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="w-full mt-2 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                   >
-                    {dispatching === c.id ? 'Sending Request...' : 'Send WhatsApp Request'}
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    {dispatching === c.id ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        Dispatching WhatsApp...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" />
+                        Send WhatsApp Request
+                      </>
+                    )}
                   </button>
                 )}
               </div>
             ))}
           </div>
 
-          {/* LIVE TWO-WAY WHATSAPP WEBHOOK STREAM */}
+          {/* TWO-WAY WHATSAPP WEBHOOK STREAM */}
           <div className="mt-6 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/50 via-white to-teal-50/30 dark:from-emerald-950/20 dark:via-slate-900 dark:to-teal-950/20 shadow-xs space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-100 dark:border-emerald-900/40 pb-3">
               <div className="flex items-center gap-2">
@@ -423,11 +723,11 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                 </div>
                 <div>
                   <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                    Live WhatsApp Substitution Status
+                    Live WhatsApp Substitution Activity Stream
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                   </h4>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Real-time WhatsApp notifications. Teachers can reply directly from their phone to accept or decline.
+                    Real-time WhatsApp notifications. Teachers can reply directly from their phone (1=Accept, 2=Decline) with auto-cascading.
                   </p>
                 </div>
               </div>
@@ -440,7 +740,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
             </div>
 
             {/* Simulated Live Messages / Webhook Stream */}
-            <div className="space-y-2 max-h-48 overflow-y-auto">
+            <div className="space-y-2 max-h-56 overflow-y-auto">
               {whatsappLogs.length === 0 ? (
                 <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-emerald-200 dark:border-emerald-800 text-center text-xs text-slate-400">
                   No active substitution requests yet. Click &quot;Send WhatsApp Request&quot; on an available teacher above.
@@ -478,14 +778,14 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                           <button
                             type="button"
                             onClick={() => handleSimulateWebhookResponse(log.id, '1')}
-                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all cursor-pointer"
                           >
                             Simulate Accept (Reply 1)
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSimulateWebhookResponse(log.id, '2')}
-                            className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-bold transition-all cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-bold transition-all cursor-pointer"
                           >
                             Simulate Decline (Reply 2)
                           </button>

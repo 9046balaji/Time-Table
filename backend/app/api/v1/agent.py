@@ -601,6 +601,22 @@ async def find_substitute_candidates(
     )
 
 
+@router.get("/substitute/faculty-slots", response_model=Dict[str, Any])
+@router.get("/substitute/teacher-schedule", response_model=Dict[str, Any])
+async def get_faculty_scheduled_slots(
+    faculty_name: str = Query(..., description="Faculty member full name"),
+    version_id: Optional[int] = Query(None, description="Timetable version ID"),
+    db: AsyncSession = Depends(get_db)
+):
+    """Retrieves all scheduled classes, subjects, sections, and venues for a teacher to enable one-click substitution."""
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    return await SubstituteDispatcher.get_faculty_schedule_summary(
+        db=db,
+        faculty_name=faculty_name,
+        version_id=version_id
+    )
+
+
 @router.post("/substitute/dispatch", response_model=Dict[str, Any])
 async def dispatch_substitute_faculty(
     payload: Dict[str, Any],
@@ -689,6 +705,20 @@ async def get_pending_substitute_requests():
         "total_pending": len(reqs),
         "requests": reqs
     }
+
+
+@router.get("/exam/overview", response_model=Dict[str, Any])
+@router.get("/exam/meta", response_model=Dict[str, Any])
+async def get_exam_overview_metadata(
+    version_id: Optional[int] = Query(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """Retrieves live database metadata for exam generation: active cohorts, subjects, halls, and invigilator pool."""
+    from app.services.exam_scheduler_agent import ExamSchedulerAgent
+    return await ExamSchedulerAgent.get_exam_overview(
+        db=db,
+        version_id=version_id
+    )
 
 
 @router.post("/exam/generate", response_model=Dict[str, Any])

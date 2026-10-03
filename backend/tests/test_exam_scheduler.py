@@ -54,3 +54,31 @@ def test_audit_exam_timetable_detects_clashes():
     assert self_inv_report["self_invigilation_clashes"] == 1
     assert "EC-05" in self_inv_report["violations"][0]
 
+
+@pytest.mark.asyncio
+async def test_get_exam_overview(async_db_session):
+    overview = await ExamSchedulerAgent.get_exam_overview(async_db_session)
+    assert overview["total_sections"] >= 40
+    assert overview["total_students"] > 0
+    assert overview["total_faculty_invigilators"] > 0
+    assert overview["total_exam_halls"] > 0
+    assert len(overview["theory_subjects"]) > 0
+    assert "Year 2" in overview["sections_by_year"]
+    assert len(overview["invigilator_pool"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_get_faculty_schedule_summary(async_db_session):
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    summary = await SubstituteDispatcher.get_faculty_schedule_summary(
+        db=async_db_session,
+        faculty_name="Dr. Arnab De",
+        version_id=46
+    )
+    assert summary["faculty_name"] == "Dr. Arnab De"
+    assert summary["total_slots"] > 0
+    assert len(summary["slots"]) > 0
+    assert "day" in summary["slots"][0]
+    assert "period" in summary["slots"][0]
+    assert "subject" in summary["slots"][0]
+
