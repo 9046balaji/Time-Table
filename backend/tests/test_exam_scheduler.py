@@ -57,12 +57,18 @@ def test_audit_exam_timetable_detects_clashes():
 
 @pytest.mark.asyncio
 async def test_get_exam_overview(async_db_session):
+    from app.models.subject import Subject
+    sub1 = Subject(code="CS201", full_name="Data Structures", is_lab=False, dept_id=1)
+    sub2 = Subject(code="CS202", full_name="Operating Systems", is_lab=False, dept_id=1)
+    async_db_session.add_all([sub1, sub2])
+    await async_db_session.commit()
+
     overview = await ExamSchedulerAgent.get_exam_overview(async_db_session)
     assert overview["total_sections"] >= 40
     assert overview["total_students"] > 0
     assert overview["total_faculty_invigilators"] > 0
     assert overview["total_exam_halls"] > 0
-    assert len(overview["theory_subjects"]) > 0
+    assert len(overview["theory_subjects"]) >= 2
     assert "Year 2" in overview["sections_by_year"]
     assert len(overview["invigilator_pool"]) > 0
 

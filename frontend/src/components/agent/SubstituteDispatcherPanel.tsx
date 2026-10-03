@@ -99,7 +99,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       const subs = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
       if (subs.length > 0) {
         setSubjectList(subs);
-        if (!subject) setSubject(subs[0].code || 'DS');
+        if (!subject) setSubject(subs[0].code || subs[0].name || '');
       }
     }).catch(() => {
       fetch(`${apiBase}/api/v1/configure/subjects`)
@@ -108,7 +108,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           const subs = Array.isArray(data) ? data : data?.items || [];
           if (subs.length > 0) {
             setSubjectList(subs);
-            if (!subject) setSubject(subs[0].code || 'DS');
+            if (!subject) setSubject(subs[0].code || subs[0].name || '');
           }
         }).catch(() => {});
     });

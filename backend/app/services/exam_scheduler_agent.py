@@ -102,8 +102,39 @@ class ExamSchedulerAgent:
                 if teachers:
                     subject_teachers.setdefault(subj_title, set()).update(teachers)
 
+        # Also query from TimetableEntry in database for actual assigned section theory courses
+        from app.models.timetable import TimetableEntry
+        tt_subjs_query = (
+            select(
+                TimetableEntry.section_id,
+                Subject.code,
+                Subject.full_name
+            )
+            .join(Subject, TimetableEntry.subject_id == Subject.id)
+            .where(Subject.is_lab == False)
+            .distinct()
+        )
+        tt_subjs_rows = (await db.execute(tt_subjs_query)).all()
+        for s_id, s_code, s_name in tt_subjs_rows:
+            subj_title = str(s_code or s_name or "").strip()
+            if subj_title and subj_title.upper() not in ["COUNSELLING", "LIBRARY", "SPORTS", "SL/EL", "SL"]:
+                if subj_title not in sec_to_subjs.setdefault(s_id, []):
+                    sec_to_subjs[s_id].append(subj_title)
+
         sec_to_subjs_query = select(Subject.code).where(Subject.is_lab == False).order_by(Subject.id)
-        all_db_theory = [str(c).strip() for c in (await db.execute(sec_to_subjs_query)).scalars().all() if str(c).strip()]
+        all_db_theory = [
+            str(c).strip() for c in (await db.execute(sec_to_subjs_query)).scalars().all()
+            if str(c).strip() and str(c).upper() not in ["COUNSELLING", "LIBRARY", "SPORTS", "SL/EL", "SL"]
+        ]
+        if not all_db_theory:
+            from app.core.seed_cache import get_seed_data
+            seed_entries = get_seed_data().get("entries", [])
+            all_db_theory = list(dict.fromkeys(
+                str(e.get("subject") or "").strip()
+                for e in seed_entries
+                if e.get("subject") and not str(e.get("subject")).endswith("(P)")
+                and str(e.get("subject")).upper() not in ["COUNSELLING", "LIBRARY", "SPORTS", "SL/EL", "SL", "CRT"]
+            ))
 
         # Build Exam Requirements per Section
         exam_tasks = []
@@ -120,7 +151,7 @@ class ExamSchedulerAgent:
                 ]
                 subjs = list(dict.fromkeys(cohort_subjs)) or all_db_theory[:num_days]
             if not subjs:
-                subjs = [f"Subject {i+1}" for i in range(num_days)]
+                subjs = all_db_theory[:num_days]
 
             for idx, subj in enumerate(subjs[:num_days]):
                 exam_tasks.append({
@@ -154,9 +185,16 @@ class ExamSchedulerAgent:
         slot_room_assigned: Set[Tuple[str, str, str]] = set()  # (day, session, room)
         slot_invigilator_assigned: Set[Tuple[str, str, str]] = set()  # (day, session, fac)
 
-        fac_names = [str(f["name"]) for f in all_faculty if len(str(f["name"])) > 3]
+        fac_names = [str(f["name"]) for f in all_faculty if len(str(f["name"]).strip()) > 3]
         if not fac_names:
-            fac_names = ["Dr. S. Srikantha Reddy", "Dr. P. Kalpana", "Dr. K. Srinivas", "Prof. M. Ramesh"]
+            from app.core.seed_cache import get_seed_data
+            seed_entries = get_seed_data().get("entries", [])
+            seed_facs = set()
+            for e in seed_entries:
+                for fn in (e.get("faculty") or []):
+                    if len(str(fn).strip()) > 3:
+                        seed_facs.add(str(fn).strip())
+            fac_names = list(seed_facs)
 
         for task in exam_tasks:
             sec_name: str = str(task["section_name"])
@@ -222,8 +260,8 @@ class ExamSchedulerAgent:
             if not assigned_day:
                 assigned_day = exam_dates[0]
                 assigned_session = "MORNING"
-                allocated_rooms = ["601"]
-                seats_covered = 30
+                allocated_rooms = [usable_rooms[0]["code"]] if usable_rooms else []
+                seats_covered = usable_rooms[0]["exam_capacity"] if usable_rooms else 30
 
             # Allocate Invigilators (EC-04: Non-clashing & Fair rotation, EC-05: Prohibit self-invigilation)
             invigilators = []
@@ -422,41 +460,16 @@ class ExamSchedulerAgent:
         
         subj_stmt = select(Subject).order_by(Subject.code)
         all_subjects_objs = (await db.execute(subj_stmt)).scalars().all()
-        if all_subjects_objs:
-            all_subjects = [
-                {
-                    "id": s.id,
-                    "code": s.code,
-                    "full_name": s.full_name or s.code,
-                    "is_lab": bool(s.is_lab),
-                    "dept_id": s.dept_id
-                }
-                for s in all_subjects_objs
-            ]
-        else:
-            from app.core.seed_cache import get_seed_data
-            seed = get_seed_data()
-            seed_subs = seed.get("subjects", [])
-            if not seed_subs:
-                seen_codes = set()
-                extracted = []
-                for idx, e in enumerate(seed.get("entries", [])):
-                    code = str(e.get("subject") or e.get("subjectCode") or "").strip()
-                    if code and code not in seen_codes:
-                        seen_codes.add(code)
-                        extracted.append({
-                            "id": idx + 1,
-                            "code": code,
-                            "full_name": code,
-                            "is_lab": False,
-                            "dept_id": 1
-                        })
-                seed_subs = extracted or [
-                    {"id": 1, "code": "DS", "full_name": "Data Structures", "is_lab": False, "dept_id": 1},
-                    {"id": 2, "code": "AI", "full_name": "Artificial Intelligence", "is_lab": False, "dept_id": 1},
-                    {"id": 3, "code": "OS", "full_name": "Operating Systems", "is_lab": False, "dept_id": 1},
-                ]
-            all_subjects = seed_subs
+        all_subjects = [
+            {
+                "id": s.id,
+                "code": s.code,
+                "full_name": s.full_name or s.code,
+                "is_lab": bool(s.is_lab),
+                "dept_id": s.dept_id
+            }
+            for s in all_subjects_objs
+        ]
 
         theory_subjects = [
             s for s in all_subjects
