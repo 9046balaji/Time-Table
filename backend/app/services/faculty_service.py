@@ -26,42 +26,45 @@ class FacultyService:
 
         if db is not None:
             try:
-                stmt = select(Faculty)
-                if dept_id:
-                    stmt = stmt.where(Faculty.dept_id == dept_id)
-                if designation:
-                    stmt = stmt.where(Faculty.designation == designation)
-                if cadre:
-                    stmt = stmt.where(Faculty.cadre == cadre)
-                if is_external is not None:
-                    stmt = stmt.where(Faculty.is_external == is_external)
-                if search:
-                    stmt = stmt.where(Faculty.name.ilike(f"%{search}%"))
+                from sqlalchemy import func
+                total_db = (await db.execute(select(func.count(Faculty.id)))).scalar() or 0
+                if total_db > 0:
+                    stmt = select(Faculty)
+                    if dept_id:
+                        stmt = stmt.where(Faculty.dept_id == dept_id)
+                    if designation:
+                        stmt = stmt.where(Faculty.designation == designation)
+                    if cadre:
+                        stmt = stmt.where(Faculty.cadre == cadre)
+                    if is_external is not None:
+                        stmt = stmt.where(Faculty.is_external == is_external)
+                    if search:
+                        stmt = stmt.where(Faculty.name.ilike(f"%{search}%"))
 
-                res = await db.execute(stmt)
-                faculty_members = res.scalars().all()
-                items = [
-                    {
-                        "id": f.id,
-                        "name": f.name,
-                        "employee_id": f.employee_id,
-                        "designation": f.designation,
-                        "cadre": f.cadre,
-                        "admin_role": f.admin_role,
-                        "relief_hours": f.relief_hours,
-                        "max_hours": f.max_hours_per_week,
-                        "is_external": f.is_external,
-                        "hours_this_week": getattr(f, "hours_this_week", 0),
-                        "dept_id": f.dept_id,
-                    }
-                    for f in faculty_members
-                ]
-                result = {"total": len(items), "count": len(items), "items": items}
-                try:
-                    await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600)
-                except Exception:
-                    pass
-                return result
+                    res = await db.execute(stmt)
+                    faculty_members = res.scalars().all()
+                    items = [
+                        {
+                            "id": f.id,
+                            "name": f.name,
+                            "employee_id": f.employee_id,
+                            "designation": f.designation,
+                            "cadre": f.cadre,
+                            "admin_role": f.admin_role,
+                            "relief_hours": f.relief_hours,
+                            "max_hours": f.max_hours_per_week,
+                            "is_external": f.is_external,
+                            "hours_this_week": getattr(f, "hours_this_week", 0),
+                            "dept_id": f.dept_id,
+                        }
+                        for f in faculty_members
+                    ]
+                    result = {"total": len(items), "count": len(items), "items": items}
+                    try:
+                        await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600)
+                    except Exception:
+                        pass
+                    return result
             except Exception:
                 pass
 

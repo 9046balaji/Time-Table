@@ -726,9 +726,13 @@ class CPSATSolver:
         # Micro-Pattern 3 / SC-04: Base-level Theory & Tutorial Spreading
         # Prevents same-day clustering of lecture + tutorial for the same core course (e.g. DL and DL(T))
         for (s_id, base_code, day), base_theory_vars in vars_by_sec_base_sub_day.items():
+            if not base_code:
+                continue
             is_self_d = any(k in base_code for k in ("SL", "LIB", "CRT", "PROJECT", "IDP", "OE", "MINOR", "HONOR"))
             if not is_self_d and len(base_theory_vars) > 1:
-                model.add(sum(base_theory_vars) <= 1)
+                slack = model.new_int_var(0, len(base_theory_vars), f"sec_base_sub_slack_{s_id}_{day}")
+                model.add(sum(base_theory_vars) <= 1 + slack)
+                obj_terms.append(slack * 25)
 
         # Cap self-directed subjects (SL, LIB) to at most 2 slots per day per section
         for (s_id, sub_id, day), sd_vars in vars_by_sec_self_directed_day.items():

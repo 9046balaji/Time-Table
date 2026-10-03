@@ -51,29 +51,33 @@ class SectionService:
         items: List[Dict[str, Any]] = []
         if db is not None:
             try:
-                stmt = select(Section).options(selectinload(Section.branch)).order_by(Section.name)
-                if is_active is not None:
-                    stmt = stmt.where(Section.is_active == is_active)
-                res = await db.execute(stmt)
-                db_sections = res.scalars().all()
-                for s in db_sections:
-                    s_name = s.name or ""
-                    b_code = s.branch.code if s.branch else ("CSBS" if "CSBS" in s_name else ("IOT" if "IOT" in s_name else ("DS" if "DS" in s_name else ("CS" if "CS" in s_name else "AIML"))))
-                    y_num = getattr(s, "year_level", 2) or 2
+                from sqlalchemy import func
+                total_db = (await db.execute(select(func.count(Section.id)))).scalar() or 0
+                if total_db > 0:
+                    stmt = select(Section).options(selectinload(Section.branch)).order_by(Section.name)
+                    if is_active is not None:
+                        stmt = stmt.where(Section.is_active == is_active)
+                    res = await db.execute(stmt)
+                    db_sections = res.scalars().all()
+                    for s in db_sections:
+                        s_name = s.name or ""
+                        b_code = s.branch.code if s.branch else ("CSBS" if "CSBS" in s_name else ("IOT" if "IOT" in s_name else ("DS" if "DS" in s_name else ("CS" if "CS" in s_name else "AIML"))))
+                        y_num = getattr(s, "year_level", 2) or 2
 
-                    items.append({
-                        "id": s.id,
-                        "name": s.name,
-                        "label": getattr(s, "label", "A"),
-                        "branch": b_code,
-                        "year": y_num,
-                        "year_level": f"{y_num}nd Year" if y_num == 2 else (f"{y_num}rd Year" if y_num == 3 else f"{y_num}th Year"),
-                        "strength": getattr(s, "strength", 60),
-                        "is_active": getattr(s, "is_active", True)
-                    })
+                        items.append({
+                            "id": s.id,
+                            "name": s.name,
+                            "label": getattr(s, "label", "A"),
+                            "branch": b_code,
+                            "year": y_num,
+                            "year_level": f"{y_num}nd Year" if y_num == 2 else (f"{y_num}rd Year" if y_num == 3 else f"{y_num}th Year"),
+                            "strength": getattr(s, "strength", 60),
+                            "is_active": getattr(s, "is_active", True)
+                        })
+                else:
+                    items = cls._get_seed_sections()
             except Exception as ex:
-                import logging
-                logging.getLogger(__name__).warning("[SectionService DB Warning] %s", ex)
+                items = cls._get_seed_sections()
         else:
             items = cls._get_seed_sections()
 

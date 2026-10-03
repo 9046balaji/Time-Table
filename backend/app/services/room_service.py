@@ -48,35 +48,42 @@ class RoomService:
         items: List[Dict[str, Any]] = []
         if db is not None:
             try:
-                stmt = select(Room)
-                if type_filter:
-                    stmt = stmt.where(Room.room_type == type_filter)
-                if block:
-                    stmt = stmt.where(Room.block == block)
-                if gpu_capable is not None:
-                    stmt = stmt.where(Room.gpu_capable == gpu_capable)
-                if is_available is not None:
-                    stmt = stmt.where(Room.is_available == is_available)
-                res = await db.execute(stmt)
-                db_rooms = res.scalars().all()
-                items = [
-                    {
-                        "id": r.id,
-                        "code": r.code,
-                        "type": r.room_type,
-                        "room_type": r.room_type,
-                        "capacity": r.capacity,
-                        "floor": r.floor,
-                        "block": r.block,
-                        "gpu_capable": r.gpu_capable,
-                        "is_available": r.is_available,
-                    }
-                    for r in db_rooms
-                ]
+                from sqlalchemy import func
+                total_db = (await db.execute(select(func.count(Room.id)))).scalar() or 0
+                if total_db > 0:
+                    stmt = select(Room)
+                    if type_filter:
+                        stmt = stmt.where(Room.room_type == type_filter)
+                    if block:
+                        stmt = stmt.where(Room.block == block)
+                    if gpu_capable is not None:
+                        stmt = stmt.where(Room.gpu_capable == gpu_capable)
+                    if is_available is not None:
+                        stmt = stmt.where(Room.is_available == is_available)
+                    res = await db.execute(stmt)
+                    db_rooms = res.scalars().all()
+                    items = [
+                        {
+                            "id": r.id,
+                            "code": r.code,
+                            "type": r.room_type,
+                            "room_type": r.room_type,
+                            "capacity": r.capacity,
+                            "floor": r.floor,
+                            "block": r.block,
+                            "gpu_capable": r.gpu_capable,
+                            "is_available": r.is_available,
+                        }
+                        for r in db_rooms
+                    ]
+                else:
+                    items = cls._get_seed_rooms()
             except Exception as ex:
-                print(f"[RoomService Warning] DB fetch error: {ex}")
+                items = cls._get_seed_rooms()
         else:
             items = cls._get_seed_rooms()
+
+        if db is None or total_db == 0:
             if type_filter:
                 items = [r for r in items if r.get("type") == type_filter or r.get("room_type") == type_filter]
             if block:

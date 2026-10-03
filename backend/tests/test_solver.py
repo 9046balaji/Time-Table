@@ -43,7 +43,7 @@ def test_cp_sat_solver_basic():
         {"id": 16, "day": "TUE", "period": 8, "is_blocked": False},
     ]
 
-    solver = CPSATSolver(config=SolverConfig(timeout_seconds=10))
+    solver = CPSATSolver(config=SolverConfig(timeout_seconds=10, use_hierarchical=False))
     result = solver.solve(sections, section_subjects, rooms, time_slots)
 
     print("\n--- CP-SAT Solver Test Result ---")
