@@ -271,16 +271,16 @@ export default function SchedulePage() {
     }).catch(() => setSubjectList([]));
   }, [urlVersionId]);
 
-  // Fetch full timetable slots for selected version so all views have complete data
+  // Fetch full timetable slots for selected version so ALL views (faculty, inspector, compare) have complete data
+  // This fires immediately when versionId resolves — not deferred behind mode changes
   useEffect(() => {
-    if (selectedVersionId && selectedVersionId > 0) {
-      timetableApi.getTimetable(selectedVersionId, 'ALL')
-        .then((res) => {
-          const rawSlots = res.data.slots || res.data.entries || (Array.isArray(res.data) ? res.data : []);
-          setAllVersionSlots(rawSlots);
-        })
-        .catch(() => setAllVersionSlots([]));
-    }
+    if (!selectedVersionId || selectedVersionId <= 0) return;
+    timetableApi.getTimetable(selectedVersionId, 'ALL')
+      .then((res) => {
+        const rawSlots = res.data.entries || res.data.slots || (Array.isArray(res.data) ? res.data : []);
+        setAllVersionSlots(rawSlots);
+      })
+      .catch(() => setAllVersionSlots([]));
   }, [selectedVersionId]);
 
   // Filtered & Sorted Sections List — 100% DB driven, no hardcoded fallback
@@ -403,22 +403,22 @@ export default function SchedulePage() {
     }
   }, [compareSection, selectedVersionId, mode]);
 
-  // Fetch faculty timetable slots
+  // Fetch faculty timetable slots — pre-fetched on facultyId/versionId change regardless of mode
+  // so data is ready instantly when user switches to faculty view
   useEffect(() => {
     if (!selectedVersionId || selectedVersionId <= 0) return;
-    if (mode === 'faculty' && selectedFacultyId) {
-      setLoadingFacultyTimetable(true);
-      timetableApi.getFacultyTimetable(selectedFacultyId, selectedVersionId)
-        .then((res) => {
-          setFacultyTimetableData(res.data);
-        })
-        .catch((err) => {
-          console.error("Failed to load faculty timetable:", err);
-          setFacultyTimetableData(null);
-        })
-        .finally(() => setLoadingFacultyTimetable(false));
-    }
-  }, [selectedFacultyId, selectedVersionId, mode]);
+    if (!selectedFacultyId) return;
+    setLoadingFacultyTimetable(true);
+    timetableApi.getFacultyTimetable(selectedFacultyId, selectedVersionId)
+      .then((res) => {
+        setFacultyTimetableData(res.data);
+      })
+      .catch((err) => {
+        console.error("Failed to load faculty timetable:", err);
+        setFacultyTimetableData(null);
+      })
+      .finally(() => setLoadingFacultyTimetable(false));
+  }, [selectedFacultyId, selectedVersionId]);
 
   // Drag-and-Drop Slot Swap Handler with Live Pre-Validation & Optimistic Rollback
   const handleSlotSwap = async (draggedEntryId: string, targetDay: string, targetPeriod: number) => {
@@ -549,11 +549,9 @@ export default function SchedulePage() {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // Free Slot & Room Inspector Calculation - only computed when inspector is open or active
+  // Free Slot & Room Inspector Calculation — computed eagerly whenever data or filters change
+  // Previously gated behind isInspectorOpen which caused empty results on first open
   const freeRoomsAndFaculty = useMemo(() => {
-    if (!isInspectorOpen && mode !== 'inspector') {
-      return { vacantRooms: [], availableFaculty: [], occupiedRoomsCount: 0 };
-    }
     return computeFreeRoomsAndFaculty({
       allVersionSlots,
       cohortAllSlots,
@@ -564,7 +562,7 @@ export default function SchedulePage() {
       inspectorSearchQuery,
       inspectorRoomTypeFilter,
     });
-  }, [isInspectorOpen, mode, allVersionSlots, cohortAllSlots, inspectDay, inspectPeriod, roomList, facultyList, inspectorSearchQuery, inspectorRoomTypeFilter]);
+  }, [allVersionSlots, cohortAllSlots, inspectDay, inspectPeriod, roomList, facultyList, inspectorSearchQuery, inspectorRoomTypeFilter]);
 
   // Sorted & Filtered Faculty List for Faculty Schedules View
   const processedFacultyList = useMemo(() => {
