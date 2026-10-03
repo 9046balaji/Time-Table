@@ -1,13 +1,15 @@
 import logging
+import re
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func, or_
 from sqlalchemy.orm import selectinload
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.models.section import Section
 from app.models.faculty import Faculty
 from app.core.redis_cache import RedisCacheManager
+from app.core.datetime_utils import format_indian_12h
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +21,6 @@ class TimetableService:
         if db is None:
             return None
         try:
-            from sqlalchemy import or_, func
             v_id_int = int(version_id) if str(version_id).isdigit() else None
 
             # 1. If exact primary key ID passed, verify if it has entries
@@ -111,8 +112,6 @@ class TimetableService:
         section_timestamps: Dict[str, str] = {}
         if db is not None and actual_v_id is not None:
             try:
-                from app.models.timetable import TimetableVersion
-                from app.core.datetime_utils import format_indian_12h
                 v_res = await db.execute(select(TimetableVersion).where(TimetableVersion.id == actual_v_id))
                 v_obj = v_res.scalar_one_or_none()
 
@@ -183,8 +182,6 @@ class TimetableService:
             should_seed = db is None
             if db is not None:
                 try:
-                    from sqlalchemy import func
-                    from app.models.timetable import TimetableEntry
                     total_db_entries = (await db.execute(select(func.count(TimetableEntry.id)))).scalar() or 0
                     if total_db_entries == 0:
                         should_seed = True
@@ -195,7 +192,6 @@ class TimetableService:
                 seed = get_seed_data()
                 result = list(seed.get("entries", []))
 
-        from app.core.datetime_utils import format_indian_12h
         created_at_ist = format_indian_12h(getattr(v_obj, "created_at", None)) if v_obj else None
         updated_at_ist = format_indian_12h(getattr(v_obj, "updated_at", None)) if v_obj else None
         version_label = getattr(v_obj, "version_label", f"V{target_vid}")

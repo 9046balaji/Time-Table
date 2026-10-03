@@ -194,9 +194,12 @@ export default function SchedulePage() {
 
         const branch = activeName.includes('AIML') ? 'AIML' :
           activeName.includes('CSBS') ? 'CSBS' :
+          activeName.includes('BS(DS)') ? 'BS(DS)' :
+          activeName.includes('MSC(DS)') ? 'MSC(DS)' :
+          activeName.includes('MTECH') ? 'MTECH' :
           activeName.includes('DS') ? 'DS' :
           activeName.includes('IOT') ? 'IOT' : 'CS';
-        const year = activeName.startsWith('II ') ? 'II' : activeName.startsWith('III ') ? 'III' : 'IV';
+        const year = activeName.startsWith('I ') ? 'I' : activeName.startsWith('II ') ? 'II' : activeName.startsWith('III ') ? 'III' : 'IV';
         setSelectedCohort(`${year}_${branch}`);
       }
     }).catch(() => {
@@ -288,27 +291,35 @@ export default function SchedulePage() {
     let filtered = rawList.filter((s) => {
       const sName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
       
-      let sYear = typeof s === 'object' && (s.year_level || s.year || s.label) ? String(s.year_level || s.year || s.label) : "";
-      if (!sYear || sYear === "undefined") {
-        if (sName.includes("II ") || sName.startsWith("II")) sYear = "II";
-        else if (sName.includes("III ") || sName.startsWith("III")) sYear = "III";
-        else if (sName.includes("IV ") || sName.startsWith("IV")) sYear = "IV";
-        else sYear = "II";
-      } else if (sYear === "2") sYear = "II";
-      else if (sYear === "3") sYear = "III";
-      else if (sYear === "4") sYear = "IV";
+      const rawYear = typeof s === 'object' && s.year ? String(s.year) : "";
+      const rawLevel = typeof s === 'object' && s.year_level ? String(s.year_level) : "";
+      let sYear = "";
+      if (rawYear === "1" || rawLevel.includes("1") || sName.startsWith("I ") || sName.startsWith("I-")) {
+        sYear = "I";
+      } else if (rawYear === "2" || rawLevel.includes("2") || sName.startsWith("II ") || sName.startsWith("II-")) {
+        sYear = "II";
+      } else if (rawYear === "3" || rawLevel.includes("3") || sName.startsWith("III ") || sName.startsWith("III-")) {
+        sYear = "III";
+      } else if (rawYear === "4" || rawLevel.includes("4") || sName.startsWith("IV ") || sName.startsWith("IV-")) {
+        sYear = "IV";
+      } else {
+        sYear = "II";
+      }
 
-      let sBranch = typeof s === 'object' && s.branch ? String(s.branch) : "";
-      if (!sBranch || sBranch === "undefined") {
+      let sBranch = typeof s === 'object' && s.branch ? String(s.branch).toUpperCase() : "";
+      if (!sBranch || sBranch === "UNDEFINED") {
         if (sName.includes("AIML")) sBranch = "AIML";
         else if (sName.includes("CSBS")) sBranch = "CSBS";
-        else if (sName.includes("CS")) sBranch = "CS";
+        else if (sName.includes("BS(DS)") || sName.includes("BS (DS)")) sBranch = "BS(DS)";
+        else if (sName.includes("MSC(DS)") || sName.includes("MSC (DS)")) sBranch = "MSC(DS)";
+        else if (sName.includes("MTECH") || sName.includes("M.TECH")) sBranch = "M.TECH";
         else if (sName.includes("DS")) sBranch = "DS";
         else if (sName.includes("IOT")) sBranch = "IOT";
+        else if (sName.includes("CS")) sBranch = "CS";
         else sBranch = "AIML";
       }
 
-      if (sectionYearFilter !== "ALL" && !sYear.includes(sectionYearFilter) && !sName.includes(sectionYearFilter)) return false;
+      if (sectionYearFilter !== "ALL" && sYear !== sectionYearFilter) return false;
       if (sectionBranchFilter !== "ALL" && !sBranch.includes(sectionBranchFilter) && !sName.includes(sectionBranchFilter)) return false;
       return true;
     });
@@ -598,24 +609,42 @@ export default function SchedulePage() {
       }
     }
   }, [processedFacultyList, selectedFacultyId]);
-  // Instant fallback active entries derived from allVersionSlots if direct fetch is pending or section changed
+  // Active entries filtered strictly to selectedSection with instant fallback to allVersionSlots
   const activeEntries = useMemo(() => {
-    if (entries.length > 0) return entries;
-    if (allVersionSlots.length > 0 && selectedSection) {
-      const targetClean = selectedSection.replace(/[\s\-]/g, '').toUpperCase();
+    if (!selectedSection) return [];
+    const targetClean = selectedSection.replace(/[\s\-]/g, '').toUpperCase();
+
+    // 1. If entries are loaded and match selectedSection
+    const matchingEntries = entries.filter((e) => {
+      const sec = String((e as any).section || e.sectionName || '').replace(/[\s\-]/g, '').toUpperCase();
+      return !sec || sec === targetClean;
+    });
+    if (matchingEntries.length > 0 && (mode !== 'stack' || matchingEntries.length < entries.length)) {
+      return matchingEntries;
+    }
+
+    // 2. Instant slice from pre-fetched allVersionSlots
+    if (allVersionSlots.length > 0) {
       const filtered = allVersionSlots.filter((s: any) => {
         const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
         return sec === targetClean;
       });
       if (filtered.length > 0) return mapRawSlotsToSlotEntries(filtered);
     }
-    return entries;
-  }, [entries, allVersionSlots, selectedSection]);
+    return matchingEntries.length > 0 ? matchingEntries : entries;
+  }, [entries, allVersionSlots, selectedSection, mode]);
 
   const activeCompareEntries = useMemo(() => {
-    if (compareEntries.length > 0) return compareEntries;
-    if (allVersionSlots.length > 0 && compareSection) {
-      const targetClean = compareSection.replace(/[\s\-]/g, '').toUpperCase();
+    if (!compareSection) return [];
+    const targetClean = compareSection.replace(/[\s\-]/g, '').toUpperCase();
+
+    const matching = compareEntries.filter((e) => {
+      const sec = String((e as any).section || e.sectionName || '').replace(/[\s\-]/g, '').toUpperCase();
+      return !sec || sec === targetClean;
+    });
+    if (matching.length > 0) return matching;
+
+    if (allVersionSlots.length > 0) {
       const filtered = allVersionSlots.filter((s: any) => {
         const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
         return sec === targetClean;
@@ -744,16 +773,21 @@ export default function SchedulePage() {
     dbSectionsList.forEach((s: any) => {
       const sName: string = s.name || s.section_name || '';
       const yearLevel: string = s.year_level ? String(s.year_level) : '';
+      const yearNum: string = s.year ? String(s.year) : '';
       const branch: string = s.branch || (
         sName.includes('AIML') ? 'AIML' :
         sName.includes('CSBS') ? 'CSBS' :
-        sName.includes('DS)') ? 'BS(DS)' :
+        sName.includes('BS(DS)') ? 'BS(DS)' :
+        sName.includes('MSC(DS)') ? 'MSC(DS)' :
+        sName.includes('MTECH') ? 'MTECH' :
         sName.includes('DS') ? 'DS' :
         sName.includes('IOT') ? 'IOT' :
         sName.includes('CS') ? 'CS' : 'OTHER'
       );
-      const year: string = yearLevel === '2' ? 'II' : yearLevel === '3' ? 'III' : yearLevel === '4' ? 'IV' :
-        sName.startsWith('II ') ? 'II' : sName.startsWith('III ') ? 'III' : sName.startsWith('IV ') ? 'IV' : 'II';
+      const year: string = (yearNum === '1' || yearLevel.includes('1') || sName.startsWith('I ')) ? 'I' :
+        (yearNum === '2' || yearLevel.includes('2') || sName.startsWith('II ')) ? 'II' :
+        (yearNum === '3' || yearLevel.includes('3') || sName.startsWith('III ')) ? 'III' :
+        (yearNum === '4' || yearLevel.includes('4') || sName.startsWith('IV ')) ? 'IV' : 'II';
       const key = `${year}_${branch}`;
       if (!map[key]) map[key] = [];
       map[key].push(sName);

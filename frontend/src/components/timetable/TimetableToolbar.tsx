@@ -216,6 +216,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                     title="Filter by Academic Year"
                   >
                     <option value="ALL" className="bg-white dark:bg-slate-900">All Years</option>
+                    <option value="I" className="bg-white dark:bg-slate-900">I Year</option>
                     <option value="II" className="bg-white dark:bg-slate-900">II Year</option>
                     <option value="III" className="bg-white dark:bg-slate-900">III Year</option>
                     <option value="IV" className="bg-white dark:bg-slate-900">IV Year</option>
