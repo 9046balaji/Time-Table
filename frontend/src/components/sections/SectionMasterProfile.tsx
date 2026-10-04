@@ -83,7 +83,14 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
     });
   }, [sectionList, searchQuery, yearFilter]);
 
-
+  // Year Level Counts for Quick Filter Badges
+  const yearCounts = useMemo(() => {
+    return {
+      y2: sectionList.filter(s => String(s.year_level || 2) === '2').length,
+      y3: sectionList.filter(s => String(s.year_level || 2) === '3').length,
+      y4: sectionList.filter(s => String(s.year_level || 2) === '4').length,
+    };
+  }, [sectionList]);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -183,7 +190,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
             }`}
           >
-            Year II ({kpiStats.y2Count})
+            Year II ({yearCounts.y2})
           </button>
           <button
             onClick={() => { setYearFilter("3"); setCurrentPage(1); }}
@@ -193,7 +200,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
             }`}
           >
-            Year III ({kpiStats.y3Count})
+            Year III ({yearCounts.y3})
           </button>
           <button
             onClick={() => { setYearFilter("4"); setCurrentPage(1); }}
@@ -203,7 +210,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
             }`}
           >
-            Year IV ({kpiStats.y4Count})
+            Year IV ({yearCounts.y4})
           </button>
         </div>
 
