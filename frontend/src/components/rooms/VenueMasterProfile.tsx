@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { Room } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
-import { VenueCapacityStats } from "./VenueCapacityStats";
 import { VenueDetailModal } from "./VenueDetailModal";
 import { VenueEditModal } from "./VenueEditModal";
 
@@ -92,15 +91,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
     });
   }, [roomList, searchQuery, quickFilter]);
 
-  // Executive KPI Stats
-  const kpiStats = useMemo(() => {
-    const totalVenues = roomList.length;
-    const totalCapacity = roomList.reduce((acc, r) => acc + (r.capacity || 66), 0);
-    const labVenues = roomList.filter(r => r.room_type === 'computer_lab' || r.room_type === 'gpu_lab' || (r as any).type === 'computer_lab').length;
-    const gpuVenues = roomList.filter(r => r.gpu_capable || r.code.includes("AFTF")).length;
-    const classVenues = totalVenues - labVenues;
-    return { totalVenues, totalCapacity, labVenues, gpuVenues, classVenues };
-  }, [roomList]);
+
 
   // Pagination for grid/table
   const [currentPage, setCurrentPage] = useState(1);
@@ -164,10 +155,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
   return (
     <div className="space-y-3.5">
-      {/* 1. EXECUTIVE HERO KPI BANNER */}
-      <VenueCapacityStats stats={kpiStats} />
-
-      {/* 2. HEADER ACTION & SEARCH TOOLBAR */}
+      {/* HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />

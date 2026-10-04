@@ -11,7 +11,6 @@ import {
   List
 } from "lucide-react";
 import { Subject } from "@/lib/types";
-import { CurriculumStats } from "./CurriculumStats";
 import { CurriculumDetailModal } from "./CurriculumDetailModal";
 import { CurriculumEditModal } from "./CurriculumEditModal";
 
@@ -68,15 +67,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
     });
   }, [subjectList, searchQuery, quickFilter]);
 
-  // Executive KPI Stats
-  const kpiStats = useMemo(() => {
-    const totalCourses = subjectList.length;
-    const totalHours = subjectList.reduce((acc, s) => acc + (s.lecture_hours || 0) + (s.tutorial_hours || 0) + (s.lab_hours || 0), 0);
-    const labCourses = subjectList.filter(s => s.is_lab || s.slot_type === 'P' || (s.lab_hours || 0) > 0).length;
-    const gpuCourses = subjectList.filter(s => s.gpu_required).length;
-    const lecCourses = totalCourses - labCourses;
-    return { totalCourses, totalHours, labCourses, gpuCourses, lecCourses };
-  }, [subjectList]);
+
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -140,10 +131,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
 
   return (
     <div className="space-y-3.5">
-      {/* 1. EXECUTIVE HERO KPI BANNER */}
-      <CurriculumStats stats={kpiStats} />
-
-      {/* 2. HEADER ACTION & SEARCH TOOLBAR */}
+      {/* HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
