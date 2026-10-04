@@ -79,9 +79,11 @@ class SolveService:
                 from sqlalchemy import text
 
                 async with AsyncSessionLocal() as session:
-                    # Acquire transaction advisory lock for solver concurrency
+                    # Acquire transaction advisory lock for solver concurrency (PostgreSQL only)
                     try:
-                        await session.execute(text("SELECT pg_advisory_xact_lock(847291);"))
+                        bind = session.get_bind()
+                        if getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+                            await session.execute(text("SELECT pg_advisory_xact_lock(847291);"))
                     except Exception:
                         pass
                     sec_q = await session.execute(select(Section).where(Section.is_active == True))
@@ -361,6 +363,12 @@ class SolveService:
                     except Exception as ex:
                         import logging
                         logging.getLogger(__name__).warning("[SolveService Publish Warning] %s", ex)
+        except asyncio.CancelledError:
+            import logging
+            logging.getLogger(__name__).info("[SolveService] Run %s cancelled during shutdown.", run_id)
+            if run_id in cls._solver_runs_memory:
+                cls._solver_runs_memory[run_id]["status"] = "CANCELLED"
+            raise
         except Exception as err:
             import logging
             logging.getLogger(__name__).exception("[SolveService Error] Execution failed for run %s: %s", run_id, err)

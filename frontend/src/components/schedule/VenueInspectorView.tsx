@@ -66,6 +66,25 @@ export function VenueInspectorView({
   // Selected Room for Weekly Room Schedule Matrix
   const [selectedRoomCode, setSelectedRoomCode] = useState<string>('601');
 
+  // Auto-sync selectedRoomCode when roomList loads if '601' is not in roomList
+  React.useEffect(() => {
+    if (roomList.length > 0) {
+      const exists = roomList.some((rm: any) => {
+        const code = String(rm.code || rm.room_code || rm).trim().toUpperCase();
+        return code === selectedRoomCode.toUpperCase() || code.includes(selectedRoomCode.toUpperCase());
+      });
+      if (!exists) {
+        const firstValid = roomList.find((rm: any) => {
+          const code = String(rm.code || rm.room_code || rm).trim();
+          return code && code !== '--' && code !== '/AL/IL' && code !== 'VIRTUAL_LIBRARY';
+        }) || roomList[0];
+        if (firstValid) {
+          setSelectedRoomCode(String(firstValid.code || firstValid.room_code || firstValid));
+        }
+      }
+    }
+  }, [roomList, selectedRoomCode]);
+
   // Filter & Search states
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'CLASSROOM' | 'LAB' | 'GPU' | 'FACULTY' | 'OCCUPIED'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -84,20 +103,42 @@ export function VenueInspectorView({
     const occRoomsMap = new Map<string, any>();
     const occFacultySet = new Set<string>();
 
+    function cleanCode(code: string) {
+      return String(code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    }
+
     activeSlots.forEach((s) => {
       if (s.day === inspectDay && Number(s.period) === Number(inspectPeriod)) {
-        const rCode = String(s.room || s.room_code || '').trim();
+        const rCode = String(s.room || s.room_code || s.roomCode || '').trim();
         if (rCode && rCode !== 'VIRTUAL_LIBRARY') {
           occRoomsMap.set(rCode.toUpperCase(), s);
+          occRoomsMap.set(cleanCode(rCode), s);
         }
 
-        if (Array.isArray(s.faculty)) {
-          s.faculty.forEach((f: any) => occFacultySet.add(String(f).trim().toLowerCase()));
-        } else if (Array.isArray(s.faculty_names)) {
-          s.faculty_names.forEach((f: any) => occFacultySet.add(String(f).trim().toLowerCase()));
-        } else if (typeof s.faculty === 'string' && s.faculty) {
-          occFacultySet.add(s.faculty.trim().toLowerCase());
-        }
+        const facArr = Array.isArray(s.faculty)
+          ? s.faculty
+          : Array.isArray(s.facultyNames)
+          ? s.facultyNames
+          : Array.isArray(s.faculty_names)
+          ? s.faculty_names
+          : typeof s.faculty === 'string' && s.faculty
+          ? [s.faculty]
+          : typeof s.facultyName === 'string' && s.facultyName
+          ? [s.facultyName]
+          : [];
+
+        facArr.forEach((f: any) => {
+          if (f) {
+            const fStr = String(f).trim().toLowerCase();
+            occFacultySet.add(fStr);
+            occFacultySet.add(fStr.replace(/^(dr|prof|mr|ms|mrs|smt|sri)\.?\s*/i, '').replace(/[^a-z0-9]/g, ' ').trim());
+          }
+        });
+
+        const fids = Array.isArray(s.faculty_ids) ? s.faculty_ids : (s.faculty_id ? [s.faculty_id] : []);
+        fids.forEach((fid: any) => {
+          if (fid) occFacultySet.add(`fid_${fid}`);
+        });
       }
     });
 
@@ -108,18 +149,26 @@ export function VenueInspectorView({
     const occupied: any[] = [];
 
     sourceRooms.forEach((rm) => {
-      const code = String(rm.code || rm.room_code || rm).trim().toUpperCase();
-      if (occRoomsMap.has(code)) {
+      const code = String(rm.code || rm.room_code || rm).trim();
+      const upper = code.toUpperCase();
+      const norm = cleanCode(code);
+      const isOcc = occRoomsMap.has(upper) || occRoomsMap.has(norm);
+      if (isOcc) {
         occupied.push({
           ...rm,
-          slotInfo: occRoomsMap.get(code),
+          slotInfo: occRoomsMap.get(upper) || occRoomsMap.get(norm),
         });
       } else {
         vacant.push(rm);
       }
     });
 
-    const availFac = facultyList.filter((f) => !occFacultySet.has(f.name.trim().toLowerCase()));
+    const availFac = facultyList.filter((f) => {
+      const fName = String(f.name || '').trim().toLowerCase();
+      const fClean = fName.replace(/^(dr|prof|mr|ms|mrs|smt|sri)\.?\s*/i, '').replace(/[^a-z0-9]/g, ' ').trim();
+      const isOcc = occFacultySet.has(fName) || occFacultySet.has(fClean) || (f.id ? occFacultySet.has(`fid_${f.id}`) : false);
+      return !isOcc;
+    });
 
     return {
       vacantRooms: vacant,
@@ -219,9 +268,16 @@ export function VenueInspectorView({
   const roomWeeklyEntries = useMemo((): SlotEntry[] => {
     if (!selectedRoomCode) return [];
     const normalized = selectedRoomCode.trim().toUpperCase();
+    const cleanNorm = normalized.replace(/[^A-Z0-9]/g, '');
+
     const rawRoomSlots = activeSlots.filter((s) => {
-      const r = String(s.room || s.room_code || '').trim().toUpperCase();
-      return r === normalized || r === `ROOM ${normalized}` || r.startsWith(normalized);
+      const r = String(s.room || s.room_code || s.roomCode || '').trim().toUpperCase();
+      if (!r || r === 'VIRTUAL_LIBRARY') return false;
+      if (r === normalized || r === `ROOM ${normalized}`) return true;
+      const cleanR = r.replace(/[^A-Z0-9]/g, '');
+      if (cleanNorm && cleanR === cleanNorm) return true;
+      if (cleanNorm && (cleanR.endsWith(cleanNorm) || cleanNorm.endsWith(cleanR))) return true;
+      return false;
     });
     return mapRawSlotsToSlotEntries(rawRoomSlots);
   }, [selectedRoomCode, activeSlots]);

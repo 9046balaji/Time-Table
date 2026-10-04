@@ -279,6 +279,7 @@ export default function SchedulePage() {
       .then((res) => {
         const rawSlots = res.data.entries || res.data.slots || (Array.isArray(res.data) ? res.data : []);
         setAllVersionSlots(rawSlots);
+        setCohortAllSlots((prev) => (prev.length === 0 ? rawSlots : prev));
       })
       .catch(() => setAllVersionSlots([]));
   }, [selectedVersionId]);

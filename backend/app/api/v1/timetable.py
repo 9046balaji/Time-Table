@@ -74,6 +74,7 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/version/{version_id}", response_model=Dict[str, Any])
+@router.get("/{version_id:int}", response_model=Dict[str, Any])
 async def get_version_timetable(
     version_id: int = 5,
     section_name: Optional[str] = Query(None),

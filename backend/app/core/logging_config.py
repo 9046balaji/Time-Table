@@ -130,7 +130,10 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
             return _CURRENT_LOG_FILE
 
         log_dir = get_log_dir()
-        log_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
 
         # Cleanup old logs beyond retention threshold
         cleanup_old_logs(log_dir, max_files=50, prefix="backend_")

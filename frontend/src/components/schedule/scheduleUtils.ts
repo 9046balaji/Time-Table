@@ -140,25 +140,44 @@ export function getFacultyGridEntries(
   activeFacultyObject: Faculty | null,
   cohortAllSlots: any[]
 ): SlotEntry[] {
-  // Primary: use entries/slots from direct faculty API response
-  let raw = facultyTimetableData?.entries || facultyTimetableData?.slots || [];
-
-  // Fallback: filter from allVersionSlots by faculty name/id match
-  if ((!raw || raw.length === 0) && activeFacultyObject && cohortAllSlots.length > 0) {
-    const facNameClean = activeFacultyObject.name
+  function normalizeFacName(name: string): string {
+    if (!name) return '';
+    return name
       .replace(/^(Dr|Prof|Mr|Ms|Mrs|Smt|Sri|DR|PROF|MR|MS|MRS|SMT|SRI)\.?\s*/i, '')
+      .replace(/[^a-zA-Z0-9]/g, ' ')
       .trim()
       .toLowerCase();
-    const tokens = facNameClean.split(/[\s\.\-_,]+/).filter((t: string) => t.length >= 3);
+  }
+
+  // Primary: use entries/slots from direct faculty API response (only if matching selected faculty)
+  let raw: any[] = [];
+  if (facultyTimetableData) {
+    const dataFacId = facultyTimetableData.faculty_id;
+    const isMatchingFac = !dataFacId || !activeFacultyObject?.id || String(dataFacId) === String(activeFacultyObject.id);
+    if (isMatchingFac) {
+      raw = facultyTimetableData.entries || facultyTimetableData.slots || [];
+    }
+  }
+
+  // Fallback: filter from allVersionSlots / cohortAllSlots by faculty ID, name, or raw_subject_text
+  if ((!raw || raw.length === 0) && activeFacultyObject && cohortAllSlots.length > 0) {
+    const targetClean = normalizeFacName(activeFacultyObject.name);
+    const targetToks = targetClean.split(/\s+/).filter((t: string) => t.length >= 2);
 
     raw = cohortAllSlots.filter((s: any) => {
-      // Match by faculty ID first (most reliable)
+      // 1. Match by faculty ID (most reliable)
       if (activeFacultyObject.id) {
-        if (Array.isArray(s.faculty_ids) && s.faculty_ids.includes(activeFacultyObject.id)) return true;
-        if (s.faculty_id === activeFacultyObject.id) return true;
+        const sFids = Array.isArray(s.faculty_ids)
+          ? s.faculty_ids
+          : s.faculty_id
+          ? [s.faculty_id]
+          : [];
+        if (sFids.some((fid: any) => String(fid) === String(activeFacultyObject.id))) {
+          return true;
+        }
       }
 
-      // Match by faculty name — backend returns faculty as string[] in 'faculty' or 'facultyNames' field
+      // 2. Match by faculty name list
       const rawFacList: string[] = Array.isArray(s.faculty)
         ? s.faculty
         : Array.isArray(s.facultyNames)
@@ -171,10 +190,28 @@ export function getFacultyGridEntries(
         ? [s.facultyName]
         : [];
 
-      const combinedFac = rawFacList.map((f: any) => String(f).toLowerCase()).join(' ');
-      if (!combinedFac) return false;
-      if (combinedFac.includes(facNameClean) || facNameClean.includes(combinedFac)) return true;
-      return tokens.some((t: string) => combinedFac.includes(t));
+      const isNameMatch = rawFacList.some((fn: string) => {
+        const fnClean = normalizeFacName(fn);
+        if (!fnClean || !targetClean) return false;
+        if (fnClean === targetClean || fnClean.includes(targetClean) || targetClean.includes(fnClean)) return true;
+        const fnToks = new Set(fnClean.split(/\s+/).filter((t: string) => t.length >= 2));
+        const common = targetToks.filter((t: string) => fnToks.has(t));
+        const longCommon = common.filter((t: string) => t.length >= 3);
+        if (longCommon.length >= 1 && (common.length >= Math.max(1, targetToks.length - 1) || common.length >= Math.max(1, fnToks.size - 1))) {
+          return true;
+        }
+        return false;
+      });
+      if (isNameMatch) return true;
+
+      // 3. Match if faculty name is embedded in raw_subject_text or subject
+      const rawSubj = String(s.raw_subject_text || s.subject || '');
+      if (rawSubj && targetClean) {
+        const subjNorm = normalizeFacName(rawSubj);
+        if (subjNorm.includes(targetClean)) return true;
+      }
+
+      return false;
     });
   }
 
@@ -195,7 +232,7 @@ export function getFacultyGridEntries(
       roomCode: roomStr,
       sectionName: secStr,
       subjectType: subType,
-      spanPeriods,
+      spanPeriods: Number(e.span_periods || e.spanPeriods || spanPeriods) || 1,
       facultyName: facNameStr,
       facultyNames: Array.isArray(e.faculty) ? e.faculty : (Array.isArray(e.facultyNames) ? e.facultyNames : [facNameStr]),
       hasClash: Boolean(e.has_clash || e.hasClash),
@@ -297,13 +334,31 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
   const occupiedRooms = new Set<string>();
   const occupiedFaculty = new Set<string>();
 
+  function normalizeRoomCode(r: string): string {
+    return String(r || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  }
+
+  function normalizeFacultyName(name: string): string {
+    if (!name) return '';
+    return name
+      .replace(/^(Dr|Prof|Mr|Ms|Mrs|Smt|Sri|DR|PROF|MR|MS|MRS|SMT|SRI)\.?\s*/i, '')
+      .replace(/[^a-zA-Z0-9]/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
   const slotsToCheck = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
 
   slotsToCheck.forEach((s) => {
     if (s.day === inspectDay && Number(s.period) === Number(inspectPeriod)) {
       // room field — backend returns 'room' or 'roomCode' or 'room_code'
       const roomVal = s.room || s.roomCode || s.room_code;
-      if (roomVal) occupiedRooms.add(String(roomVal));
+      if (roomVal) {
+        const rStr = String(roomVal).trim();
+        occupiedRooms.add(rStr.toUpperCase());
+        occupiedRooms.add(normalizeRoomCode(rStr));
+      }
+
       // faculty field — backend returns 'faculty' as string[] or 'facultyNames' or 'facultyName'
       const facArr: string[] = Array.isArray(s.faculty)
         ? s.faculty
@@ -313,19 +368,40 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
         ? s.faculty_names
         : typeof s.facultyName === 'string' && s.facultyName
         ? [s.facultyName]
+        : typeof s.faculty === 'string' && s.faculty
+        ? [s.faculty]
         : [];
-      facArr.forEach((f: any) => { if (f) occupiedFaculty.add(String(f)); });
+
+      facArr.forEach((f: any) => {
+        if (f) {
+          const fStr = String(f).trim();
+          occupiedFaculty.add(fStr.toLowerCase());
+          occupiedFaculty.add(normalizeFacultyName(fStr));
+        }
+      });
+
+      // Also record faculty IDs if present
+      const fids = Array.isArray(s.faculty_ids) ? s.faculty_ids : (s.faculty_id ? [s.faculty_id] : []);
+      fids.forEach((fid: any) => {
+        if (fid) occupiedFaculty.add(`fid_${fid}`);
+      });
     }
   });
 
   const sourceRooms = roomList;
 
   let baseVacant = sourceRooms.filter((rm: any) => {
-    const code = String(rm.code || rm.room_code || rm);
-    return !occupiedRooms.has(code);
+    const code = String(rm.code || rm.room_code || rm).trim();
+    const isOccupied = occupiedRooms.has(code.toUpperCase()) || occupiedRooms.has(normalizeRoomCode(code));
+    return !isOccupied;
   });
 
-  const baseFaculty = facultyList.filter((f) => !occupiedFaculty.has(f.name));
+  const baseFaculty = facultyList.filter((f) => {
+    const fName = String(f.name || '').trim();
+    const isNameOcc = occupiedFaculty.has(fName.toLowerCase()) || occupiedFaculty.has(normalizeFacultyName(fName));
+    const isIdOcc = f.id ? occupiedFaculty.has(`fid_${f.id}`) : false;
+    return !isNameOcc && !isIdOcc;
+  });
 
   // Room type filter
   if (inspectorRoomTypeFilter !== 'ALL') {

@@ -64,7 +64,18 @@ async def test_backend_logging_initialization(tmp_path, monkeypatch):
 def test_docker_session_logger_naming(tmp_path):
     """Verify Docker session logger generates 12-hour separated timestamp filenames and captures logs."""
     import re
-    from start import UnifiedSessionLogger
+    try:
+        from start import UnifiedSessionLogger
+    except ImportError:
+        for parent in Path(__file__).resolve().parents:
+            if (parent / "start.py").exists():
+                sys.path.insert(0, str(parent))
+                break
+        try:
+            from start import UnifiedSessionLogger
+        except ImportError:
+            pytest.skip("start.py is only present in root workspace; skipping in container environment.")
+
     d_logger = UnifiedSessionLogger(tmp_path, session_name="docker")
     filename_pattern = r"^docker_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-(AM|PM)\.log$"
     assert re.match(filename_pattern, d_logger.session_file.name), f"Filename {d_logger.session_file.name} does not match {filename_pattern}"

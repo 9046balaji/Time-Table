@@ -170,6 +170,7 @@ class TimetableService:
                         "faculty": fac_names,
                         "facultyNames": fac_names,
                         "facultyName": primary_fac,
+                        "faculty_ids": e.faculty_ids if isinstance(e.faculty_ids, list) else ([e.faculty_ids] if e.faculty_ids else []),
                         "entry_type": e.entry_type or "L",
                         "span_periods": e.span_periods or 1,
                         "created_at_ist": c_ist
@@ -241,11 +242,12 @@ class TimetableService:
         version_id: int = 5
     ) -> Dict[str, Any]:
         """Fetch weekly teaching schedule specifically for a single faculty member."""
+        actual_v_id = await TimetableService._resolve_version_id(db, version_id) if db else version_id
+        target_vid = actual_v_id or version_id or 5
+
         result = []
         target_name = faculty_name or ""
         fac_obj = None
-
-        import re
 
         def normalize_name(name: str) -> str:
             if not name:
@@ -273,35 +275,7 @@ class TimetableService:
                 return True
             return False
 
-        # Fast L1 Cache check: Slice from full cached version if available
-        full_cached = await RedisCacheManager.get_version_timetable(version_id)
-        if full_cached and full_cached.get("entries"):
-            if not target_name and faculty_id and db is not None:
-                try:
-                    fac_res = await db.execute(select(Faculty).where(Faculty.id == faculty_id))
-                    fac_obj = fac_res.scalar_one_or_none()
-                    if fac_obj:
-                        target_name = fac_obj.name
-                except Exception:
-                    pass
-            if target_name:
-                for e in full_cached["entries"]:
-                    fac_names = e.get("faculty") or []
-                    if isinstance(fac_names, str):
-                        fac_names = [fac_names]
-                    if any(is_fac_match(target_name, fn) for fn in fac_names):
-                        result.append(e)
-                if result:
-                    return {
-                        "faculty_id": faculty_id,
-                        "faculty_name": target_name,
-                        "version_id": version_id,
-                        "count": len(result),
-                        "entries": result,
-                        "slots": result
-                    }
-
-        actual_v_id = await TimetableService._resolve_version_id(db, version_id)
+        # Resolve faculty object & name from DB if needed
         if db is not None:
             try:
                 if faculty_id and not target_name:
@@ -309,61 +283,117 @@ class TimetableService:
                     fac_obj = fac_res.scalar_one_or_none()
                     if fac_obj:
                         target_name = fac_obj.name
+                elif target_name and not faculty_id:
+                    fac_res = await db.execute(select(Faculty).where(Faculty.name.ilike(f"%{target_name}%")))
+                    fac_obj = fac_res.scalars().first()
+                    if fac_obj:
+                        faculty_id = fac_obj.id
+            except Exception:
+                pass
 
-                if actual_v_id is not None:
-                    stmt = select(TimetableEntry)\
-                        .options(
-                            selectinload(TimetableEntry.section),
-                            selectinload(TimetableEntry.time_slot),
-                            selectinload(TimetableEntry.room),
-                            selectinload(TimetableEntry.subject),
-                            selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
-                        )\
-                        .where(TimetableEntry.timetable_version_id == actual_v_id)
+        # 1. Fast L1 Cache check: Slice from full cached version if available
+        full_cached = await RedisCacheManager.get_version_timetable(target_vid)
+        if full_cached and full_cached.get("entries"):
+            for e in full_cached["entries"]:
+                e_fids = e.get("faculty_ids") or []
+                match_id = bool(faculty_id and (faculty_id in e_fids or str(faculty_id) in [str(x) for x in e_fids]))
+                fac_names = e.get("faculty") or []
+                if isinstance(fac_names, str):
+                    fac_names = [fac_names]
+                match_name = bool(target_name and (
+                    any(is_fac_match(target_name, fn) for fn in fac_names) or
+                    is_fac_match(target_name, e.get("raw_subject_text", "")) or
+                    is_fac_match(target_name, e.get("subject", ""))
+                ))
+                if match_id or match_name:
+                    result.append(e)
 
-                    res = await db.execute(stmt)
-                    entries = res.scalars().all()
+            if result:
+                max_hours = fac_obj.max_hours_per_week if fac_obj else 16
+                return {
+                    "faculty_id": faculty_id,
+                    "faculty_name": target_name or (fac_obj.name if fac_obj else "Faculty Member"),
+                    "designation": fac_obj.designation if fac_obj else "Assistant Professor",
+                    "max_hours_per_week": max_hours,
+                    "assigned_hours": len(result),
+                    "count": len(result),
+                    "entries": result,
+                    "slots": result
+                }
 
-                    needed_ids = {
-                        fid
-                        for e in entries
-                        for fid in (e.faculty_ids if isinstance(e.faculty_ids, list) else [])
-                    }
-                    faculty_names_by_id: Dict[int, str] = {}
-                    if needed_ids:
-                        fac_res2 = await db.execute(select(Faculty).where(Faculty.id.in_(needed_ids)))
-                        faculty_names_by_id = {f.id: f.name for f in fac_res2.scalars().all()}
+        # 2. Query DB directly with selectinload
+        if db is not None and target_vid is not None:
+            try:
+                stmt = select(TimetableEntry)\
+                    .options(
+                        selectinload(TimetableEntry.section),
+                        selectinload(TimetableEntry.time_slot),
+                        selectinload(TimetableEntry.room),
+                        selectinload(TimetableEntry.subject),
+                        selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
+                    )\
+                    .where(TimetableEntry.timetable_version_id == target_vid)
 
-                    for e in entries:
-                        fac_names = [fa.faculty.name for fa in e.faculty_assignments if fa.faculty]
-                        if not fac_names and e.faculty_ids:
-                            f_ids = e.faculty_ids if isinstance(e.faculty_ids, list) else []
-                            fac_names = [faculty_names_by_id[fid] for fid in f_ids if fid in faculty_names_by_id]
+                res = await db.execute(stmt)
+                entries = res.scalars().all()
 
-                        is_match = (faculty_id and e.faculty_ids and faculty_id in e.faculty_ids) or \
-                                   any(fa.faculty_id == faculty_id for fa in e.faculty_assignments) or \
-                                   any(is_fac_match(target_name, fn) for fn in fac_names)
-                        if is_match:
-                            result.append({
-                                "id": e.id,
-                                "section": e.section.name if e.section else "II AIML-A",
-                                "day": e.time_slot.day if e.time_slot else "MON",
-                                "period": e.time_slot.period if e.time_slot else 1,
-                                "subject": e.subject.code if e.subject else (e.raw_subject_text or ""),
-                                "room": e.room.code if e.room else (e.raw_room_text or ""),
-                                "faculty": fac_names,
-                                "entry_type": e.entry_type or "L"
-                            })
+                needed_ids = {
+                    fid
+                    for e in entries
+                    for fid in (e.faculty_ids if isinstance(e.faculty_ids, list) else [])
+                }
+                faculty_names_by_id: Dict[int, str] = {}
+                if needed_ids:
+                    fac_res2 = await db.execute(select(Faculty).where(Faculty.id.in_(needed_ids)))
+                    faculty_names_by_id = {f.id: f.name for f in fac_res2.scalars().all()}
+
+                for e in entries:
+                    fac_names = [fa.faculty.name for fa in e.faculty_assignments if fa.faculty]
+                    e_fids = e.faculty_ids if isinstance(e.faculty_ids, list) else ([e.faculty_ids] if e.faculty_ids else [])
+                    if not fac_names and e_fids:
+                        fac_names = [faculty_names_by_id[fid] for fid in e_fids if fid in faculty_names_by_id]
+
+                    match_id = bool(faculty_id and (faculty_id in e_fids or str(faculty_id) in [str(x) for x in e_fids]))
+                    match_assign = any(fa.faculty_id == faculty_id for fa in e.faculty_assignments) if faculty_id else False
+                    match_name = bool(target_name and (
+                        any(is_fac_match(target_name, fn) for fn in fac_names) or
+                        is_fac_match(target_name, e.raw_subject_text or "")
+                    ))
+
+                    if match_id or match_assign or match_name:
+                        subj_code = e.subject.code if e.subject else (e.raw_subject_text or "DS")
+                        subj_name = (getattr(e.subject, "full_name", None) or getattr(e.subject, "name", None)) if e.subject else subj_code
+                        room_val = e.room.code if e.room else (e.raw_room_text or "")
+                        primary_fac = fac_names[0] if fac_names else (target_name or "")
+                        sec_name = e.section.name if e.section else ""
+                        c_ist = format_indian_12h(getattr(e, "created_at", None))
+
+                        result.append({
+                            "id": e.id,
+                            "section": sec_name,
+                            "day": e.time_slot.day if e.time_slot else "MON",
+                            "period": e.time_slot.period if e.time_slot else 1,
+                            "subject": subj_code,
+                            "subjectCode": subj_code,
+                            "subjectName": subj_name or subj_code,
+                            "room": room_val,
+                            "roomCode": room_val,
+                            "faculty": fac_names or ([target_name] if target_name else []),
+                            "facultyNames": fac_names or ([target_name] if target_name else []),
+                            "facultyName": primary_fac,
+                            "faculty_ids": e_fids,
+                            "entry_type": e.entry_type or "L",
+                            "span_periods": e.span_periods or 1,
+                            "created_at_ist": c_ist
+                        })
             except Exception as ex:
                 logger.exception("get_faculty_timetable DB read failed for faculty %s: %s", faculty_id or target_name, ex)
 
-        # Fast memory seed cache fallback only if running completely offline or on unseeded DB (e.g. SQLite test session)
+        # 3. Seed cache fallback if totally empty
         if not result:
             should_seed = db is None
             if db is not None:
                 try:
-                    from sqlalchemy import func
-                    from app.models.timetable import TimetableEntry
                     total_db_entries = (await db.execute(select(func.count(TimetableEntry.id)))).scalar() or 0
                     if total_db_entries == 0:
                         should_seed = True
@@ -394,7 +424,8 @@ class TimetableService:
             "max_hours_per_week": max_hours,
             "assigned_hours": assigned_hours,
             "count": len(result),
-            "entries": result
+            "entries": result,
+            "slots": result
         }
 
     @staticmethod
@@ -403,16 +434,34 @@ class TimetableService:
         all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = all_tt.get("entries", [])
         norm_code = room_code.strip().upper()
+
+        def is_room_match(target: str, entry_rm: str) -> bool:
+            if not target or not entry_rm:
+                return False
+            t = target.strip().upper()
+            r = entry_rm.strip().upper()
+            if t == r:
+                return True
+            clean_t = re.sub(r'[^A-Z0-9]', '', t)
+            clean_r = re.sub(r'[^A-Z0-9]', '', r)
+            if clean_t and clean_t == clean_r:
+                return True
+            # Match 601 with NB-601
+            if clean_t and (clean_t.endswith(clean_r) or clean_r.endswith(clean_t)):
+                return True
+            return False
+
         matched = [
             e for e in entries
-            if str(e.get("room", "")).strip().upper() == norm_code
+            if is_room_match(norm_code, str(e.get("room", "") or e.get("roomCode", "")))
         ]
         return {
             "room_code": room_code,
             "occupied_slots": len(matched),
             "total_weekly_slots": 48,
             "utilization_pct": round((len(matched) / 48.0) * 100, 1),
-            "entries": matched
+            "entries": matched,
+            "slots": matched
         }
 
     @staticmethod
