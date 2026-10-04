@@ -12,12 +12,12 @@ permissions:
   security-events: write
 
 env:
-  DOCKERHUB_USER: ${{ secrets['DOCKERHUB_USERNAME'] || secrets['DOCKER_USERNAME'] || github.repository_owner }}
-  DOCKERHUB_PASS: ${{ secrets['DOCKERHUB_TOKEN'] || secrets['DOCKERHUB_PASSWORD'] || secrets['DOCKER_PASSWORD'] }}
+  DOCKERHUB_USER: ${{ secrets['DOCKERHUB_USERNAME'] }}
+  DOCKERHUB_PASS: ${{ secrets['DOCKERHUB_TOKEN'] }}
 
 jobs:
   docker-build-and-push:
-    name: Containerize & Push to Docker Hub
+    name: Containerize & Push Images
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -32,7 +32,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request' && env.DOCKERHUB_PASS != ''
+        if: github.event_name != 'pull_request' && env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != ''
         uses: docker/login-action@v3
         with:
           username: ${{ env.DOCKERHUB_USER }}
@@ -56,10 +56,10 @@ jobs:
           file: backend/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
-            ${{ env.DOCKERHUB_USER }}/smartclass-backend:latest
-            ${{ env.DOCKERHUB_USER }}/smartclass-backend:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/smartclass-backend:latest
             ghcr.io/${{ github.repository_owner }}/smartclass-backend:${{ github.sha }}
+            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-backend:latest', env.DOCKERHUB_USER) || '' }}
+            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-backend:{1}', env.DOCKERHUB_USER, github.sha) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -73,10 +73,10 @@ jobs:
           file: frontend/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
-            ${{ env.DOCKERHUB_USER }}/smartclass-frontend:latest
-            ${{ env.DOCKERHUB_USER }}/smartclass-frontend:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/smartclass-frontend:latest
             ghcr.io/${{ github.repository_owner }}/smartclass-frontend:${{ github.sha }}
+            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-frontend:latest', env.DOCKERHUB_USER) || '' }}
+            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-frontend:{1}', env.DOCKERHUB_USER, github.sha) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -90,10 +90,10 @@ jobs:
           file: Dockerfile.laya
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
-            ${{ env.DOCKERHUB_USER }}/smartclass-laya:latest
-            ${{ env.DOCKERHUB_USER }}/smartclass-laya:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/smartclass-laya:latest
             ghcr.io/${{ github.repository_owner }}/smartclass-laya:${{ github.sha }}
+            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-laya:latest', env.DOCKERHUB_USER) || '' }}
+            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-laya:{1}', env.DOCKERHUB_USER, github.sha) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
