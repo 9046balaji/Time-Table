@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { getSavedState, saveState } from '@/lib/persistence';
+import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
 import {
   Download,
   FileSpreadsheet,
@@ -104,11 +104,11 @@ export default function ExportPage() {
         const vList = Array.isArray(res.data) ? res.data : [];
         setVersions(vList);
         if (vList.length > 0) {
-          const savedVer = getSavedState('vfstr_selected_version', 'version', '');
+          const savedVer = getActiveVersion();
           const matched = savedVer ? vList.find((v: any) => String(v.id) === String(savedVer)) : null;
           const activeVer = matched ? matched.id : vList[0].id;
           setSelectedVersionId(activeVer);
-          saveState('vfstr_selected_version', String(activeVer), 'version');
+          saveActiveVersion(activeVer);
         }
       })
       .catch(() => {
@@ -659,7 +659,11 @@ export default function ExportPage() {
               <span className="text-xs font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">Active Version:</span>
               <select
                 value={selectedVersionId ?? ''}
-                onChange={(e) => setSelectedVersionId(Number(e.target.value))}
+                onChange={(e) => {
+                  const vid = Number(e.target.value);
+                  setSelectedVersionId(vid);
+                  saveActiveVersion(vid);
+                }}
                 className="bg-transparent text-slate-900 dark:text-slate-100 text-xs font-bold focus:outline-none cursor-pointer"
               >
                 {versions.map(v => (

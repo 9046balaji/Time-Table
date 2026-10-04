@@ -28,17 +28,17 @@ import {
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
-import { getSavedState, saveState } from '@/lib/persistence';
+import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
 
 export default function DashboardPage() {
   const [availableVersions, setAvailableVersions] = useState<any[]>([]);
   const [selectedVersion, setSelectedVersionState] = useState<number>(() => {
-    const saved = getSavedState('vfstr_dashboard_version', 'version_id', '');
+    const saved = getActiveVersion('46');
     return saved ? Number(saved) : 46;
   });
   const setSelectedVersion = (v: number) => {
     setSelectedVersionState(v);
-    saveState('vfstr_dashboard_version', String(v), 'version_id');
+    saveActiveVersion(v);
   };
 
   const [stats, setStats] = useState({
@@ -94,10 +94,11 @@ export default function DashboardPage() {
         const vList = Array.isArray(res.data) ? res.data : [];
         setAvailableVersions(vList);
         if (vList.length > 0) {
-          const saved = getSavedState('vfstr_dashboard_version', 'version_id', '');
+          const saved = getActiveVersion();
           const matched = saved ? vList.find((v: any) => String(v.id) === String(saved)) : null;
           const targetId = matched ? matched.id : vList[0].id;
           setSelectedVersionState(targetId);
+          saveActiveVersion(targetId);
         }
       })
       .catch(() => {});
@@ -260,7 +261,7 @@ export default function DashboardPage() {
               {/* Dataset Selector Tabs */}
               <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl shrink-0 overflow-x-auto max-w-full sm:max-w-[320px] scrollbar-none">
                 {availableVersions.length > 0 ? (
-                  availableVersions.slice(0, 4).map(v => {
+                  availableVersions.map(v => {
                     const rawLabel = v.version_label || `V${v.id}`;
                     const displayLabel = rawLabel.length > 12 ? `V${v.id}` : rawLabel;
                     const clashes = v.hard_violations_count ?? 0;

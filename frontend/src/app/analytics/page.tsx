@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { analyticsApi, timetableApi, getApiBaseUrl } from '@/lib/api';
 import { AnalyticsHeader, AnalyticsTab } from '@/components/analytics/AnalyticsHeader';
-import { getSavedState, saveState } from '@/lib/persistence';
+import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
 import { MetricRibbon } from '@/components/analytics/MetricRibbon';
 
 // Space Components
@@ -86,8 +86,11 @@ export default function AnalyticsPage() {
         const data = res?.data;
         if (Array.isArray(data) && data.length > 0) {
           setVersions(data);
-          const active = data.find((v: any) => v.is_active) || data[0];
+          const savedVer = getActiveVersion();
+          const matched = savedVer ? data.find((v: any) => String(v.id) === String(savedVer)) : null;
+          const active = matched || data.find((v: any) => v.is_active) || data[0];
           setSelectedVersionId(active.id);
+          saveActiveVersion(active.id);
         }
       })
       .catch((err: any) => {
@@ -172,7 +175,10 @@ export default function AnalyticsPage() {
         activeTab={activeTab}
         onTabChange={handleTabChange}
         selectedVersionId={selectedVersionId}
-        onVersionChange={(vid) => setSelectedVersionId(vid)}
+        onVersionChange={(vid) => {
+          setSelectedVersionId(vid);
+          saveActiveVersion(vid);
+        }}
         onRefresh={fetchAnalytics}
         loading={loading}
         onExport={handleExport}

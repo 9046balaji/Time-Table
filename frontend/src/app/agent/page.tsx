@@ -8,7 +8,7 @@ import {
   Cpu, Database, Users, Workflow, ChevronUp, ChevronDown
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
-import { getSavedState, saveState } from '@/lib/persistence';
+import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
 import { DecisionTrace } from '@/components/agent/DecisionTrace';
 import { MissionSimulator } from '@/components/agent/MissionSimulator';
 import { DiffView } from '@/components/agent/DiffView';
@@ -101,10 +101,13 @@ export default function AgentConsolePage() {
         if (vRes.ok) {
           const vList = await vRes.json();
           if (Array.isArray(vList) && vList.length > 0) {
+            const savedVer = getActiveVersion();
+            const matched = savedVer ? vList.find((v: any) => String(v.id) === String(savedVer)) : null;
             const sortedBySlots = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
-            const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sortedBySlots[0];
+            const cur = matched || vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sortedBySlots[0];
             vId = cur.id;
             setActiveVersionId(cur.id);
+            saveActiveVersion(cur.id);
           }
         }
       } catch {}

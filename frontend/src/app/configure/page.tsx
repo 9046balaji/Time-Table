@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import {
   Users, GraduationCap, Building2, BookOpen, Plus, Search, Filter,
   Upload, Download, CheckCircle2, AlertCircle, Edit, Trash2, X, Sparkles,
-  Bot, Sliders, Shield, Layers, FileSpreadsheet, Check, Info
+  Bot, Shield, Layers, FileSpreadsheet, Check, Info
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { getSavedState, saveState } from '@/lib/persistence';
@@ -15,7 +15,6 @@ import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile'
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
 import { CurriculumMasterProfile } from '@/components/subjects/CurriculumMasterProfile';
 import { SectionMasterProfile } from '@/components/sections/SectionMasterProfile';
-import { BuildingBlockChart } from '@/components/analytics/BuildingBlockChart';
 
 
 type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections';
@@ -74,8 +73,7 @@ export default function ConfigurePage() {
     }
   }, [urlSearch, urlTab]);
 
-  // Collapsible Analytics State
-  const [showRoomAnalytics, setShowRoomAnalytics] = useState(false);
+
 
   const filteredSections = useMemo(() => {
     return sectionList.filter((s: Section) =>
@@ -255,17 +253,6 @@ export default function ConfigurePage() {
       {/* TAB 2: COMPREHENSIVE VENUE MASTER PROFILER HUB */}
       {activeTab === 'rooms' && (
         <div className="space-y-6">
-          <div className="flex justify-end">
-            <button
-              onClick={() => setShowRoomAnalytics(!showRoomAnalytics)}
-              className="text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:underline inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 transition-colors cursor-pointer"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              {showRoomAnalytics ? "Hide Building Capacity Analytics" : "Show Building Capacity Analytics"}
-            </button>
-          </div>
-          {showRoomAnalytics && <BuildingBlockChart />}
-
           <VenueMasterProfile
             roomList={roomList}
             initialSearch={urlSearch && activeTab === 'rooms' ? decodeURIComponent(urlSearch) : undefined}

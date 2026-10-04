@@ -52,7 +52,7 @@ import {
   exportICalFeed,
 } from "@/components/schedule/scheduleUtils";
 
-import { getSavedState, saveState } from "@/lib/persistence";
+import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from "@/lib/persistence";
 
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -93,7 +93,7 @@ export default function SchedulePage() {
 
   const setSelectedVersionId = (vId: number) => {
     setSelectedVersionIdState(vId);
-    saveState('vfstr_selected_version_id', vId, 'version_id');
+    saveActiveVersion(vId);
   };
 
   // Inspector Drawer State (Free Slot / Venue / Faculty Inspector)
@@ -225,14 +225,14 @@ export default function SchedulePage() {
         });
         setVersions(sortedVersions);
 
-        const savedVersionId = getSavedState('vfstr_selected_version_id', 'version_id', '');
+        const savedVersionId = getActiveVersion();
         const targetVId = urlVersionId || savedVersionId;
 
         if (targetVId) {
           const matched = sortedVersions.find((v: any) => String(v.id) === String(targetVId));
           if (matched) {
             setSelectedVersionIdState(matched.id);
-            saveState('vfstr_selected_version_id', matched.id, 'version_id');
+            saveActiveVersion(matched.id);
             return;
           }
         }
@@ -240,7 +240,7 @@ export default function SchedulePage() {
         const v7 = sortedVersions.find((v: any) => v.version_label === 'V7' || v.is_active);
         const defaultVerId = v7 ? v7.id : sortedVersions[0].id;
         setSelectedVersionIdState(defaultVerId);
-        saveState('vfstr_selected_version_id', defaultVerId, 'version_id');
+        saveActiveVersion(defaultVerId);
       })
       .catch(() => {
         setVersions([]);

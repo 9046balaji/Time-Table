@@ -7,6 +7,7 @@ import {
   Calendar, MapPin, Sparkles, RefreshCw, ChevronDown
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
+import { getActiveVersion, saveActiveVersion } from '@/lib/persistence';
 
 type WhatsAppLogEvent = {
   id: string;
@@ -118,9 +119,12 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       timetableApi.getVersions().then((res) => {
         const vList = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
         if (vList.length > 0) {
+          const savedVer = getActiveVersion();
+          const matched = savedVer ? vList.find((v: any) => String(v.id) === String(savedVer)) : null;
           const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
-          const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
+          const cur = matched || vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
           setActiveVersionId(cur.id);
+          saveActiveVersion(cur.id);
         }
       }).catch(() => {});
     }

@@ -44,3 +44,42 @@ export function getSavedState<T extends string = string>(storageKey: string, url
   }
   return fallback;
 }
+
+export const GLOBAL_VERSION_STORAGE_KEY = 'vfstr_active_version';
+
+/**
+ * Saves active selected timetable version globally across Dashboard, Schedule Workbench, Analytics, and Exports.
+ */
+export function saveActiveVersion(versionId: string | number | null | undefined, urlParamKey = 'version_id'): void {
+  if (!versionId) return;
+  const strVal = String(versionId);
+  saveState(GLOBAL_VERSION_STORAGE_KEY, strVal, urlParamKey);
+  saveState('vfstr_dashboard_version', strVal);
+  saveState('vfstr_selected_version_id', strVal);
+  saveState('vfstr_selected_version', strVal);
+  saveState('vfstr_schedule_version', strVal);
+  saveState('vfstr_analytics_version', strVal);
+  saveState('vfstr_export_version', strVal);
+}
+
+/**
+ * Retrieves globally active selected timetable version from URL parameters, localStorage, or fallback.
+ */
+export function getActiveVersion(fallbackId: string | number = ''): string {
+  const primary = getSavedState(GLOBAL_VERSION_STORAGE_KEY, 'version_id', '');
+  if (primary) return primary;
+  const dash = getSavedState('vfstr_dashboard_version', 'version_id', '');
+  if (dash) return dash;
+  const selId = getSavedState('vfstr_selected_version_id', 'version_id', '');
+  if (selId) return selId;
+  const sel = getSavedState('vfstr_selected_version', 'version_id', '');
+  if (sel) return sel;
+  const sch = getSavedState('vfstr_schedule_version', 'version_id', '');
+  if (sch) return sch;
+  const ana = getSavedState('vfstr_analytics_version', 'version_id', '');
+  if (ana) return ana;
+  const exp = getSavedState('vfstr_export_version', 'version_id', '');
+  if (exp) return exp;
+  return String(fallbackId);
+}
+
