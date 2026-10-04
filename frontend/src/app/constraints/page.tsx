@@ -110,9 +110,14 @@ export default function ConstraintsManagementPage() {
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // View Layout: 'grouped' (domain cards) | 'matrix' (compact table) | 'cards' (3-col cards)
-  const [viewMode, setViewModeState] = useState<'grouped' | 'matrix' | 'cards'>(() =>
-    getSavedState<'grouped' | 'matrix' | 'cards'>('vfstr_constraints_view_mode', 'view', 'grouped')
-  );
+  const [viewMode, setViewModeState] = useState<'grouped' | 'matrix' | 'cards'>('grouped');
+  const [isClient, setIsClient] = useState(false);
+
+  useEffect(() => {
+    setIsClient(true);
+    setViewModeState(getSavedState<'grouped' | 'matrix' | 'cards'>('vfstr_constraints_view_mode', 'view', 'grouped'));
+    setSelectedDomainState(getSavedState('vfstr_constraints_domain', 'tab', 'ALL'));
+  }, []);
   const setViewMode = (mode: 'grouped' | 'matrix' | 'cards') => {
     setViewModeState(mode);
     saveState('vfstr_constraints_view_mode', mode, 'view');
@@ -120,9 +125,7 @@ export default function ConstraintsManagementPage() {
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDomain, setSelectedDomainState] = useState<string>(() =>
-    getSavedState('vfstr_constraints_domain', 'tab', 'ALL')
-  );
+  const [selectedDomain, setSelectedDomainState] = useState<string>('ALL');
   const setSelectedDomain = (domain: string) => {
     setSelectedDomainState(domain);
     saveState('vfstr_constraints_domain', domain, 'tab');

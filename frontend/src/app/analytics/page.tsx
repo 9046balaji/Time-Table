@@ -58,8 +58,12 @@ export default function AnalyticsPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const tabParam = (searchParams.get('tab') as AnalyticsTab) || (getSavedState('vfstr_analytics_tab', 'tab', 'overview') as AnalyticsTab) || 'overview';
-  const [activeTab, setActiveTabState] = useState<AnalyticsTab>(tabParam);
+  const [activeTab, setActiveTabState] = useState<AnalyticsTab>('overview');
+
+  useEffect(() => {
+    const tabParam = (searchParams.get('tab') as AnalyticsTab) || (getSavedState('vfstr_analytics_tab', 'tab', 'overview') as AnalyticsTab) || 'overview';
+    setActiveTabState(tabParam);
+  }, [searchParams]);
 
   const setActiveTab = (tab: AnalyticsTab) => {
     setActiveTabState(tab);

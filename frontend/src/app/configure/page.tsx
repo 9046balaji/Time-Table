@@ -38,9 +38,17 @@ export default function ConfigurePage() {
   const [versions, setVersions] = useState<TimetableVersionInfo[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState<number | null>(() => {
     if (urlVersionId) return Number(urlVersionId);
-    const saved = getActiveVersion();
-    return saved ? Number(saved) : null;
+    return null;
   });
+  const [isClient, setIsClient] = useState(false);
+
+  useEffect(() => {
+    setIsClient(true);
+    if (!urlVersionId) {
+      const saved = getActiveVersion();
+      if (saved) setSelectedVersionId(Number(saved));
+    }
+  }, [urlVersionId]);
 
   const setActiveTab = (tab: TabType) => {
     setActiveTabState(tab);

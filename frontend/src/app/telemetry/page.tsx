@@ -36,9 +36,13 @@ export default function TelemetryMissionControlPage() {
   } = useTelemetryStore();
 
   type TelemetrySubTab = 'all' | 'infra' | 'iot' | 'solver' | 'agents';
-  const [activeSubTab, setActiveSubTabState] = useState<TelemetrySubTab>(() =>
-    getSavedState<TelemetrySubTab>('vfstr_telemetry_subtab', 'tab', 'all')
-  );
+  const [activeSubTab, setActiveSubTabState] = useState<TelemetrySubTab>('all');
+  const [isClient, setIsClient] = useState(false);
+
+  useEffect(() => {
+    setIsClient(true);
+    setActiveSubTabState(getSavedState<TelemetrySubTab>('vfstr_telemetry_subtab', 'tab', 'all'));
+  }, []);
   const setActiveSubTab = (tab: TelemetrySubTab) => {
     setActiveSubTabState(tab);
     saveState('vfstr_telemetry_subtab', tab, 'tab');

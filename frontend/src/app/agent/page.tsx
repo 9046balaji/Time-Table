@@ -42,9 +42,13 @@ type AgentSession = {
 
 export default function AgentConsolePage() {
   type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'pareto';
-  const [activeTab, setActiveTabState] = useState<AgentWorkspaceTab>(() =>
-    getSavedState<AgentWorkspaceTab>('vfstr_agent_tab', 'tab', 'synthesis')
-  );
+  const [activeTab, setActiveTabState] = useState<AgentWorkspaceTab>('synthesis');
+  const [isClient, setIsClient] = useState(false);
+
+  useEffect(() => {
+    setIsClient(true);
+    setActiveTabState(getSavedState<AgentWorkspaceTab>('vfstr_agent_tab', 'tab', 'synthesis'));
+  }, []);
   const setActiveTab = (tab: AgentWorkspaceTab) => {
     setActiveTabState(tab);
     saveState('vfstr_agent_tab', tab, 'tab');

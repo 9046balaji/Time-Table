@@ -42,9 +42,13 @@ import { getSavedState, saveState } from '@/lib/persistence';
 type SettingsTab = 'profile' | 'webhooks' | 'telemetry';
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTabState] = useState<SettingsTab>(() =>
-    getSavedState<SettingsTab>('vfstr_settings_tab', 'tab', 'profile')
-  );
+  const [activeTab, setActiveTabState] = useState<SettingsTab>('profile');
+  const [isClient, setIsClient] = useState(false);
+
+  useEffect(() => {
+    setIsClient(true);
+    setActiveTabState(getSavedState<SettingsTab>('vfstr_settings_tab', 'tab', 'profile'));
+  }, []);
   const setActiveTab = (tab: SettingsTab) => {
     setActiveTabState(tab);
     saveState('vfstr_settings_tab', tab, 'tab');
