@@ -105,10 +105,15 @@ export default function AgentConsolePage() {
         if (vRes.ok) {
           const vList = await vRes.json();
           if (Array.isArray(vList) && vList.length > 0) {
+            // Sort newest first
+            const sortedVList = [...vList].sort((a: any, b: any) => {
+              if (a.is_active && !b.is_active) return -1;
+              if (!a.is_active && b.is_active) return 1;
+              return b.id - a.id;
+            });
             const savedVer = getActiveVersion();
-            const matched = savedVer ? vList.find((v: any) => String(v.id) === String(savedVer)) : null;
-            const sortedBySlots = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
-            const cur = matched || vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sortedBySlots[0];
+            const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
+            const cur = matched || sortedVList.find((v: any) => v.is_active) || sortedVList[0];
             vId = cur.id;
             setActiveVersionId(cur.id);
             saveActiveVersion(cur.id);

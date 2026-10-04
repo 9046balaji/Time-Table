@@ -92,11 +92,17 @@ export default function DashboardPage() {
     timetableApi.getVersions()
       .then(res => {
         const vList = Array.isArray(res.data) ? res.data : [];
-        setAvailableVersions(vList);
-        if (vList.length > 0) {
+        // Sort newest first
+        const sortedVList = [...vList].sort((a: any, b: any) => {
+          if (a.is_active && !b.is_active) return -1;
+          if (!a.is_active && b.is_active) return 1;
+          return b.id - a.id;
+        });
+        setAvailableVersions(sortedVList);
+        if (sortedVList.length > 0) {
           const saved = getActiveVersion();
-          const matched = saved ? vList.find((v: any) => String(v.id) === String(saved)) : null;
-          const target = matched || vList.find((v: any) => v.is_current || v.is_active) || vList[0];
+          const matched = saved ? sortedVList.find((v: any) => String(v.id) === String(saved)) : null;
+          const target = matched || sortedVList.find((v: any) => v.is_current || v.is_active) || sortedVList[0];
           setSelectedVersionState(target.id);
           // Persist label + ts so TopBar badge shows full version info on load
           const label = target.version_label || `Version #${target.id}`;

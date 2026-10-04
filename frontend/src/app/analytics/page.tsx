@@ -89,10 +89,16 @@ export default function AnalyticsPage() {
       .then((res: any) => {
         const data = res?.data;
         if (Array.isArray(data) && data.length > 0) {
-          setVersions(data);
+          // Sort newest first
+          const sortedData = [...data].sort((a: any, b: any) => {
+            if (a.is_active && !b.is_active) return -1;
+            if (!a.is_active && b.is_active) return 1;
+            return b.id - a.id;
+          });
+          setVersions(sortedData);
           const savedVer = getActiveVersion();
-          const matched = savedVer ? data.find((v: any) => String(v.id) === String(savedVer)) : null;
-          const active = matched || data.find((v: any) => v.is_active) || data[0];
+          const matched = savedVer ? sortedData.find((v: any) => String(v.id) === String(savedVer)) : null;
+          const active = matched || sortedData.find((v: any) => v.is_active) || sortedData[0];
           setSelectedVersionId(active.id);
           saveActiveVersion(active.id);
         }

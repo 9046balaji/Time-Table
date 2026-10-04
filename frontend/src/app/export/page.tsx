@@ -104,11 +104,17 @@ export default function ExportPage() {
     timetableApi.getVersions()
       .then(res => {
         const vList = Array.isArray(res.data) ? res.data : [];
-        setVersions(vList);
-        if (vList.length > 0) {
+        // Sort newest first
+        const sortedVList = [...vList].sort((a: any, b: any) => {
+          if (a.is_active && !b.is_active) return -1;
+          if (!a.is_active && b.is_active) return 1;
+          return b.id - a.id;
+        });
+        setVersions(sortedVList);
+        if (sortedVList.length > 0) {
           const savedVer = getActiveVersion();
-          const matched = savedVer ? vList.find((v: any) => String(v.id) === String(savedVer)) : null;
-          const activeVer = matched ? matched.id : vList[0].id;
+          const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
+          const activeVer = matched ? matched.id : sortedVList[0].id;
           setSelectedVersionId(activeVer);
           saveActiveVersion(activeVer);
         }

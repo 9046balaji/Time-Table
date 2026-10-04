@@ -211,17 +211,11 @@ export default function SchedulePage() {
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
         if (!vList.length) { setVersions([]); return; }
 
-        // Sort versions: V7 first (latest official), then V5, V3, then by slot count desc
+        // Sort versions: newest first (highest ID)
         const sortedVersions = [...vList].sort((a: any, b: any) => {
-          if (a.version_label === 'V7') return -1;
-          if (b.version_label === 'V7') return 1;
           if (a.is_active && !b.is_active) return -1;
           if (!a.is_active && b.is_active) return 1;
-          if (a.version_label === 'V5') return -1;
-          if (b.version_label === 'V5') return 1;
-          if (a.version_label === 'V3') return -1;
-          if (b.version_label === 'V3') return 1;
-          return (b.slots_count || 0) - (a.slots_count || 0);
+          return b.id - a.id;
         });
         setVersions(sortedVersions);
 
@@ -236,9 +230,9 @@ export default function SchedulePage() {
             return;
           }
         }
-        // Default: V7 (latest official), or first active version with most slots
-        const v7 = sortedVersions.find((v: any) => v.version_label === 'V7' || v.is_active);
-        const defaultVerId = v7 ? v7.id : sortedVersions[0].id;
+        // Default: first active version, or the newest version (highest ID)
+        const activeVer = sortedVersions.find((v: any) => v.is_active);
+        const defaultVerId = activeVer ? activeVer.id : sortedVersions[0].id;
         setSelectedVersionIdState(defaultVerId);
         saveActiveVersion(defaultVerId);
       })
