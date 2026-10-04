@@ -28,11 +28,9 @@ import {
   Radio,
   Sparkles,
   Award,
-  SlidersHorizontal,
   Bot
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
-import Link from 'next/link';
 import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
 import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
@@ -251,32 +249,6 @@ export default function SettingsPage() {
           >
             <Activity className="w-3.5 h-3.5" /> System Telemetry
           </button>
-
-          <Link
-            href="/constraints"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all shrink-0 ml-auto border border-indigo-200 dark:border-indigo-800"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" /> Rules &amp; Constraints Engine &rarr;
-          </Link>
-        </div>
-
-        {/* Unified Rules Engine Link Banner */}
-        <div className="bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="p-1.5 bg-indigo-600 text-white rounded-lg shrink-0">
-              <SlidersHorizontal className="w-4 h-4" />
-            </span>
-            <div>
-              <span className="font-bold text-slate-900 dark:text-white">Unified Institutional Rules &amp; Solver Weights: </span>
-              <span className="text-slate-600 dark:text-slate-400">All 64 hard constraints, soft penalties, quotas, and CADRE limits are centrally managed in the database-backed engine.</span>
-            </div>
-          </div>
-          <Link
-            href="/constraints"
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shrink-0 transition-colors shadow-xs"
-          >
-            Open Rules &amp; Constraints &rarr;
-          </Link>
         </div>
       </div>
 
