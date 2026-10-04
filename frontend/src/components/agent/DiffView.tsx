@@ -1,4 +1,15 @@
-import React from 'react';
+import React, { useState, useMemo } from 'react';
+import {
+  RotateCcw,
+  ArrowRight,
+  Search,
+  CheckCircle2,
+  Building2,
+  Users,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown
+} from 'lucide-react';
 
 interface TimetableSlot {
   id?: string | number;
@@ -21,6 +32,28 @@ interface DiffViewProps {
   loading?: boolean;
 }
 
+const PERIOD_TIMES: Record<number, string> = {
+  1: '08:15–09:05',
+  2: '09:05–09:55',
+  3: '10:10–11:00',
+  4: '11:00–11:50',
+  5: '11:50–12:40',
+  6: '13:40–14:30',
+  7: '14:30–15:20',
+  8: '15:20–16:05',
+};
+
+const DAY_ORDER: Record<string, number> = {
+  MON: 1,
+  TUE: 2,
+  WED: 3,
+  THU: 4,
+  FRI: 5,
+  SAT: 6,
+};
+
+type SortField = 'section' | 'subject' | 'slot' | 'orig' | 'rep' | 'strategy';
+
 export const DiffView: React.FC<DiffViewProps> = ({
   originalEntries = [],
   repairedEntries = [],
@@ -30,158 +63,415 @@ export const DiffView: React.FC<DiffViewProps> = ({
   onRollback,
   loading = false,
 }) => {
-  const [showOnlyChanges, setShowOnlyChanges] = React.useState<boolean>(true);
+  const [showOnlyChanges, setShowOnlyChanges] = useState<boolean>(true);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [filterType, setFilterType] = useState<'ALL' | 'ROOM_ONLY' | 'FACULTY_ONLY'>('ALL');
+  const [selectedSectionFilter, setSelectedSectionFilter] = useState<string | null>(null);
+
+  // Sorting state
+  const [sortField, setSortField] = useState<SortField>('slot');
+  const [sortAsc, setSortAsc] = useState<boolean>(true);
 
   if (!repairedEntries || repairedEntries.length === 0) {
     return null;
   }
 
-  // Multi-tier lookup mapping:
-  // Tier 1: exact ID match
-  // Tier 2: section + day + period coordinate match
-  // Tier 3: section + subject match for slots where the day or period was shifted
-  const origMap = new Map<string, TimetableSlot>();
-  const origSecSubjMap = new Map<string, TimetableSlot[]>();
-  originalEntries.forEach((e) => {
-    if (e.id) origMap.set(String(e.id), e);
-    origMap.set(`${e.section}_${e.day}_${e.period}`, e);
-    const subKey = `${e.section}_${e.subject}`;
-    if (!origSecSubjMap.has(subKey)) {
-      origSecSubjMap.set(subKey, []);
-    }
-    origSecSubjMap.get(subKey)!.push(e);
-  });
+  const origMap = useMemo(() => {
+    const map = new Map<string, TimetableSlot>();
+    originalEntries.forEach((e) => {
+      if (e.id) map.set(String(e.id), e);
+      map.set(`${e.section}_${e.day}_${e.period}`, e);
+    });
+    return map;
+  }, [originalEntries]);
+
+  const origSecSubjMap = useMemo(() => {
+    const map = new Map<string, TimetableSlot[]>();
+    originalEntries.forEach((e) => {
+      const subKey = `${e.section}_${e.subject}`;
+      if (!map.has(subKey)) {
+        map.set(subKey, []);
+      }
+      map.get(subKey)!.push(e);
+    });
+    return map;
+  }, [originalEntries]);
 
   const getFacultyStr = (fac: any) => {
     if (Array.isArray(fac)) return fac.join(', ');
     return String(fac || '').trim();
   };
 
-  const usedOrigSlots = new Set<string>();
+  const changedSlots = useMemo(() => {
+    const usedOrigSlots = new Set<string>();
 
-  const changedSlots = repairedEntries.filter((rep) => {
-    let orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
-    
-    // If not found by coordinate, check section + subject pool for relocated slots
-    if (!orig) {
-      const candidates = origSecSubjMap.get(`${rep.section}_${rep.subject}`) || [];
-      orig = candidates.find((c) => !usedOrigSlots.has(String(c.id || `${c.section}_${c.day}_${c.period}`)));
-    }
+    return repairedEntries.filter((rep) => {
+      let orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
 
-    if (!orig) return false;
-    usedOrigSlots.add(String(orig.id || `${orig.section}_${orig.day}_${orig.period}`));
+      if (!orig) {
+        const candidates = origSecSubjMap.get(`${rep.section}_${rep.subject}`) || [];
+        orig = candidates.find((c) => !usedOrigSlots.has(String(c.id || `${c.section}_${c.day}_${c.period}`)));
+      }
 
-    const roomChanged = String(orig.room || '').trim() !== String(rep.room || '').trim();
-    const dayChanged = String(orig.day || '').trim() !== String(rep.day || '').trim();
-    const periodChanged = Number(orig.period) !== Number(rep.period);
-    const facChanged = getFacultyStr(orig.faculty) !== getFacultyStr(rep.faculty);
-    const hasStage = Boolean((rep as any).repair_stage);
-    return roomChanged || dayChanged || periodChanged || facChanged || hasStage;
-  });
+      if (!orig) return false;
+      usedOrigSlots.add(String(orig.id || `${orig.section}_${orig.day}_${orig.period}`));
+
+      const roomChanged = String(orig.room || '').trim() !== String(rep.room || '').trim();
+      const dayChanged = String(orig.day || '').trim() !== String(rep.day || '').trim();
+      const periodChanged = Number(orig.period) !== Number(rep.period);
+      const facChanged = getFacultyStr(orig.faculty) !== getFacultyStr(rep.faculty);
+      const hasStage = Boolean((rep as any).repair_stage);
+      return roomChanged || dayChanged || periodChanged || facChanged || hasStage;
+    });
+  }, [repairedEntries, origMap, origSecSubjMap]);
 
   const effectiveMovedCount = movedCount > 0 ? movedCount : changedSlots.length;
-  const displaySlots = (showOnlyChanges ? (changedSlots.length > 0 ? changedSlots : repairedEntries.slice(0, 10)) : repairedEntries).slice(0, 100);
+
+  const sortedDisplacedSections = useMemo(() => {
+    return [...displacedSections].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [displacedSections]);
+
+  const filteredSlots = useMemo(() => {
+    const base = showOnlyChanges
+      ? changedSlots.length > 0
+        ? changedSlots
+        : repairedEntries.slice(0, 15)
+      : repairedEntries;
+
+    return base.filter((rep) => {
+      const orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
+      const origFac = getFacultyStr(orig?.faculty);
+      const repFac = getFacultyStr(rep.faculty);
+      const roomChanged = orig && String(orig.room || '').trim() !== String(rep.room || '').trim();
+      const facChanged = orig && origFac !== repFac;
+
+      // Section filter
+      if (selectedSectionFilter && rep.section !== selectedSectionFilter) {
+        return false;
+      }
+
+      // Type filter
+      if (filterType === 'ROOM_ONLY' && !roomChanged) return false;
+      if (filterType === 'FACULTY_ONLY' && !facChanged) return false;
+
+      // Query filter
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchesSection = (rep.section || '').toLowerCase().includes(q);
+        const matchesSubject = (rep.subject || '').toLowerCase().includes(q);
+        const matchesRoom = (rep.room || '').toLowerCase().includes(q) || (orig?.room || '').toLowerCase().includes(q);
+        const matchesFac = repFac.toLowerCase().includes(q) || origFac.toLowerCase().includes(q);
+        if (!matchesSection && !matchesSubject && !matchesRoom && !matchesFac) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [showOnlyChanges, changedSlots, repairedEntries, origMap, selectedSectionFilter, filterType, searchQuery]);
+
+  // Sorted list
+  const sortedSlots = useMemo(() => {
+    return [...filteredSlots].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'section') {
+        cmp = (a.section || '').localeCompare(b.section || '', undefined, { numeric: true });
+      } else if (sortField === 'subject') {
+        cmp = (a.subject || '').localeCompare(b.subject || '');
+      } else if (sortField === 'slot') {
+        const aVal = (DAY_ORDER[a.day] || 99) * 10 + Number(a.period || 0);
+        const bVal = (DAY_ORDER[b.day] || 99) * 10 + Number(b.period || 0);
+        cmp = aVal - bVal;
+      } else if (sortField === 'orig') {
+        const origA = (a.id ? origMap.get(String(a.id)) : null) || origMap.get(`${a.section}_${a.day}_${a.period}`);
+        const origB = (b.id ? origMap.get(String(b.id)) : null) || origMap.get(`${b.section}_${b.day}_${b.period}`);
+        const strA = `${origA?.room || a.room} ${getFacultyStr(origA?.faculty)}`;
+        const strB = `${origB?.room || b.room} ${getFacultyStr(origB?.faculty)}`;
+        cmp = strA.localeCompare(strB, undefined, { numeric: true });
+      } else if (sortField === 'rep') {
+        const strA = `${a.room || ''} ${getFacultyStr(a.faculty)}`;
+        const strB = `${b.room || ''} ${getFacultyStr(b.faculty)}`;
+        cmp = strA.localeCompare(strB, undefined, { numeric: true });
+      } else if (sortField === 'strategy') {
+        const stageA = (a as any).repair_stage || '';
+        const stageB = (b as any).repair_stage || '';
+        cmp = stageA.localeCompare(stageB);
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+  }, [filteredSlots, sortField, sortAsc, origMap]);
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortField(field);
+      setSortAsc(true);
+    }
+  };
+
+  const renderSortIndicator = (field: SortField) => {
+    if (sortField !== field) {
+      return <ArrowUpDown className="w-2.5 h-2.5 opacity-40 ml-1 inline" />;
+    }
+    return sortAsc ? (
+      <ArrowUp className="w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400 ml-1 inline" />
+    ) : (
+      <ArrowDown className="w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400 ml-1 inline" />
+    );
+  };
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4 pb-4 border-b border-slate-100 dark:border-slate-800">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">Minimal-Disruption Repair Inspector</h2>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-              0 Clashes Verified
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Comparing pre-incident schedule vs. candidate CP-SAT local repair
-          </p>
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs space-y-2.5">
+      {/* Top Bar: Title & Telemetry in a single compact row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center gap-2">
+          <h2 className="text-xs font-bold text-slate-900 dark:text-white">Schedule Diff Inspector</h2>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> 0 Clashes
+          </span>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-slate-700">
+            Stability: <b className="text-emerald-600 font-bold">{stabilityScore}%</b>
+          </span>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-slate-700">
+            Relocated: <b className="text-indigo-600 font-bold">{effectiveMovedCount}</b> slots
+          </span>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right font-mono">
-            <div className="text-xs text-slate-400">Stability Score</div>
-            <div className="text-base font-bold text-emerald-600 dark:text-emerald-400">{stabilityScore}%</div>
-          </div>
-          <div className="text-right font-mono border-l border-slate-200 dark:border-slate-800 pl-3">
-            <div className="text-xs text-slate-400">Moved Slots</div>
-            <div className="text-base font-bold text-indigo-600 dark:text-indigo-400">{effectiveMovedCount}</div>
-          </div>
-          {onRollback && (
+
+        {onRollback && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onRollback}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50"
+          >
+            <RotateCcw className="w-3 h-3 text-slate-400" />
+            Undo Repair
+          </button>
+        )}
+      </div>
+
+      {/* Impacted Sections Bar if present */}
+      {sortedDisplacedSections.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-[11px]">
+          <span className="text-slate-500 font-medium flex items-center gap-1">
+            <Users className="w-3 h-3 text-indigo-500" /> Sections:
+          </span>
+          {sortedDisplacedSections.map((sec, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setSelectedSectionFilter(selectedSectionFilter === sec ? null : sec)}
+              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition-all cursor-pointer border ${
+                selectedSectionFilter === sec
+                  ? 'bg-indigo-600 text-white border-indigo-700'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+              }`}
+            >
+              {sec} {selectedSectionFilter === sec && '✓'}
+            </button>
+          ))}
+          {selectedSectionFilter && (
             <button
               type="button"
-              disabled={loading}
-              onClick={onRollback}
-              className="ml-2 px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-semibold hover:bg-red-100 transition-all cursor-pointer"
+              onClick={() => setSelectedSectionFilter(null)}
+              className="text-[10px] text-slate-400 hover:text-slate-600 font-bold ml-1 cursor-pointer"
             >
-              ↩ 1-Click Rollback
+              Clear ✕
             </button>
           )}
         </div>
-      </div>
-
-      {displacedSections.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 mb-3.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 text-xs">
-          <span className="font-semibold text-slate-500 dark:text-slate-400">Impacted Cohorts:</span>
-          {displacedSections.map((sec, idx) => (
-            <span key={idx} className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300 font-mono text-[11px] font-bold border border-indigo-200 dark:border-indigo-800">
-              {sec}
-            </span>
-          ))}
-        </div>
       )}
 
+      {/* Compact Controls: Filter Pills & Search */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setShowOnlyChanges(true)}
+            className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+              showOnlyChanges
+                ? 'bg-indigo-600 text-white shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            Changes ({changedSlots.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowOnlyChanges(false)}
+            className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+              !showOnlyChanges
+                ? 'bg-indigo-600 text-white shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            All ({repairedEntries.length})
+          </button>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <button
+            type="button"
+            onClick={() => setFilterType('ALL')}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer ${
+              filterType === 'ALL'
+                ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white'
+                : 'text-slate-500'
+            }`}
+          >
+            All
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterType('ROOM_ONLY')}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer ${
+              filterType === 'ROOM_ONLY'
+                ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 font-bold'
+                : 'text-slate-500'
+            }`}
+          >
+            Rooms
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterType('FACULTY_ONLY')}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer ${
+              filterType === 'FACULTY_ONLY'
+                ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 font-bold'
+                : 'text-slate-500'
+            }`}
+          >
+            Faculty
+          </button>
+        </div>
+
+        {/* Compact Search input */}
+        <div className="relative min-w-[170px] max-w-xs">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search cohort, room, teacher..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-7 pr-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+          />
+        </div>
+      </div>
+
+      {/* Relocation Diff Table with Column Sorting */}
       {changedSlots.length === 0 && repairedEntries.length > 0 ? (
-        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 text-center text-xs text-slate-500">
-          Analysis complete: CP-SAT evaluated candidate schedule and confirmed 0 entries required relocation. Schedule is 100% stable.
+        <div className="p-4 rounded-lg border border-dashed border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 text-center space-y-1">
+          <CheckCircle2 className="w-5 h-5 text-emerald-500 mx-auto" />
+          <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200">100% Intact Schedule</p>
+          <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+            CP-SAT confirmed zero slots require relocation. Timetable satisfies all constraints.
+          </p>
+        </div>
+      ) : sortedSlots.length === 0 ? (
+        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-center text-[11px] text-slate-500">
+          No slots matched filter criteria.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-semibold text-slate-500">
-              Showing {changedSlots.length} Disrupted & Relocated Slot(s):
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowOnlyChanges(!showOnlyChanges)}
-              className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-            >
-              {showOnlyChanges ? 'Show All Slots' : 'Show Only Disrupted'}
-            </button>
-          </div>
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500 font-mono text-[11px] uppercase">
+        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <table className="w-full text-left text-[11px]">
+            <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold text-slate-500 uppercase tracking-wider select-none">
               <tr>
-                <th className="p-2.5 rounded-l-lg">Section</th>
-                <th className="p-2.5">Subject</th>
-                <th className="p-2.5">Slot</th>
-                <th className="p-2.5 text-red-600">Original Assignment</th>
-                <th className="p-2.5 text-emerald-600">Repaired Assignment</th>
-                <th className="p-2.5 rounded-r-lg">Repair Strategy</th>
+                <th
+                  onClick={() => handleSort('section')}
+                  className="py-1.5 px-2.5 cursor-pointer hover:text-indigo-600 transition-colors"
+                >
+                  Cohort {renderSortIndicator('section')}
+                </th>
+                <th
+                  onClick={() => handleSort('subject')}
+                  className="py-1.5 px-2.5 cursor-pointer hover:text-indigo-600 transition-colors"
+                >
+                  Subject {renderSortIndicator('subject')}
+                </th>
+                <th
+                  onClick={() => handleSort('slot')}
+                  className="py-1.5 px-2.5 cursor-pointer hover:text-indigo-600 transition-colors"
+                >
+                  Slot Time {renderSortIndicator('slot')}
+                </th>
+                <th
+                  onClick={() => handleSort('orig')}
+                  className="py-1.5 px-2.5 cursor-pointer hover:text-indigo-600 transition-colors"
+                >
+                  Original {renderSortIndicator('orig')}
+                </th>
+                <th
+                  onClick={() => handleSort('rep')}
+                  className="py-1.5 px-2.5 cursor-pointer hover:text-indigo-600 transition-colors"
+                >
+                  Repaired {renderSortIndicator('rep')}
+                </th>
+                <th
+                  onClick={() => handleSort('strategy')}
+                  className="py-1.5 px-2.5 text-right cursor-pointer hover:text-indigo-600 transition-colors"
+                >
+                  Strategy {renderSortIndicator('strategy')}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {displaySlots.map((rep, idx) => {
+              {sortedSlots.slice(0, 100).map((rep, idx) => {
                 const orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
                 const origFac = getFacultyStr(orig?.faculty);
                 const repFac = getFacultyStr(rep.faculty);
                 const roomChanged = orig && String(orig.room || '').trim() !== String(rep.room || '').trim();
                 const facChanged = orig && origFac !== repFac;
-                const stage = (rep as any).repair_stage || (roomChanged ? 'STAGE_1_MATCH' : 'SUBSTITUTE_ALLOC');
+                const stage = (rep as any).repair_stage || (roomChanged ? 'STAGE 1 MATCH' : 'RELIEF ALLOC');
+                const periodNum = Number(rep.period);
+                const slotTime = PERIOD_TIMES[periodNum] || `P${rep.period}`;
 
                 return (
-                  <tr key={idx} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 font-mono">
-                    <td className="p-2.5 font-bold text-slate-800 dark:text-slate-200">{rep.section}</td>
-                    <td className="p-2.5 text-slate-600 dark:text-slate-300 font-semibold">{rep.subject}</td>
-                    <td className="p-2.5 text-slate-500">{rep.day} P{rep.period}</td>
-                    <td className="p-2.5 text-red-600 bg-red-50/40 dark:bg-red-950/20 font-semibold">
-                      <div>Room: {orig ? orig.room : rep.room}</div>
-                      {origFac && <div className="text-[10px] text-red-500 font-normal">{origFac}</div>}
+                  <tr key={idx} className="hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 transition-colors font-mono">
+                    {/* Section */}
+                    <td className="py-1.5 px-2.5 font-bold text-slate-900 dark:text-white">
+                      {rep.section}
                     </td>
-                    <td className="p-2.5 text-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/20 font-semibold">
-                      <div>Room: {rep.room}</div>
-                      {repFac && <div className="text-[10px] text-emerald-600 font-normal">{repFac}</div>}
+
+                    {/* Subject */}
+                    <td className="py-1.5 px-2.5 font-sans font-medium text-slate-800 dark:text-slate-200">
+                      {rep.subject}
                     </td>
-                    <td className="p-2.5">
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-600 dark:text-slate-300">
+
+                    {/* Slot */}
+                    <td className="py-1.5 px-2.5">
+                      <span className="font-bold text-slate-700 dark:text-slate-300">
+                        {rep.day} P{rep.period}
+                      </span>
+                      <span className="text-[10px] text-slate-400 ml-1">({slotTime})</span>
+                    </td>
+
+                    {/* Pre-disruption */}
+                    <td className="py-1.5 px-2.5">
+                      <span className="line-through text-rose-600 dark:text-rose-400">
+                        {orig ? orig.room : rep.room}
+                      </span>
+                      {origFac && (
+                        <span className="text-[10px] text-slate-400 line-through ml-1 truncate max-w-[120px] inline-block align-bottom">
+                          ({origFac})
+                        </span>
+                      )}
+                    </td>
+
+                    {/* Repaired */}
+                    <td className="py-1.5 px-2.5">
+                      <span className={`inline-flex items-center gap-1 font-bold ${roomChanged ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}`}>
+                        <ArrowRight className="w-2.5 h-2.5 text-emerald-500" />
+                        {rep.room}
+                      </span>
+                      {repFac && (
+                        <span className={`text-[10px] ml-1 truncate max-w-[120px] inline-block align-bottom ${facChanged ? 'text-indigo-600 dark:text-indigo-400 font-bold' : 'text-slate-400'}`}>
+                          ({repFac})
+                        </span>
+                      )}
+                    </td>
+
+                    {/* Strategy */}
+                    <td className="py-1.5 px-2.5 text-right">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-500">
                         {stage}
                       </span>
                     </td>

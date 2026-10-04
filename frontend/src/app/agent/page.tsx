@@ -418,83 +418,113 @@ export default function AgentConsolePage() {
 
       {/* Tab 2: Emergency Drills */}
       {activeTab === 'simulation' && (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <MissionSimulator onTriggerScenario={triggerScenario} loading={loading} />
 
           {session && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-              {/* Left: trace + diff/placeholder */}
-              <div className="lg:col-span-2 space-y-3">
-                <DecisionTrace events={eventList} currentStep={session.current_step} status={session.status} />
-                {repairedEntries.length > 0 ? (
-                  <DiffView
-                    originalEntries={originalEntries}
-                    repairedEntries={repairedEntries}
-                    stabilityScore={session.context?.repair_metrics?.stability_score || 95}
-                    movedCount={session.context?.repair_metrics?.moved_count || repairedEntries.length}
-                    displacedSections={session.context?.repair_metrics?.displaced_sections || []}
-                    onRollback={executeRollback}
-                    loading={loading}
-                  />
-                ) : (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <Radio className="w-4 h-4 text-indigo-500 animate-pulse" />
-                      <div>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">Emergency Drill Ready</span>
-                        <p className="text-[11px] text-slate-400 mt-0.5">Click any drill scenario above to simulate disruptions and test autonomous repair.</p>
-                      </div>
-                    </div>
-                    <div className="text-right text-[11px] font-mono text-slate-500 shrink-0">
-                      {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : 'Live Timetable Active'}
+            <div className="space-y-2.5">
+              {repairedEntries.length > 0 ? (
+                <DiffView
+                  originalEntries={originalEntries}
+                  repairedEntries={repairedEntries}
+                  stabilityScore={session.context?.repair_metrics?.stability_score || 95}
+                  movedCount={session.context?.repair_metrics?.moved_count || repairedEntries.length}
+                  displacedSections={session.context?.repair_metrics?.displaced_sections || []}
+                  onRollback={executeRollback}
+                  loading={loading}
+                />
+              ) : (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Radio className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 animate-pulse shrink-0" />
+                    <div>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">Incident Drill Environment Ready</span>
+                      <span className="text-[11px] text-slate-400 ml-1.5 hidden sm:inline">— Select a drill above to test autonomous repair.</span>
                     </div>
                   </div>
-                )}
-              </div>
-
-              {/* Right: controls */}
-              <div className="space-y-2.5">
-                {/* Session Details */}
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-xs font-bold text-slate-900 dark:text-white">Session Details</h3>
-                    <span className="text-[10px] font-mono font-bold text-slate-400">#{session.id}</span>
-                  </div>
-                  <div className="space-y-1.5 text-[10px]">
-                    <div className="flex justify-between p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800">
-                      <span className="text-slate-500">Step:</span>
-                      <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono">{session.current_step.toUpperCase()}</span>
-                    </div>
-                    <div className="flex justify-between p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800">
-                      <span className="text-slate-500">Status:</span>
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">{session.status.toUpperCase()}</span>
-                    </div>
-                    <div className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800">
-                      <span className="text-slate-500 block mb-0.5">Summary:</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{session.summary || 'Ready for testing.'}</span>
-                    </div>
+                  <div className="text-[10px] font-mono text-slate-500 shrink-0 px-2 py-0.5 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                    {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : 'Live Schedule Active'}
                   </div>
                 </div>
+              )}
 
-                {/* Review & Apply */}
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm">
-                  <div className="flex items-center gap-1.5 mb-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    <h3 className="text-xs font-bold text-slate-900 dark:text-white">Review & Apply</h3>
+              {/* Lower Section: Trace & Operations Console */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+                {/* Left: Decision trace */}
+                <div className="lg:col-span-2">
+                  <DecisionTrace events={eventList} currentStep={session.current_step} status={session.status} />
+                </div>
+
+                {/* Right: Controls & Telemetry */}
+                <div className="space-y-2.5">
+                  {/* Session Details */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs">
+                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
+                        <Cpu className="w-3.5 h-3.5 text-indigo-500" />
+                        Session Telemetry
+                      </h3>
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
+                        #{session.id}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex justify-between items-center p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-750">
+                        <span className="text-slate-500 text-[11px]">Solver Step:</span>
+                        <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono text-[11px]">{session.current_step.toUpperCase()}</span>
+                      </div>
+                      <div className="flex justify-between items-center p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-750">
+                        <span className="text-slate-500 text-[11px]">Status:</span>
+                        <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400 font-mono text-[11px]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          {session.status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-750">
+                        <span className="text-slate-500 block mb-0.5 text-[10px]">Objective Summary:</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 text-[11px] leading-snug">{session.summary || 'Ready for disruption stress testing.'}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    <button type="button" disabled={loading} onClick={() => decideRepair('approved')}
-                      className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    ><CheckCircle2 className="w-3.5 h-3.5" /> Accept & Save</button>
-                    <button type="button" disabled={loading} onClick={validateRepair}
-                      className="w-full py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    ><ShieldCheck className="w-3.5 h-3.5" /> Run Conflict Check</button>
-                    <button type="button" disabled={loading} onClick={() => decideRepair('rejected')}
-                      className="w-full py-1.5 px-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-bold hover:bg-red-100 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    ><AlertTriangle className="w-3.5 h-3.5" /> Reject & Undo</button>
-                    <Link href="/schedule"
-                      className="w-full block text-center py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
-                    >Open Full Timetable →</Link>
+
+                  {/* Review & Apply */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs">
+                    <div className="flex items-center gap-1.5 mb-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-white">Review & Commit Matrix</h3>
+                    </div>
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        disabled={loading || repairedEntries.length === 0}
+                        onClick={() => decideRepair('approved')}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-98"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Accept & Commit Solution
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={validateRepair}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-98"
+                      >
+                        <ShieldCheck className="w-3 h-3" /> Run Conflict Check
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loading || repairedEntries.length === 0}
+                        onClick={() => decideRepair('rejected')}
+                        className="w-full py-1.5 px-2.5 rounded-lg border border-red-200 dark:border-red-900 bg-red-50/80 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-bold hover:bg-red-100 transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-98"
+                      >
+                        <AlertTriangle className="w-3 h-3" /> Reject & Revert
+                      </button>
+                      <Link
+                        href="/schedule"
+                        className="w-full block text-center py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
+                      >
+                        Open Master Timetable →
+                      </Link>
+                    </div>
                   </div>
                 </div>
               </div>
