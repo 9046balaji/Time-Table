@@ -28,7 +28,10 @@ import {
   Radio,
   Sparkles,
   Award,
-  Bot
+  Bot,
+  Trash2,
+  X,
+  AlertTriangle
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { useTelemetryStore } from '@/lib/telemetryStore';
@@ -39,7 +42,7 @@ import { IoTRoomGrid } from '@/components/telemetry/IoTRoomGrid';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { getSavedState, saveState } from '@/lib/persistence';
 
-type SettingsTab = 'profile' | 'webhooks' | 'telemetry';
+type SettingsTab = 'profile' | 'versions' | 'webhooks' | 'telemetry';
 
 export default function SettingsPage() {
   const [activeTab, setActiveTabState] = useState<SettingsTab>('profile');
@@ -55,6 +58,48 @@ export default function SettingsPage() {
   };
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Timetable Versions Deletion State
+  const [versionsList, setVersionsList] = useState<any[]>([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [versionToDelete, setVersionToDelete] = useState<any | null>(null);
+  const [confirmInput, setConfirmInput] = useState('');
+  const [deletingVersion, setDeletingVersion] = useState(false);
+
+  const fetchVersions = async () => {
+    setLoadingVersions(true);
+    try {
+      const res = await timetableApi.getVersions();
+      const list = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
+      setVersionsList(list);
+    } catch {
+      setVersionsList([]);
+    } finally {
+      setLoadingVersions(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'versions') {
+      fetchVersions();
+    }
+  }, [activeTab]);
+
+  const handleDeleteVersion = async () => {
+    if (!versionToDelete || confirmInput.trim().toLowerCase() !== 'confirm') return;
+    setDeletingVersion(true);
+    try {
+      await timetableApi.deleteVersion(versionToDelete.id);
+      showToast(`✅ Version ${versionToDelete.version_label || '#' + versionToDelete.id} deleted successfully!`);
+      setVersionToDelete(null);
+      setConfirmInput('');
+      fetchVersions();
+    } catch (err: any) {
+      showToast(`❌ Failed to delete version: ${err?.response?.data?.detail || 'Unknown error'}`);
+    } finally {
+      setDeletingVersion(false);
+    }
+  };
 
   // Profile Form State
   const [profile, setProfile] = useState({
@@ -218,6 +263,15 @@ export default function SettingsPage() {
           </button>
 
           <button
+            onClick={() => setActiveTab('versions')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              activeTab === 'versions' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" /> Timetable Versions
+          </button>
+
+          <button
             onClick={() => setActiveTab('webhooks')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
               activeTab === 'webhooks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -319,6 +373,160 @@ export default function SettingsPage() {
             </button>
           </div>
         </form>
+      )}
+
+      {/* TAB 2: TIMETABLE VERSIONS & DELETION */}
+      {activeTab === 'versions' && (
+        <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/60 rounded-2xl text-indigo-600 dark:text-indigo-400">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Timetable Versions &amp; Archive Management</h3>
+                <p className="text-xs text-slate-500">Manage, inspect, and safely remove obsolete timetable versions from the database</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={fetchVersions}
+              disabled={loadingVersions}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition-all cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingVersions ? 'animate-spin' : ''}`} />
+              <span>Refresh List</span>
+            </button>
+          </div>
+
+          {loadingVersions ? (
+            <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+              <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
+              <span>Loading saved timetable versions...</span>
+            </div>
+          ) : versionsList.length === 0 ? (
+            <div className="py-12 text-center text-slate-400 text-xs">
+              No saved timetable versions found in database.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3">
+              {versionsList.map((ver) => (
+                <div
+                  key={ver.id}
+                  className="p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-all"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-slate-900 dark:text-white text-sm">
+                        {ver.version_label || `Version #${ver.id}`}
+                      </span>
+                      {ver.is_active && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[10px] border border-emerald-200 dark:border-emerald-800">
+                          Active Version
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
+                        ID #{ver.id}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                      <span><strong>Slots:</strong> {ver.slots_count || 0} scheduled</span>
+                      <span><strong>Created:</strong> {ver.created_at_ist || ver.effective_date || 'N/A'}</span>
+                      {ver.notes && <span><strong>Notes:</strong> {ver.notes}</span>}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVersionToDelete(ver);
+                      setConfirmInput('');
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 font-bold text-xs border border-red-200 dark:border-red-800 transition-all cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Version</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Confirmation Modal for Version Deletion */}
+      {versionToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
+                  Confirm Version Deletion
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVersionToDelete(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs text-slate-600 dark:text-slate-300">
+              <p>
+                You are about to permanently delete <strong className="text-slate-900 dark:text-white font-bold">{versionToDelete.version_label || `Version #${versionToDelete.id}`}</strong> ({versionToDelete.slots_count || 0} scheduled slots).
+              </p>
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 font-medium text-[11px]">
+                ⚠️ This will purge all section schedules, room assignments, and faculty workload mappings tied to this version. This action cannot be undone.
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Type <span className="font-mono text-red-600 dark:text-red-400 font-black uppercase">confirm</span> to authorize deletion:
+                </label>
+                <input
+                  type="text"
+                  value={confirmInput}
+                  onChange={(e) => setConfirmInput(e.target.value)}
+                  placeholder="Type 'confirm' here..."
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setVersionToDelete(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmInput.trim().toLowerCase() !== 'confirm' || deletingVersion}
+                onClick={handleDeleteVersion}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                {deletingVersion ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Version</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
 

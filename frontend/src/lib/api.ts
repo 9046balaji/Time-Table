@@ -260,6 +260,12 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/analytics');
     return api.delete(`/api/v1/timetable/slot/${entryId}${vid ? `?version_id=${vid}` : ''}`);
   },
+  deleteVersion: (versionId: number | string) => {
+    invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
+    return api.delete(`/api/v1/timetable/versions/${versionId}`);
+  },
   importExcel: (file: File) => {
     invalidateApiCache();
     const formData = new FormData();

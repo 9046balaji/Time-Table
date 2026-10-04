@@ -74,6 +74,53 @@ async def list_timetable_versions(
     return result
 
 
+@router.delete("/versions/{version_id}")
+async def delete_timetable_version(
+    version_id: int,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Deletes a specific timetable version, all its entries, and associated faculty mappings.
+    """
+    from sqlalchemy import select, delete
+    from app.models.timetable import TimetableVersion, TimetableEntry, TimetableEntryFaculty
+    from app.core.redis_cache import RedisCacheManager
+
+    ver_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
+    res = await db.execute(ver_stmt)
+    version = res.scalar_one_or_none()
+    if not version:
+        raise HTTPException(status_code=404, detail=f"Version {version_id} not found.")
+
+    # 1. Fetch entries for this version
+    entries_stmt = select(TimetableEntry.id).where(TimetableEntry.timetable_version_id == version_id)
+    entries_res = await db.execute(entries_stmt)
+    entry_ids = entries_res.scalars().all()
+
+    # 2. Delete faculty mappings
+    if entry_ids:
+        await db.execute(
+            delete(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id.in_(entry_ids))
+        )
+
+    # 3. Delete entries
+    await db.execute(
+        delete(TimetableEntry).where(TimetableEntry.timetable_version_id == version_id)
+    )
+
+    # 4. Delete version record
+    await db.delete(version)
+    await db.commit()
+
+    # Clear cache
+    try:
+        await RedisCacheManager.clear_pattern("cache:timetable:*")
+    except Exception:
+        pass
+
+    return {"success": True, "message": f"Timetable Version #{version_id} deleted successfully."}
+
+
 @router.get("", response_model=Dict[str, Any])
 @router.get("/", response_model=Dict[str, Any])
 @router.get("/version/{version_id}", response_model=Dict[str, Any])
