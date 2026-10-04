@@ -3,10 +3,7 @@
 import React from 'react';
 import {
   Filter,
-  LayoutGrid,
   Users,
-  MapPin,
-  Sparkles,
   Search,
   Printer,
   Download,
@@ -15,7 +12,6 @@ import {
   Layers,
   Calendar,
   Grid,
-  GraduationCap,
 } from 'lucide-react';
 import { formatIndian12Hour } from '@/lib/dateUtils';
 import { saveActiveVersion } from '@/lib/persistence';
@@ -27,8 +23,6 @@ interface TimetableToolbarProps {
     clashes: number;
     [key: string]: any;
   };
-  displayMode: 'standard' | 'faculty' | 'venue' | 'course_hue';
-  setDisplayMode: (mode: 'standard' | 'faculty' | 'venue' | 'course_hue') => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   density?: 'compact' | 'normal' | 'spacious';
@@ -75,8 +69,6 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
   activeFilter,
   setActiveFilter,
   stats,
-  displayMode,
-  setDisplayMode,
   searchQuery,
   setSearchQuery,
   density,
@@ -402,61 +394,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
 
         {/* Right Controls: Display Mode & Density */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Display Mode Switcher */}
-          <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 shadow-2xs shrink-0">
-            <button
-              onClick={() => setDisplayMode('standard')}
-              className={`px-2 py-0.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                displayMode === 'standard'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              <LayoutGrid className="w-3 h-3" /> Standard
-            </button>
 
-            <button
-              onClick={() => setDisplayMode('faculty')}
-              className={`px-2 py-0.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                displayMode === 'faculty'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-              title={isFacultyMode ? "Highlight Student Sections Taught" : "Highlight Faculty Instructors"}
-            >
-              {isFacultyMode ? (
-                <>
-                  <GraduationCap className="w-3 h-3" /> Section
-                </>
-              ) : (
-                <>
-                  <Users className="w-3 h-3" /> Faculty
-                </>
-              )}
-            </button>
-
-            <button
-              onClick={() => setDisplayMode('venue')}
-              className={`px-2 py-0.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                displayMode === 'venue'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              <MapPin className="w-3 h-3" /> Room
-            </button>
-
-            <button
-              onClick={() => setDisplayMode('course_hue')}
-              className={`px-2 py-0.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                displayMode === 'course_hue'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              <Sparkles className="w-3 h-3" /> Colors
-            </button>
-          </div>
         </div>
       </div>
 

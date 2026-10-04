@@ -252,7 +252,6 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [displayMode, setDisplayMode] = useState<"standard" | "faculty" | "venue" | "course_hue">("standard");
   const [density, setDensity] = useState<"compact" | "normal" | "spacious">("normal");
   const [showRoster, setShowRoster] = useState<boolean>(true);
   const [selectedSlot, setSelectedSlot] = useState<SlotEntry | null>(null);
@@ -490,71 +489,22 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       };
     }
 
-    // 2. Course Hue View Mode
-    if (displayMode === "course_hue") {
-      const hue = getCourseHueStyle(cleanSubject);
-      return {
-        cardStyle: `${hue.bg} border ${hue.border} border-l-[3.5px] hover:brightness-95 dark:hover:brightness-110 ${hue.text} shadow-2xs transition-all`,
-        badgeStyle: hue.badge,
-        type: "SLOT",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    // 3. Faculty / Venue View Modes (Dynamic Color by Hash)
-    if (displayMode === "faculty" && (entry.facultyName || (entry.facultyNames && entry.facultyNames.length > 0))) {
-      const facKey = shortFacultyName(entry) || "FAC";
-      const hue = getCourseHueStyle(facKey);
-      return {
-        cardStyle: `${hue.bg} border ${hue.border} border-l-[3.5px] hover:brightness-95 dark:hover:brightness-110 ${hue.text} shadow-2xs transition-all`,
-        badgeStyle: hue.badge,
-        type: "SLOT",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    if (displayMode === "venue" && entry.roomCode) {
-      const hue = getCourseHueStyle(entry.roomCode);
-      return {
-        cardStyle: `${hue.bg} border ${hue.border} border-l-[3.5px] hover:brightness-95 dark:hover:brightness-110 ${hue.text} shadow-2xs transition-all`,
-        badgeStyle: hue.badge,
-        type: "SLOT",
-        isDimmed,
-        isHighlighted,
-      };
-    }
-
-    // 4. Standard / Institutional Excel Mode
+    // 2. Standard / Institutional Excel Mode
     const isSkillCrt = entry.subjectType === "CRT" || cleanSubject === "CC" || entry.subjectCode?.startsWith("CC ") || entry.subjectCode?.includes("CRT");
 
-    if (displayMode === "standard") {
-      if (isSkillCrt || cleanSubject === "CC") {
-        return {
-          cardStyle: "bg-[#FFFF54] dark:bg-yellow-400 text-black border-slate-900/60 dark:border-slate-600 font-extrabold shadow-2xs hover:brightness-95",
-          badgeStyle: "bg-yellow-500 text-black font-extrabold",
-          type: "SLOT",
-          isDimmed,
-          isHighlighted,
-        };
-      }
-
+    if (isSkillCrt || cleanSubject === "CC") {
       return {
-        cardStyle: "bg-white dark:bg-slate-900 text-black dark:text-white border-slate-900/40 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all",
-        badgeStyle: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold",
+        cardStyle: "bg-[#FFFF54] dark:bg-yellow-400 text-black border-slate-900/60 dark:border-slate-600 font-extrabold shadow-2xs hover:brightness-95",
+        badgeStyle: "bg-yellow-500 text-black font-extrabold",
         type: "SLOT",
         isDimmed,
         isHighlighted,
       };
     }
 
-    const cardStyle = "bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 shadow-2xs transition-all";
-    const badgeStyle = "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold";
-
     return {
-      cardStyle,
-      badgeStyle,
+      cardStyle: "bg-white dark:bg-slate-900 text-black dark:text-white border-slate-900/40 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all",
+      badgeStyle: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold",
       type: "SLOT",
       isDimmed,
       isHighlighted,
@@ -656,8 +606,6 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
           activeFilter={activeFilter}
           setActiveFilter={setActiveFilter}
           stats={stats}
-          displayMode={displayMode}
-          setDisplayMode={setDisplayMode}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
           density={density}
