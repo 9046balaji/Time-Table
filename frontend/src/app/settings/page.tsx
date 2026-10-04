@@ -39,7 +39,7 @@ import { IoTRoomGrid } from '@/components/telemetry/IoTRoomGrid';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { getSavedState, saveState } from '@/lib/persistence';
 
-type SettingsTab = 'profile' | 'webhooks' | 'exam' | 'telemetry';
+type SettingsTab = 'profile' | 'webhooks' | 'telemetry';
 
 export default function SettingsPage() {
   const [activeTab, setActiveTabState] = useState<SettingsTab>(() =>
@@ -81,15 +81,6 @@ export default function SettingsPage() {
     sender_phone: '+14155238886',
     auto_cascade_timeout_mins: 15,
     max_substitute_duties_per_week: 2,
-  });
-
-  // Exam Timetabling & Invigilation Rules
-  const [examRules, setExamRules] = useState({
-    morning_shift: '09:30 - 12:30',
-    afternoon_shift: '14:00 - 17:00',
-    seating_density_ratio: 50,
-    max_exam_per_cohort_per_day: 1,
-    max_invigilation_duties_per_fac: 4,
   });
 
   // Maintenance & IoT Thresholds
@@ -155,7 +146,6 @@ export default function SettingsPage() {
         profile,
         webhooks,
         whatsapp,
-        exam: examRules,
         maintenance,
       });
       showToast('✅ All System Settings updated successfully!');
@@ -230,15 +220,6 @@ export default function SettingsPage() {
             }`}
           >
             <Bell className="w-3.5 h-3.5" /> Webhooks &amp; WhatsApp
-          </button>
-
-          <button
-            onClick={() => setActiveTab('exam')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === 'exam' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" /> Exam Timetabling
           </button>
 
           <button
@@ -428,71 +409,6 @@ export default function SettingsPage() {
                 Save Webhook & WhatsApp Gateway
               </button>
             </div>
-          </div>
-        </form>
-      )}
-
-      {/* TAB 5: EXAM TIMETABLING & INVITILATION */}
-      {activeTab === 'exam' && (
-        <form onSubmit={handleSaveAll} className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-amber-50 dark:bg-amber-950/60 rounded-2xl text-amber-600 dark:text-amber-400">
-                <FileText className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Exam Timetabling & Invigilation Rules</h3>
-                <p className="text-xs text-slate-500">Configure exam shift windows, 50% seating density caps, and invigilator duty limits</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Morning Shift Window</label>
-              <input
-                type="text" value={examRules.morning_shift}
-                onChange={e => setExamRules({ ...examRules, morning_shift: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Afternoon Shift Window</label>
-              <input
-                type="text" value={examRules.afternoon_shift}
-                onChange={e => setExamRules({ ...examRules, afternoon_shift: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Seating Density Ratio (%)</label>
-              <input
-                type="number" value={examRules.seating_density_ratio}
-                onChange={e => setExamRules({ ...examRules, seating_density_ratio: Number(e.target.value) })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">50% capacity cap for exam sessions</span>
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Max Invigilation Duties / Faculty</label>
-              <input
-                type="number" value={examRules.max_invigilation_duties_per_fac}
-                onChange={e => setExamRules({ ...examRules, max_invigilation_duties_per_fac: Number(e.target.value) })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end pt-3">
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs"
-            >
-              Save Exam Rules
-            </button>
           </div>
         </form>
       )}
