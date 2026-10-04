@@ -730,7 +730,12 @@ export default function SchedulePage() {
   const handleDownloadSinglePdf = async () => {
     setDownloadingPdf(true);
     try {
-      const res = await timetableApi.exportSectionPdfs(selectedVersionId);
+      let res;
+      try {
+        res = await timetableApi.exportSingleSectionPdf(selectedSection, selectedVersionId);
+      } catch {
+        res = await timetableApi.exportSectionPdfs(selectedVersionId);
+      }
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
       const link = document.createElement('a');
       link.href = url;
@@ -738,6 +743,7 @@ export default function SchedulePage() {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Download PDF error:', err);
     } finally {
@@ -759,6 +765,7 @@ export default function SchedulePage() {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Failed to download faculty PDF', err);
     } finally {
