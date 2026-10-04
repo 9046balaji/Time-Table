@@ -126,7 +126,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       .filter((fac) => {
         if (searchQuery) {
           const q = searchQuery.toLowerCase();
-          const matchName = fac.name.toLowerCase().includes(q);
+          const matchName = (fac.name || "").toLowerCase().includes(q);
           const matchEmpId = (fac.employee_id || "").toLowerCase().includes(q);
           const matchSubj = (fac.subjects_taught || []).some((s) => s.toLowerCase().includes(q));
           if (!matchName && !matchEmpId && !matchSubj) return false;
@@ -149,7 +149,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         const loadB = getEffectiveHours(b);
         if (sortBy === "LOAD_DESC") return loadB - loadA;
         if (sortBy === "LOAD_ASC") return loadA - loadB;
-        return a.name.localeCompare(b.name);
+        return (a.name || "").localeCompare(b.name || "");
       });
   }, [facultyList, searchQuery, quickFilter, sortBy]);
 

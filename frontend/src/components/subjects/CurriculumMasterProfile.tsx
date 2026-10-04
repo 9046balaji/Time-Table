@@ -32,6 +32,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [quickFilter, setQuickFilter] = useState<"ALL" | "LEC" | "LAB" | "GPU">("ALL");
+  const [sortBy, setSortBy] = useState<"CODE_ASC" | "NAME_ASC" | "HOURS_DESC" | "HOURS_ASC">("CODE_ASC");
 
   useEffect(() => {
     if (initialSearch) {
@@ -46,32 +47,54 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Partial<Subject> | null>(null);
 
-  // Filtered Subjects
+  // Filtered & Sorted Subjects
   const filteredSubjects = useMemo(() => {
-    return subjectList.filter((sub) => {
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        const matchCode = sub.code.toLowerCase().includes(q);
-        const matchName = (sub.full_name || (sub as any).name || "").toLowerCase().includes(q);
-        if (!matchCode && !matchName) return false;
-      }
+    return subjectList
+      .filter((sub) => {
+        if (searchQuery) {
+          const q = searchQuery.toLowerCase();
+          const matchCode = (sub.code || "").toLowerCase().includes(q);
+          const matchName = (sub.full_name || (sub as any).name || "").toLowerCase().includes(q);
+          if (!matchCode && !matchName) return false;
+        }
 
-      const isLab = sub.is_lab || sub.slot_type === "P" || (sub.lab_hours || 0) > 0;
-      const isGpu = sub.gpu_required;
+        const isLab = sub.is_lab || sub.slot_type === "P" || (sub.lab_hours || 0) > 0;
+        const isGpu = sub.gpu_required;
 
-      if (quickFilter === "LEC" && isLab) return false;
-      if (quickFilter === "LAB" && !isLab) return false;
-      if (quickFilter === "GPU" && !isGpu) return false;
+        if (quickFilter === "LEC" && isLab) return false;
+        if (quickFilter === "LAB" && !isLab) return false;
+        if (quickFilter === "GPU" && !isGpu) return false;
 
-      return true;
-    });
-  }, [subjectList, searchQuery, quickFilter]);
-
-
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === "NAME_ASC") {
+          const nameA = a.full_name || (a as any).name || a.code || "";
+          const nameB = b.full_name || (b as any).name || b.code || "";
+          return nameA.localeCompare(nameB);
+        }
+        if (sortBy === "HOURS_DESC") {
+          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
+          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
+          return hB - hA;
+        }
+        if (sortBy === "HOURS_ASC") {
+          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
+          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
+          return hA - hB;
+        }
+        return (a.code || "").localeCompare(b.code || "");
+      });
+  }, [subjectList, searchQuery, quickFilter, sortBy]);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = viewMode === "grid" ? 9 : 12;
+  const itemsPerPage = 12;
+
+  // Reset page when search, filter, or sort changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, quickFilter, sortBy, viewMode]);
 
   const paginatedSubjects = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -191,8 +214,19 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
           </button>
         </div>
 
-        {/* View Toggle & Add Button */}
+        {/* Sort + View Toggle & Add Button */}
         <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer"
+          >
+            <option value="CODE_ASC">Sort: Code A–Z</option>
+            <option value="NAME_ASC">Sort: Title A–Z</option>
+            <option value="HOURS_DESC">Sort: Credits ↓</option>
+            <option value="HOURS_ASC">Sort: Credits ↑</option>
+          </select>
+
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
               onClick={() => setViewMode("grid")}
@@ -238,7 +272,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               <div
                 key={sub.id || sub.code}
                 onClick={() => setSelectedSubject(sub)}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-purple-400 dark:hover:border-purple-500 hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer relative flex flex-col justify-between"
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-purple-500/60 dark:hover:border-purple-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
               >
                 <div>
                   {/* Header Tag */}

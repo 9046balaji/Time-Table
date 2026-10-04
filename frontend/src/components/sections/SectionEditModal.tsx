@@ -40,7 +40,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
       setFormData({
         name: editingSection.name || "",
         label: editingSection.label || editingSection.name?.slice(-1) || "A",
-        year_level: editingSection.year_level || 2,
+        year_level: Number(editingSection.year_level) || 2,
         strength: editingSection.strength || 66,
         is_active: editingSection.is_active ?? true
       });

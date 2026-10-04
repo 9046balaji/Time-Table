@@ -3,9 +3,9 @@ export interface Section {
   name: string;
   label?: string;
   branch_id?: number;
-  year_level?: number;
+  year_level?: number | string; // integer from configure API, "2nd Year" string from sections API
+  year?: number;                // integer from sections API (/api/v1/sections)
   branch?: string;
-  year?: number;
   strength: number;
   is_active?: boolean;
 }

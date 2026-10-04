@@ -33,6 +33,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [yearFilter, setYearFilter] = useState<"ALL" | "2" | "3" | "4">("ALL");
+  const [sortBy, setSortBy] = useState<"NAME_ASC" | "YEAR_ASC" | "YEAR_DESC" | "STRENGTH_DESC">("NAME_ASC");
 
   useEffect(() => {
     if (initialSearch) {
@@ -65,36 +66,55 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
     }
   }, [selectedSection]);
 
-  // Filtered Sections
+  // Filtered & Sorted Sections
   const filteredSections = useMemo(() => {
-    return sectionList.filter((sec) => {
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        const matchName = sec.name.toLowerCase().includes(q);
-        const matchLabel = (sec.label || "").toLowerCase().includes(q);
-        if (!matchName && !matchLabel) return false;
-      }
+    return sectionList
+      .filter((sec) => {
+        if (searchQuery) {
+          const q = searchQuery.toLowerCase();
+          const matchName = (sec.name || "").toLowerCase().includes(q);
+          const matchLabel = (sec.label || "").toLowerCase().includes(q);
+          if (!matchName && !matchLabel) return false;
+        }
 
-      if (yearFilter !== "ALL") {
-        return String(sec.year_level || 2) === yearFilter;
-      }
+        if (yearFilter !== "ALL") {
+          const yearNum = (sec as any).year ?? sec.year_level;
+          return String(yearNum).replace(/\D/g, '').charAt(0) === yearFilter;
+        }
 
-      return true;
-    });
-  }, [sectionList, searchQuery, yearFilter]);
+        return true;
+      })
+      .sort((a, b) => {
+        const yA = Number(String((a as any).year ?? a.year_level).replace(/\D/g, '')) || 2;
+        const yB = Number(String((b as any).year ?? b.year_level).replace(/\D/g, '')) || 2;
+        if (sortBy === "YEAR_ASC") return yA - yB;
+        if (sortBy === "YEAR_DESC") return yB - yA;
+        if (sortBy === "STRENGTH_DESC") return (b.strength || 0) - (a.strength || 0);
+        return (a.name || "").localeCompare(b.name || "");
+      });
+  }, [sectionList, searchQuery, yearFilter, sortBy]);
 
   // Year Level Counts for Quick Filter Badges
   const yearCounts = useMemo(() => {
+    const getYear = (s: Section) => {
+      const y = (s as any).year ?? s.year_level;
+      return String(y).replace(/\D/g, '').charAt(0);
+    };
     return {
-      y2: sectionList.filter(s => String(s.year_level || 2) === '2').length,
-      y3: sectionList.filter(s => String(s.year_level || 2) === '3').length,
-      y4: sectionList.filter(s => String(s.year_level || 2) === '4').length,
+      y2: sectionList.filter(s => getYear(s) === '2').length,
+      y3: sectionList.filter(s => getYear(s) === '3').length,
+      y4: sectionList.filter(s => getYear(s) === '4').length,
     };
   }, [sectionList]);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = viewMode === "grid" ? 10 : 12;
+  const itemsPerPage = 12;
+
+  // Reset page when search, filter, or sort changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, yearFilter, sortBy, viewMode]);
 
   const paginatedSections = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -214,8 +234,19 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
           </button>
         </div>
 
-        {/* View Toggle & Add Button */}
+        {/* Sort + View Toggle & Add Button */}
         <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
+          >
+            <option value="NAME_ASC">Sort: Name A–Z</option>
+            <option value="YEAR_ASC">Sort: Year ↑</option>
+            <option value="YEAR_DESC">Sort: Year ↓</option>
+            <option value="STRENGTH_DESC">Sort: Strength ↓</option>
+          </select>
+
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
               onClick={() => setViewMode("grid")}
@@ -253,11 +284,14 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       {/* 3. CONTENT AREA: GRID CARDS OR DATA MATRIX TABLE */}
       {viewMode === "grid" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {paginatedSections.map((sec) => (
+          {paginatedSections.map((sec) => {
+            const yearNum = (sec as any).year ?? sec.year_level ?? 2;
+            const yearInt = typeof yearNum === 'number' ? yearNum : parseInt(String(yearNum).replace(/\D/g, ''), 10) || 2;
+            return (
             <div
               key={sec.id || sec.name}
               onClick={() => setSelectedSection(sec)}
-              className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-amber-400 dark:hover:border-amber-500 hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col justify-between"
+              className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-amber-500/60 dark:hover:border-amber-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -265,7 +299,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                     {sec.name}
                   </span>
                   <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                    Year {sec.year_level || 2}
+                    Year {yearInt}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
@@ -279,7 +313,8 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 <span>→</span>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
@@ -295,7 +330,10 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
-                {paginatedSections.map((sec) => (
+                {paginatedSections.map((sec) => {
+                  const yearNum = (sec as any).year ?? sec.year_level ?? 2;
+                  const yearInt = typeof yearNum === 'number' ? yearNum : parseInt(String(yearNum).replace(/\D/g, ''), 10) || 2;
+                  return (
                   <tr
                     key={sec.id || sec.name}
                     onClick={() => setSelectedSection(sec)}
@@ -307,7 +345,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                       </span>
                     </td>
                     <td className="py-3.5 px-4 font-semibold">
-                      Year {sec.year_level || 2} B.Tech ACSE
+                      Year {yearInt} B.Tech ACSE
                     </td>
                     <td className="py-3.5 px-4 font-bold">
                       <div className="flex items-center gap-1.5">
@@ -316,7 +354,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                       </div>
                     </td>
                     <td className="py-3.5 px-4 text-slate-500">
-                      {sec.year_level === 4 ? "P1-P2 SL/EL Block" : sec.year_level === 2 ? "1 Library + 1 IIC Slot" : "45 Teaching Slots"}
+                      {yearInt === 4 ? "P1-P2 SL/EL Block" : yearInt === 2 ? "1 Library + 1 IIC Slot" : "45 Teaching Slots"}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -339,7 +377,8 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

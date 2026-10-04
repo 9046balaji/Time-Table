@@ -35,6 +35,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [quickFilter, setQuickFilter] = useState<"ALL" | "CLASS" | "LAB" | "GPU">("ALL");
+  const [sortBy, setSortBy] = useState<"CODE_ASC" | "CAPACITY_DESC" | "CAPACITY_ASC" | "BLOCK_ASC">("CODE_ASC");
 
   useEffect(() => {
     if (initialSearch) {
@@ -67,35 +68,45 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
     }
   }, [selectedRoom]);
 
-  // Filtered Rooms
+  // Filtered & Sorted Rooms
   const filteredRooms = useMemo(() => {
-    return roomList.filter((rm) => {
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        const matchCode = rm.code.toLowerCase().includes(q);
-        const matchBlock = (rm.block || "").toLowerCase().includes(q);
-        if (!matchCode && !matchBlock) return false;
-      }
+    return roomList
+      .filter((rm) => {
+        if (searchQuery) {
+          const q = searchQuery.toLowerCase();
+          const matchCode = (rm.code || "").toLowerCase().includes(q);
+          const matchBlock = (rm.block || "").toLowerCase().includes(q);
+          if (!matchCode && !matchBlock) return false;
+        }
 
-      if (quickFilter === "CLASS") {
-        return (rm.room_type === "classroom" || (rm as any).type === "classroom") && !rm.gpu_capable;
-      }
-      if (quickFilter === "LAB") {
-        return rm.room_type === "computer_lab" || rm.room_type === "gpu_lab" || (rm as any).type === "computer_lab";
-      }
-      if (quickFilter === "GPU") {
-        return rm.gpu_capable || rm.code.includes("AFTF");
-      }
+        if (quickFilter === "CLASS") {
+          return (rm.room_type === "classroom" || (rm as any).type === "classroom") && !rm.gpu_capable;
+        }
+        if (quickFilter === "LAB") {
+          return rm.room_type === "computer_lab" || rm.room_type === "gpu_lab" || (rm as any).type === "computer_lab";
+        }
+        if (quickFilter === "GPU") {
+          return rm.gpu_capable || (rm.code || "").includes("AFTF");
+        }
 
-      return true;
-    });
-  }, [roomList, searchQuery, quickFilter]);
-
-
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === "CAPACITY_DESC") return (b.capacity || 0) - (a.capacity || 0);
+        if (sortBy === "CAPACITY_ASC") return (a.capacity || 0) - (b.capacity || 0);
+        if (sortBy === "BLOCK_ASC") return (a.block || "").localeCompare(b.block || "");
+        return (a.code || "").localeCompare(b.code || "");
+      });
+  }, [roomList, searchQuery, quickFilter, sortBy]);
 
   // Pagination for grid/table
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = viewMode === "grid" ? 9 : 12;
+  const itemsPerPage = 12;
+
+  // Reset page when search, filter, or sort changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, quickFilter, sortBy, viewMode]);
 
   const paginatedRooms = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -215,8 +226,19 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           </button>
         </div>
 
-        {/* View Toggle & Add Button */}
+        {/* Sort + View Toggle & Add Button */}
         <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
+          >
+            <option value="CODE_ASC">Sort: Code A–Z</option>
+            <option value="CAPACITY_DESC">Sort: Capacity ↓</option>
+            <option value="CAPACITY_ASC">Sort: Capacity ↑</option>
+            <option value="BLOCK_ASC">Sort: Block A–Z</option>
+          </select>
+
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
               onClick={() => setViewMode("grid")}
@@ -263,7 +285,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               <div
                 key={rm.id || rm.code}
                 onClick={() => setSelectedRoom(rm)}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-500 hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer relative flex flex-col justify-between"
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
               >
                 <div>
                   {/* Header Tag */}

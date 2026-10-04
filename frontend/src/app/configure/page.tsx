@@ -64,7 +64,7 @@ export default function ConfigurePage() {
   // Section Tab Pagination & Search State
   const [sectionSearch, setSectionSearch] = useState("");
   const [sectionPage, setSectionPage] = useState(1);
-  const sectionsPerPage = 10;
+  const sectionsPerPage = 12;
 
   // Sync search with section search if on sections tab
   useEffect(() => {
