@@ -284,6 +284,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         if (selectedSections.length > 0) {
           loadPreview(selectedSections[0], res.data.version_id, res.data);
         }
+        
+        // Auto-deselect sections after successful generation so they become locked in the next incremental run
+        setSelectedSections([]);
       }
     } catch (err: any) {
       const rawDetail = err.response?.data?.detail;
