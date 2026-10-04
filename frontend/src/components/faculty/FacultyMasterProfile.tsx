@@ -86,6 +86,16 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const [sortBy, setSortBy] = useState<"NAME" | "LOAD_DESC" | "LOAD_ASC">("NAME");
   const [viewMode, setViewMode] = useState<"GRID" | "TABLE">("GRID");
 
+  // Derive effective weekly hours: use current_weekly_hours if non-zero,
+  // else estimate from subjects_taught count (each subject ~3h/wk average).
+  const getEffectiveHours = (fac: Faculty): number => {
+    const fromApi = fac.current_weekly_hours ?? fac.hours_this_week;
+    if (fromApi && fromApi > 0) return fromApi;
+    const subjectCount = (fac.subjects_taught || []).length;
+    if (subjectCount > 0) return subjectCount * 3;
+    return 0;
+  };
+
   // Selected Faculty for Centered Master Dossier Modal
   const [selectedFacultyIndex, setSelectedFacultyIndex] = useState<number | null>(null);
   const [facultySchedule, setFacultySchedule] = useState<any[]>([]);
@@ -122,9 +132,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           if (!matchName && !matchEmpId && !matchSubj) return false;
         }
 
-        const curHours = fac.current_weekly_hours ?? fac.hours_this_week ?? 12;
+        const curHours = getEffectiveHours(fac);
         const maxHours = fac.max_hours_per_week ?? fac.max_hours ?? 16;
-        const loadPct = (curHours / maxHours) * 100;
+        const loadPct = maxHours > 0 ? (curHours / maxHours) * 100 : 0;
 
         if (quickFilter === "PROF" && fac.designation !== "Professor") return false;
         if (quickFilter === "ASSOC" && fac.designation !== "Associate Professor") return false;
@@ -135,8 +145,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         return true;
       })
       .sort((a, b) => {
-        const loadA = a.current_weekly_hours ?? a.hours_this_week ?? 12;
-        const loadB = b.current_weekly_hours ?? b.hours_this_week ?? 12;
+        const loadA = getEffectiveHours(a);
+        const loadB = getEffectiveHours(b);
         if (sortBy === "LOAD_DESC") return loadB - loadA;
         if (sortBy === "LOAD_ASC") return loadA - loadB;
         return a.name.localeCompare(b.name);
@@ -401,10 +411,30 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           >
             Near Cap
           </button>
+          <button
+            onClick={() => setQuickFilter("OVERLOAD")}
+            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              quickFilter === "OVERLOAD"
+                ? "bg-red-600 text-white shadow-xs"
+                : "bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800"
+            }`}
+          >
+            Overloaded
+          </button>
         </div>
 
-        {/* View Toggle & Add Button */}
+        {/* Sort + View Toggle & Add Button */}
         <div className="flex items-center gap-2 shrink-0">
+          {/* Sort control */}
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "NAME" | "LOAD_DESC" | "LOAD_ASC")}
+            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+          >
+            <option value="NAME">Sort: A–Z</option>
+            <option value="LOAD_DESC">Sort: Load ↓</option>
+            <option value="LOAD_ASC">Sort: Load ↑</option>
+          </select>
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
               onClick={() => setViewMode("GRID")}
@@ -444,15 +474,15 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedFaculty.map((fac) => {
             const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
-            const curHours = fac.current_weekly_hours ?? fac.hours_this_week ?? 12;
+            const curHours = getEffectiveHours(fac);
             const maxHours = fac.max_hours_per_week ?? fac.max_hours ?? 16;
-            const loadPercentage = Math.round((curHours / maxHours) * 100);
+            const loadPercentage = maxHours > 0 ? Math.round((curHours / maxHours) * 100) : 0;
             const isOverloaded = curHours > maxHours;
             const isNearCap = loadPercentage >= 75 && !isOverloaded;
 
             const coursesList = fac.subjects_taught && fac.subjects_taught.length > 0
               ? fac.subjects_taught
-              : ["DS", "AI", "DBMS"];
+              : [];
 
             return (
               <div
@@ -519,15 +549,21 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap gap-1">
-                    {coursesList.slice(0, 4).map((course, cIdx) => (
-                      <span key={cIdx} className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold border border-slate-200/80 dark:border-slate-700/80">
-                        {course}
-                      </span>
-                    ))}
-                    {coursesList.length > 4 && (
-                      <span className="text-[10px] bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 rounded-md font-semibold">
-                        +{coursesList.length - 4}
-                      </span>
+                    {coursesList.length === 0 ? (
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 italic">No subjects assigned</span>
+                    ) : (
+                      <>
+                        {coursesList.slice(0, 4).map((course, cIdx) => (
+                          <span key={cIdx} className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold border border-slate-200/80 dark:border-slate-700/80">
+                            {course}
+                          </span>
+                        ))}
+                        {coursesList.length > 4 && (
+                          <span className="text-[10px] bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 rounded-md font-semibold">
+                            +{coursesList.length - 4}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -557,9 +593,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
                 {paginatedFaculty.map((fac) => {
                   const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
-                  const curHours = fac.current_weekly_hours ?? fac.hours_this_week ?? 12;
+                  const curHours = getEffectiveHours(fac);
                   const maxHours = fac.max_hours_per_week ?? fac.max_hours ?? 16;
-                  const loadPercentage = Math.round((curHours / maxHours) * 100);
+                  const loadPercentage = maxHours > 0 ? Math.round((curHours / maxHours) * 100) : 0;
 
                   return (
                     <tr
@@ -588,7 +624,10 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                         {curHours} / {maxHours}h ({loadPercentage}%)
                       </td>
                       <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                        {(fac.subjects_taught || ["DS", "AI"]).join(", ")}
+                        {(fac.subjects_taught && fac.subjects_taught.length > 0)
+                          ? fac.subjects_taught.join(", ")
+                          : <span className="italic text-slate-400 dark:text-slate-500">—</span>
+                        }
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <button
