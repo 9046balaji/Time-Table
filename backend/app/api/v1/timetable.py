@@ -83,7 +83,8 @@ async def delete_timetable_version(
     Deletes a specific timetable version, all its entries, and associated faculty mappings.
     """
     from sqlalchemy import select, delete
-    from app.models.timetable import TimetableVersion, TimetableEntry, TimetableEntryFaculty
+    from app.models.timetable import TimetableVersion, TimetableEntry
+    from app.models.timetable_entry_faculty import TimetableEntryFaculty
     from app.core.redis_cache import RedisCacheManager
 
     ver_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
