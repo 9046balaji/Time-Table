@@ -20,6 +20,134 @@ export interface RuleMetadata {
   formatParams?: (params: Record<string, any>) => Array<{ label: string; value: string }>;
 }
 
+export interface DomainTheme {
+  accent: string;
+  iconBg: string;
+  iconBorder: string;
+  iconText: string;
+  badgeBg: string;
+  badgeBorder: string;
+  badgeText: string;
+  headerBg: string;
+  headerBorder: string;
+  cardBorderHover: string;
+  cardGlow: string;
+  dotBg: string;
+  sliderAccent: string;
+}
+
+export const DOMAIN_THEMES: Record<string, DomainTheme> = {
+  INVARIANTS: {
+    accent: 'rose',
+    iconBg: 'bg-rose-50 dark:bg-rose-950/50',
+    iconBorder: 'border-rose-200/80 dark:border-rose-900/60',
+    iconText: 'text-rose-600 dark:text-rose-400',
+    badgeBg: 'bg-rose-50/80 dark:bg-rose-950/40',
+    badgeBorder: 'border-rose-200/70 dark:border-rose-900/50',
+    badgeText: 'text-rose-700 dark:text-rose-300',
+    headerBg: 'bg-gradient-to-r from-rose-500/[0.04] via-transparent to-transparent',
+    headerBorder: 'border-rose-100 dark:border-rose-900/30',
+    cardBorderHover: 'hover:border-rose-300 dark:hover:border-rose-800',
+    cardGlow: 'from-rose-500/10 to-transparent',
+    dotBg: 'bg-rose-500',
+    sliderAccent: 'accent-rose-600',
+  },
+  PREFERENCES: {
+    accent: 'indigo',
+    iconBg: 'bg-indigo-50 dark:bg-indigo-950/50',
+    iconBorder: 'border-indigo-200/80 dark:border-indigo-900/60',
+    iconText: 'text-indigo-600 dark:text-indigo-400',
+    badgeBg: 'bg-indigo-50/80 dark:bg-indigo-950/40',
+    badgeBorder: 'border-indigo-200/70 dark:border-indigo-900/50',
+    badgeText: 'text-indigo-700 dark:text-indigo-300',
+    headerBg: 'bg-gradient-to-r from-indigo-500/[0.04] via-transparent to-transparent',
+    headerBorder: 'border-indigo-100 dark:border-indigo-900/30',
+    cardBorderHover: 'hover:border-indigo-300 dark:hover:border-indigo-800',
+    cardGlow: 'from-indigo-500/10 to-transparent',
+    dotBg: 'bg-indigo-500',
+    sliderAccent: 'accent-indigo-600',
+  },
+  FACULTY: {
+    accent: 'blue',
+    iconBg: 'bg-blue-50 dark:bg-blue-950/50',
+    iconBorder: 'border-blue-200/80 dark:border-blue-900/60',
+    iconText: 'text-blue-600 dark:text-blue-400',
+    badgeBg: 'bg-blue-50/80 dark:bg-blue-950/40',
+    badgeBorder: 'border-blue-200/70 dark:border-blue-900/50',
+    badgeText: 'text-blue-700 dark:text-blue-300',
+    headerBg: 'bg-gradient-to-r from-blue-500/[0.04] via-transparent to-transparent',
+    headerBorder: 'border-blue-100 dark:border-blue-900/30',
+    cardBorderHover: 'hover:border-blue-300 dark:hover:border-blue-800',
+    cardGlow: 'from-blue-500/10 to-transparent',
+    dotBg: 'bg-blue-500',
+    sliderAccent: 'accent-blue-600',
+  },
+  TIME_GRID: {
+    accent: 'amber',
+    iconBg: 'bg-amber-50 dark:bg-amber-950/50',
+    iconBorder: 'border-amber-200/80 dark:border-amber-900/60',
+    iconText: 'text-amber-600 dark:text-amber-400',
+    badgeBg: 'bg-amber-50/80 dark:bg-amber-950/40',
+    badgeBorder: 'border-amber-200/70 dark:border-amber-900/50',
+    badgeText: 'text-amber-800 dark:text-amber-300',
+    headerBg: 'bg-gradient-to-r from-amber-500/[0.04] via-transparent to-transparent',
+    headerBorder: 'border-amber-100 dark:border-amber-900/30',
+    cardBorderHover: 'hover:border-amber-300 dark:hover:border-amber-800',
+    cardGlow: 'from-amber-500/10 to-transparent',
+    dotBg: 'bg-amber-500',
+    sliderAccent: 'accent-amber-600',
+  },
+  STUDENT_QUOTAS: {
+    accent: 'emerald',
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/50',
+    iconBorder: 'border-emerald-200/80 dark:border-emerald-900/60',
+    iconText: 'text-emerald-600 dark:text-emerald-400',
+    badgeBg: 'bg-emerald-50/80 dark:bg-emerald-950/40',
+    badgeBorder: 'border-emerald-200/70 dark:border-emerald-900/50',
+    badgeText: 'text-emerald-700 dark:text-emerald-300',
+    headerBg: 'bg-gradient-to-r from-emerald-500/[0.04] via-transparent to-transparent',
+    headerBorder: 'border-emerald-100 dark:border-emerald-900/30',
+    cardBorderHover: 'hover:border-emerald-300 dark:hover:border-emerald-800',
+    cardGlow: 'from-emerald-500/10 to-transparent',
+    dotBg: 'bg-emerald-500',
+    sliderAccent: 'accent-emerald-600',
+  },
+  VENUES: {
+    accent: 'teal',
+    iconBg: 'bg-teal-50 dark:bg-teal-950/50',
+    iconBorder: 'border-teal-200/80 dark:border-teal-900/60',
+    iconText: 'text-teal-600 dark:text-teal-400',
+    badgeBg: 'bg-teal-50/80 dark:bg-teal-950/40',
+    badgeBorder: 'border-teal-200/70 dark:border-teal-900/50',
+    badgeText: 'text-teal-700 dark:text-teal-300',
+    headerBg: 'bg-gradient-to-r from-teal-500/[0.04] via-transparent to-transparent',
+    headerBorder: 'border-teal-100 dark:border-teal-900/30',
+    cardBorderHover: 'hover:border-teal-300 dark:hover:border-teal-800',
+    cardGlow: 'from-teal-500/10 to-transparent',
+    dotBg: 'bg-teal-500',
+    sliderAccent: 'accent-teal-600',
+  },
+  CUSTOM: {
+    accent: 'purple',
+    iconBg: 'bg-purple-50 dark:bg-purple-950/50',
+    iconBorder: 'border-purple-200/80 dark:border-purple-900/60',
+    iconText: 'text-purple-600 dark:text-purple-400',
+    badgeBg: 'bg-purple-50/80 dark:bg-purple-950/40',
+    badgeBorder: 'border-purple-200/70 dark:border-purple-900/50',
+    badgeText: 'text-purple-700 dark:text-purple-300',
+    headerBg: 'bg-gradient-to-r from-purple-500/[0.04] via-transparent to-transparent',
+    headerBorder: 'border-purple-100 dark:border-purple-900/30',
+    cardBorderHover: 'hover:border-purple-300 dark:hover:border-purple-800',
+    cardGlow: 'from-purple-500/10 to-transparent',
+    dotBg: 'bg-purple-500',
+    sliderAccent: 'accent-purple-600',
+  },
+};
+
+export function getDomainTheme(domainId: string): DomainTheme {
+  return DOMAIN_THEMES[domainId] || DOMAIN_THEMES.INVARIANTS;
+}
+
 export interface DomainSection {
   id: 'INVARIANTS' | 'PREFERENCES' | 'FACULTY' | 'TIME_GRID' | 'STUDENT_QUOTAS' | 'VENUES' | 'CUSTOM';
   label: string;
