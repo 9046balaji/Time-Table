@@ -147,7 +147,8 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
         _LATEST_LOG_FILE = latest_file
 
         # 2. Determine Log Level
-        level_str = (log_level or os.getenv("LOG_LEVEL", "INFO")).upper()
+        raw_level = log_level or os.getenv("LOG_LEVEL") or "INFO"
+        level_str = raw_level.upper()
         numeric_level = getattr(logging, level_str, logging.INFO)
 
         # 3. Formatters with 12-hour time and separated numbers
@@ -245,9 +246,10 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
         def handle_thread_exception(args: threading.ExceptHookArgs):
             if issubclass(args.exc_type, KeyboardInterrupt):
                 return
+            thread_name = args.thread.name if args.thread is not None else "UnknownThread"
             root_logger.critical(
                 "CRITICAL UNCAUGHT THREAD EXCEPTION in thread [%s]: %s",
-                args.thread.name,
+                thread_name,
                 args.exc_value,
                 exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
             )

@@ -1512,28 +1512,30 @@ class CPSATSolver:
         for sec in sections:
             cohorts[_get_year(sec)].append(sec)
 
-        cohort_stages: List[List[Dict[str, Any]]] = []
-        for yr in [4, 3, 2]:
-            yr_secs = cohorts[yr]
-            if not yr_secs:
-                continue
-            if len(yr_secs) <= 3:
-                cohort_stages.append(yr_secs)
-            else:
-                # Group by branch into natural batches of 2-3 sections
-                from collections import defaultdict
-                branch_map = defaultdict(list)
-                for s in yr_secs:
-                    s_name = str(s.get("name") or s.get("id") or "")
-                    parts = s_name.split()
-                    br = parts[1].split("-")[0] if len(parts) > 1 else "GEN"
-                    branch_map[br].append(s)
-                for br_list in branch_map.values():
-                    for i in range(0, len(br_list), 3):
-                        cohort_stages.append(br_list[i:i+3])
+        if len(sections) <= 10:
+            cohort_stages = [sections]
+        else:
+            for yr in [4, 3, 2]:
+                yr_secs = cohorts[yr]
+                if not yr_secs:
+                    continue
+                if len(yr_secs) <= 5:
+                    cohort_stages.append(yr_secs)
+                else:
+                    # Group by branch into natural batches of up to 5 sections
+                    from collections import defaultdict
+                    branch_map = defaultdict(list)
+                    for s in yr_secs:
+                        s_name = str(s.get("name") or s.get("id") or "")
+                        parts = s_name.split()
+                        br = parts[1].split("-")[0] if len(parts) > 1 else "GEN"
+                        branch_map[br].append(s)
+                    for br_list in branch_map.values():
+                        for i in range(0, len(br_list), 5):
+                            cohort_stages.append(br_list[i:i+5])
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
-        stage_time = max(20, min(35, (cfg.timeout_seconds or 120) // max(1, len(cohort_stages))))
+        stage_time = max(2, min(30, (cfg.timeout_seconds or 120) // max(1, len(cohort_stages))))
         sub_cfg = cfg.model_copy(update={"algorithm": "CP-SAT", "use_hierarchical": False, "timeout_seconds": stage_time})
         solver = cls(sub_cfg)
 

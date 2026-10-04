@@ -532,7 +532,7 @@ def run_e2e_test_suite():
     pf1 = PreflightAnalyzer.analyze_request(t1_sections, t1_subjects, t1_rooms, t1_slots)
     assert pf1["is_feasible"] == True, f"Test 1 Preflight failed: {pf1['warnings']}"
 
-    solver1 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=30))
+    solver1 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=15))
     res1 = solver1.solve(t1_sections, t1_subjects, t1_rooms, t1_slots)
     assert res1["status"] in ("OPTIMAL", "FEASIBLE") and res1["hard_violations"] == 0
 
@@ -556,7 +556,7 @@ def run_e2e_test_suite():
     pf2 = PreflightAnalyzer.analyze_request(t2_sections, t2_subjects, t2_rooms, t1_slots)
     assert pf2["is_feasible"] == True
 
-    solver2 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=60))
+    solver2 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=15))
     res2 = solver2.solve(t2_sections, t2_subjects, t2_rooms, t1_slots)
 
     assert res2["status"] in ("OPTIMAL", "FEASIBLE") and res2["hard_violations"] == 0
@@ -586,7 +586,7 @@ def run_e2e_test_suite():
     pf3 = PreflightAnalyzer.analyze_request(t3_sections, t3_subjects, t3_rooms, t1_slots)
     assert pf3["is_feasible"] == True
 
-    solver3 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=30))
+    solver3 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=25))
     res3 = solver3.solve(t3_sections, t3_subjects, t3_rooms, t1_slots)
     assert res3["status"] in ("OPTIMAL", "FEASIBLE") and res3["hard_violations"] == 0
 
@@ -617,7 +617,7 @@ def run_e2e_test_suite():
     pf4 = PreflightAnalyzer.analyze_request(t4_sections, t4_subjects, t4_rooms, t1_slots)
     assert pf4["is_feasible"] == True
 
-    solver4 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=45))
+    solver4 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=25))
     res4 = solver4.solve(t4_sections, t4_subjects, t4_rooms, t1_slots)
     assert res4["status"] in ("OPTIMAL", "FEASIBLE") and res4["hard_violations"] == 0
 
@@ -657,7 +657,7 @@ def run_e2e_test_suite():
     pf5 = PreflightAnalyzer.analyze_request(sec_5, t5_subjects, room_5, t1_slots)
     assert pf5["is_feasible"] == True, f"Test 5 Preflight failed: {pf5['warnings']}"
 
-    solver5 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=45))
+    solver5 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=25))
     res5 = solver5.solve(sec_5, t5_subjects, room_5, t1_slots)
     assert res5["status"] in ("OPTIMAL", "FEASIBLE") and res5["hard_violations"] == 0, f"Test 5 Solver returned status {res5['status']} with {res5.get('hard_violations')} hard violations."
 

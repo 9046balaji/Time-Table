@@ -62,10 +62,10 @@ class TimetableService:
             )
             res_cur = await db.execute(cur_stmt)
             best_id = res_cur.scalar_one_or_none()
-            return best_id or 77
+            return best_id or v_id_int or 77
         except Exception as ex:
             logger.exception("Error in _resolve_version_id for %s: %s", version_id, ex)
-            return int(version_id) if str(version_id).isdigit() else 77
+            return int(version_id) if (version_id is not None and str(version_id).isdigit()) else 77
 
     @staticmethod
     async def get_version_timetable(

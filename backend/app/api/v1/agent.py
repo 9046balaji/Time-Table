@@ -354,8 +354,7 @@ async def simulate_disruption_scenario(
     import time
     s_id = int(session_id)
     now = time.time()
-    is_testing = os.getenv("TESTING") == "1" or os.getenv("PYTEST_CURRENT_TEST") is not None
-    if not is_testing and (
+    if (
         s_id in _in_progress_simulations or (
             s_id in _last_simulation_times and (now - _last_simulation_times[s_id]) < 1.0
         )
