@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   packages: write
+  actions: write
   security-events: write
 
 env:
@@ -20,6 +21,11 @@ jobs:
     name: Containerize & Push Images
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      actions: write
+      security-events: write
 
     steps:
       - name: Checkout code
