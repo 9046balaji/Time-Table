@@ -7,6 +7,8 @@ interface MissionSimulatorProps {
 }
 
 export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerScenario, loading }) => {
+  const [data, setData] = useState<{rooms: any[], facs: any[], secs: any[]} | null>(null);
+  
   const [entities, setEntities] = useState<{
     classroom: string;
     gpuLab: string;
@@ -28,6 +30,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
       const secs: any[] = Array.isArray(secData) ? secData : secData?.items || [];
 
       if (!rooms.length || !facs.length || !secs.length) return;
+      setData({ rooms, facs, secs });
 
       const classroomRooms = rooms.filter((r) => String(r.room_type || r.type || '').toLowerCase() === 'classroom');
       const normalRoom = classroomRooms.find((r) => String(r.code || '').includes('604')) || classroomRooms[0] || rooms[0];
@@ -53,7 +56,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
     });
   }, []);
 
-  if (!entities) {
+  if (!entities || !data) {
     return (
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm font-sans">
         <div className="mb-4">
@@ -79,54 +82,66 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
       name: 'Classroom Closed',
       target: entities.classroom,
       sections: entities.yr3Secs,
-      desc: `Test what happens when Classroom ${entities.classroom} is closed for emergency repairs.`,
-      icon: '🔴',
-      color: 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
+      desc: `Test what happens when a Classroom is closed for emergency repairs.`,
+      icon: '🚪',
+      color: 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800',
+      options: data.rooms.filter(r => String(r.room_type || '').toLowerCase() === 'classroom').map(r => r.code || r.room_code),
+      onSelect: (val: string) => setEntities(prev => ({...prev!, classroom: val}))
     },
     {
       id: 'gpu_lab_failure',
       name: 'Computer Lab Outage',
       target: entities.gpuLab,
       sections: [entities.yr4Sec],
-      desc: `Test relocating practical lab sessions when Lab ${entities.gpuLab} is temporarily unavailable.`,
+      desc: `Test relocating practical lab sessions when a Lab is temporarily unavailable.`,
       icon: '💻',
-      color: 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
+      color: 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800',
+      options: data.rooms.filter(r => String(r.room_type || '').toLowerCase().includes('lab') || String(r.code).includes('AFTF')).map(r => r.code || r.room_code),
+      onSelect: (val: string) => setEntities(prev => ({...prev!, gpuLab: val}))
     },
     {
       id: 'faculty_absence',
       name: 'Teacher on Leave',
       target: entities.facultyName,
       sections: [entities.yr2Sec],
-      desc: `Test finding an instant qualified replacement when ${entities.facultyName} takes leave.`,
+      desc: `Test finding an instant qualified replacement when a faculty member takes leave.`,
       icon: '👤',
-      color: 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+      color: 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800',
+      options: data.facs.map(f => f.name),
+      onSelect: (val: string) => setEntities(prev => ({...prev!, facultyName: val}))
     },
     {
       id: 'capacity_surge',
       name: 'Room Capacity Limit',
       target: entities.classroom,
       sections: [entities.yr2Sec],
-      desc: `Test moving ${entities.yr2Sec} to a larger lecture hall when class size exceeds room seats.`,
+      desc: `Test moving classes to a larger lecture hall when class size exceeds room seats.`,
       icon: '📈',
-      color: 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
+      color: 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800',
+      options: data.rooms.filter(r => String(r.room_type || '').toLowerCase() === 'classroom').map(r => r.code || r.room_code),
+      onSelect: (val: string) => setEntities(prev => ({...prev!, classroom: val}))
     },
     {
       id: 'priority_reroute',
       name: 'Morning Priority',
       target: entities.yr4Sec,
       sections: [entities.yr4Sec],
-      desc: `Test assigning priority morning lecture slots to final-year section ${entities.yr4Sec}.`,
-      icon: '⚡',
-      color: 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
+      desc: `Test assigning priority morning lecture slots to a specific student section.`,
+      icon: '⭐',
+      color: 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800',
+      options: data.secs.map(s => s.name),
+      onSelect: (val: string) => setEntities(prev => ({...prev!, yr4Sec: val}))
     },
     {
       id: 'constraint_adjustment',
       name: 'Lab Session Rules',
-      target: 'Continuous Labs',
+      target: 'ALL',
       sections: ['ALL'],
       desc: 'Verify that 3-hour practical labs remain continuous and never split across lunch hour.',
-      icon: '⚙️',
-      color: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+      icon: '⚖️',
+      color: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
+      options: [],
+      onSelect: () => {}
     }
   ];
 
@@ -139,25 +154,43 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         {scenarios.map((sc) => (
-          <button
+          <div
             key={sc.id}
-            type="button"
-            disabled={loading}
-            onClick={() => onTriggerScenario(sc.id, sc.target, sc.sections)}
-            className={`p-3.5 rounded-xl border text-left flex flex-col justify-between transition-all cursor-pointer ${sc.color} ${loading ? 'opacity-50 cursor-not-allowed' : 'hover:scale-[1.02]'}`}
+            className={`p-3.5 rounded-xl border text-left flex flex-col justify-between transition-all ${sc.color} ${loading ? 'opacity-50' : ''}`}
           >
             <div>
               <div className="flex items-center gap-2 mb-1.5">
                 <span className="text-base">{sc.icon}</span>
                 <span className="font-bold text-xs">{sc.name}</span>
               </div>
-              <p className="text-[11px] opacity-80 leading-snug">{sc.desc}</p>
+              <p className="text-[11px] opacity-80 leading-snug mb-3">{sc.desc}</p>
+              
+              {sc.options && sc.options.length > 0 && (
+                <div className="mb-3">
+                  <select 
+                    value={sc.target}
+                    onChange={(e) => sc.onSelect(e.target.value)}
+                    disabled={loading}
+                    className="w-full bg-white/50 dark:bg-black/20 border border-current/20 rounded-md text-[10px] p-1 cursor-pointer outline-none focus:ring-1 focus:ring-current/50"
+                  >
+                    {sc.options.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
-            <div className="mt-3 pt-2 border-t border-current/10 flex items-center justify-between text-[10px] font-mono font-semibold">
-              <span className="truncate max-w-[120px]">{sc.target}</span>
+            
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => onTriggerScenario(sc.id, sc.target, sc.id === 'priority_reroute' ? [sc.target] : sc.sections)}
+              className="mt-1 pt-2 border-t border-current/10 flex items-center justify-between text-[10px] font-mono font-semibold hover:opacity-70 transition-opacity cursor-pointer w-full text-left"
+            >
+              <span className="truncate max-w-[120px]">{sc.target === 'ALL' ? 'Global Rules' : sc.target}</span>
               <span className="shrink-0">Test Now &rarr;</span>
-            </div>
-          </button>
+            </button>
+          </div>
         ))}
       </div>
     </div>

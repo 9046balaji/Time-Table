@@ -575,7 +575,8 @@ class ToolRegistry:
                 current_entries=original_entries,
                 available_rooms=rooms,
                 disrupted_room_code=room_code,
-                disrupted_faculty_name=faculty_name
+                disrupted_faculty_name=faculty_name,
+                disrupted_sections=affected_sections
             )
 
         repaired_entries = repair_res.get("entries", [])

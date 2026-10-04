@@ -1225,6 +1225,7 @@ class CPSATSolver:
         available_rooms: List[Dict[str, Any]],
         disrupted_room_code: Optional[str] = None,
         disrupted_faculty_name: Optional[str] = None,
+        disrupted_sections: Optional[List[str]] = None,
         priority_level: str = "P2_HIGH",
     ) -> Dict[str, Any]:
         """
@@ -1243,8 +1244,9 @@ class CPSATSolver:
         import re
         clean_fac_target = re.sub(r'[^A-Z0-9]', '', disrupted_fac_norm)
         clean_room_target = re.sub(r'[^A-Z0-9]', '', disrupted_room_norm)
+        clean_sec_targets = [re.sub(r'[^A-Z0-9]', '', s.strip().upper()) for s in (disrupted_sections or []) if s.strip()]
 
-        def matches_disruption(room_str: str, f_str: str) -> bool:
+        def matches_disruption(room_str: str, f_str: str, sec_str: str) -> bool:
             if clean_room_target:
                 clean_r = re.sub(r'[^A-Z0-9]', '', room_str)
                 if clean_room_target in clean_r or clean_r == clean_room_target:
@@ -1253,6 +1255,11 @@ class CPSATSolver:
                 clean_f = re.sub(r'[^A-Z0-9]', '', f_str)
                 if len(clean_fac_target) >= 4 and clean_fac_target in clean_f:
                     return True
+            if clean_sec_targets:
+                clean_s = re.sub(r'[^A-Z0-9]', '', sec_str)
+                for st in clean_sec_targets:
+                    if st in clean_s or clean_s == st or st == "ALL":
+                        return True
             return False
 
         # Build index of occupied room-time cells by frozen entries
@@ -1261,8 +1268,9 @@ class CPSATSolver:
             room = str(e.get("room", "")).strip().upper()
             facs = e.get("faculty")
             fac_str = ", ".join(facs).upper() if isinstance(facs, list) else str(facs or "").upper()
+            sec_str = str(e.get("section", "")).strip().upper()
 
-            is_disrupted = matches_disruption(room, fac_str)
+            is_disrupted = matches_disruption(room, fac_str, sec_str)
 
             if not is_disrupted:
                 cell_key = (str(e.get("day")), int(e.get("period", 1)), room)
@@ -1274,8 +1282,9 @@ class CPSATSolver:
             room = str(e.get("room", "")).strip().upper()
             facs = e.get("faculty")
             fac_str = ", ".join(facs).upper() if isinstance(facs, list) else str(facs or "").upper()
+            sec_str = str(e.get("section", "")).strip().upper()
 
-            is_disrupted = matches_disruption(room, fac_str)
+            is_disrupted = matches_disruption(room, fac_str, sec_str)
 
             if is_disrupted:
                 day = str(e.get("day", "MON"))
@@ -1324,8 +1333,9 @@ class CPSATSolver:
             room = str(e.get("room", "")).strip().upper()
             facs = e.get("faculty")
             fac_str = ", ".join(facs).upper() if isinstance(facs, list) else str(facs or "").upper()
+            sec_str = str(e.get("section", "")).strip().upper()
 
-            is_disrupted = matches_disruption(room, fac_str)
+            is_disrupted = matches_disruption(room, fac_str, sec_str)
 
             if is_disrupted:
                 day = str(e.get("day", "MON"))
