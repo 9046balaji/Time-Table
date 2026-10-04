@@ -241,36 +241,44 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
 
         {/* Left Column (7 cols): Active Timetable Conflict & Integrity Audit */}
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-3.5">
-          <div className="space-y-3">
+        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-4">
+          <div className="space-y-4">
             {/* Header + Dataset Selector */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className={`p-2 rounded-xl text-white ${stats.hardViolations > 0 ? "bg-red-600" : "bg-emerald-600"}`}>
+                <div className={`p-2 rounded-xl text-white shadow-xs ${stats.hardViolations > 0 ? "bg-red-600" : "bg-emerald-600"}`}>
                   {stats.hardViolations > 0 ? <AlertTriangle className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">Active Timetable Conflict &amp; Integrity Audit</h3>
-                  <p className="text-[11px] text-slate-500">Live mathematical constraint verification on selected timetable version</p>
+                  <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <span>Active Timetable Conflict &amp; Integrity Audit</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 font-medium">Live constraint verification on selected schedule version</p>
                 </div>
               </div>
 
               {/* Dataset Selector Tabs */}
-              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl shrink-0 overflow-x-auto max-w-[280px] sm:max-w-none">
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl shrink-0 overflow-x-auto max-w-full sm:max-w-[320px] scrollbar-none">
                 {availableVersions.length > 0 ? (
-                  availableVersions.slice(0, 4).map(v => (
-                    <button
-                      key={v.id}
-                      onClick={() => setSelectedVersion(v.id)}
-                      className={`px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        selectedVersion === v.id
-                          ? 'bg-white dark:bg-slate-900 text-blue-600 shadow-xs'
-                          : 'text-slate-500 hover:text-slate-700'
-                      }`}
-                    >
-                      {v.version_label || `V${v.id}`} ({v.hard_violations_count ?? 0} Clashes)
-                    </button>
-                  ))
+                  availableVersions.slice(0, 4).map(v => {
+                    const rawLabel = v.version_label || `V${v.id}`;
+                    const displayLabel = rawLabel.length > 12 ? `V${v.id}` : rawLabel;
+                    const clashes = v.hard_violations_count ?? 0;
+                    return (
+                      <button
+                        key={v.id}
+                        onClick={() => setSelectedVersion(v.id)}
+                        title={`${rawLabel} (${clashes} Clashes)`}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
+                          selectedVersion === v.id
+                            ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs ring-1 ring-slate-200 dark:ring-slate-700'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {displayLabel} <span className="text-[10px] opacity-75">({clashes})</span>
+                      </button>
+                    );
+                  })
                 ) : (
                   <button
                     onClick={() => setSelectedVersion(selectedVersion)}
@@ -283,66 +291,72 @@ export default function DashboardPage() {
             </div>
 
             {/* Metrics Breakdown Grid */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className={`p-2.5 rounded-xl border text-left ${stats.hardViolations > 0 ? "bg-red-50/70 border-red-200 dark:bg-red-950/40 dark:border-red-800" : "bg-emerald-50/70 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800"}`}>
-                <div className={`text-xl font-black ${stats.hardViolations > 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className={`p-3 rounded-xl border text-left transition-all ${
+                stats.hardViolations > 0 
+                  ? "bg-red-50/80 border-red-200 dark:bg-red-950/40 dark:border-red-900/60" 
+                  : "bg-emerald-50/80 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-900/60"
+              }`}>
+                <div className={`text-2xl font-black tracking-tight ${stats.hardViolations > 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                   {stats.hardViolations}
                 </div>
-                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mt-0.5">Hard Violations</div>
-                <div className="text-[9px] text-slate-500 font-medium">HC-01..15 Invariants</div>
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">Hard Violations</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">HC-01..15 Invariants</div>
               </div>
 
-              <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-left">
-                <div className="text-xl font-black text-slate-900 dark:text-white">
+              <div className="p-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-left">
+                <div className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
                   {stats.roomClashes}
                 </div>
-                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mt-0.5">Physical Room Clashes</div>
-                <div className="text-[9px] text-slate-500 font-medium">HC-01 Venue Exclusivity</div>
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">Physical Room Clashes</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">HC-01 Venue Exclusivity</div>
               </div>
 
-              <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-left">
-                <div className="text-xl font-black text-emerald-600 dark:text-emerald-400">
+              <div className="p-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-left">
+                <div className="text-2xl font-black tracking-tight text-emerald-600 dark:text-emerald-400">
                   {stats.facultyClashes}
                 </div>
-                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mt-0.5">Faculty Clashes</div>
-                <div className="text-[9px] text-emerald-600 font-medium">0 Double-Bookings (Safe)</div>
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">Faculty Clashes</div>
+                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">0 Double-Bookings (Safe)</div>
               </div>
             </div>
 
             {/* Status explanation alert */}
             {stats.hardViolations === 0 ? (
-              <div className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 p-2.5 rounded-xl flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/80 p-3 rounded-xl flex items-center gap-2.5 text-xs font-bold text-emerald-900 dark:text-emerald-200 shadow-2xs">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>Selected schedule is 100% clash-free! All HC-01 through HC-15 hard constraints cleanly satisfied.</span>
               </div>
             ) : (
-              <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 p-2.5 rounded-xl flex items-center gap-2 text-xs font-bold text-red-900 dark:text-red-200">
-                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                <span>Selected schedule contains {stats.hardViolations} hard violations ({stats.roomClashes} room clashes). Run CP-SAT solver to automatically produce a 0-clash schedule.</span>
+              <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/80 p-3 rounded-xl flex items-center gap-2.5 text-xs font-bold text-red-900 dark:text-red-200 shadow-2xs">
+                <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                <span>Selected schedule contains {stats.hardViolations} hard violations ({stats.roomClashes} room clashes). Run CP-SAT solver to resolve.</span>
               </div>
             )}
 
             {/* Embedded Compact Revision History Bar */}
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex items-center justify-between text-[11px] mb-1.5">
-                <span className="font-extrabold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                   <History className="w-3.5 h-3.5 text-slate-400" />
                   <span>Revision Trajectory (V1 → V6 AUTO)</span>
                 </span>
-                <span className="text-[10px] font-bold text-emerald-600 flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" /> Target: V6 (0 Clashes)
+                <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Target: V6 (0 Clashes)
                 </span>
               </div>
-              <div className="grid grid-cols-6 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                 {trajectory.length > 0 ? (
                   trajectory.map((step, idx) => {
-                    const vLabel = step.version.split(' ')[0];
+                    const rawLabel = step.version.split(' ')[0];
+                    const displayLabel = rawLabel.length > 10 ? `V${idx + 1}` : rawLabel;
                     const isTarget = step.total === 0;
-                    const isV5 = vLabel === 'V5';
+                    const isV5 = rawLabel === 'V5';
                     return (
                       <MiniVersionStep
                         key={idx}
-                        label={vLabel}
+                        label={displayLabel}
+                        fullLabel={rawLabel}
                         date={isTarget ? "Target" : isV5 ? "15 Jul" : `${step.total} C`}
                         clashes={step.total}
                         current={isV5}
@@ -352,7 +366,7 @@ export default function DashboardPage() {
                   })
                 ) : (
                   [1, 2, 3, 4, 5, 6].map(i => (
-                    <div key={i} className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center animate-pulse">
+                    <div key={i} className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center animate-pulse">
                       <div className="h-3 w-8 bg-slate-200 dark:bg-slate-700 rounded mx-auto mb-1" />
                       <div className="h-4 w-6 bg-slate-200 dark:bg-slate-700 rounded mx-auto my-0.5" />
                       <div className="h-2 w-10 bg-slate-200 dark:bg-slate-700 rounded mx-auto" />
@@ -363,18 +377,18 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex gap-2.5 pt-1">
+          <div className="flex flex-col sm:flex-row items-center gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
             <Link
               href="/schedule"
-              className="flex-1 inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition-colors shadow-xs"
+              className="w-full sm:flex-1 inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition-colors shadow-xs"
             >
-              <Bot className="w-3.5 h-3.5" /> Open Schedule Workbench
+              <Bot className="w-4 h-4" /> Open Schedule Workbench
             </Link>
             <Link
               href="/ai-scheduler"
-              className="inline-flex items-center justify-center gap-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 font-bold px-4 py-2 rounded-xl text-xs transition-colors"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold px-4 py-2.5 rounded-xl text-xs transition-colors border border-slate-200/80 dark:border-slate-700/80"
             >
-              <Sparkles className="w-3.5 h-3.5 text-purple-600" /> Run Solver Repair
+              <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" /> Run Solver Repair
             </Link>
           </div>
         </div>
@@ -566,10 +580,11 @@ function BranchMiniPill({ code, label, count, color }: { code: string; label: st
   );
 }
 
-function MiniVersionStep({ label, date, clashes, current, pending }: { label: string; date: string; clashes: number; current?: boolean; pending?: boolean }) {
+function MiniVersionStep({ label, fullLabel, date, clashes, current, pending }: { label: string; fullLabel?: string; date: string; clashes: number; current?: boolean; pending?: boolean }) {
   return (
     <div
-      className={`p-1.5 rounded-lg border text-center transition-all ${
+      title={fullLabel || label}
+      className={`p-2 rounded-xl border text-center transition-all ${
         current
           ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-400 dark:border-blue-700 ring-1 ring-blue-500/20'
           : pending
@@ -577,15 +592,17 @@ function MiniVersionStep({ label, date, clashes, current, pending }: { label: st
           : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/70'
       }`}
     >
-      <div className="flex items-center justify-between text-[9px] font-extrabold">
-        <span className={current ? 'text-blue-700 dark:text-blue-300' : pending ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-400'}>{label}</span>
-        {current && <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />}
-        {pending && <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />}
+      <div className="flex items-center justify-between text-[10px] font-extrabold gap-1">
+        <span className={`truncate ${current ? 'text-blue-700 dark:text-blue-300' : pending ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-400'}`}>
+          {label}
+        </span>
+        {current && <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />}
+        {pending && <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />}
       </div>
-      <div className={`text-xs font-black my-0.5 ${pending || clashes === 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+      <div className={`text-xs font-black my-0.5 ${pending || clashes === 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
         {clashes}
       </div>
-      <div className="text-[8px] text-slate-400 font-medium truncate">{date}</div>
+      <div className="text-[9px] text-slate-400 dark:text-slate-500 font-medium truncate">{date}</div>
     </div>
   );
 }
