@@ -17,6 +17,8 @@ import { CurriculumEditModal } from "./CurriculumEditModal";
 interface CurriculumMasterProfileProps {
   subjectList: Subject[];
   initialSearch?: string;
+  activeVersionId?: number | string;
+  activeVersionLabel?: string;
   onAddSubject?: (newSub: Partial<Subject>) => void;
   onUpdateSubject?: (id: number, updatedSub: Partial<Subject>) => void;
   onDeleteSubject?: (id: number) => void;
@@ -25,6 +27,8 @@ interface CurriculumMasterProfileProps {
 export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = ({
   subjectList,
   initialSearch = "",
+  activeVersionId,
+  activeVersionLabel,
   onAddSubject,
   onUpdateSubject,
   onDeleteSubject
@@ -71,17 +75,20 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         if (sortBy === "NAME_ASC") {
           const nameA = a.full_name || (a as any).name || a.code || "";
           const nameB = b.full_name || (b as any).name || b.code || "";
-          return nameA.localeCompare(nameB);
+          const diff = nameA.localeCompare(nameB);
+          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
         }
         if (sortBy === "HOURS_DESC") {
           const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
           const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
-          return hB - hA;
+          const diff = hB - hA;
+          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
         }
         if (sortBy === "HOURS_ASC") {
           const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
           const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
-          return hA - hB;
+          const diff = hA - hB;
+          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
         }
         return (a.code || "").localeCompare(b.code || "");
       });
@@ -460,6 +467,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       {/* 4. EXECUTIVE CENTERED COURSE MASTER DOSSIER MODAL */}
       <CurriculumDetailModal
         selectedSubject={selectedSubject}
+        activeVersionLabel={activeVersionLabel}
         currentModalIndex={currentModalIndex}
         totalSubjects={filteredSubjects.length}
         onPrevSubject={handlePrevModalSubject}

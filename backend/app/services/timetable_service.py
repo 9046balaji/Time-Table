@@ -16,15 +16,15 @@ logger = logging.getLogger(__name__)
 
 class TimetableService:
     @staticmethod
-    async def _resolve_version_id(db: Optional[AsyncSession], version_id: Any = 5) -> Optional[int]:
-        """Resolves version parameter (e.g. 5, '5', 'V5', 12) to the exact DB primary key ID with entries."""
+    async def _resolve_version_id(db: Optional[AsyncSession], version_id: Any = None) -> Optional[int]:
+        """Resolves version parameter (e.g. 77, '77', 'V14', None) to the exact DB primary key ID with entries."""
         if db is None:
             return None
         try:
-            v_id_int = int(version_id) if str(version_id).isdigit() else None
+            v_id_int = int(version_id) if (version_id is not None and str(version_id).isdigit()) else None
 
-            # 1. If exact primary key ID passed, verify if it has entries
-            if v_id_int is not None:
+            # 1. If explicit primary key ID passed, verify if it exists
+            if v_id_int is not None and v_id_int > 0:
                 exact_res = await db.execute(
                     select(TimetableVersion.id, func.count(TimetableEntry.id))
                     .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
@@ -32,39 +32,40 @@ class TimetableService:
                     .group_by(TimetableVersion.id)
                 )
                 exact_row = exact_res.first()
-                if exact_row and exact_row[1] > 0:
+                if exact_row:
                     return exact_row[0]
 
-            # 2. Match by version_label (e.g. "V5", "V3", or version_id=5 -> "V5") ordered by entry count desc
-            labels = [str(version_id)]
-            if v_id_int is not None:
-                labels.append(f"V{v_id_int}")
-            lbl_res = await db.execute(
-                select(TimetableVersion.id)
-                .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
-                .where(TimetableVersion.version_label.in_(labels))
-                .group_by(TimetableVersion.id)
-                .order_by(func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
-                .limit(1)
-            )
-            lbl_id = lbl_res.scalar_one_or_none()
-            if lbl_id is not None:
-                return lbl_id
+            # 2. Match by version_label (e.g. "V14", "V5") ordered by is_current desc, id desc
+            if version_id:
+                labels = [str(version_id)]
+                if v_id_int is not None:
+                    labels.append(f"V{v_id_int}")
+                lbl_res = await db.execute(
+                    select(TimetableVersion.id)
+                    .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
+                    .where(TimetableVersion.version_label.in_(labels))
+                    .group_by(TimetableVersion.id)
+                    .order_by(TimetableVersion.is_current.desc(), func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
+                    .limit(1)
+                )
+                lbl_id = lbl_res.scalar_one_or_none()
+                if lbl_id is not None:
+                    return lbl_id
 
-            # 3. Fallback to active/current version with the most entries
+            # 3. Fallback to active/current version first, then newest version by id desc
             cur_stmt = (
                 select(TimetableVersion.id)
-                .join(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
+                .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
                 .group_by(TimetableVersion.id)
-                .order_by(func.count(TimetableEntry.id).desc(), TimetableVersion.is_current.desc(), TimetableVersion.id.desc())
+                .order_by(TimetableVersion.is_current.desc(), TimetableVersion.id.desc())
                 .limit(1)
             )
             res_cur = await db.execute(cur_stmt)
             best_id = res_cur.scalar_one_or_none()
-            return best_id or v_id_int or 12
+            return best_id or 77
         except Exception as ex:
             logger.exception("Error in _resolve_version_id for %s: %s", version_id, ex)
-            return int(version_id) if str(version_id).isdigit() else 12
+            return int(version_id) if str(version_id).isdigit() else 77
 
     @staticmethod
     async def get_version_timetable(
@@ -96,6 +97,7 @@ class TimetableService:
                     sliced = [
                         e for e in full_cached["entries"]
                         if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
+                        or str(e.get("section_id", "")) == str(section_name).strip()
                     ]
                     if sliced:
                         ret = {
@@ -159,6 +161,7 @@ class TimetableService:
 
                     result.append({
                         "id": e.id,
+                        "section_id": e.section_id,
                         "section": sec_name,
                         "day": day_val,
                         "period": period_val,
@@ -218,6 +221,7 @@ class TimetableService:
             sliced_result = [
                 e for e in result
                 if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
+                or str(e.get("section_id", "")) == str(section_name).strip()
             ]
 
         ret = {

@@ -74,18 +74,22 @@ async def list_timetable_versions(
     return result
 
 
+@router.get("", response_model=Dict[str, Any])
+@router.get("/", response_model=Dict[str, Any])
 @router.get("/version/{version_id}", response_model=Dict[str, Any])
 @router.get("/{version_id:int}", response_model=Dict[str, Any])
 async def get_version_timetable(
-    version_id: int = 5,
+    version_id: Optional[int] = None,
     section_name: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
     return await TimetableService.get_version_timetable(db, version_id=version_id, section_name=section_name)
+
+
 @router.get("/faculty/{faculty_id}", response_model=Dict[str, Any])
 async def get_faculty_timetable(
     faculty_id: int,
-    version_id: int = Query(5),
+    version_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
     return await TimetableService.get_faculty_timetable(db, faculty_id=faculty_id, version_id=version_id)
@@ -94,7 +98,7 @@ async def get_faculty_timetable(
 @router.get("/room/{room_code}", response_model=Dict[str, Any])
 async def get_room_timetable(
     room_code: str,
-    version_id: int = Query(5),
+    version_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
     return await TimetableService.get_room_timetable(db, room_code=room_code, version_id=version_id)

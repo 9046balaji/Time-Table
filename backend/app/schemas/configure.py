@@ -66,6 +66,9 @@ class RoomCreate(BaseModel):
     block: str = Field("U-Block", description="Aryabhatta Bhavan / U-Block | Divisional Bhavan / H-Block | New Block / NB")
     gpu_capable: bool = Field(False, description="High-GPU compute capable flag")
     is_available: bool = Field(True, description="Maintenance or active availability status")
+    occupied_slots: Optional[int] = Field(0, description="Occupied slots in current schedule")
+    utilization_pct: Optional[float] = Field(0.0, description="Weekly utilization percentage")
+
 
 
 class RoomUpdate(BaseModel):
@@ -123,6 +126,8 @@ class SectionCreate(BaseModel):
     strength: int = Field(60, ge=1, le=120, description="Student strength")
     academic_year_id: int = Field(1, description="Academic year ID")
     is_active: bool = Field(True, description="Active schedule status")
+    scheduled_slots: Optional[int] = Field(0, description="Total scheduled slots in active version")
+
 
 
 class SectionUpdate(BaseModel):

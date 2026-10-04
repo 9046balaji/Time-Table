@@ -20,6 +20,8 @@ import { VenueEditModal } from "./VenueEditModal";
 interface VenueMasterProfileProps {
   roomList: Room[];
   initialSearch?: string;
+  activeVersionId?: number | string;
+  activeVersionLabel?: string;
   onAddRoom?: (newRoom: Partial<Room>) => void;
   onUpdateRoom?: (id: number, updatedRoom: Partial<Room>) => void;
   onDeleteRoom?: (id: number) => void;
@@ -28,6 +30,8 @@ interface VenueMasterProfileProps {
 export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   roomList,
   initialSearch = "",
+  activeVersionId,
+  activeVersionLabel,
   onAddRoom,
   onUpdateRoom,
   onDeleteRoom
@@ -52,11 +56,11 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Partial<Room> | null>(null);
 
-  // Fetch room occupancy schedule whenever selectedRoom changes
+  // Fetch room occupancy schedule whenever selectedRoom or activeVersionId changes
   useEffect(() => {
     if (selectedRoom && selectedRoom.code) {
       setLoadingSchedule(true);
-      timetableApi.getRoomTimetable(selectedRoom.code)
+      timetableApi.getRoomTimetable(selectedRoom.code, activeVersionId)
         .then((res) => {
           const items = Array.isArray(res.data) ? res.data : (res.data as any)?.entries || (res.data as any)?.items || [];
           setRoomSchedule(items);
@@ -66,7 +70,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
     } else {
       setRoomSchedule([]);
     }
-  }, [selectedRoom]);
+  }, [selectedRoom, activeVersionId]);
 
   // Filtered & Sorted Rooms
   const filteredRooms = useMemo(() => {
@@ -92,9 +96,18 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         return true;
       })
       .sort((a, b) => {
-        if (sortBy === "CAPACITY_DESC") return (b.capacity || 0) - (a.capacity || 0);
-        if (sortBy === "CAPACITY_ASC") return (a.capacity || 0) - (b.capacity || 0);
-        if (sortBy === "BLOCK_ASC") return (a.block || "").localeCompare(b.block || "");
+        if (sortBy === "CAPACITY_DESC") {
+          const diff = (b.capacity || 0) - (a.capacity || 0);
+          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+        }
+        if (sortBy === "CAPACITY_ASC") {
+          const diff = (a.capacity || 0) - (b.capacity || 0);
+          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+        }
+        if (sortBy === "BLOCK_ASC") {
+          const diff = (a.block || "").localeCompare(b.block || "");
+          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+        }
         return (a.code || "").localeCompare(b.code || "");
       });
   }, [roomList, searchQuery, quickFilter, sortBy]);
@@ -470,6 +483,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
       {/* 4. EXECUTIVE CENTERED VENUE MASTER DOSSIER MODAL */}
       <VenueDetailModal
         selectedRoom={selectedRoom}
+        activeVersionLabel={activeVersionLabel}
         roomSchedule={roomSchedule}
         loadingSchedule={loadingSchedule}
         currentModalIndex={currentModalIndex}

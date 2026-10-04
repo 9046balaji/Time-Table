@@ -9,8 +9,8 @@ import {
   Bot, Shield, Layers, FileSpreadsheet, Check, Info
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
-import { getSavedState, saveState } from '@/lib/persistence';
-import { Faculty, Room, Subject, Section } from '@/lib/types';
+import { getSavedState, saveState, getActiveVersion, saveActiveVersion } from '@/lib/persistence';
+import { Faculty, Room, Subject, Section, TimetableVersionInfo } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
 import { CurriculumMasterProfile } from '@/components/subjects/CurriculumMasterProfile';
@@ -29,9 +29,18 @@ export default function ConfigurePage() {
   const searchParams = useSearchParams();
   const urlTab = searchParams?.get('tab');
   const urlSearch = searchParams?.get('search');
+  const urlVersionId = searchParams?.get('version_id');
 
   const [activeTab, setActiveTabState] = useState<TabType>('faculty');
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  // Timetable Version State
+  const [versions, setVersions] = useState<TimetableVersionInfo[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState<number | null>(() => {
+    if (urlVersionId) return Number(urlVersionId);
+    const saved = getActiveVersion();
+    return saved ? Number(saved) : null;
+  });
 
   const setActiveTab = (tab: TabType) => {
     setActiveTabState(tab);
@@ -54,6 +63,46 @@ export default function ConfigurePage() {
     }
   }, [urlTab]);
 
+  // Fetch Versions
+  useEffect(() => {
+    timetableApi.getVersions()
+      .then((res) => {
+        const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
+        if (!vList.length) {
+          setVersions([]);
+          return;
+        }
+        // Active version first, then ID descending
+        const sorted = [...vList].sort((a, b) => {
+          const aAct = Boolean(a.is_current || a.is_active);
+          const bAct = Boolean(b.is_current || b.is_active);
+          if (aAct && !bAct) return -1;
+          if (!aAct && bAct) return 1;
+          return b.id - a.id;
+        });
+        setVersions(sorted);
+        if (!selectedVersionId) {
+          const active = sorted.find((v) => v.is_current || v.is_active) || sorted[0];
+          if (active) {
+            setSelectedVersionId(active.id);
+            const label = active.version_label || `Version ${active.id}`;
+            const ts = active.created_at_ist || '';
+            saveActiveVersion(active.id, 'version_id', label, ts || undefined);
+          }
+        }
+      })
+      .catch(() => setVersions([]));
+  }, []);
+
+  const selectedVersion = useMemo(() => {
+    if (!versions.length) return null;
+    return versions.find((v) => v.id === selectedVersionId) || versions.find((v) => v.is_current || v.is_active) || versions[0];
+  }, [versions, selectedVersionId]);
+
+  const activeVersionLabel = selectedVersion
+    ? (selectedVersion.version_label ? `${selectedVersion.version_label}` : `Version ${selectedVersion.id}`)
+    : (selectedVersionId ? `Version ${selectedVersionId}` : undefined);
+
   // Entity States
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
   const [roomList, setRoomList] = useState<Room[]>([]);
@@ -73,8 +122,6 @@ export default function ConfigurePage() {
     }
   }, [urlSearch, urlTab]);
 
-
-
   const filteredSections = useMemo(() => {
     return sectionList.filter((s: Section) =>
       s.name.toLowerCase().includes(sectionSearch.toLowerCase())
@@ -88,22 +135,21 @@ export default function ConfigurePage() {
 
   const totalSectionPages = Math.ceil(filteredSections.length / sectionsPerPage) || 1;
 
-
-
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4000);
   };
 
-  // Fetch initial master data
-  const fetchData = useCallback(async () => {
+  // Fetch master data for the chosen version
+  const fetchData = useCallback(async (vId?: number | null) => {
     setLoading(true);
     try {
+      const vidParam = vId ?? undefined;
       const [facRes, roomRes, subRes, secRes] = await Promise.all([
-        timetableApi.getFaculty().catch(() => ({ data: [] })),
-        timetableApi.getRooms().catch(() => ({ data: [] })),
+        timetableApi.getFaculty(vidParam).catch(() => ({ data: [] })),
+        timetableApi.getRooms(vidParam).catch(() => ({ data: [] })),
         timetableApi.getSubjects().catch(() => ({ data: [] })),
-        timetableApi.getSections().catch(() => ({ data: [] })),
+        timetableApi.getSections(vidParam).catch(() => ({ data: [] })),
       ]);
 
       const rawFacs = Array.isArray(facRes.data) ? facRes.data : (facRes.data as any)?.items || [];
@@ -125,8 +171,8 @@ export default function ConfigurePage() {
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    fetchData(selectedVersionId);
+  }, [fetchData, selectedVersionId]);
 
   return (
     <div className="space-y-4 w-full max-w-full pb-8">
@@ -145,7 +191,7 @@ export default function ConfigurePage() {
       {/* Unified Master Data Control Card (Header + Entity Navigation Tabs) */}
       <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
         {/* Top Header Row */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
@@ -160,12 +206,47 @@ export default function ConfigurePage() {
             </p>
           </div>
 
-          <Link
-            href="/schedule"
-            className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm transition-all cursor-pointer shrink-0"
-          >
-            <Bot className="w-3.5 h-3.5" /> Proceed to AI Solver Engine
-          </Link>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {/* Timetable Version Switcher */}
+            {versions.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Version:
+                </span>
+                <select
+                  value={selectedVersionId || ''}
+                  onChange={(e) => {
+                    const newId = Number(e.target.value);
+                    setSelectedVersionId(newId);
+                    const v = versions.find((item) => item.id === newId);
+                    const label = v?.version_label || `Version ${newId}`;
+                    const ts = v?.created_at_ist || '';
+                    saveActiveVersion(newId, 'version_id', label, ts || undefined);
+                    showToast(`Loaded master allocations for ${label}`);
+                  }}
+                  className="bg-transparent text-xs font-black text-blue-600 dark:text-blue-400 focus:outline-none cursor-pointer pr-1"
+                >
+                  {versions.map((v) => {
+                    const isActive = Boolean(v.is_current || v.is_active);
+                    const dateStr = v.created_at_ist || '';
+                    return (
+                      <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                        {v.version_label || `Version ${v.id}`}{isActive ? ' ★ (Active)' : ''}
+                        {dateStr ? ` • ${dateStr}` : ''} — {v.slots_count || 0} slots
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+
+            <Link
+              href="/schedule"
+              className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm transition-all cursor-pointer shrink-0"
+            >
+              <Bot className="w-3.5 h-3.5" /> Proceed to AI Solver Engine
+            </Link>
+          </div>
         </div>
 
         {/* Integrated Entity Switcher Strip */}
@@ -213,6 +294,8 @@ export default function ConfigurePage() {
             facultyList={facultyList}
             subjectList={subjectList}
             sectionList={sectionList}
+            activeVersionId={selectedVersionId ?? undefined}
+            activeVersionLabel={activeVersionLabel}
             initialSearch={urlSearch && activeTab === 'faculty' ? decodeURIComponent(urlSearch) : undefined}
             onAddFaculty={async (newFac) => {
               try {
@@ -255,6 +338,8 @@ export default function ConfigurePage() {
         <div className="space-y-6">
           <VenueMasterProfile
             roomList={roomList}
+            activeVersionId={selectedVersionId ?? undefined}
+            activeVersionLabel={activeVersionLabel}
             initialSearch={urlSearch && activeTab === 'rooms' ? decodeURIComponent(urlSearch) : undefined}
             onAddRoom={async (newRoom) => {
               try {
@@ -296,6 +381,8 @@ export default function ConfigurePage() {
       {activeTab === 'subjects' && (
         <CurriculumMasterProfile
           subjectList={subjectList}
+          activeVersionId={selectedVersionId ?? undefined}
+          activeVersionLabel={activeVersionLabel}
           initialSearch={urlSearch && activeTab === 'subjects' ? decodeURIComponent(urlSearch) : undefined}
           onAddSubject={async (newSub) => {
             try {
@@ -335,6 +422,8 @@ export default function ConfigurePage() {
       {activeTab === 'sections' && (
         <SectionMasterProfile
           sectionList={sectionList}
+          activeVersionId={selectedVersionId ?? undefined}
+          activeVersionLabel={activeVersionLabel}
           initialSearch={urlSearch && activeTab === 'sections' ? decodeURIComponent(urlSearch) : undefined}
           onAddSection={async (newSec) => {
             try {

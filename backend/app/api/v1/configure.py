@@ -37,9 +37,11 @@ async def list_faculty(
     dept_id: Optional[int] = Query(None, description="Filter by department ID"),
     designation: Optional[str] = Query(None, description="Filter by designation rank"),
     search: Optional[str] = Query(None, description="Filter by instructor name"),
+    version_id: Optional[int] = Query(None, description="Timetable version ID to aggregate hours/subjects/sections for"),
     service: ConfigureService = Depends(get_configure_service)
 ):
-    return await service.list_faculty(dept_id=dept_id, designation=designation, search=search)
+    return await service.list_faculty(dept_id=dept_id, designation=designation, search=search, version_id=version_id)
+
 
 
 @router.post(
@@ -98,9 +100,11 @@ async def list_rooms(
     block: Optional[str] = Query(None, description="Filter by building block"),
     gpu_capable: Optional[bool] = Query(None, description="Filter by GPU compute capability"),
     search: Optional[str] = Query(None, description="Search by room code"),
+    version_id: Optional[int] = Query(None, description="Timetable version ID to aggregate occupancy for"),
     service: ConfigureService = Depends(get_configure_service)
 ):
-    return await service.list_rooms(room_type=room_type, block=block, gpu_capable=gpu_capable, search=search)
+    return await service.list_rooms(room_type=room_type, block=block, gpu_capable=gpu_capable, search=search, version_id=version_id)
+
 
 
 @router.post(
@@ -215,12 +219,14 @@ async def delete_subject(
     description="Retrieve list of student sections filtered by year level (II/III/IV Year) or branch ID."
 )
 async def list_sections(
-    year_level: Optional[int] = Query(None, description="Filter by year level (2, 3, 4)"),
+    year_level: Optional[int] = Query(None, description="Filter by year level (1, 2, 3, 4)"),
     branch_id: Optional[int] = Query(None, description="Filter by branch ID"),
     search: Optional[str] = Query(None, description="Search by section name"),
+    version_id: Optional[int] = Query(None, description="Timetable version ID to aggregate scheduled slots for"),
     service: ConfigureService = Depends(get_configure_service)
 ):
-    return await service.list_sections(year_level=year_level, branch_id=branch_id, search=search)
+    return await service.list_sections(year_level=year_level, branch_id=branch_id, search=search, version_id=version_id)
+
 
 
 @router.post(

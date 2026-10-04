@@ -1,8 +1,11 @@
 import io
 import csv
+import logging
 from typing import List, Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, text
+
+logger = logging.getLogger(__name__)
 
 from app.core.exceptions import (
     ResourceNotFoundException,
@@ -18,6 +21,7 @@ from app.models.faculty import Faculty
 from app.models.room import Room
 from app.models.subject import Subject
 from app.models.section import Section
+from app.models.timetable import TimetableVersion, TimetableEntry
 from app.schemas.configure import (
     FacultyCreate, FacultyUpdate, FacultyResponse,
     RoomCreate, RoomUpdate, RoomResponse,
@@ -40,6 +44,26 @@ class ConfigureService:
         self.subject_repo = SubjectRepository(db)
         self.section_repo = SectionRepository(db)
 
+    async def _resolve_version_id(self, version_id: Optional[int] = None) -> Optional[int]:
+        if version_id:
+            return version_id
+        try:
+            v_stmt = select(TimetableVersion.id).where(TimetableVersion.is_current == True).order_by(TimetableVersion.id.desc()).limit(1)
+            v_res = await self.db.execute(v_stmt)
+            vid = v_res.scalar()
+            if vid:
+                return vid
+            v_stmt2 = select(TimetableEntry.timetable_version_id).group_by(TimetableEntry.timetable_version_id).order_by(TimetableEntry.timetable_version_id.desc()).limit(1)
+            v_res2 = await self.db.execute(v_stmt2)
+            vid2 = v_res2.scalar()
+            if vid2:
+                return vid2
+            v_stmt3 = select(TimetableVersion.id).order_by(TimetableVersion.id.desc()).limit(1)
+            v_res3 = await self.db.execute(v_stmt3)
+            return v_res3.scalar()
+        except Exception as ex:
+            logger.warning(f"Failed to resolve active version in configure service: {ex}")
+            return None
 
     # ---------------------------------------------------------
     # FACULTY SERVICES
@@ -48,12 +72,49 @@ class ConfigureService:
         self,
         dept_id: Optional[int] = None,
         designation: Optional[str] = None,
-        search: Optional[str] = None
+        search: Optional[str] = None,
+        version_id: Optional[int] = None
     ) -> List[FacultyResponse]:
         total_count = await self.faculty_repo.count()
         if total_count > 0:
             items = await self.faculty_repo.find_by_filters(dept_id=dept_id, designation=designation, search=search)
-            return [FacultyResponse.model_validate(f) for f in items]
+            target_vid = await self._resolve_version_id(version_id)
+            fac_stats: Dict[int, Dict[str, Any]] = {}
+            if target_vid:
+                try:
+                    agg_stmt = text("""
+                        SELECT tef.faculty_id,
+                               COUNT(DISTINCT te.id) AS current_weekly_hours,
+                               ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
+                               ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
+                        FROM timetable_entry_faculty tef
+                        JOIN timetable_entries te ON te.id = tef.timetable_entry_id
+                        LEFT JOIN subjects sub ON sub.id = te.subject_id
+                        LEFT JOIN sections sec ON sec.id = te.section_id
+                        WHERE te.timetable_version_id = :vid
+                        GROUP BY tef.faculty_id
+                    """)
+                    agg_data = await self.db.execute(agg_stmt, {"vid": target_vid})
+                    for r in agg_data:
+                        fac_stats[r.faculty_id] = {
+                            "current_weekly_hours": r.current_weekly_hours,
+                            "subjects_taught": [s for s in (r.subjects_taught or []) if s and str(s).strip()],
+                            "assigned_sections": [s for s in (r.assigned_sections or []) if s and str(s).strip()],
+                        }
+                except Exception as ex:
+                    logger.warning(f"Error querying faculty timetable stats for version {target_vid}: {ex}")
+
+            res_list = []
+            for f in items:
+                fac_resp = FacultyResponse.model_validate(f)
+                if f.id in fac_stats:
+                    st = fac_stats[f.id]
+                    fac_resp.current_weekly_hours = st["current_weekly_hours"]
+                    fac_resp.subjects_taught = st["subjects_taught"]
+                    fac_resp.assigned_sections = st["assigned_sections"]
+                res_list.append(fac_resp)
+            return res_list
+
 
         # Seed cache fallback only if DB table is completely empty/unseeded
         from app.core.seed_cache import get_seed_data
@@ -93,12 +154,38 @@ class ConfigureService:
         room_type: Optional[str] = None,
         block: Optional[str] = None,
         gpu_capable: Optional[bool] = None,
-        search: Optional[str] = None
+        search: Optional[str] = None,
+        version_id: Optional[int] = None
     ) -> List[RoomResponse]:
         total_count = await self.room_repo.count()
         if total_count > 0:
             items = await self.room_repo.find_by_filters(room_type=room_type, block=block, gpu_capable=gpu_capable, search=search)
-            return [RoomResponse.model_validate(r) for r in items]
+            target_vid = await self._resolve_version_id(version_id)
+            room_stats: Dict[int, int] = {}
+            if target_vid:
+                try:
+                    stmt = text("""
+                        SELECT room_id, COUNT(id) as occ_count
+                        FROM timetable_entries
+                        WHERE timetable_version_id = :vid AND room_id IS NOT NULL
+                        GROUP BY room_id
+                    """)
+                    r_res = await self.db.execute(stmt, {"vid": target_vid})
+                    for row in r_res:
+                        room_stats[row.room_id] = row.occ_count
+                except Exception as ex:
+                    logger.warning(f"Error querying room stats for version {target_vid}: {ex}")
+
+            res_list = []
+            for r in items:
+                r_resp = RoomResponse.model_validate(r)
+                if r.id in room_stats:
+                    occ = room_stats[r.id]
+                    r_resp.occupied_slots = occ
+                    r_resp.utilization_pct = round((occ / 48.0) * 100, 1)
+                res_list.append(r_resp)
+            return res_list
+
 
         # Seed cache fallback only if DB table is completely empty/unseeded
         from app.core.seed_cache import get_seed_data
@@ -181,12 +268,36 @@ class ConfigureService:
         self,
         year_level: Optional[int] = None,
         branch_id: Optional[int] = None,
-        search: Optional[str] = None
+        search: Optional[str] = None,
+        version_id: Optional[int] = None
     ) -> List[SectionResponse]:
         total_count = await self.section_repo.count()
         if total_count > 0:
             items = await self.section_repo.find_by_filters(year_level=year_level, branch_id=branch_id, search=search)
-            return [SectionResponse.model_validate(s) for s in items]
+            target_vid = await self._resolve_version_id(version_id)
+            sec_stats: Dict[int, int] = {}
+            if target_vid:
+                try:
+                    stmt = text("""
+                        SELECT section_id, COUNT(id) as slot_count
+                        FROM timetable_entries
+                        WHERE timetable_version_id = :vid
+                        GROUP BY section_id
+                    """)
+                    s_res = await self.db.execute(stmt, {"vid": target_vid})
+                    for row in s_res:
+                        sec_stats[row.section_id] = row.slot_count
+                except Exception as ex:
+                    logger.warning(f"Error querying section stats for version {target_vid}: {ex}")
+
+            res_list = []
+            for s in items:
+                s_resp = SectionResponse.model_validate(s)
+                if s.id in sec_stats:
+                    s_resp.scheduled_slots = sec_stats[s.id]
+                res_list.append(s_resp)
+            return res_list
+
 
         # Seed cache fallback only if DB table is completely empty/unseeded
         from app.core.seed_cache import get_seed_data

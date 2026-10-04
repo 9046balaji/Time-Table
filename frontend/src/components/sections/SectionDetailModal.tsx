@@ -16,6 +16,7 @@ import { Section } from "@/lib/types";
 
 interface SectionDetailModalProps {
   selectedSection: Section | null;
+  activeVersionLabel?: string;
   sectionSchedule: any[];
   loadingSchedule: boolean;
   currentModalIndex: number;
@@ -41,6 +42,7 @@ const PERIOD_TIMES: Record<number, string> = {
 
 export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   selectedSection,
+  activeVersionLabel,
   sectionSchedule,
   loadingSchedule,
   currentModalIndex,
@@ -57,9 +59,9 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   if (!selectedSection) return null;
 
   const handleCopySchedule = () => {
-    const text = `VFSTR ACSE Cohort Timetable - Section ${selectedSection.name} (Year ${selectedSection.year_level})\n` +
+    const text = `VFSTR ACSE Cohort Timetable - Section ${selectedSection.name} (Year ${selectedSection.year_level}) [${activeVersionLabel || 'Active Schedule'}]\n` +
       `Total Scheduled Slots: ${sectionSchedule.length}/48\n` +
-      sectionSchedule.map(s => `${s.day} P${s.period}: ${s.subject} (${s.room_code || 'Venue'}) - ${Array.isArray(s.faculty) ? s.faculty.join(', ') : s.faculty || 'Faculty'}`).join('\n');
+      sectionSchedule.map(s => `${s.day} P${s.period}: ${s.subject || s.course_code || 'Class'} (${s.room_code || s.roomCode || s.room || 'Venue'}) - ${Array.isArray(s.faculty) ? s.faculty.join(', ') : s.faculty || 'Faculty'}`).join('\n');
     navigator.clipboard.writeText(text);
     setCopiedSchedule(true);
     setTimeout(() => setCopiedSchedule(false), 2000);
@@ -90,14 +92,14 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                   SECTION {selectedSection.name}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
-                  Year {selectedSection.year_level || 2} B.Tech ACSE Cohort
+                  Year {selectedSection.year_level || 2} B.Tech ACSE Cohort • {activeVersionLabel || "Active Schedule"}
                 </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
                 {selectedSection.name} Master Dossier
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {selectedSection.strength || 66} Enrolled Students • ACSE Department
+                {selectedSection.strength || 66} Enrolled Students • ACSE Department • {activeVersionLabel || "Current Version"}
               </p>
             </div>
           </div>
@@ -235,7 +237,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                             className="w-full py-2 px-1 rounded-xl bg-gradient-to-b from-amber-600 to-orange-700 text-white text-[9px] font-extrabold shadow-sm hover:ring-2 hover:ring-amber-400 leading-tight truncate cursor-pointer transition-all"
                           >
                             <span className="block font-black">{slot.subject || `P${p}`}</span>
-                            <span className="block opacity-90 text-[8px] font-medium">{slot.room_code || "Room"}</span>
+                            <span className="block opacity-90 text-[8px] font-medium">{slot.room_code || slot.roomCode || slot.room || "Room"}</span>
                             <span className="block opacity-75 text-[7.5px] font-mono truncate">{Array.isArray(slot.faculty) ? slot.faculty[0] : slot.faculty || ""}</span>
                           </div>
                         );
@@ -280,7 +282,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2.5 text-xs">
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
                       <span className="text-[10px] text-slate-400 font-bold block">Assigned Venue</span>
-                      <span className="font-extrabold text-slate-900 dark:text-white">Room {selectedSlotDetails.room_code || "ACSE Venue"}</span>
+                      <span className="font-extrabold text-slate-900 dark:text-white">Room {selectedSlotDetails.room_code || selectedSlotDetails.roomCode || selectedSlotDetails.room || "ACSE Venue"}</span>
                     </div>
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
                       <span className="text-[10px] text-slate-400 font-bold block">Course Instructor</span>

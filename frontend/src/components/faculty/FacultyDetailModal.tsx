@@ -52,6 +52,7 @@ interface FacultyDetailModalProps {
   onCopySchedule: () => void;
   onPrintSchedule: () => void;
   copiedToast: boolean;
+  activeVersionLabel?: string;
 }
 
 export function FacultyDetailModal({
@@ -71,7 +72,9 @@ export function FacultyDetailModal({
   onCopySchedule,
   onPrintSchedule,
   copiedToast,
+  activeVersionLabel,
 }: FacultyDetailModalProps) {
+
   if (!selectedFaculty) return null;
 
   const getScheduledSlot = (day: string, period: number) => {
@@ -289,12 +292,13 @@ export function FacultyDetailModal({
                 </div>
                 <div className="text-xs">
                   <p className="font-bold text-amber-800 dark:text-amber-300">
-                    Open Roster / Available Instructor (0 Teaching Slots in Revision V5)
+                    Open Roster / Available Instructor (0 Teaching Slots in {activeVersionLabel || 'Current Schedule'})
                   </p>
                   <p className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">
-                    This instructor has no active lecture/lab hours assigned in the baseline schedule. All 48
+                    This instructor has no active lecture/lab hours assigned in {activeVersionLabel || 'the current schedule'}. All 48
                     weekly slots are open and available for allocation.
                   </p>
+
                 </div>
               </div>
             )}
@@ -464,31 +468,45 @@ export function FacultyDetailModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {(selectedFaculty.subjects_taught && selectedFaculty.subjects_taught.length > 0
-                ? selectedFaculty.subjects_taught
-                : ['DS', 'AI', 'DBMS']
-              ).map((course, idx) => (
-                <div
-                  key={idx}
-                  className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 flex items-center justify-center font-bold text-xs">
-                      {course}
+              {(() => {
+                const courses = Array.from(new Set([
+                  ...(selectedFaculty.subjects_taught || []),
+                  ...(facultySchedule || []).map((s) => s.subject || s.subjectCode).filter(Boolean)
+                ])).filter(Boolean);
+
+                if (courses.length === 0) {
+                  return (
+                    <div className="col-span-2 p-6 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 text-center space-y-1">
+                      <p className="text-xs font-bold text-slate-700 dark:text-slate-300">No courses assigned</p>
+                      <p className="text-[11px] text-slate-400">This instructor has no active course allotments in {activeVersionLabel || 'the current schedule'}.</p>
                     </div>
-                    <div>
-                      <h5 className="font-extrabold text-xs text-slate-900 dark:text-white">
-                        Subject Code {course}
-                      </h5>
-                      <span className="text-[11px] text-slate-400">ACSE Department Core</span>
+                  );
+                }
+
+                return courses.map((course, idx) => (
+                  <div
+                    key={idx}
+                    className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 flex items-center justify-center font-bold text-xs">
+                        {course}
+                      </div>
+                      <div>
+                        <h5 className="font-extrabold text-xs text-slate-900 dark:text-white">
+                          Subject Code {course}
+                        </h5>
+                        <span className="text-[11px] text-slate-400">ACSE Department Core</span>
+                      </div>
                     </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200 dark:border-blue-800">
+                      Assigned
+                    </span>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200 dark:border-blue-800">
-                    Assigned
-                  </span>
-                </div>
-              ))}
+                ));
+              })()}
             </div>
+
           </div>
         )}
 

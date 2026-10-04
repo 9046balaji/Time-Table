@@ -16,11 +16,13 @@ import {
   GraduationCap,
   Briefcase,
   Crown,
+  Layers,
 } from 'lucide-react';
 import { useTheme } from '@/hooks/useTheme';
 import { NotificationDrawer } from '@/components/ui/NotificationDrawer';
 import { toast } from '@/hooks/useToast';
 import { getApiBaseUrl } from '@/lib/api';
+import { GLOBAL_VERSION_STORAGE_KEY, GLOBAL_VERSION_LABEL_KEY, GLOBAL_VERSION_TS_KEY, getActiveVersion, getActiveVersionMeta } from '@/lib/persistence';
 
 interface TopBarProps {
   isSidebarCollapsed?: boolean;
@@ -83,6 +85,50 @@ export function TopBar({
   const [unreadCount, setUnreadCount] = useState(0);
   const [activeRole, setActiveRole] = useState<StakeholderRole>('coordinator');
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
+
+  // Global version badge — reads localStorage and refreshes whenever any page changes version
+  const [versionMeta, setVersionMeta] = useState<{ id: string; label: string; ts: string }>({ id: '', label: '', ts: '' });
+
+  useEffect(() => {
+    const readMeta = () => {
+      const id = getActiveVersion();
+      const { label, ts } = getActiveVersionMeta();
+      setVersionMeta({ id, label, ts });
+    };
+    readMeta();
+
+    // Listen for cross-tab version changes
+    const onStorage = (e: StorageEvent) => {
+      if (
+        e.key === GLOBAL_VERSION_STORAGE_KEY ||
+        e.key === GLOBAL_VERSION_LABEL_KEY ||
+        e.key === GLOBAL_VERSION_TS_KEY ||
+        e.key === 'vfstr_active_version'
+      ) {
+        readMeta();
+      }
+    };
+    // Listen for same-tab version changes dispatched by saveActiveVersion()
+    const onVersionChange = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && typeof detail === 'object') {
+        setVersionMeta({
+          id: String(detail.id || ''),
+          label: String(detail.label || ''),
+          ts: String(detail.ts || ''),
+        });
+      } else {
+        readMeta();
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('vfstr-version-change', onVersionChange);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('vfstr-version-change', onVersionChange);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -150,6 +196,19 @@ export function TopBar({
             <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400"></span>
             AY 2026-27 • Semester I
           </span>
+          {/* Global Active Version Badge — label + IST timestamp, visible on every page */}
+          {versionMeta.id && (
+            <span
+              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-full border border-indigo-200 dark:border-indigo-800/60 max-w-[320px] truncate"
+              title={versionMeta.ts ? `Version ${versionMeta.label || versionMeta.id} • Created: ${versionMeta.ts} IST` : ''}
+            >
+              <Layers className="w-3 h-3 text-indigo-500 shrink-0" />
+              <span className="truncate">
+                {versionMeta.label || `V#${versionMeta.id}`}
+                {versionMeta.ts ? <> &bull; <span className="font-normal opacity-80">{versionMeta.ts}</span></> : null}
+              </span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 sm:gap-2.5">

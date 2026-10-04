@@ -18,6 +18,7 @@ import {
   GraduationCap,
 } from 'lucide-react';
 import { formatIndian12Hour } from '@/lib/dateUtils';
+import { saveActiveVersion } from '@/lib/persistence';
 
 interface TimetableToolbarProps {
   activeFilter: string;
@@ -130,15 +131,24 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                 <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                 <select
                   value={selectedVersionId}
-                  onChange={(e) => onSelectVersionId(Number(e.target.value))}
+                  onChange={(e) => {
+                    const newId = Number(e.target.value);
+                    const v = versions?.find((ver: any) => ver.id === newId);
+                    if (onSelectVersionId) onSelectVersionId(newId);
+                    // Persist label + ts so TopBar badge updates
+                    const label = v?.version_label ? `V-${v.version_label}` : `V#${newId}`;
+                    const ts = v?.created_at_ist ? formatIndian12Hour(v.created_at_ist, false) : '';
+                    saveActiveVersion(newId, 'version_id', label, ts || undefined);
+                  }}
                   className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[210px] truncate"
                   title="Select Timetable Version Track"
                 >
                   {versions.map((v) => {
                     const timeStr = v.created_at_ist ? ` • ${formatIndian12Hour(v.created_at_ist, false)}` : '';
+                    const isActive = Boolean(v.is_current || v.is_active);
                     return (
                       <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                        V-{v.version_label} ({v.hard_violations_count} Clashes){timeStr}
+                        V-{v.version_label}{isActive ? ' ★' : ''} ({v.hard_violations_count ?? 0} Clashes){timeStr}
                       </option>
                     );
                   })}

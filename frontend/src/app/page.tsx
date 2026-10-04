@@ -96,9 +96,12 @@ export default function DashboardPage() {
         if (vList.length > 0) {
           const saved = getActiveVersion();
           const matched = saved ? vList.find((v: any) => String(v.id) === String(saved)) : null;
-          const targetId = matched ? matched.id : vList[0].id;
-          setSelectedVersionState(targetId);
-          saveActiveVersion(targetId);
+          const target = matched || vList.find((v: any) => v.is_current || v.is_active) || vList[0];
+          setSelectedVersionState(target.id);
+          // Persist label + ts so TopBar badge shows full version info on load
+          const label = target.version_label || `Version #${target.id}`;
+          const ts = target.created_at_ist || '';
+          saveActiveVersion(target.id, 'version_id', label, ts || undefined);
         }
       })
       .catch(() => {});
@@ -266,14 +269,15 @@ export default function DashboardPage() {
                 className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-extrabold text-xs rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs transition-all cursor-pointer"
               >
                 {availableVersions.map((v) => {
-                  const dateStr = v.created_at_ist || v.effective_date;
-                  const label = v.version_label && v.version_label !== `V${v.id}` && v.version_label !== `Version #${v.id}`
-                    ? `${v.version_label} (V#${v.id})`
-                    : `Version #${v.id}${dateStr ? ` • ${dateStr}` : ''}`;
+                  // Always show: label • DD-MM-YYYY, HH:MM:SS AM/PM (N Clashes)
+                  const displayLabel = v.version_label || `Version #${v.id}`;
+                  const dateStr = v.created_at_ist || v.effective_date || '';
                   const clashes = v.hard_violations_count ?? 0;
+                  const clashTag = clashes === 0 ? '✓ 0 Clashes' : `⚠️ ${clashes} Clashes`;
+                  const activeStar = (v.is_current || v.is_active) ? ' ★ (Active)' : '';
                   return (
                     <option key={v.id} value={v.id}>
-                      {label} {clashes === 0 ? '✓ (0 Clashes)' : `⚠️ (${clashes} Clashes)`}
+                      {displayLabel}{activeStar}{dateStr ? ` • ${dateStr}` : ''} — {clashTag}
                     </option>
                   );
                 })}
@@ -299,11 +303,19 @@ export default function DashboardPage() {
             {availableVersions.map((v) => {
               const clashes = v.hard_violations_count ?? 0;
               const isSelected = selectedVersion === v.id;
-              const titleText = `${v.version_label || `Version #${v.id}`}${v.created_at_ist ? ` (Created: ${v.created_at_ist})` : ''}`;
+              const displayLabel = v.version_label || `V#${v.id}`;
+              const dateStr = v.created_at_ist || v.effective_date || '';
+              const titleText = `${displayLabel}${dateStr ? ` • Created: ${dateStr} IST` : ''}`;
               return (
                 <button
                   key={v.id}
-                  onClick={() => setSelectedVersion(v.id)}
+                  onClick={() => {
+                    setSelectedVersion(v.id);
+                    // Persist label + timestamp so TopBar badge updates immediately
+                    import('@/lib/persistence').then(({ saveActiveVersion }) =>
+                      saveActiveVersion(v.id, 'version_id', displayLabel, dateStr || undefined)
+                    );
+                  }}
                   title={titleText}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 shrink-0 ${
                     isSelected
@@ -311,7 +323,10 @@ export default function DashboardPage() {
                       : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
-                  <span>{v.version_label || `V#${v.id}`}</span>
+                  <span>{displayLabel}</span>
+                  {dateStr && (
+                    <span className={`hidden 2xl:inline text-[9px] font-semibold opacity-70`}>{dateStr}</span>
+                  )}
                   <span
                     className={`text-[10px] px-1.5 py-0.2 rounded-md font-extrabold ${
                       isSelected

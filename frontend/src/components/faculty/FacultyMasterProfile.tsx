@@ -48,6 +48,8 @@ interface FacultyMasterProfileProps {
   subjectList?: Subject[];
   sectionList?: Section[];
   initialSearch?: string;
+  activeVersionId?: number | string;
+  activeVersionLabel?: string;
   onAddFaculty?: (newFac: Partial<Faculty>) => void;
   onUpdateFaculty?: (id: number, updatedFac: Partial<Faculty>) => void;
   onDeleteFaculty?: (id: number) => void;
@@ -72,10 +74,13 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   subjectList = [],
   sectionList = [],
   initialSearch = "",
+  activeVersionId,
+  activeVersionLabel,
   onAddFaculty,
   onUpdateFaculty,
   onDeleteFaculty
 }) => {
+
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
 
   useEffect(() => {
@@ -136,9 +141,11 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         const maxHours = fac.max_hours_per_week ?? fac.max_hours ?? 16;
         const loadPct = maxHours > 0 ? (curHours / maxHours) * 100 : 0;
 
-        if (quickFilter === "PROF" && fac.designation !== "Professor") return false;
-        if (quickFilter === "ASSOC" && fac.designation !== "Associate Professor") return false;
-        if (quickFilter === "ASST" && fac.designation !== "Assistant Professor") return false;
+        // Normalize designation for robust case-insensitive matching
+        const normDesig = (fac.designation || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+        if (quickFilter === "PROF" && normDesig !== 'professor') return false;
+        if (quickFilter === "ASSOC" && !normDesig.startsWith('associate')) return false;
+        if (quickFilter === "ASST" && !normDesig.startsWith('assistant')) return false;
         if (quickFilter === "CAP" && (loadPct < 75 || loadPct > 100)) return false;
         if (quickFilter === "OVERLOAD" && curHours <= maxHours) return false;
 
@@ -147,8 +154,16 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       .sort((a, b) => {
         const loadA = getEffectiveHours(a);
         const loadB = getEffectiveHours(b);
-        if (sortBy === "LOAD_DESC") return loadB - loadA;
-        if (sortBy === "LOAD_ASC") return loadA - loadB;
+        if (sortBy === "LOAD_DESC") {
+          const diff = loadB - loadA;
+          if (diff !== 0) return diff;
+          return (a.name || "").localeCompare(b.name || "");
+        }
+        if (sortBy === "LOAD_ASC") {
+          const diff = loadA - loadB;
+          if (diff !== 0) return diff;
+          return (a.name || "").localeCompare(b.name || "");
+        }
         return (a.name || "").localeCompare(b.name || "");
       });
   }, [facultyList, searchQuery, quickFilter, sortBy]);
@@ -180,7 +195,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     if (selectedFaculty && selectedFaculty.id) {
       setLoadingSchedule(true);
       setSelectedSlotDetail(null);
-      timetableApi.getFacultyTimetable(selectedFaculty.id)
+      timetableApi.getFacultyTimetable(selectedFaculty.id, activeVersionId)
         .then((res) => {
           const items = Array.isArray(res.data) 
             ? res.data 
@@ -193,7 +208,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       setFacultySchedule([]);
       setSelectedSlotDetail(null);
     }
-  }, [selectedFaculty]);
+  }, [selectedFaculty, activeVersionId]);
+
 
   // Derive quick-add subject codes from the API-loaded subjectList (up to 20 unique codes)
   const popularSubjects = useMemo(() => {
@@ -722,7 +738,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         onCopySchedule={handleCopySchedule}
         onPrintSchedule={handlePrintSchedule}
         copiedToast={copiedToast}
+        activeVersionLabel={activeVersionLabel}
       />
+
 
       {/* 5. ULTRA-PREMIUM ADD / EDIT FACULTY MODAL */}
       <FacultyEditModal

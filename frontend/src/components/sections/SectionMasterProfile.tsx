@@ -18,6 +18,8 @@ import { SectionEditModal } from "./SectionEditModal";
 interface SectionMasterProfileProps {
   sectionList: Section[];
   initialSearch?: string;
+  activeVersionId?: number | string;
+  activeVersionLabel?: string;
   onAddSection?: (newSec: Partial<Section>) => void;
   onUpdateSection?: (id: number, updatedSec: Partial<Section>) => void;
   onDeleteSection?: (id: number) => void;
@@ -26,13 +28,15 @@ interface SectionMasterProfileProps {
 export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   sectionList,
   initialSearch = "",
+  activeVersionId,
+  activeVersionLabel,
   onAddSection,
   onUpdateSection,
   onDeleteSection
 }) => {
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
-  const [yearFilter, setYearFilter] = useState<"ALL" | "2" | "3" | "4">("ALL");
+  const [yearFilter, setYearFilter] = useState<"ALL" | "1" | "2" | "3" | "4">("ALL");
   const [sortBy, setSortBy] = useState<"NAME_ASC" | "YEAR_ASC" | "YEAR_DESC" | "STRENGTH_DESC">("NAME_ASC");
 
   useEffect(() => {
@@ -50,11 +54,12 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingSection, setEditingSection] = useState<Partial<Section> | null>(null);
 
-  // Fetch section schedule when selectedSection changes
+  // Fetch section schedule when selectedSection or activeVersionId changes
   useEffect(() => {
-    if (selectedSection && (selectedSection.id || selectedSection.name)) {
+    if (selectedSection && (selectedSection.name || selectedSection.id)) {
       setLoadingSchedule(true);
-      timetableApi.getSectionTimetable(selectedSection.id || (selectedSection as any).name)
+      const secIdentifier = selectedSection.name || String(selectedSection.id);
+      timetableApi.getSectionTimetable(secIdentifier, activeVersionId)
         .then((res) => {
           const items = Array.isArray(res.data) ? res.data : (res.data as any)?.entries || (res.data as any)?.items || [];
           setSectionSchedule(items);
@@ -64,33 +69,56 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
     } else {
       setSectionSchedule([]);
     }
-  }, [selectedSection]);
+  }, [selectedSection, activeVersionId]);
 
   // Filtered & Sorted Sections
   const filteredSections = useMemo(() => {
+    // Helper: extract numeric year from a section
+    const getYearNum = (s: Section): number => {
+      const raw = (s as any).year ?? s.year_level ?? 2;
+      return typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10) || 2;
+    };
+    // Helper: extract program from section name e.g. "II AIML-A" -> "AIML", "III CS-A" -> "CS"
+    const getProgramCode = (name: string): string => {
+      const withoutYear = name.replace(/^(I{1,4}V?|IV)\s+/i, '').trim();
+      return withoutYear.split(/[-\s]/)[0] || 'ACSE';
+    };
+
     return sectionList
       .filter((sec) => {
         if (searchQuery) {
           const q = searchQuery.toLowerCase();
-          const matchName = (sec.name || "").toLowerCase().includes(q);
-          const matchLabel = (sec.label || "").toLowerCase().includes(q);
-          if (!matchName && !matchLabel) return false;
+          const matchName = (sec.name || '').toLowerCase().includes(q);
+          const matchLabel = (sec.label || '').toLowerCase().includes(q);
+          const matchBranch = (sec.branch || '').toLowerCase().includes(q);
+          const matchProgram = getProgramCode(sec.name || '').toLowerCase().includes(q);
+          if (!matchName && !matchLabel && !matchBranch && !matchProgram) return false;
         }
 
-        if (yearFilter !== "ALL") {
-          const yearNum = (sec as any).year ?? sec.year_level;
-          return String(yearNum).replace(/\D/g, '').charAt(0) === yearFilter;
+        if (yearFilter !== 'ALL') {
+          const yr = getYearNum(sec);
+          return String(yr).charAt(0) === yearFilter;
         }
 
         return true;
       })
       .sort((a, b) => {
-        const yA = Number(String((a as any).year ?? a.year_level).replace(/\D/g, '')) || 2;
-        const yB = Number(String((b as any).year ?? b.year_level).replace(/\D/g, '')) || 2;
-        if (sortBy === "YEAR_ASC") return yA - yB;
-        if (sortBy === "YEAR_DESC") return yB - yA;
-        if (sortBy === "STRENGTH_DESC") return (b.strength || 0) - (a.strength || 0);
-        return (a.name || "").localeCompare(b.name || "");
+        const yA = ((s: Section) => { const raw = (s as any).year ?? s.year_level ?? 2; return typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10) || 2; })(a);
+        const yB = ((s: Section) => { const raw = (s as any).year ?? s.year_level ?? 2; return typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10) || 2; })(b);
+        if (sortBy === 'YEAR_ASC') {
+          const diff = yA - yB;
+          return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
+        }
+        if (sortBy === 'YEAR_DESC') {
+          const diff = yB - yA;
+          return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
+        }
+        if (sortBy === 'STRENGTH_DESC') {
+          const diff = (b.strength || 0) - (a.strength || 0);
+          return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
+        }
+        // NAME_ASC (default)
+        return (a.name || '').localeCompare(b.name || '');
       });
   }, [sectionList, searchQuery, yearFilter, sortBy]);
 
@@ -101,6 +129,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       return String(y).replace(/\D/g, '').charAt(0);
     };
     return {
+      y1: sectionList.filter(s => getYear(s) === '1').length,
       y2: sectionList.filter(s => getYear(s) === '2').length,
       y3: sectionList.filter(s => getYear(s) === '3').length,
       y4: sectionList.filter(s => getYear(s) === '4').length,
@@ -202,6 +231,18 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
           >
             All ({sectionList.length})
           </button>
+          {yearCounts.y1 > 0 && (
+            <button
+              onClick={() => { setYearFilter("1"); setCurrentPage(1); }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                yearFilter === "1"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+              }`}
+            >
+              Year I ({yearCounts.y1})
+            </button>
+          )}
           <button
             onClick={() => { setYearFilter("2"); setCurrentPage(1); }}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
@@ -287,28 +328,94 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
           {paginatedSections.map((sec) => {
             const yearNum = (sec as any).year ?? sec.year_level ?? 2;
             const yearInt = typeof yearNum === 'number' ? yearNum : parseInt(String(yearNum).replace(/\D/g, ''), 10) || 2;
+
+            // Extract program code from section name e.g. "II AIML-A" -> "AIML"
+            const programCode = (() => {
+              const withoutYear = (sec.name || '').replace(/^(IV|I{1,3}V?)\s+/i, '').trim();
+              return withoutYear.split(/[-\s]/)[0] || (sec.branch || 'ACSE');
+            })();
+
+            // Year-specific weekly slot target (HC-12)
+            const weeklyTarget = yearInt === 2 ? 36 : yearInt === 3 ? 45 : yearInt === 4 ? 39 : 36;
+
+            // Special constraints for this year
+            const specialRules: { label: string; color: string }[] = [];
+            if (yearInt === 4) specialRules.push({ label: 'P1-P2 SL/EL', color: 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300' });
+            if (yearInt === 2) specialRules.push({ label: 'Library Slot', color: 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300' });
+            if (yearInt === 2) specialRules.push({ label: 'IIC Slot', color: 'bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300' });
+            if (yearInt === 3 || yearInt === 4) specialRules.push({ label: 'Wed/Thu Minors', color: 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300' });
+
+            // Year color theme
+            const yearColors: Record<number, string> = {
+              1: 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+              2: 'bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+              3: 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
+              4: 'bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800',
+            };
+            const yearColor = yearColors[yearInt] || yearColors[2];
+
             return (
             <div
               key={sec.id || sec.name}
               onClick={() => setSelectedSection(sec)}
-              className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-amber-500/60 dark:hover:border-amber-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
+              className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-amber-500/60 dark:hover:border-amber-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col gap-2.5"
             >
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-black text-slate-900 dark:text-white group-hover:text-amber-600 transition-colors">
+              {/* Header Row: Name + Year Badge */}
+              <div className="flex items-start justify-between gap-1">
+                <div className="min-w-0 flex-1">
+                  <span className="text-xs font-black text-slate-900 dark:text-white group-hover:text-amber-600 transition-colors leading-tight block truncate">
                     {sec.name}
                   </span>
-                  <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                    Year {yearInt}
-                  </span>
+                  {sec.branch && (
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium block truncate mt-0.5">
+                      {sec.branch}
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Capacity: <strong className="text-slate-800 dark:text-slate-200">{sec.strength || 66}</strong></span>
-                  <span className="text-emerald-600 font-semibold">Active</span>
+                <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full border shrink-0 ${yearColor}`}>
+                  Yr {yearInt}
+                </span>
+              </div>
+
+              {/* Program + Status Row */}
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-300 font-mono">
+                  {programCode}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                  Active
+                </span>
+              </div>
+
+              {/* Weekly Slots Target + Capacity */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold">
+                  <span className="text-slate-500 dark:text-slate-400">Weekly Slots</span>
+                  <span className="text-slate-800 dark:text-slate-200 font-bold">{weeklyTarget} h/wk target</span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-amber-400 to-orange-500 rounded-full" style={{ width: '72%' }} />
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                  <span>Enrolled Students</span>
+                  <span className="font-bold text-slate-700 dark:text-slate-300">{sec.strength || 60}</span>
                 </div>
               </div>
 
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-amber-600 dark:text-amber-400 font-bold group-hover:translate-x-0.5 transition-transform">
+              {/* Special Constraint Chips */}
+              {specialRules.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {specialRules.map((rule) => (
+                    <span key={rule.label} className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${rule.color}`}>
+                      {rule.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Footer */}
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-amber-600 dark:text-amber-400 font-bold group-hover:translate-x-0.5 transition-transform">
                 <span>View Timetable</span>
                 <span>→</span>
               </div>
@@ -439,6 +546,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       {/* 4. EXECUTIVE CENTERED SECTION MASTER DOSSIER MODAL */}
       <SectionDetailModal
         selectedSection={selectedSection}
+        activeVersionLabel={activeVersionLabel}
         sectionSchedule={sectionSchedule}
         loadingSchedule={loadingSchedule}
         currentModalIndex={currentModalIndex}

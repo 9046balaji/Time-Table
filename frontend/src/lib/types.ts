@@ -244,6 +244,7 @@ export interface TimetableVersionInfo {
   created_at_ist?: string;
   updated_at_ist?: string;
   is_current?: boolean;
+  is_active?: boolean;
   slots_count?: number;
 }
 

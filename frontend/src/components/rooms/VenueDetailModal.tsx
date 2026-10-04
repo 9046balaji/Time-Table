@@ -25,7 +25,9 @@ interface VenueDetailModalProps {
   onNextRoom: () => void;
   onClose: () => void;
   onOpenEdit: (room: Room) => void;
+  activeVersionLabel?: string;
 }
+
 
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const PERIOD_TIMES: Record<number, string> = {
@@ -50,6 +52,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
   onNextRoom,
   onClose,
   onOpenEdit,
+  activeVersionLabel,
 }) => {
   const [modalTab, setModalTab] = useState<"schedule" | "hardware" | "compliance">("schedule");
   const [selectedSlotDetails, setSelectedSlotDetails] = useState<any | null>(null);
@@ -58,8 +61,9 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
   if (!selectedRoom) return null;
 
   const handleCopySchedule = () => {
-    const text = `VFSTR ACSE Venue Schedule - Room ${selectedRoom.code} (${selectedRoom.room_type?.toUpperCase()})\n` +
+    const text = `VFSTR ACSE Venue Schedule - Room ${selectedRoom.code} (${selectedRoom.room_type?.toUpperCase()}) [${activeVersionLabel || 'Active Schedule'}]\n` +
       `Total Occupied Slots: ${roomSchedule.length}/48\n` +
+
       roomSchedule.map(s => `${s.day} P${s.period}: ${s.subject} (${s.section || 'Cohort'}) - ${Array.isArray(s.faculty) ? s.faculty.join(', ') : s.faculty || 'Faculty'}`).join('\n');
     navigator.clipboard.writeText(text);
     setCopiedSchedule(true);

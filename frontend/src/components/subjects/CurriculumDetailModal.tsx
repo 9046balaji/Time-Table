@@ -16,6 +16,7 @@ import { Subject } from "@/lib/types";
 
 interface CurriculumDetailModalProps {
   selectedSubject: Subject | null;
+  activeVersionLabel?: string;
   currentModalIndex: number;
   totalSubjects: number;
   onPrevSubject: () => void;
@@ -26,6 +27,7 @@ interface CurriculumDetailModalProps {
 
 export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
   selectedSubject,
+  activeVersionLabel,
   currentModalIndex,
   totalSubjects,
   onPrevSubject,
@@ -68,14 +70,14 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
                   COURSE {selectedSubject.code}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
-                  {selectedSubject.slot_type === "P" ? "Practical Lab" : selectedSubject.slot_type === "T" ? "Tutorial" : "Lecture Course"}
+                  {selectedSubject.slot_type === "P" ? "Practical Lab" : selectedSubject.slot_type === "T" ? "Tutorial" : "Lecture Course"} • {activeVersionLabel || "Current Curriculum"}
                 </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
                 {selectedSubject.full_name || (selectedSubject as any).name}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                B.Tech ACSE Core & Specialization Curriculum Track
+                B.Tech ACSE Core & Specialization Curriculum Track • {activeVersionLabel || "V14"}
               </p>
             </div>
           </div>

@@ -119,7 +119,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
     try:
         # --- Timetable version events ---
         ver_stmt = text("""
-            SELECT id, name, is_working, created_at
+            SELECT id, version_label as name, is_current as is_working, created_at
             FROM timetable_versions
             ORDER BY id DESC
             LIMIT 5

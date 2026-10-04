@@ -1,7 +1,7 @@
 /**
  * State Persistence & URL Synchronization Helper
  * VFSTR ACSE Automated Timetable Scheduler Platform
- * 
+ *
  * Guarantees persistent active state across browser refreshes (F5 / reload).
  * Synchronizes selected sections, cohorts, tabs, view modes, versions, and filter selections
  * with both localStorage and browser URL Search Parameters.
@@ -46,11 +46,19 @@ export function getSavedState<T extends string = string>(storageKey: string, url
 }
 
 export const GLOBAL_VERSION_STORAGE_KEY = 'vfstr_active_version';
+export const GLOBAL_VERSION_LABEL_KEY   = 'vfstr_active_version_label';
+export const GLOBAL_VERSION_TS_KEY      = 'vfstr_active_version_ts';
 
 /**
  * Saves active selected timetable version globally across Dashboard, Schedule Workbench, Analytics, and Exports.
+ * Also persists version_label and created_at_ist so the TopBar badge can show the full label without an API call.
  */
-export function saveActiveVersion(versionId: string | number | null | undefined, urlParamKey = 'version_id'): void {
+export function saveActiveVersion(
+  versionId: string | number | null | undefined,
+  urlParamKey = 'version_id',
+  versionLabel?: string | null,
+  createdAtIst?: string | null,
+): void {
   if (!versionId) return;
   const strVal = String(versionId);
   saveState(GLOBAL_VERSION_STORAGE_KEY, strVal, urlParamKey);
@@ -60,6 +68,17 @@ export function saveActiveVersion(versionId: string | number | null | undefined,
   saveState('vfstr_schedule_version', strVal);
   saveState('vfstr_analytics_version', strVal);
   saveState('vfstr_export_version', strVal);
+
+  // Persist human-readable label & timestamp for TopBar badge (no extra API call needed)
+  if (versionLabel) saveState(GLOBAL_VERSION_LABEL_KEY, versionLabel);
+  if (createdAtIst) saveState(GLOBAL_VERSION_TS_KEY, createdAtIst);
+
+  // Notify same-tab listeners (TopBar badge) immediately
+  try {
+    window.dispatchEvent(new CustomEvent('vfstr-version-change', {
+      detail: { id: strVal, label: versionLabel || '', ts: createdAtIst || '' }
+    }));
+  } catch (_) {}
 }
 
 /**
@@ -83,3 +102,12 @@ export function getActiveVersion(fallbackId: string | number = ''): string {
   return String(fallbackId);
 }
 
+/**
+ * Returns the persisted version label and IST timestamp for display in TopBar and other badges.
+ * These are written by saveActiveVersion() whenever any page selects a version.
+ */
+export function getActiveVersionMeta(): { label: string; ts: string } {
+  const label = getSavedState(GLOBAL_VERSION_LABEL_KEY, undefined, '');
+  const ts    = getSavedState(GLOBAL_VERSION_TS_KEY, undefined, '');
+  return { label, ts };
+}
