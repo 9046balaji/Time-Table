@@ -266,7 +266,10 @@ export default function DashboardPage() {
                 className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-extrabold text-xs rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs transition-all cursor-pointer"
               >
                 {availableVersions.map((v) => {
-                  const label = v.version_label || `Version #${v.id}`;
+                  const dateStr = v.created_at_ist || v.effective_date;
+                  const label = v.version_label && v.version_label !== `V${v.id}` && v.version_label !== `Version #${v.id}`
+                    ? `${v.version_label} (V#${v.id})`
+                    : `Version #${v.id}${dateStr ? ` • ${dateStr}` : ''}`;
                   const clashes = v.hard_violations_count ?? 0;
                   return (
                     <option key={v.id} value={v.id}>
@@ -296,10 +299,12 @@ export default function DashboardPage() {
             {availableVersions.map((v) => {
               const clashes = v.hard_violations_count ?? 0;
               const isSelected = selectedVersion === v.id;
+              const titleText = `${v.version_label || `Version #${v.id}`}${v.created_at_ist ? ` (Created: ${v.created_at_ist})` : ''}`;
               return (
                 <button
                   key={v.id}
                   onClick={() => setSelectedVersion(v.id)}
+                  title={titleText}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 shrink-0 ${
                     isSelected
                       ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs ring-2 ring-blue-500 font-extrabold'

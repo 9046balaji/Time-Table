@@ -25,15 +25,19 @@ def _safe_format_date(val: Any) -> str:
 
 
 @router.get("/versions")
-async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
+async def list_timetable_versions(
+    nocache: bool = Query(False, description="Bypass Redis cache"),
+    db: AsyncSession = Depends(get_db)
+):
     from app.core.redis_cache import RedisCacheManager
     cache_key = "cache:timetable:versions:list"
-    try:
-        cached = await RedisCacheManager.get_json(cache_key)
-        if cached is not None:
-            return cached
-    except Exception:
-        pass
+    if not nocache:
+        try:
+            cached = await RedisCacheManager.get_json(cache_key)
+            if cached is not None:
+                return cached
+        except Exception:
+            pass
 
     from sqlalchemy import select, func
     from app.models.timetable import TimetableVersion, TimetableEntry
@@ -41,21 +45,18 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
         select(TimetableVersion, func.count(TimetableEntry.id).label("cnt"))
         .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
         .group_by(TimetableVersion.id)
-        .order_by(func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
+        .order_by(TimetableVersion.id.desc())
     )
     res = await db.execute(stmt)
     versions_with_counts = res.all()
-    valid_versions = [
-        (v, cnt) for v, cnt in versions_with_counts
-        if cnt > 0 or v.version_label in ("V5", "V3")
-    ]
-    if not valid_versions:
+    if not versions_with_counts:
         return []
+
     from app.core.datetime_utils import format_indian_12h
     result = [
         {
             "id": v.id,
-            "version_label": v.version_label,
+            "version_label": v.version_label or f"Version #{v.id}",
             "effective_date": _safe_format_date(v.valid_from or getattr(v, "created_at", None)),
             "created_at_ist": format_indian_12h(getattr(v, "created_at", None)),
             "updated_at_ist": format_indian_12h(getattr(v, "updated_at", None)),
@@ -64,10 +65,10 @@ async def list_timetable_versions(db: AsyncSession = Depends(get_db)):
             "notes": f"{v.notes or ''} ({cnt} slots)".strip(),
             "slots_count": cnt
         }
-        for v, cnt in valid_versions
+        for v, cnt in versions_with_counts
     ]
     try:
-        await RedisCacheManager.set_json(cache_key, result, ttl_seconds=60)
+        await RedisCacheManager.set_json(cache_key, result, ttl_seconds=5)
     except Exception:
         pass
     return result

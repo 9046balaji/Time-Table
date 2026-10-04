@@ -215,7 +215,7 @@ export const timetableApi = {
     });
   },
 
-  getVersions: () => cachedGet<TimetableVersionInfo[]>('/api/v1/timetable/versions', 10000),
+  getVersions: () => api.get<TimetableVersionInfo[]>('/api/v1/timetable/versions?nocache=1'),
   getTimetable: (versionId: number = 46, sectionName?: string) =>
     cachedGet<any>(`/api/v1/timetable/version/${versionId}`, { section_name: sectionName }, 15000),
   validate: (versionId: number = 46) => cachedGet<ValidationReport>(`/api/v1/validate/${versionId}`, 10000),
