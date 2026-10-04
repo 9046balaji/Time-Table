@@ -25,14 +25,16 @@ from sqlalchemy.pool import StaticPool
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 @pytest_asyncio.fixture(scope="session")
-def shared_test_engine():
+async def shared_test_engine():
     engine = create_async_engine(
         TEST_DATABASE_URL,
         echo=False,
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    return engine
+    yield engine
+    await engine.dispose()
+
 
 @pytest_asyncio.fixture
 async def async_test_engine(shared_test_engine):

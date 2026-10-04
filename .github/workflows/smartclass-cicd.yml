@@ -1,0 +1,121 @@
+name: SmartClass Docker CI/CD & Push
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+env:
+  DOCKERHUB_USER: ${{ secrets['DOCKERHUB_USERNAME'] }}
+  DOCKERHUB_PASS: ${{ secrets['DOCKERHUB_TOKEN'] }}
+
+jobs:
+  docker-build-and-push:
+    name: Containerize & Push to Docker Hub
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request' && env.DOCKERHUB_USER != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USER }}
+          password: ${{ env.DOCKERHUB_PASS }}
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ----------------------------------------------------
+      # 1. Backend Container Build & Push
+      # ----------------------------------------------------
+      - name: Build & Push Backend Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.DOCKERHUB_USER }}/smartclass-backend:latest
+            ${{ env.DOCKERHUB_USER }}/smartclass-backend:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/smartclass-backend:latest
+            ghcr.io/${{ github.repository_owner }}/smartclass-backend:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # ----------------------------------------------------
+      # 2. Frontend Container Build & Push
+      # ----------------------------------------------------
+      - name: Build & Push Frontend Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: frontend/Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.DOCKERHUB_USER }}/smartclass-frontend:latest
+            ${{ env.DOCKERHUB_USER }}/smartclass-frontend:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/smartclass-frontend:latest
+            ghcr.io/${{ github.repository_owner }}/smartclass-frontend:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # ----------------------------------------------------
+      # 3. Laya Neuro-Symbolic Model Server Build & Push
+      # ----------------------------------------------------
+      - name: Build & Push Laya Container Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.laya
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.DOCKERHUB_USER }}/smartclass-laya:latest
+            ${{ env.DOCKERHUB_USER }}/smartclass-laya:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/smartclass-laya:latest
+            ghcr.io/${{ github.repository_owner }}/smartclass-laya:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # ----------------------------------------------------
+      # 4. Security Scan Images (Trivy Container Scanner)
+      # ----------------------------------------------------
+      - name: Scan Backend Container Image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-backend:${{ github.sha }}"
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Scan Frontend Container Image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-frontend:${{ github.sha }}"
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
