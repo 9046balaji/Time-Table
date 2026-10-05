@@ -72,6 +72,7 @@ jobs:
             ${{ env.DOCKERHUB_USER != '' && format('{0}/smartclass-backend', env.DOCKERHUB_USER) || '' }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=raw,value=${{ github.sha }}
             type=sha,prefix=
 
       - name: Build & Push Backend Docker Image
@@ -97,6 +98,7 @@ jobs:
             ${{ env.DOCKERHUB_USER != '' && format('{0}/smartclass-frontend', env.DOCKERHUB_USER) || '' }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=raw,value=${{ github.sha }}
             type=sha,prefix=
 
       - name: Build & Push Frontend Docker Image
@@ -122,6 +124,7 @@ jobs:
             ${{ env.DOCKERHUB_USER != '' && format('{0}/smartclass-laya', env.DOCKERHUB_USER) || '' }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=raw,value=${{ github.sha }}
             type=sha,prefix=
 
       - name: Build & Push Laya Container Image
@@ -140,6 +143,9 @@ jobs:
       # ----------------------------------------------------
       - name: Scan Backend Container Image with Trivy
         uses: aquasecurity/trivy-action@master
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         with:
           image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-timetable-backend:${{ github.sha }}"
           format: 'table'
@@ -150,6 +156,9 @@ jobs:
 
       - name: Scan Frontend Container Image with Trivy
         uses: aquasecurity/trivy-action@master
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         with:
           image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-timetable-frontend:${{ github.sha }}"
           format: 'table'
