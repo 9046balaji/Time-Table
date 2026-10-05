@@ -1,4 +1,7 @@
-FROM python:3.11-slim
+ARG BASE_IMAGE=python:3.11-slim
+FROM ${BASE_IMAGE}
+
+ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -8,9 +11,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 
-# Install dependencies with PyTorch CPU wheel index to keep image size lightweight (<500MB)
+# Install PyTorch (CPU by default for CI, CUDA via build arg PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 for GPU)
 RUN pip install --no-cache-dir \
-    torch --extra-index-url https://download.pytorch.org/whl/cpu \
+    torch --extra-index-url ${PYTORCH_INDEX_URL} \
     laya==0.3.20 \
     fastapi \
     uvicorn \
