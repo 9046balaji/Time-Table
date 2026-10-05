@@ -96,3 +96,17 @@ async def setup_test_db_overrides(async_test_engine):
     db_mod.engine = orig_engine
     db_mod._CURRENT_SESSION_MAKER = orig_maker
     db_mod.ensure_database = orig_ensure
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """
+    Ensures that after all tests, teardowns, and report summaries have completed,
+    the process exits cleanly without hanging on lingering background worker threads
+    (e.g., HTTP connection pools, OR-Tools solver threads, async engines).
+    """
+    import os
+    import sys
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(exitstatus)
+
