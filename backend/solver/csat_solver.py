@@ -190,7 +190,8 @@ class CPSATSolver:
             )
 
         # Hierarchical decomposition routing (Yr 4 -> Yr 3 -> Yr 2)
-        if getattr(self.config, "use_hierarchical", False) or str(getattr(self.config, "algorithm", "")).upper() in ("HIERARCHICAL", "HIERARCHICAL_DECOMPOSITION"):
+        use_h = getattr(self.config, "use_hierarchical", None)
+        if use_h is True or (use_h is not False and len(sections) > 5) or str(getattr(self.config, "algorithm", "")).upper() in ("HIERARCHICAL", "HIERARCHICAL_DECOMPOSITION"):
             return self.solve_hierarchically(
                 sections=sections,
                 section_subjects=section_subjects,
@@ -1512,17 +1513,17 @@ class CPSATSolver:
         for sec in sections:
             cohorts[_get_year(sec)].append(sec)
 
-        if len(sections) <= 10:
+        active_years = [yr for yr in [4, 3, 2] if cohorts[yr]]
+        cohort_stages: List[List[Dict[str, Any]]] = []
+
+        if len(active_years) == 1 and len(sections) <= 12:
             cohort_stages = [sections]
         else:
-            for yr in [4, 3, 2]:
+            for yr in active_years:
                 yr_secs = cohorts[yr]
-                if not yr_secs:
-                    continue
-                if len(yr_secs) <= 5:
+                if len(yr_secs) <= 6:
                     cohort_stages.append(yr_secs)
                 else:
-                    # Group by branch into natural batches of up to 5 sections
                     from collections import defaultdict
                     branch_map = defaultdict(list)
                     for s in yr_secs:
@@ -1531,8 +1532,11 @@ class CPSATSolver:
                         br = parts[1].split("-")[0] if len(parts) > 1 else "GEN"
                         branch_map[br].append(s)
                     for br_list in branch_map.values():
-                        for i in range(0, len(br_list), 5):
-                            cohort_stages.append(br_list[i:i+5])
+                        for i in range(0, len(br_list), 6):
+                            cohort_stages.append(br_list[i:i+6])
+
+        if not cohort_stages:
+            cohort_stages = [sections]
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
         stage_time = max(2, min(30, (cfg.timeout_seconds or 120) // max(1, len(cohort_stages))))
@@ -1545,7 +1549,7 @@ class CPSATSolver:
         occupied_faculty_slots: Set[Tuple[Any, Any]] = set(init_blocked_facs or [])
 
         if len(cohort_stages) <= 1:
-            return solver.solve(
+            res = solver.solve(
                 sections=sections,
                 section_subjects=section_subjects,
                 rooms=rooms,
@@ -1557,6 +1561,8 @@ class CPSATSolver:
                 blocked_faculty_slots=occupied_faculty_slots,
                 **kwargs
             )
+            res["decomposition_stages"] = len(cohort_stages)
+            return res
 
         all_entries: List[Dict[str, Any]] = []
         total_runtime = 0.0

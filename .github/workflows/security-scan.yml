@@ -14,7 +14,7 @@ jobs:
   security:
     name: Security & Vulnerability Analysis
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -38,7 +38,7 @@ jobs:
         run: |
           echo "Scanning filesystem for exposed credentials and secrets..."
           truffleHog filesystem . --json > trufflehog-report.json || true
-          if grep -q '"reason"' trufflehog-report.json; then
+          if [ -f trufflehog-report.json ] && grep -q '"reason"' trufflehog-report.json; then
             echo "::warning title=Secret Detected::Potential secret found during truffleHog scan."
           fi
 
@@ -73,7 +73,7 @@ jobs:
       - name: Evaluate Security Scan Results
         run: |
           echo "Evaluating security findings..."
-          if grep -q '"issue_severity": "HIGH"' bandit-report.json; then
+          if [ -f bandit-report.json ] && grep -q '"issue_severity": "HIGH"' bandit-report.json; then
             echo "::error title=SAST Failure::High severity security issues found in Python code!"
             exit 1
           fi

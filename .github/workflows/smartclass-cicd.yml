@@ -49,57 +49,81 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
+          username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # ----------------------------------------------------
       # 1. Backend Container Build & Push
       # ----------------------------------------------------
+      - name: Extract metadata for Backend
+        id: meta-backend
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/smartclass-timetable-backend
+            ${{ env.DOCKERHUB_USER != '' && format('{0}/smartclass-backend', env.DOCKERHUB_USER) || '' }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=sha,prefix=
+
       - name: Build & Push Backend Docker Image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: backend/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/smartclass-backend:latest
-            ghcr.io/${{ github.repository_owner }}/smartclass-backend:${{ github.sha }}
-            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-backend:latest', env.DOCKERHUB_USER) || '' }}
-            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-backend:{1}', env.DOCKERHUB_USER, github.sha) || '' }}
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       # ----------------------------------------------------
       # 2. Frontend Container Build & Push
       # ----------------------------------------------------
+      - name: Extract metadata for Frontend
+        id: meta-frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/smartclass-timetable-frontend
+            ${{ env.DOCKERHUB_USER != '' && format('{0}/smartclass-frontend', env.DOCKERHUB_USER) || '' }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=sha,prefix=
+
       - name: Build & Push Frontend Docker Image
         uses: docker/build-push-action@v6
         with:
           context: ./frontend
           file: frontend/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/smartclass-frontend:latest
-            ghcr.io/${{ github.repository_owner }}/smartclass-frontend:${{ github.sha }}
-            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-frontend:latest', env.DOCKERHUB_USER) || '' }}
-            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-frontend:{1}', env.DOCKERHUB_USER, github.sha) || '' }}
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       # ----------------------------------------------------
       # 3. Laya Neuro-Symbolic Model Server Build & Push
       # ----------------------------------------------------
+      - name: Extract metadata for Laya
+        id: meta-laya
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/smartclass-timetable-laya
+            ${{ env.DOCKERHUB_USER != '' && format('{0}/smartclass-laya', env.DOCKERHUB_USER) || '' }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=sha,prefix=
+
       - name: Build & Push Laya Container Image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.laya
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/smartclass-laya:latest
-            ghcr.io/${{ github.repository_owner }}/smartclass-laya:${{ github.sha }}
-            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-laya:latest', env.DOCKERHUB_USER) || '' }}
-            ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/smartclass-laya:{1}', env.DOCKERHUB_USER, github.sha) || '' }}
+          tags: ${{ steps.meta-laya.outputs.tags }}
+          labels: ${{ steps.meta-laya.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -109,7 +133,7 @@ jobs:
       - name: Scan Backend Container Image with Trivy
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-backend:${{ github.sha }}"
+          image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-timetable-backend:${{ github.sha }}"
           format: 'table'
           exit-code: '0'
           ignore-unfixed: true
@@ -119,9 +143,10 @@ jobs:
       - name: Scan Frontend Container Image with Trivy
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-frontend:${{ github.sha }}"
+          image-ref: "ghcr.io/${{ github.repository_owner }}/smartclass-timetable-frontend:${{ github.sha }}"
           format: 'table'
           exit-code: '0'
           ignore-unfixed: true
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
+
