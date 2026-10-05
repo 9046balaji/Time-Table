@@ -287,7 +287,8 @@ class HybridCPSATSolver:
         solver = cp_model.CpSolver()
         params = solver.parameters
         params.max_time_in_seconds = float(self.timeout_seconds)
-        params.num_search_workers = 8
+        import os
+        params.num_search_workers = min(4, os.cpu_count() or 2)
         params.cp_model_presolve = True
         params.cp_model_probing_level = 1  # 40% faster on large models
         params.linearization_level = 1     # Low memory overhead for LP relaxations
