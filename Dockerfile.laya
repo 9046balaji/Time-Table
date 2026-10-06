@@ -11,9 +11,16 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 
-# Install PyTorch (CPU by default for CI, CUDA via build arg PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 for GPU)
-RUN pip install --no-cache-dir \
-    torch --extra-index-url ${PYTORCH_INDEX_URL} \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install PyTorch (CPU by default for fast lightweight build, CUDA via build arg PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 for GPU)
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install \
+    torch==2.4.1+cu121 --index-url ${PYTORCH_INDEX_URL} --extra-index-url https://pypi.org/simple \
     laya==0.3.20 \
     fastapi \
     uvicorn \

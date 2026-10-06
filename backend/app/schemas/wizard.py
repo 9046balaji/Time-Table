@@ -23,7 +23,7 @@ class TimetableGenerationRequest(BaseModel):
     max_classes_per_teacher_per_day: int = Field(5, ge=1, le=8)
     rooms: Optional[List[Dict[str, Any]]] = Field(None, description="Optional custom room pool to override default building block list")
     assignments: List[CourseAssignmentInput] = Field(default_factory=list)
-    use_hierarchical: bool = Field(True, description="Enable hierarchical two-phase decomposition")
+    use_hierarchical: bool = Field(False, description="Enable hierarchical two-phase decomposition")
     linearization_level: int = Field(2, description="CP-SAT linearization level (0, 1, 2)")
     enforce_ltp_bundling: bool = Field(True, description="Enforce 100% pedagogical L-T-P bundling")
     p1_lab_priority: bool = Field(True, description="Prioritize 2-Hour Practical Labs in Period 1")

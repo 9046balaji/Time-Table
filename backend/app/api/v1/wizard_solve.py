@@ -7,6 +7,10 @@ try:
 except ImportError:
     from backend.app.schemas.wizard import TimetableGenerationRequest, WizardGenerationResponse, WorkingVersionSummary
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
+try:
+    from backend.solver.constraints import ConstraintRules
+except ImportError:
+    from solver.constraints import ConstraintRules
 from app.core.database import async_session_factory
 from app.models.section import Section
 from app.models.room import Room
@@ -492,8 +496,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout)
     solver = CPSATSolver(solver_cfg)
 
-    # Automated AICTE compliant daily teaching cap (5h) with dynamic slack resilience
-    max_cap = 5
+    # Automated AICTE compliant daily teaching cap with dynamic slack resilience
+    max_cap = getattr(req, "max_classes_per_teacher_per_day", None) or getattr(req, "max_daily_teaching_hours", None) or ConstraintRules.get_faculty_daily_cap()
 
     if len(sections_list) > 3:
         result = await asyncio.to_thread(

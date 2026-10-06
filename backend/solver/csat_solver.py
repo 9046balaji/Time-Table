@@ -190,8 +190,8 @@ class CPSATSolver:
             )
 
         # Hierarchical decomposition routing (Yr 4 -> Yr 3 -> Yr 2)
-        use_h = getattr(self.config, "use_hierarchical", None)
-        if use_h is True or (use_h is not False and len(sections) > 5) or str(getattr(self.config, "algorithm", "")).upper() in ("HIERARCHICAL", "HIERARCHICAL_DECOMPOSITION"):
+        use_h = getattr(self.config, "use_hierarchical", False)
+        if use_h is True or str(getattr(self.config, "algorithm", "")).upper() in ("HIERARCHICAL", "HIERARCHICAL_DECOMPOSITION"):
             return self.solve_hierarchically(
                 sections=sections,
                 section_subjects=section_subjects,
@@ -626,15 +626,12 @@ class CPSATSolver:
             if len(f_vars) > 1:
                 model.add_at_most_one(f_vars)
 
-        # Teacher daily teaching cap constraint (AICTE standard: 5h max daily, with soft relaxation slack to eliminate artificial infeasibility)
+        # Teacher daily teaching cap constraint (AICTE standard: 5-6h max daily, with soft relaxation slack to eliminate artificial infeasibility)
         for (fname, day), fac_daily_vars in vars_by_fac_day.items():
             if fac_daily_vars:
-                if len(fac_daily_vars) > max_classes_per_teacher_per_day:
-                    fac_daily_slack = model.new_int_var(0, len(fac_daily_vars), f"fac_daily_slack_{fname}_{day}")
-                    model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day + fac_daily_slack)
-                    obj_terms.append(fac_daily_slack * 60)
-                else:
-                    model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day)
+                fac_daily_slack = model.new_int_var(0, len(fac_daily_vars), f"fac_daily_slack_{fname}_{day}")
+                model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day + fac_daily_slack)
+                obj_terms.append(fac_daily_slack * 60)
 
         # SC-01 / HC-11: Faculty weekly teaching workload cap by cadre (Soft constraint SC-01 with penalty)
         if faculty_cadres:

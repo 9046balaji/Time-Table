@@ -22,9 +22,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 # Install production dependencies using uv pip
 # Uses PyTorch CPU wheel index to avoid downloading 5-10GB of unused NVIDIA CUDA runtime packages
-COPY backend/requirements.txt requirements.txt
+COPY requirements.txt requirements.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --no-cache --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+    uv pip install -r requirements.txt
 
 # ========================================================
 # Stage 2: Ultra-lightweight & secure production runner

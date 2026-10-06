@@ -164,6 +164,7 @@ export interface TimetableGenerationRequest {
   branch: string;
   year_level: string;
   sections: string[];
+  use_hierarchical?: boolean;
   preferred_block: string;
   max_daily_teaching_hours: number;
   max_classes_per_teacher_per_day?: number;

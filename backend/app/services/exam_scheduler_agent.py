@@ -458,18 +458,26 @@ class ExamSchedulerAgent:
         all_sections = await ToolRegistry.get_sections(db)
         all_faculty = await ToolRegistry.get_faculty(db)
         
-        subj_stmt = select(Subject).order_by(Subject.code)
-        all_subjects_objs = (await db.execute(subj_stmt)).scalars().all()
+        all_subjects_objs = []
+        if db is not None:
+            try:
+                subj_stmt = select(Subject).order_by(Subject.code)
+                all_subjects_objs = (await db.execute(subj_stmt)).scalars().all()
+            except Exception:
+                all_subjects_objs = []
         all_subjects = [
             {
                 "id": s.id,
                 "code": s.code,
-                "full_name": s.full_name or s.code,
-                "is_lab": bool(s.is_lab),
-                "dept_id": s.dept_id
+                "full_name": getattr(s, "full_name", None) or s.code,
+                "is_lab": bool(getattr(s, "is_lab", False)),
+                "dept_id": getattr(s, "dept_id", 1)
             }
             for s in all_subjects_objs
         ]
+        if not all_subjects:
+            from app.core.seed_cache import get_seed_data
+            all_subjects = get_seed_data().get("subjects", [])
 
         theory_subjects = [
             s for s in all_subjects
