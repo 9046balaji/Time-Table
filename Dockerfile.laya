@@ -1,7 +1,8 @@
 ARG BASE_IMAGE=python:3.11-slim
 FROM ${BASE_IMAGE}
 
-ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu121
+ARG TORCH_PACKAGE="torch==2.5.1+cu121"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -17,10 +18,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ \
     && rm -rf /var/lib/apt/lists/*
 
-# Install PyTorch (CPU by default for fast lightweight build, CUDA via build arg PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 for GPU)
+# Install PyTorch and matching dependencies (matching conda heart env: torch 2.5.1+cu121, transformers 4.49.0, laya 0.3.20)
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install \
-    torch==2.4.1+cu121 --index-url ${PYTORCH_INDEX_URL} --extra-index-url https://pypi.org/simple \
+    ${TORCH_PACKAGE} --index-url ${PYTORCH_INDEX_URL} --extra-index-url https://pypi.org/simple \
+    transformers==4.49.0 \
     laya==0.3.20 \
     fastapi \
     uvicorn \
