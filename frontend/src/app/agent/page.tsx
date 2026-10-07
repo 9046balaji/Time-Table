@@ -11,6 +11,7 @@ import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
 import { DecisionTrace } from '@/components/agent/DecisionTrace';
 import { MissionSimulator } from '@/components/agent/MissionSimulator';
+import { EmergencyDrillsContainer } from '@/components/agent/drills/EmergencyDrillsContainer';
 import { DiffView } from '@/components/agent/DiffView';
 import { MultiAgentSynthesisWorkspace } from '@/components/agent/MultiAgentSynthesisWorkspace';
 import { SubstituteDispatcherPanel } from '@/components/agent/SubstituteDispatcherPanel';
@@ -421,121 +422,20 @@ export default function AgentConsolePage() {
         />
       )}
 
-      {/* Tab 2: Emergency Drills */}
+      {/* Tab 2: Emergency Drills (Modular Sub-sections: Venues, Faculty, Policy, Results Hub, Telemetry) */}
       {activeTab === 'simulation' && (
-        <div className="space-y-2.5">
-          <MissionSimulator onTriggerScenario={triggerScenario} loading={loading} />
-
-          {session && (
-            <div className="space-y-2.5">
-              {repairedEntries.length > 0 ? (
-                <DiffView
-                  originalEntries={originalEntries}
-                  repairedEntries={repairedEntries}
-                  stabilityScore={session.context?.repair_metrics?.stability_score || 95}
-                  movedCount={session.context?.repair_metrics?.moved_count || repairedEntries.length}
-                  displacedSections={session.context?.repair_metrics?.displaced_sections || []}
-                  onRollback={executeRollback}
-                  loading={loading}
-                />
-              ) : (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <Radio className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 animate-pulse shrink-0" />
-                    <div>
-                      <span className="font-bold text-slate-800 dark:text-slate-200">Incident Drill Environment Ready</span>
-                      <span className="text-[11px] text-slate-400 ml-1.5 hidden sm:inline">— Select a drill above to test autonomous repair.</span>
-                    </div>
-                  </div>
-                  <div className="text-[10px] font-mono text-slate-500 shrink-0 px-2 py-0.5 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                    {originalEntries.length > 0 ? `${originalEntries.length} Slots Loaded` : 'Live Schedule Active'}
-                  </div>
-                </div>
-              )}
-
-              {/* Lower Section: Trace & Operations Console */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
-                {/* Left: Decision trace */}
-                <div className="lg:col-span-2">
-                  <DecisionTrace events={eventList} currentStep={session.current_step} status={session.status} />
-                </div>
-
-                {/* Right: Controls & Telemetry */}
-                <div className="space-y-2.5">
-                  {/* Session Details */}
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs">
-                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
-                        <Cpu className="w-3.5 h-3.5 text-indigo-500" />
-                        Session Telemetry
-                      </h3>
-                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
-                        #{session.id}
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 text-xs">
-                      <div className="flex justify-between items-center p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-750">
-                        <span className="text-slate-500 text-[11px]">Solver Step:</span>
-                        <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono text-[11px]">{session.current_step.toUpperCase()}</span>
-                      </div>
-                      <div className="flex justify-between items-center p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-750">
-                        <span className="text-slate-500 text-[11px]">Status:</span>
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400 font-mono text-[11px]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          {session.status.toUpperCase()}
-                        </span>
-                      </div>
-                      <div className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-750">
-                        <span className="text-slate-500 block mb-0.5 text-[10px]">Objective Summary:</span>
-                        <span className="font-medium text-slate-800 dark:text-slate-200 text-[11px] leading-snug">{session.summary || 'Ready for disruption stress testing.'}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Review & Apply */}
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs">
-                    <div className="flex items-center gap-1.5 mb-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
-                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-white">Review & Commit Matrix</h3>
-                    </div>
-                    <div className="space-y-1.5">
-                      <button
-                        type="button"
-                        disabled={loading || repairedEntries.length === 0}
-                        onClick={() => decideRepair('approved')}
-                        className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-98"
-                      >
-                        <CheckCircle2 className="w-3 h-3" /> Accept & Commit Solution
-                      </button>
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={validateRepair}
-                        className="w-full py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-98"
-                      >
-                        <ShieldCheck className="w-3 h-3" /> Run Conflict Check
-                      </button>
-                      <button
-                        type="button"
-                        disabled={loading || repairedEntries.length === 0}
-                        onClick={() => decideRepair('rejected')}
-                        className="w-full py-1.5 px-2.5 rounded-lg border border-red-200 dark:border-red-900 bg-red-50/80 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-bold hover:bg-red-100 transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-98"
-                      >
-                        <AlertTriangle className="w-3 h-3" /> Reject & Revert
-                      </button>
-                      <Link
-                        href="/schedule"
-                        className="w-full block text-center py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
-                      >
-                        Open Master Timetable →
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+        <EmergencyDrillsContainer
+          onTriggerScenario={triggerScenario}
+          originalEntries={originalEntries}
+          repairedEntries={repairedEntries}
+          repairMetrics={session?.context?.repair_metrics}
+          onApproveRepair={() => decideRepair('approved')}
+          onRollback={executeRollback}
+          loading={loading}
+          session={session}
+          events={eventList}
+          onNavigateToSubstituteTab={() => setActiveTab('substitute')}
+        />
       )}
 
       {/* Tab Panel 3: Substitute Dispatcher */}
