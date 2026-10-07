@@ -83,8 +83,8 @@ interface TimetableGridProps {
   filteredAndSortedSections?: any[];
   onOpenInspector?: () => void;
   onExportICal?: () => void;
-  // Faculty Mode Specific Props
-  mode?: 'section' | 'faculty';
+  // Mode Specific Props (Section Timetable vs Faculty Master vs Room Utilization)
+  mode?: 'section' | 'faculty' | 'room';
   facultyCadreFilter?: string;
   onSelectCadreFilter?: (cadre: string) => void;
   facultyDeptFilter?: string;
@@ -371,10 +371,12 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
     let clashes = 0;
     const uniqueRooms = new Set<string>();
     const uniqueFaculties = new Set<string>();
+    const uniqueSections = new Set<string>();
 
     entries.forEach((e) => {
       if (e.hasClash) clashes++;
       if (e.roomCode && e.roomCode !== "VIRTUAL_LIBRARY") uniqueRooms.add(e.roomCode);
+      if (e.sectionName) uniqueSections.add(e.sectionName);
       const fac = fullFacultyNames(e);
       if (fac) uniqueFaculties.add(fac);
 
@@ -398,6 +400,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       totalHours,
       roomsCount: uniqueRooms.size,
       facultiesCount: uniqueFaculties.size,
+      sectionsCount: uniqueSections.size,
     };
   }, [entries]);
 
@@ -541,11 +544,11 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 bg-indigo-900/70 px-2 py-0.5 rounded border border-indigo-700/70">
-                  VFSTR ACSE • {mode === 'faculty' ? 'FACULTY MASTER SCHEDULE' : 'Sem I 2026-27'}
+                  VFSTR ACSE • {mode === 'faculty' ? 'FACULTY MASTER SCHEDULE' : mode === 'room' ? 'ROOM UTILIZATION MATRIX' : 'Sem I 2026-27'}
                 </span>
                 <span className="text-slate-500 text-xs">•</span>
                 <span className="text-xs font-semibold text-slate-300">
-                  {mode === 'faculty' ? 'Faculty Schedule Matrix' : `Timetable Matrix — ${sectionName}`}
+                  {mode === 'faculty' ? 'Faculty Schedule Matrix' : mode === 'room' ? `Weekly Venue Utilization — ${sectionName}` : `Timetable Matrix — ${sectionName}`}
                 </span>
               </div>
 
@@ -588,9 +591,9 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
-              {mode === 'faculty' ? <Building2 className="w-3 h-3 text-amber-300" /> : <Users className="w-3 h-3 text-indigo-300" />}
-              <span className="text-slate-400 text-[10px] uppercase font-bold">{mode === 'faculty' ? 'Rooms:' : 'Faculty:'}</span>
-              <span className="font-black text-white text-xs">{mode === 'faculty' ? stats.roomsCount : stats.facultiesCount}</span>
+              {mode === 'faculty' ? <Building2 className="w-3 h-3 text-amber-300" /> : mode === 'room' ? <GraduationCap className="w-3 h-3 text-cyan-300" /> : <Users className="w-3 h-3 text-indigo-300" />}
+              <span className="text-slate-400 text-[10px] uppercase font-bold">{mode === 'faculty' ? 'Rooms:' : mode === 'room' ? 'Sections:' : 'Faculty:'}</span>
+              <span className="font-black text-white text-xs">{mode === 'faculty' ? stats.roomsCount : mode === 'room' ? stats.sectionsCount : stats.facultiesCount}</span>
             </div>
 
             {/* Clash Badge */}
@@ -825,16 +828,43 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
                               {entry.subjectCode}
                             </div>
 
-                            {/* Room Number (Centered, Bright Red Text) */}
-                            {entry.roomCode && entry.roomCode !== "VIRTUAL_LIBRARY" ? (
-                              <div className="font-bold text-xs sm:text-[12px] text-[#DC2626] dark:text-red-400 leading-tight mt-0.5 text-center">
-                                {entry.roomCode}
-                              </div>
-                            ) : entry.roomCode === "VIRTUAL_LIBRARY" ? (
-                              <div className="font-bold text-[10px] text-slate-700 dark:text-slate-300 italic text-center mt-0.5">
-                                Library
-                              </div>
-                            ) : null}
+                            {/* Mode Specific Display */}
+                            {mode === "room" ? (
+                              <>
+                                {/* In Room Mode: Prominently show Section / Class occupying the room */}
+                                {entry.sectionName && (
+                                  <div className="font-black text-[10px] sm:text-[11px] text-blue-800 dark:text-blue-200 bg-blue-100/90 dark:bg-blue-950/80 px-1.5 py-0.5 rounded border border-blue-300 dark:border-blue-700 mt-1 text-center truncate max-w-full shadow-2xs">
+                                    {entry.sectionName}
+                                  </div>
+                                )}
+                                {/* Faculty Instructor Name */}
+                                {facShort && (
+                                  <div className="text-[9.5px] font-bold text-slate-700 dark:text-slate-300 text-center mt-0.5 truncate max-w-full" title={facFull}>
+                                    {facShort}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                {/* Room Number (Centered, Bright Red Text) */}
+                                {entry.roomCode && entry.roomCode !== "VIRTUAL_LIBRARY" ? (
+                                  <div className="font-bold text-xs sm:text-[12px] text-[#DC2626] dark:text-red-400 leading-tight mt-0.5 text-center">
+                                    {entry.roomCode}
+                                  </div>
+                                ) : entry.roomCode === "VIRTUAL_LIBRARY" ? (
+                                  <div className="font-bold text-[10px] text-slate-700 dark:text-slate-300 italic text-center mt-0.5">
+                                    Library
+                                  </div>
+                                ) : null}
+
+                                {/* Section name in faculty display mode */}
+                                {mode === "faculty" && entry.sectionName ? (
+                                  <div className="text-[9px] font-bold text-slate-700 dark:text-slate-300 text-center mt-0.5 truncate max-w-full">
+                                    {entry.sectionName}
+                                  </div>
+                                ) : null}
+                              </>
+                            )}
 
                             {/* Combined Multi-Period Indicator */}
                             {spanInfo.span > 1 && (
@@ -842,13 +872,6 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
                                 {spanInfo.span} Periods ({spanInfo.span}h)
                               </div>
                             )}
-
-                            {/* Faculty name in faculty display mode */}
-                            {mode === "faculty" && entry.sectionName ? (
-                              <div className="text-[9px] font-bold text-slate-700 dark:text-slate-300 text-center mt-0.5 truncate max-w-full">
-                                {entry.sectionName}
-                              </div>
-                            ) : null}
 
                             {entry.hasClash && (
                               <span className="absolute top-1 right-1 flex h-2 w-2">

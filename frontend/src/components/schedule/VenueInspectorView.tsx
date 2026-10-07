@@ -208,10 +208,7 @@ export function VenueInspectorView({
     let list: any[] = [];
 
     if (categoryFilter === 'ALL') {
-      list = [
-        ...vacantRooms.map((r) => ({ ...r, _kind: 'venue' })),
-        ...occupiedRoomsList.map((r) => ({ ...r, _kind: 'occupied' })),
-      ];
+      list = vacantRooms.map((r) => ({ ...r, _kind: 'venue' }));
     } else if (categoryFilter === 'CLASSROOM') {
       list = freeClassrooms.map((r) => ({ ...r, _kind: 'venue' }));
     } else if (categoryFilter === 'LAB') {
@@ -283,10 +280,11 @@ export function VenueInspectorView({
     const rawRoomSlots = activeSlots.filter((s) => {
       const r = String(s.room || s.room_code || s.roomCode || '').trim().toUpperCase();
       if (!r || r === 'VIRTUAL_LIBRARY') return false;
-      if (r === normalized || r === `ROOM ${normalized}`) return true;
+      if (r === normalized || r === `ROOM ${normalized}` || `ROOM ${r}` === normalized) return true;
       const cleanR = r.replace(/[^A-Z0-9]/g, '');
       if (cleanNorm && cleanR === cleanNorm) return true;
-      if (cleanNorm && (cleanR.endsWith(cleanNorm) || cleanNorm.endsWith(cleanR))) return true;
+      if (cleanR.startsWith('ROOM') && cleanR.slice(4) === cleanNorm) return true;
+      if (cleanNorm.startsWith('ROOM') && cleanNorm.slice(4) === cleanR) return true;
       return false;
     });
     return mapRawSlotsToSlotEntries(rawRoomSlots);
@@ -543,7 +541,7 @@ export function VenueInspectorView({
                   : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
-              All Venues <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-700/60 text-white">{vacantRooms.length}</span>
+              All Free Venues <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-700/60 text-white">{vacantRooms.length}</span>
             </button>
             <button
               onClick={() => setCategoryFilter('CLASSROOM')}
@@ -787,13 +785,26 @@ export function VenueInspectorView({
               </h3>
             </div>
             <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200">
-              {roomWeeklyEntries.length} Occupied Slots
+              {roomWeeklyEntries.length > 0 ? `${roomWeeklyEntries.length} Scheduled Slots` : '0 Scheduled Slots (100% Vacant)'}
             </span>
           </div>
+
+          {roomWeeklyEntries.length === 0 && (
+            <div className="p-8 text-center bg-emerald-50/40 dark:bg-emerald-950/20 rounded-2xl border border-dashed border-emerald-300 dark:border-emerald-800 space-y-2">
+              <CheckCircle2 className="w-8 h-8 text-emerald-600 dark:text-emerald-400 mx-auto" />
+              <h4 className="font-bold text-sm text-slate-800 dark:text-slate-200">
+                Room {selectedRoomCode} is Completely Free All Week
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                No classes or sections are scheduled in this venue for the entire week (Monday–Saturday). This venue has 100% vacancy available for ad-hoc bookings or timetable adjustments.
+              </p>
+            </div>
+          )}
 
           <TimetableGrid
             sectionName={`Room ${selectedRoomCode}`}
             entries={roomWeeklyEntries}
+            mode="room"
             onCellClick={onCellClick}
             hideHeader={false}
             showDownloadBtn={true}

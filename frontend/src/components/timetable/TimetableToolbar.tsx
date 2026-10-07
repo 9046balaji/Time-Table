@@ -52,8 +52,8 @@ interface TimetableToolbarProps {
   onOpenInspector?: () => void;
   onExportICal?: () => void;
 
-  // Faculty Mode Specific Props
-  mode?: 'section' | 'faculty';
+  // Timetable Display Mode
+  mode?: 'section' | 'faculty' | 'room';
   facultyCadreFilter?: string;
   onSelectCadreFilter?: (cadre: string) => void;
   facultyDeptFilter?: string;
