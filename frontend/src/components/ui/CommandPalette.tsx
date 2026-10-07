@@ -231,9 +231,9 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     [navigateTo, toggleTheme, onClose]
   );
 
-  // Dynamic Section items
+  // Dynamic Section items (All sections searchable)
   const sectionItems: CommandItem[] = useMemo(() => {
-    return sections.slice(0, 25).map((s: any, idx: number) => {
+    return sections.map((s: any, idx: number) => {
       const sName = typeof s === 'string' ? s : s.name || s.section_name || `Section ${idx + 1}`;
       return {
         id: `sec-${idx}`,
@@ -246,22 +246,22 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     });
   }, [sections, navigateTo]);
 
-  // Dynamic Faculty items
+  // Dynamic Faculty items (All faculty searchable, jumps to Faculty Schedule View)
   const facultyItems: CommandItem[] = useMemo(() => {
-    return faculty.slice(0, 25).map((f: any) => ({
+    return faculty.map((f: any) => ({
       id: `fac-${f.id}`,
       category: 'Faculty',
       title: `Faculty: ${f.name}`,
       description: `${f.designation || 'Instructor'} • ${f.employee_id || `VF-${f.id}`} • ${f.phone || 'ACSE Dept'}`,
       icon: <User className="w-4 h-4 text-violet-600 dark:text-violet-400" />,
       action: () =>
-        navigateTo(`/configure?tab=faculty&search=${encodeURIComponent(f.name)}`, `Faculty ${f.name}`),
+        navigateTo(`/schedule?mode=faculty&faculty_id=${f.id}`, `Faculty ${f.name} Schedule`),
     }));
   }, [faculty, navigateTo]);
 
-  // Dynamic Room items
+  // Dynamic Room items (All rooms searchable)
   const roomItems: CommandItem[] = useMemo(() => {
-    return rooms.slice(0, 25).map((r: any) => ({
+    return rooms.map((r: any) => ({
       id: `room-${r.id}`,
       category: 'Venues & Labs',
       title: `Venue: Room ${r.code}`,
@@ -272,9 +272,9 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     }));
   }, [rooms, navigateTo]);
 
-  // Dynamic Subject items
+  // Dynamic Subject items (All subjects searchable)
   const subjectItems: CommandItem[] = useMemo(() => {
-    return subjects.slice(0, 25).map((sub: any) => ({
+    return subjects.map((sub: any) => ({
       id: `sub-${sub.id}`,
       category: 'Curriculum',
       title: `Course: ${sub.code}`,
@@ -304,7 +304,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         item.title.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q)
-    );
+    ).slice(0, 50);
   }, [allItems, activeCategory, query]);
 
   // Keyboard Navigation Listener

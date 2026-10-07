@@ -52,20 +52,20 @@ class TimetableService:
                 if lbl_id is not None:
                     return lbl_id
 
-            # 3. Fallback to active/current version first, then newest version by id desc
+            # 3. Fallback to active/current version first, then version with most entries
             cur_stmt = (
                 select(TimetableVersion.id)
                 .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
                 .group_by(TimetableVersion.id)
-                .order_by(TimetableVersion.is_current.desc(), TimetableVersion.id.desc())
+                .order_by(TimetableVersion.is_current.desc(), func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
                 .limit(1)
             )
             res_cur = await db.execute(cur_stmt)
             best_id = res_cur.scalar_one_or_none()
-            return best_id or v_id_int or 77
+            return best_id or v_id_int or 46
         except Exception as ex:
             logger.exception("Error in _resolve_version_id for %s: %s", version_id, ex)
-            return int(version_id) if (version_id is not None and str(version_id).isdigit()) else 77
+            return int(version_id) if (version_id is not None and str(version_id).isdigit()) else 46
 
     @staticmethod
     async def get_version_timetable(

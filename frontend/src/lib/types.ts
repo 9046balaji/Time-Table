@@ -16,12 +16,14 @@ export interface Faculty {
   employee_id?: string;
   designation: string;
   department?: string;
+  dept_id?: number;
   phone?: string;
   email?: string;
   max_hours_per_week?: number;
   max_daily_classes?: number;
   is_external?: boolean;
   max_hours?: number;
+  hours?: number;
   hours_this_week?: number;
   current_weekly_hours?: number;
   subjects_taught?: string[];

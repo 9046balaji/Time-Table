@@ -196,7 +196,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                     >
                       {processedFacultyList.map((f) => (
                         <option key={f.id} value={f.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
-                          {f.name} ({f.employee_id || `VF-${f.id}`})
+                          {f.name} ({f.hours !== undefined ? `${f.hours}h` : f.employee_id || `VF-${f.id}`})
                         </option>
                       ))}
                     </select>

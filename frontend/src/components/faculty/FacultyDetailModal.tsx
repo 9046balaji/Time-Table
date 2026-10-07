@@ -78,7 +78,14 @@ export function FacultyDetailModal({
   if (!selectedFaculty) return null;
 
   const getScheduledSlot = (day: string, period: number) => {
-    return facultySchedule.find((s) => s.day === day && Number(s.period) === period);
+    const dUpper = day.toUpperCase().slice(0, 3);
+    return facultySchedule.find((s) => {
+      const sDay = String(s.day || '').toUpperCase().slice(0, 3);
+      if (sDay !== dUpper) return false;
+      const sPeriod = Number(s.period);
+      const span = Number(s.span_periods || s.spanPeriods || 1);
+      return sPeriod === period || (period >= sPeriod && period < sPeriod + span);
+    });
   };
 
   return (

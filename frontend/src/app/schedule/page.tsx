@@ -117,6 +117,8 @@ export default function SchedulePage() {
   const urlVersionId = searchParams?.get("version_id");
   const urlSection = searchParams?.get("section");
   const urlAction = searchParams?.get("action");
+  const urlMode = searchParams?.get("mode");
+  const urlFacultyId = searchParams?.get("faculty_id");
   const { state: solverState, startSolver } = useSolver();
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
   const [selectedFacultyId, setSelectedFacultyIdState] = useState<number | null>(null);
@@ -136,11 +138,26 @@ export default function SchedulePage() {
     if (savedSec && !selectedSection) {
       setSelectedSectionState(savedSec);
     }
-    const savedMode = getSavedState('vfstr_schedule_mode', 'mode', 'matrix') as any;
-    if (savedMode && ['matrix', 'stack', 'faculty', 'compare', 'inspector'].includes(savedMode)) {
-      setModeState(savedMode);
+    const initialMode = urlMode || getSavedState('vfstr_schedule_mode', 'mode', 'matrix');
+    if (initialMode && ['matrix', 'stack', 'faculty', 'compare', 'inspector'].includes(initialMode)) {
+      setModeState(initialMode as any);
     }
-  }, []);
+  }, [urlMode]);
+
+  // Auto-sync mode and faculty if passed in URL query param
+  useEffect(() => {
+    if (urlMode && ['matrix', 'stack', 'faculty', 'compare', 'inspector'].includes(urlMode)) {
+      setModeState(urlMode as any);
+      saveState('vfstr_schedule_mode', urlMode, 'mode');
+    }
+    if (urlFacultyId) {
+      const parsedId = Number(urlFacultyId);
+      if (!isNaN(parsedId) && parsedId > 0) {
+        setSelectedFacultyIdState(parsedId);
+        saveState('vfstr_selected_faculty_id', String(parsedId), 'faculty_id');
+      }
+    }
+  }, [urlMode, urlFacultyId]);
 
   // Auto-select section if passed in URL query param
   useEffect(() => {
@@ -211,10 +228,19 @@ export default function SchedulePage() {
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
         if (!vList.length) { setVersions([]); return; }
 
-        // Sort versions: newest first (highest ID)
+        // Sort versions: is_current first, then is_active, then highest slots_count, then ID desc
         const sortedVersions = [...vList].sort((a: any, b: any) => {
-          if (a.is_active && !b.is_active) return -1;
-          if (!a.is_active && b.is_active) return 1;
+          const aCur = Boolean(a.is_current);
+          const bCur = Boolean(b.is_current);
+          if (aCur && !bCur) return -1;
+          if (!aCur && bCur) return 1;
+          const aAct = Boolean(a.is_active);
+          const bAct = Boolean(b.is_active);
+          if (aAct && !bAct) return -1;
+          if (!aAct && bAct) return 1;
+          const aSlots = a.slots_count || a.slots?.length || a.entries_count || 0;
+          const bSlots = b.slots_count || b.slots?.length || b.entries_count || 0;
+          if (bSlots !== aSlots) return bSlots - aSlots;
           return b.id - a.id;
         });
         setVersions(sortedVersions);
@@ -230,8 +256,8 @@ export default function SchedulePage() {
             return;
           }
         }
-        // Default: first active version, or the newest version (highest ID)
-        const activeVer = sortedVersions.find((v: any) => v.is_active);
+        // Default: current or active version with the highest slots count
+        const activeVer = sortedVersions.find((v: any) => v.is_current) || sortedVersions.find((v: any) => v.is_active) || sortedVersions[0];
         const defaultVerId = activeVer ? activeVer.id : sortedVersions[0].id;
         setSelectedVersionIdState(defaultVerId);
         saveActiveVersion(defaultVerId);
@@ -244,7 +270,7 @@ export default function SchedulePage() {
       const facs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setFacultyList(facs);
       if (facs.length > 0) {
-        const savedFacId = getSavedState('vfstr_selected_faculty_id', 'faculty_id', '');
+        const savedFacId = urlFacultyId || getSavedState('vfstr_selected_faculty_id', 'faculty_id', '');
         const matchedFac = savedFacId ? facs.find((f: any) => String(f.id) === String(savedFacId)) : null;
         const activeFacId = matchedFac ? matchedFac.id : facs[0].id;
         setSelectedFacultyIdState(activeFacId);
@@ -569,13 +595,58 @@ export default function SchedulePage() {
     });
   }, [allVersionSlots, cohortAllSlots, inspectDay, inspectPeriod, roomList, facultyList, inspectorSearchQuery, inspectorRoomTypeFilter]);
 
+  // Dynamic Map of Teaching Hours per Faculty in the Selected Version
+  const facultyHoursMap = useMemo(() => {
+    const map = new Map<number, number>();
+    const slots = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
+    for (const s of slots) {
+      const fids: any[] = Array.isArray(s.faculty_ids)
+        ? s.faculty_ids
+        : s.faculty_id
+        ? [s.faculty_id]
+        : [];
+      for (const fid of fids) {
+        const numId = Number(fid);
+        if (!isNaN(numId) && numId > 0) {
+          map.set(numId, (map.get(numId) || 0) + 1);
+        }
+      }
+    }
+    return map;
+  }, [allVersionSlots, cohortAllSlots]);
+
+  // Auto-switch to an active faculty member on initial load if current selected faculty has 0 hours
+  useEffect(() => {
+    if (facultyList.length > 0 && facultyHoursMap.size > 0 && !urlFacultyId) {
+      const currentHours = selectedFacultyId ? (facultyHoursMap.get(selectedFacultyId) || 0) : 0;
+      if (currentHours === 0) {
+        const activeFac = facultyList.find((f) => (facultyHoursMap.get(f.id) || 0) > 0);
+        if (activeFac) {
+          setSelectedFacultyId(activeFac.id);
+        }
+      }
+    }
+  }, [facultyHoursMap, facultyList]);
+
   // Sorted & Filtered Faculty List for Faculty Schedules View
   const processedFacultyList = useMemo(() => {
-    let list = facultyList.filter((f) => {
-      // Search query
+    let list = facultyList.map((f) => {
+      const liveHours = facultyHoursMap.get(f.id);
+      return {
+        ...f,
+        hours: liveHours !== undefined ? liveHours : (f.current_weekly_hours || 0),
+      };
+    });
+
+    list = list.filter((f) => {
+      // Search query across name, employee_id, designation, phone
       if (facultySearchQuery) {
-        const q = facultySearchQuery.toLowerCase();
-        const matches = f.name.toLowerCase().includes(q) || (f.employee_id || "").toLowerCase().includes(q);
+        const q = facultySearchQuery.toLowerCase().trim();
+        const matches =
+          (f.name || "").toLowerCase().includes(q) ||
+          (f.employee_id || "").toLowerCase().includes(q) ||
+          (f.designation || "").toLowerCase().includes(q) ||
+          (f.phone || "").toLowerCase().includes(q);
         if (!matches) return false;
       }
       // Cadre filter
@@ -586,9 +657,9 @@ export default function SchedulePage() {
         if (facultyCadreFilter === "ASST" && !desig.includes("ASST")) return false;
         if (facultyCadreFilter === "HOD_DEAN" && !desig.includes("HOD") && !desig.includes("DEAN") && !desig.includes("HEAD")) return false;
       }
-      // Department filter
+      // Department filter: support dept_id === 1 as ACSE
       if (facultyDeptFilter !== "ALL") {
-        const dept = (f.department || "").toUpperCase();
+        const dept = (f.department || (f.dept_id === 1 ? "ACSE" : "")).toUpperCase();
         if (!dept.includes(facultyDeptFilter.toUpperCase())) return false;
       }
       return true;
@@ -597,11 +668,13 @@ export default function SchedulePage() {
     return list.sort((a, b) => {
       if (facultySortBy === "NAME_ASC") return a.name.localeCompare(b.name);
       if (facultySortBy === "NAME_DESC") return b.name.localeCompare(a.name);
-      if (facultySortBy === "HOURS_DESC") return (b.current_weekly_hours || 12) - (a.current_weekly_hours || 12);
-      if (facultySortBy === "HOURS_ASC") return (a.current_weekly_hours || 12) - (b.current_weekly_hours || 12);
-      return 0;
+      if (facultySortBy === "HOURS_DESC") return b.hours - a.hours;
+      if (facultySortBy === "HOURS_ASC") return a.hours - b.hours;
+      // Default: prioritize faculty with active teaching hours first, then alphabetical
+      if (b.hours !== a.hours) return b.hours - a.hours;
+      return a.name.localeCompare(b.name);
     });
-  }, [facultyList, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultySortBy]);
+  }, [facultyList, facultyHoursMap, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultySortBy]);
 
   // Auto-sync selectedFacultyId if current selection is filtered out
   useEffect(() => {

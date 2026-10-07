@@ -226,16 +226,26 @@ export function VenueInspectorView({
 
     // Search filter
     if (searchQuery) {
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.toLowerCase().trim();
       list = list.filter((item) => {
         if (item._kind === 'faculty') {
-          return item.name.toLowerCase().includes(q) || (item.employee_id || '').toLowerCase().includes(q) || (item.department || '').toLowerCase().includes(q);
+          return (
+            (item.name || '').toLowerCase().includes(q) ||
+            (item.employee_id || '').toLowerCase().includes(q) ||
+            (item.department || '').toLowerCase().includes(q)
+          );
         }
         const code = String(item.code || item.room_code || '').toLowerCase();
         const block = String(item.block || '').toLowerCase();
         const sec = String(item.slotInfo?.section_name || item.slotInfo?.section || '').toLowerCase();
         const subj = String(item.slotInfo?.subject_code || item.slotInfo?.subject || '').toLowerCase();
-        return code.includes(q) || block.includes(q) || sec.includes(q) || subj.includes(q);
+        const facList = Array.isArray(item.slotInfo?.faculty)
+          ? item.slotInfo.faculty.join(' ')
+          : Array.isArray(item.slotInfo?.facultyNames)
+          ? item.slotInfo.facultyNames.join(' ')
+          : String(item.slotInfo?.faculty || item.slotInfo?.faculty_name || item.slotInfo?.facultyName || '');
+        const matchesFac = facList.toLowerCase().includes(q);
+        return code.includes(q) || block.includes(q) || sec.includes(q) || subj.includes(q) || matchesFac;
       });
     }
 

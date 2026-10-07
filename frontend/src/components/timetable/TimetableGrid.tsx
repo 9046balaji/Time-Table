@@ -471,11 +471,17 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       (activeFilter === "TUTORIAL" && (entry.subjectType === "T" || entry.subjectCode?.includes("(T)"))) ||
       (activeFilter === "LIBRARY" && (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")));
 
+    const q = searchQuery.toLowerCase().trim();
+    const fullNameFromMap = SUBJECT_NAMES[cleanSubject]?.toLowerCase() || "";
     const matchesSearch =
-      !searchQuery.trim() ||
-      entry.subjectCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (entry.facultyName && entry.facultyName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (entry.roomCode && entry.roomCode.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      entry.subjectCode.toLowerCase().includes(q) ||
+      fullNameFromMap.includes(q) ||
+      (entry.facultyName && entry.facultyName.toLowerCase().includes(q)) ||
+      (Array.isArray(entry.facultyNames) && entry.facultyNames.some((fn: string) => fn.toLowerCase().includes(q))) ||
+      (entry.sectionName && entry.sectionName.toLowerCase().includes(q)) ||
+      (entry.roomCode && entry.roomCode.toLowerCase().includes(q)) ||
+      (entry.clashReason && entry.clashReason.toLowerCase().includes(q));
 
     const isDimmed = !(matchesFilter && matchesSearch && matchesHighlight);
     const isHighlighted = (highlightSubject && cleanSubject === highlightSubject) || (searchQuery.trim().length > 0 && matchesSearch);

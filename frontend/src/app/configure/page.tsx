@@ -80,17 +80,24 @@ export default function ConfigurePage() {
           setVersions([]);
           return;
         }
-        // Active version first, then ID descending
+        // Current version first, then active, then highest slots_count, then ID descending
         const sorted = [...vList].sort((a, b) => {
-          const aAct = Boolean(a.is_current || a.is_active);
-          const bAct = Boolean(b.is_current || b.is_active);
+          const aCur = Boolean(a.is_current);
+          const bCur = Boolean(b.is_current);
+          if (aCur && !bCur) return -1;
+          if (!aCur && bCur) return 1;
+          const aAct = Boolean(a.is_active);
+          const bAct = Boolean(b.is_active);
           if (aAct && !bAct) return -1;
           if (!aAct && bAct) return 1;
+          const aSlots = (a as any).slots_count || (a as any).slots?.length || (a as any).entries_count || 0;
+          const bSlots = (b as any).slots_count || (b as any).slots?.length || (b as any).entries_count || 0;
+          if (bSlots !== aSlots) return bSlots - aSlots;
           return b.id - a.id;
         });
         setVersions(sorted);
         if (!selectedVersionId) {
-          const active = sorted.find((v) => v.is_current || v.is_active) || sorted[0];
+          const active = sorted.find((v) => v.is_current) || sorted.find((v) => v.is_active) || sorted[0];
           if (active) {
             setSelectedVersionId(active.id);
             const label = active.version_label || `Version ${active.id}`;
