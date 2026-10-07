@@ -282,7 +282,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         "subject_type": "P",
                         "slots_needed": ss_row.lab_slots_needed,
                         "faculty_name": p_fac,
-                        "continuous_slots": ss_row.lab_consecutive_override or (3 if ss_row.lab_slots_needed == 3 else 2),
+                        "continuous_slots": min(2, ss_row.lab_consecutive_override or 2),
                         "co_faculty": []
                     })
 
@@ -315,7 +315,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
                 needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
-                c_slots = getattr(assign, "continuous_slots", 3 if (assign.subject_type == "P" and needed_slots == 3) else 2 if assign.subject_type == "P" else 1)
+                c_slots = min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
                 fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
 
                 section_subjects.append({
@@ -364,7 +364,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
                 needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
-                c_slots = getattr(assign, "continuous_slots", 3 if (assign.subject_type == "P" and needed_slots == 3) else 2 if assign.subject_type == "P" else 1)
+                c_slots = min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
                 fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
 
                 section_subjects.append({

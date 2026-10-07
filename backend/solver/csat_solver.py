@@ -569,11 +569,11 @@ class CPSATSolver:
                         elif is_self_directed:
                             vars_by_sec_self_directed_day.setdefault((s_id, sub_id, t_day), []).append(var)
 
-                        # G05 FIX: 3-hour labs can only start at P3 or P6 (HC-08)
-                        # P4 start crosses Lunch break (P5→P6 boundary)
+                        # G05 FIX: Practical labs are strictly 2 continuous periods (HC-08, G01, G04)
+                        # Valid start periods for 2-hour sessions: P1, P3, P4, P6, P7
                         _c_slots_raw = ss.get("continuous_slots", 2)
-                        _c_slots = int(_c_slots_raw) if _c_slots_raw else 2
-                        _valid_starts = (3, 6) if _c_slots >= 3 else (1, 3, 4, 6, 7)
+                        _c_slots = min(2, int(_c_slots_raw) if _c_slots_raw else 2)
+                        _valid_starts = (1, 3, 4, 6, 7)
                         if is_lab and t_p in _valid_starts:
                             vars_by_sec_sub_start.setdefault((s_id, sub_id), []).append(var)
 
@@ -832,13 +832,11 @@ class CPSATSolver:
                 # 6.2 Lab start period frequency and consecutiveness
                 if is_lab:
                     c_slots = getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2
-                    effective_c_slots = min(c_slots, needed)
+                    effective_c_slots = min(int(c_slots), int(needed), 2)
                     if effective_c_slots >= 2:
                         num_sessions = max(1, needed // effective_c_slots)
 
-                        VALID_STARTS_2H = [1, 3, 4, 6, 7]
-                        VALID_STARTS_3H = [3, 6]
-                        valid_start_periods = VALID_STARTS_3H if effective_c_slots >= 3 else VALID_STARTS_2H
+                        valid_start_periods = [1, 3, 4, 6, 7]
 
                         session_start_vars = []
                         for lab_day in ["MON", "TUE", "WED", "THU", "FRI"]:
@@ -857,18 +855,9 @@ class CPSATSolver:
                                         model.add(v1 == 1).only_enforce_if(start_var)
                                         model.add(v2 == 1).only_enforce_if(start_var)
                                         b_code = self.get_base_subject_code(sub_code)
-                                        if effective_c_slots >= 3:
-                                            t3_id = slot_by_day_p.get((lab_day, p1 + 2), f"{lab_day}_{p1 + 2}")
-                                            v3 = x.get((s_id, sub_id, r_id, t3_id))
-                                            if v3 is not None:
-                                                model.add(v3 == 1).only_enforce_if(start_var)
-                                                session_start_vars.append(start_var)
-                                                lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
-                                                lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
-                                        else:
-                                            session_start_vars.append(start_var)
-                                            lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
-                                            lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
+                                        session_start_vars.append(start_var)
+                                        lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
+                                        lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
 
                         if len(session_start_vars) < num_sessions:
                             logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for lab %s (%s): has %d, needs %d!", sub_id, sub_code, len(session_start_vars), num_sessions)
@@ -1200,7 +1189,7 @@ class CPSATSolver:
                         fac_name = str(fac_name).strip()
                     co_facs = ss.get("co_faculty") or []
                     all_facs = [fac_name] + [str(c).strip() for c in co_facs if c] if fac_name else []
-                    span = ss.get("continuous_slots") or 1
+                    span = min(2, ss.get("continuous_slots") or (2 if sub_type in ("P", "LAB") else 1))
                     sub_type = str(ss.get("subject_type", "L")).upper()
 
                     entries.append({

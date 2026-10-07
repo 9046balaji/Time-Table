@@ -144,7 +144,7 @@ class WizardDefaultsService:
                         "faculty_name": lead_fac,
                         "co_faculty": [],
                         "weekly_hours": lab if lab > 0 else 2,
-                        "continuous_slots": override or (3 if lab == 3 else 2),
+                        "continuous_slots": min(2, override or 2),
                         "requires_gpu": is_gpu
                     })
 

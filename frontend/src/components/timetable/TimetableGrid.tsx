@@ -321,7 +321,9 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
           let span = 1;
           const cleanSubj = entry.subjectCode?.trim().toUpperCase();
           if (cleanSubj && !["BREAK", "LUNCH"].includes(cleanSubj)) {
-            while (i + span < group.length) {
+            // Strictly cap consecutive span at 2 periods for regular teaching subjects
+            const maxAllowedSpan = cleanSubj === "SL" ? 3 : 2;
+            while (i + span < group.length && span < maxAllowedSpan) {
               const nextP = group[i + span];
               const nextEntry = slotMap.get(`${day}_${nextP}`);
               if (
