@@ -302,24 +302,72 @@ class ConstraintRules:
         return True
 
     @classmethod
+    def is_oe_subject(cls, sub_code: Optional[str] = "", sub_type: Optional[str] = "", name: Optional[str] = "") -> bool:
+        """Determines if a subject is an Open Elective (OE)."""
+        c = cls.normalize_string(sub_code)
+        t = cls.normalize_string(sub_type)
+        n = cls.normalize_string(name)
+        return (
+            c == "OE"
+            or c.startswith("OE-")
+            or c.startswith("OE_")
+            or c.startswith("OE(")
+            or "OPEN ELECTIVE" in c
+            or c.split() == ["OE"]
+            or t == "OE"
+            or "OPEN ELECTIVE" in t
+            or n == "OE"
+            or "OPEN ELECTIVE" in n
+        )
+
+    @classmethod
+    def is_sl_subject(cls, sub_code: Optional[str] = "", sub_type: Optional[str] = "", name: Optional[str] = "") -> bool:
+        """Determines if a subject is Self-Learning (SL / SL/EL / LEARNING)."""
+        c = cls.normalize_string(sub_code)
+        t = cls.normalize_string(sub_type)
+        n = cls.normalize_string(name)
+        return (
+            c in ("SL", "SL/EL", "SL_EL", "SL-EL")
+            or any(k in c for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING", "LEARNING"))
+            or any(k in t for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
+            or any(k in n for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
+        )
+
+    @classmethod
+    def check_oe_sl_not_first_period(
+        cls, period: int, subject_code: Optional[str] = "", subject_type: Optional[str] = "", name: Optional[str] = ""
+    ) -> bool:
+        """Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned)."""
+        if period == 1:
+            if cls.is_oe_subject(subject_code, subject_type, name):
+                return False
+            if cls.is_sl_subject(subject_code, subject_type, name):
+                return False
+        return True
+
+    @classmethod
     def check_4th_year_slel_slot_protection(
         cls, day: str, period: int, subject_code: Optional[str], is_4th_year: bool = False
     ) -> bool:
-        """HC-13 / HC-10: 4th Year SL/EL Fixed Block Protection (Periods 1 & 2 MON-SAT, or SAT P6-P8)."""
+        """HC-13 / HC-10: 4th Year SL/EL Fixed Block Protection (Afternoon/Period 2, never Period 1)."""
         if not is_4th_year:
             return True
         if not cls.is_constraint_active("HC-10", default=True):
             return True
 
+        if period == 1:
+            # Rule: SL/EL classes should not come first (Period 1 strictly banned)
+            return False
+
         cfg = cls.get_slel_config()
-        allowed_periods = cfg.get("periods", [1, 2])
+        base_periods = [p for p in cfg.get("periods", [1, 2]) if p != 1] or [2, 5, 6, 7, 8]
         sat_periods = cfg.get("sat_periods", [6, 7, 8])
 
         code_norm = cls.normalize_string(subject_code)
         is_slel_code = ("SL/EL" in code_norm or "SL_EL" in code_norm or "LEARNING" in code_norm)
         
         day_norm = cls.normalize_string(day)
-        is_allowed_period = (period in allowed_periods) or (day_norm in ("SAT", "SATURDAY") and period in sat_periods)
+        is_allowed_period = (period in base_periods) or (day_norm in ("SAT", "SATURDAY") and period in sat_periods)
         if is_slel_code and not is_allowed_period:
             return False
         return True

@@ -140,3 +140,51 @@ def test_incremental_validator():
     assert "Dr. Smith is already teaching" in msg
 
 
+def test_oe_sl_never_in_first_period():
+    """Verify that Open Elective (OE) and Self-Learning (SL) classes never come first (Period 1 banned)."""
+    # 1. Subject identification
+    assert ConstraintRules.is_oe_subject("OE", "L") is True
+    assert ConstraintRules.is_oe_subject("OE-1", "L") is True
+    assert ConstraintRules.is_oe_subject("OPEN ELECTIVE", "L") is True
+    assert ConstraintRules.is_oe_subject("DS", "OE") is True
+    assert ConstraintRules.is_oe_subject("DS", "L") is False
+
+    assert ConstraintRules.is_sl_subject("SL", "L") is True
+    assert ConstraintRules.is_sl_subject("SL/EL", "L") is True
+    assert ConstraintRules.is_sl_subject("SL_EL", "L") is True
+    assert ConstraintRules.is_sl_subject("SELF-LEARNING", "L") is True
+    assert ConstraintRules.is_sl_subject("DS", "SL") is True
+    assert ConstraintRules.is_sl_subject("DS", "L") is False
+
+    # 2. Rule validation (Period 1 banned)
+    assert ConstraintRules.check_oe_sl_not_first_period(1, "OE", "L") is False
+    assert ConstraintRules.check_oe_sl_not_first_period(1, "SL", "L") is False
+    assert ConstraintRules.check_oe_sl_not_first_period(1, "SL/EL", "L") is False
+    assert ConstraintRules.check_oe_sl_not_first_period(2, "OE", "L") is True
+    assert ConstraintRules.check_oe_sl_not_first_period(3, "OE", "L") is True
+    assert ConstraintRules.check_oe_sl_not_first_period(6, "SL", "L") is True
+    assert ConstraintRules.check_oe_sl_not_first_period(1, "DS", "L") is True
+
+    # 3. ConflictChecker integration
+    checker = ConflictChecker()
+    slot_oe_p1 = ParsedSlot(section="SEC-A", day="MON", period=1, subject_code="OE", room="604", subject_type="L")
+    result_oe = ParsedResult(
+        total_sections=1,
+        total_slots=1,
+        sections={"SEC-A": [slot_oe_p1]},
+        raw_entries=[slot_oe_p1]
+    )
+    report_oe = checker.detect(result_oe, check_extended_rules=True)
+    assert report_oe.special_slot_clashes >= 1, "Expected special slot clash for OE in Period 1"
+
+    slot_sl_p1 = ParsedSlot(section="SEC-A", day="MON", period=1, subject_code="SL", room="604", subject_type="L")
+    result_sl = ParsedResult(
+        total_sections=1,
+        total_slots=1,
+        sections={"SEC-A": [slot_sl_p1]},
+        raw_entries=[slot_sl_p1]
+    )
+    report_sl = checker.detect(result_sl, check_extended_rules=True)
+    assert report_sl.special_slot_clashes >= 1, "Expected special slot clash for SL in Period 1"
+
+

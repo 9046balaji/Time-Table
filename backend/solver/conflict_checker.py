@@ -56,6 +56,30 @@ class ClashDetail:
     # for transparency but are not hard-constraint violations.
     is_violation: bool = True
 
+    def __init__(
+        self,
+        clash_type: str,
+        day: str,
+        period: int,
+        key: str,
+        section_a: str,
+        subject_a: str,
+        section_b: str,
+        subject_b: str,
+        message: str,
+        is_violation: bool = True,
+    ):
+        self.clash_type = clash_type
+        self.day = day
+        self.period = period
+        self.key = key
+        self.section_a = section_a
+        self.subject_a = subject_a
+        self.section_b = section_b
+        self.subject_b = subject_b
+        self.message = message
+        self.is_violation = is_violation
+
 
 @dataclass
 class ClashReport:
@@ -186,6 +210,23 @@ class ConflictChecker:
                 if ConstraintRules.is_constraint_active("HC-10"):
                     if not ConstraintRules.check_4th_year_slel_slot_protection(day_norm, period, subject_code, is_4th_year="IV" in section):
                         report.special_slot_clashes += 1
+
+                # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned)
+                if not ConstraintRules.check_oe_sl_not_first_period(period, subject_code, subject_type):
+                    report.special_slot_clashes += 1
+                    report.details.append(
+                        ClashDetail(
+                            clash_type="OE_SL_FIRST_PERIOD",
+                            day=day_norm,
+                            period=period,
+                            key=code_norm,
+                            section_a=section,
+                            subject_a=subject_code,
+                            section_b="N/A",
+                            subject_b="N/A",
+                            message=f"[OE_SL_FIRST_PERIOD_CLASH] {subject_code} ({subject_type}) scheduled in Period 1 for {section}",
+                        )
+                    )
 
 
             # ---------------------------------------------------------

@@ -137,6 +137,38 @@ class CPSATSolver:
             or st == "IDP"
         )
 
+    @classmethod
+    def is_oe_subject(cls, sub_code: Any, sub_type: Any = "", name: Any = "") -> bool:
+        """Reliably identifies whether a course assignment is Open Elective (OE)."""
+        sc = str(sub_code or "").strip().upper()
+        st = str(sub_type or "").strip().upper()
+        nm = str(name or "").strip().upper()
+        return (
+            sc == "OE"
+            or sc.startswith("OE-")
+            or sc.startswith("OE_")
+            or sc.startswith("OE(")
+            or "OPEN ELECTIVE" in sc
+            or sc.split() == ["OE"]
+            or st == "OE"
+            or "OPEN ELECTIVE" in st
+            or "OPEN ELECTIVE" in nm
+            or nm == "OE"
+        )
+
+    @classmethod
+    def is_sl_subject(cls, sub_code: Any, sub_type: Any = "", name: Any = "") -> bool:
+        """Reliably identifies whether a course assignment is Self-Learning (SL / SL/EL)."""
+        sc = str(sub_code or "").strip().upper()
+        st = str(sub_type or "").strip().upper()
+        nm = str(name or "").strip().upper()
+        return (
+            sc in ("SL", "SL/EL", "SL_EL", "SL-EL")
+            or any(k in sc for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING", "LEARNING"))
+            or any(k in st for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
+            or any(k in nm for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
+        )
+
     @staticmethod
     def _has_faculty(ss: Dict[str, Any]) -> bool:
         """Determines if a subject assignment record carries a non-empty faculty assignment."""
@@ -479,13 +511,22 @@ class CPSATSolver:
                         # Non-minors cannot displace global Minors cohort slots
                         continue
 
-                    # Domain Pruning 3: SL/EL Fixed Block Protection (HC-10 & Empirical V7 Diurnal Alignment)
-                    is_slel = any(k in sub_code or k in sub_type for k in ("SL/EL", "SL_EL", "LEARNING")) or sub_code == "SL"
+                    # Domain Pruning 3: Open Elective (OE) and Self-Learning (SL) Never First Rule & SL/EL Invariants
+                    is_oe = self.is_oe_subject(sub_code, sub_type, ss.get("name", ""))
+                    is_slel = self.is_sl_subject(sub_code, sub_type, ss.get("name", ""))
+
+                    # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 strictly banned)
+                    if (is_oe or is_slel) and t_p == 1:
+                        continue
+
                     if is_fourth_year:
                         if is_slel:
-                            if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
+                            # 4th Year SL: Banned from Period 1 ("should not come first").
+                            # Allowed in Period 2 or afternoon periods (P5-P8) / SAT P6-P8
+                            if not (t_p in (2, 5, 6, 7, 8) or (t_day == "SAT" and t_p in (6, 7, 8))):
                                 continue
                         else:
+                            # Non-SL regular subjects in 4th year are banned from morning P1-P2 (HC-10 late start clearance)
                             if t_p in (1, 2):
                                 continue
                     elif is_slel:
@@ -1103,6 +1144,13 @@ class CPSATSolver:
             # SC-12 & Micro-Pattern 8: End-of-Day Quiet Hour
             if p_num == 8 and sub_type in ("L", "LECTURE", "THEORY", "T", "TUTORIAL"):
                 cost += w_sc12
+
+            # OE Soft Alignment: Prefer Open Elective in mid-day periods (P3-P5), discourage early morning
+            if self.is_oe_subject(sub_code, sub_type):
+                if p_num in (3, 4, 5):
+                    cost -= 25
+                elif p_num == 2:
+                    cost += 15
 
             obj_terms.append(var * cost)
 
