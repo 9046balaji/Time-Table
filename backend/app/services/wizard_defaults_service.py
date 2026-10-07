@@ -119,23 +119,26 @@ class WizardDefaultsService:
                 if code not in NON_CORE_CODES:
                     sec_core_sets[sec_name].add(code)
 
-                # Theory / Tutorial entry
+                is_idp = any(k in code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or any(k in name.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL"))
+                # Theory / Tutorial / IDP entry
                 theory_hours = lec + tut
+                if is_idp and theory_hours == 0 and lab == 0:
+                    theory_hours = 2
                 if theory_hours > 0:
                     section_curricula[sec_name].append({
                         "section_name": sec_name,
                         "subject_code": code,
                         "subject_name": name,
-                        "subject_type": "T" if (lec == 0 and tut > 0) else "L",
+                        "subject_type": "IDP" if is_idp else ("T" if (lec == 0 and tut > 0) else "L"),
                         "faculty_name": lead_fac,
                         "co_faculty": [],
-                        "weekly_hours": theory_hours,
-                        "continuous_slots": 1,
+                        "weekly_hours": max(2, theory_hours) if is_idp else theory_hours,
+                        "continuous_slots": 2 if is_idp else 1,
                         "requires_gpu": False
                     })
 
                 # Lab / Practical entry
-                if lab > 0 or r.is_lab:
+                if (lab > 0 or r.is_lab) and not is_idp:
                     section_curricula[sec_name].append({
                         "section_name": sec_name,
                         "subject_code": f"{code}(P)",

@@ -123,6 +123,20 @@ class CPSATSolver:
         )
         return any(k in sc for k in keywords) or any(k in st for k in keywords) or sc in ("SL", "LIB", "EL")
 
+    @classmethod
+    def is_idp_subject(cls, sub_code: Any, sub_type: Any = "") -> bool:
+        """Reliably identifies whether a course assignment is Inter-Departmental/Interdisciplinary Project (Rule G2)."""
+        sc = str(sub_code or "").strip().upper()
+        st = str(sub_type or "").strip().upper()
+        return (
+            sc == "IDP"
+            or sc.startswith("IDP(")
+            or "IDP" in sc.split()
+            or "INTERDISCIPLINARY" in sc
+            or "INTER-DEPARTMENTAL" in sc
+            or st == "IDP"
+        )
+
     @staticmethod
     def _has_faculty(ss: Dict[str, Any]) -> bool:
         """Determines if a subject assignment record carries a non-empty faculty assignment."""
@@ -235,6 +249,18 @@ class CPSATSolver:
         # -----------------------------------------------------------------------
         # 1. Pre-index and group structures for fast O(1) lookups
         # -----------------------------------------------------------------------
+        # Rule G2: Ensure IDP is strictly normalized to 2 continuous periods (no single periods)
+        for ss in section_subjects:
+            sub_c = str(ss.get("subject_code", "")).strip().upper()
+            sub_t = str(ss.get("subject_type", "L")).strip().upper()
+            if self.is_idp_subject(sub_c, sub_t):
+                ss["continuous_slots"] = 2
+                cur_n = ss.get("total_slots_needed") or ss.get("required_slots") or ss.get("slots_needed") or 2
+                if cur_n % 2 != 0:
+                    ss["total_slots_needed"] = max(2, (cur_n // 2 + 1) * 2)
+                else:
+                    ss["total_slots_needed"] = max(2, cur_n)
+
         sec_subjs_by_sec: Dict[Any, List[Dict[str, Any]]] = {}
         for ss in section_subjects:
             s_id = ss["section_id"]
@@ -367,10 +393,14 @@ class CPSATSolver:
                 sub_type = str(ss.get("subject_type", "L")).strip().upper()
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
+                is_idp = self.is_idp_subject(sub_code, sub_type)
                 is_lab = (sub_type in ("P", "LAB")) and not is_self_directed
 
                 if is_self_directed:
                     room_pool = [self.VIRTUAL_LIB_ROOM]
+                elif is_idp:
+                    # IDP (Inter-Departmental Project) can use project labs or standard academic rooms
+                    room_pool = rooms
                 elif is_lab:
                     room_pool = [r for r in rooms if r.get("room_type") in ("lab", "computer_lab", "gpu_lab")] or rooms
                 elif sub_type == "L":
@@ -561,7 +591,8 @@ class CPSATSolver:
                         vars_by_sec_sub.setdefault((s_id, sub_id), []).append(var)
 
                         # Micro-Pattern 3: Theory Day Spreading (at most 1 lecture/tutorial per day)
-                        if not is_lab and not is_self_directed:
+                        # Rule G2: IDP must NOT be added to vars_by_sec_sub_day (which caps daily slots at 1)!
+                        if not is_lab and not is_idp and not is_self_directed:
                             vars_by_sec_sub_day.setdefault((s_id, sub_id, t_day), []).append(var)
                             base_c = self.get_base_subject_code(sub_code)
                             vars_by_sec_base_sub_day.setdefault((s_id, base_c, t_day), []).append(var)
@@ -569,12 +600,12 @@ class CPSATSolver:
                         elif is_self_directed:
                             vars_by_sec_self_directed_day.setdefault((s_id, sub_id, t_day), []).append(var)
 
-                        # G05 FIX: Practical labs are strictly 2 continuous periods (HC-08, G01, G04)
+                        # G05 FIX & Rule G2: Practical labs and IDP are strictly 2 continuous periods (HC-08, G01, G02, G04)
                         # Valid start periods for 2-hour sessions: P1, P3, P4, P6, P7
                         _c_slots_raw = ss.get("continuous_slots", 2)
-                        _c_slots = min(2, int(_c_slots_raw) if _c_slots_raw else 2)
+                        _c_slots = 2 if is_idp else min(2, int(_c_slots_raw) if _c_slots_raw else 2)
                         _valid_starts = (1, 3, 4, 6, 7)
-                        if is_lab and t_p in _valid_starts:
+                        if (is_lab or is_idp) and t_p in _valid_starts:
                             vars_by_sec_sub_start.setdefault((s_id, sub_id), []).append(var)
 
                         if not is_self_directed:
@@ -829,18 +860,21 @@ class CPSATSolver:
                         missing_slots = needed - len(all_sub_vars)
                         obj_terms.append(missing_slots * 500)
 
-                # 6.2 Lab start period frequency and consecutiveness
-                if is_lab:
-                    c_slots = getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2
-                    effective_c_slots = min(int(c_slots), int(needed), 2)
+                is_idp = self.is_idp_subject(sub_code, sub_type)
+                # 6.2 Lab and IDP start period frequency and consecutiveness (strictly 2 continuous periods)
+                if is_lab or is_idp:
+                    c_slots = 2 if is_idp else (getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2)
+                    effective_c_slots = 2 if is_idp else min(int(c_slots), int(needed), 2)
                     if effective_c_slots >= 2:
                         num_sessions = max(1, needed // effective_c_slots)
 
                         valid_start_periods = [1, 3, 4, 6, 7]
 
                         session_start_vars = []
-                        for lab_day in ["MON", "TUE", "WED", "THU", "FRI"]:
-                            # On WED, P4 cannot start a 2h lab because P5 is locked for Counselling (HC-15)
+                        # IDP can be scheduled on any day MON-SAT; standard practicals run MON-FRI
+                        days_pool = ["MON", "TUE", "WED", "THU", "FRI", "SAT"] if is_idp else ["MON", "TUE", "WED", "THU", "FRI"]
+                        for lab_day in days_pool:
+                            # On WED, P4 cannot start a 2h session because P5 is locked for Counselling (HC-15)
                             day_valid_starts = [p for p in valid_start_periods if not (lab_day == "WED" and p == 4)]
                             for p1 in day_valid_starts:
                                 p2 = p1 + 1
@@ -860,7 +894,7 @@ class CPSATSolver:
                                         lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
 
                         if len(session_start_vars) < num_sessions:
-                            logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for lab %s (%s): has %d, needs %d!", sub_id, sub_code, len(session_start_vars), num_sessions)
+                            logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for %s (%s): has %d, needs %d!", sub_id, sub_code, len(session_start_vars), num_sessions)
                         if session_start_vars:
                             model.add(sum(session_start_vars) == num_sessions)
 
@@ -1189,8 +1223,11 @@ class CPSATSolver:
                         fac_name = str(fac_name).strip()
                     co_facs = ss.get("co_faculty") or []
                     all_facs = [fac_name] + [str(c).strip() for c in co_facs if c] if fac_name else []
-                    span = min(2, ss.get("continuous_slots") or (2 if sub_type in ("P", "LAB") else 1))
                     sub_type = str(ss.get("subject_type", "L")).upper()
+                    is_idp = self.is_idp_subject(sub_code, sub_type)
+                    span = 2 if (is_idp or sub_type in ("P", "LAB")) else min(2, ss.get("continuous_slots") or 1)
+                    if is_idp and sub_type == "L":
+                        sub_type = "IDP"
 
                     entries.append({
                         "id": f"{s_id}_{sub_id}_{t_id}",

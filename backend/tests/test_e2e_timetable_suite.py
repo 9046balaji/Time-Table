@@ -307,7 +307,7 @@ def build_dense_semester_subjects(sec_list: List[Dict[str, Any]], fac_pool: List
             {"code": "CV",    "type": "L",       "hours": 3, "cont": 1},
             {"code": "ADS",   "type": "L",       "hours": 3, "cont": 1},
             {"code": "MLOP",  "type": "L",       "hours": 3, "cont": 1},
-            {"code": "IDP",   "type": "L",       "hours": 2, "cont": 1},
+            {"code": "IDP",   "type": "IDP",     "hours": 2, "cont": 2},
             {"code": "DL(P)",   "type": "P",     "hours": 1, "cont": 2},
             {"code": "WT(P)",   "type": "P",     "hours": 1, "cont": 2},
             {"code": "CV(P)",   "type": "P",     "hours": 1, "cont": 2},

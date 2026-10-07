@@ -250,13 +250,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
                     if not l_fac:
                         l_fac = resolve_real_faculty(s_name, sub_code, "L")
-                    is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE", "IDP"))
+                    is_idp = any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP"
+                    is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE"))
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
-                        "subject_type": "L" if not is_self_d else stype,
-                        "slots_needed": ss_row.lecture_slots_needed,
+                        "subject_type": "IDP" if is_idp else ("L" if not is_self_d else stype),
+                        "slots_needed": max(2, ss_row.lecture_slots_needed) if is_idp else ss_row.lecture_slots_needed,
                         "faculty_name": l_fac,
-                        "continuous_slots": 1,
+                        "continuous_slots": 2 if is_idp else 1,
                         "co_faculty": []
                     })
                 # Check tutorial
@@ -314,15 +315,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     continue
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
-                needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
-                c_slots = min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
+                is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
+                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
+                c_slots = 2 if is_idp else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
                 fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
 
                 section_subjects.append({
                     "section_id": sec,
                     "subject_id": sub_id,
                     "subject_code": assign.subject_code,
-                    "subject_type": assign.subject_type,
+                    "subject_type": "IDP" if is_idp else assign.subject_type,
                     "total_slots_needed": needed_slots,
                     "faculty_name": fac_name,
                     "co_faculty": co_facs,
@@ -343,15 +345,18 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     continue
                 sub_id = f"{sec}_{c_item['subject_code']}_{sec_idx:02d}_{idx}"
                 fac_name = c_item["faculty_name"]
+                is_idp = any(k in c_item["subject_code"].upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or c_item.get("subject_type") == "IDP"
+                c_slots = 2 if is_idp else c_item["continuous_slots"]
+                needed_slots = max(2, c_item["slots_needed"]) if is_idp else c_item["slots_needed"]
                 section_subjects.append({
                     "section_id": sec,
                     "subject_id": sub_id,
                     "subject_code": c_item["subject_code"],
-                    "subject_type": c_item["subject_type"],
-                    "total_slots_needed": c_item["slots_needed"],
+                    "subject_type": "IDP" if is_idp else c_item["subject_type"],
+                    "total_slots_needed": needed_slots,
                     "faculty_name": fac_name,
                     "co_faculty": c_item.get("co_faculty", []),
-                    "continuous_slots": c_item["continuous_slots"]
+                    "continuous_slots": c_slots
                 })
                 if fac_name:
                     faculty_map.setdefault(fac_name, []).append(c_item["subject_code"])
@@ -363,15 +368,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     continue
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
-                needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
-                c_slots = min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
+                is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
+                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
+                c_slots = 2 if is_idp else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
                 fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
 
                 section_subjects.append({
                     "section_id": sec,
                     "subject_id": sub_id,
                     "subject_code": assign.subject_code,
-                    "subject_type": assign.subject_type,
+                    "subject_type": "IDP" if is_idp else assign.subject_type,
                     "total_slots_needed": needed_slots,
                     "faculty_name": fac_name,
                     "co_faculty": co_facs,
@@ -384,6 +390,18 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         faculty_map[co] = []
                     if assign.subject_code not in faculty_map[co]:
                         faculty_map[co].append(assign.subject_code)
+
+    # Rule G2: Ensure IDP is strictly scheduled as 2 continuous periods only (no single periods)
+    for ss_item in section_subjects:
+        sc_u = str(ss_item.get("subject_code", "")).strip().upper()
+        st_u = str(ss_item.get("subject_type", "")).strip().upper()
+        if "IDP" in sc_u or "INTERDISCIPLINARY" in sc_u or st_u == "IDP":
+            ss_item["continuous_slots"] = 2
+            cur_slots = ss_item.get("total_slots_needed") or 2
+            if cur_slots < 2:
+                ss_item["total_slots_needed"] = 2
+            elif cur_slots % 2 != 0:
+                ss_item["total_slots_needed"] = (cur_slots // 2 + 1) * 2
 
     if not section_subjects:
         raise HTTPException(
