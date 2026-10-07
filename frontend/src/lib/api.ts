@@ -274,9 +274,11 @@ export const timetableApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
-  generateFromWizard: (payload: TimetableGenerationRequest) => {
+  generateFromWizard: async (payload: TimetableGenerationRequest) => {
     invalidateApiCache();
-    return api.post<WizardGenerationResponse>('/api/v1/solve/generate-from-wizard', payload);
+    const res = await api.post<WizardGenerationResponse>('/api/v1/solve/generate-from-wizard', payload);
+    invalidateApiCache();
+    return res;
   },
   getWorkingVersionSummary: () =>
     cachedGet<WorkingVersionSummary>('/api/v1/solve/working-version-summary', 3000),

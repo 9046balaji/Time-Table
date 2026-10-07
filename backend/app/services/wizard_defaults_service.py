@@ -123,6 +123,7 @@ class WizardDefaultsService:
                 theory_hours = lec + tut
                 if theory_hours > 0:
                     section_curricula[sec_name].append({
+                        "section_name": sec_name,
                         "subject_code": code,
                         "subject_name": name,
                         "subject_type": "T" if (lec == 0 and tut > 0) else "L",
@@ -136,6 +137,7 @@ class WizardDefaultsService:
                 # Lab / Practical entry
                 if lab > 0 or r.is_lab:
                     section_curricula[sec_name].append({
+                        "section_name": sec_name,
                         "subject_code": f"{code}(P)",
                         "subject_name": f"{name} Practical Lab",
                         "subject_type": "P",

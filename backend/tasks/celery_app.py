@@ -19,3 +19,14 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     broker_transport_options={"visibility_timeout": 3600},
 )
+
+try:
+    from celery.signals import after_setup_logger, after_setup_task_logger
+    from app.core.logging_config import setup_backend_logging
+
+    @after_setup_logger.connect
+    @after_setup_task_logger.connect
+    def _setup_celery_logging(**kwargs):
+        setup_backend_logging()
+except Exception:
+    pass

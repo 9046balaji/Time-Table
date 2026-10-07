@@ -274,9 +274,19 @@ export default function SchedulePage() {
         const rawSlots = res.data.entries || res.data.slots || (Array.isArray(res.data) ? res.data : []);
         setAllVersionSlots(rawSlots);
         setCohortAllSlots((prev) => (prev.length === 0 ? rawSlots : prev));
+
+        // Auto-switch to an existing section if the current section is absent from this version
+        if (rawSlots.length > 0 && !urlSection) {
+          const versionSecs = Array.from(
+            new Set(rawSlots.map((s: any) => s.section || s.section_name || s.sectionName).filter(Boolean))
+          );
+          if (versionSecs.length > 0 && (!selectedSection || !versionSecs.includes(selectedSection))) {
+            setSelectedSection(versionSecs[0] as string);
+          }
+        }
       })
       .catch(() => setAllVersionSlots([]));
-  }, [selectedVersionId]);
+  }, [selectedVersionId, urlSection]);
 
   // Filtered & Sorted Sections List — 100% DB driven, no hardcoded fallback
   const filteredAndSortedSections = useMemo(() => {

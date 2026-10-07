@@ -130,6 +130,8 @@ export interface VersionInfo {
 }
 
 export interface CourseAssignmentInput {
+  section_name?: string;
+  section_id?: string;
   subject_code: string;
   subject_name: string;
   subject_type: "L" | "P" | "T";

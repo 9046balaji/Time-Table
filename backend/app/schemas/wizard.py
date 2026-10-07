@@ -3,6 +3,8 @@ from typing import List, Dict, Any, Optional
 
 
 class CourseAssignmentInput(BaseModel):
+    section_name: Optional[str] = Field(None, json_schema_extra={"example": "II AIML-A"})
+    section_id: Optional[str] = Field(None)
     subject_code: str = Field(..., json_schema_extra={"example": "DS"})
     subject_name: str = Field(..., json_schema_extra={"example": "Data Structures"})
     subject_type: str = Field("L", json_schema_extra={"example": "L"})  # L, P, T
@@ -11,7 +13,7 @@ class CourseAssignmentInput(BaseModel):
     weekly_hours: int = Field(3, ge=1, le=30)
     continuous_slots: int = Field(1, ge=1, le=3, json_schema_extra={"example": 2})  # 1 for theory, 2 or 3 for continuous labs
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, extra="allow")
 
 
 class TimetableGenerationRequest(BaseModel):

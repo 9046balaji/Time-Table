@@ -263,7 +263,20 @@ class LayaCPSATIntegrator:
         if len(hard_vetoes) == 1:
             return hard_vetoes[0]
 
-        # Try Laya batched evaluation first (7ms)
+        # Try Laya or Clef-Flash batched evaluation first
+        if not laya_router:
+            try:
+                from app.services.laya_service import laya_engine
+                if laya_engine.is_available:
+                    laya_router = laya_engine
+                else:
+                    from app.services.clef_service import get_clef_engine
+                    clef_eng = get_clef_engine()
+                    if clef_eng.is_available:
+                        laya_router = clef_eng
+            except Exception:
+                pass
+
         if laya_router:
             try:
                 # Cap at 16 candidates per head_max_len: 256 token rule

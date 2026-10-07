@@ -1,7 +1,10 @@
 import time
 import asyncio
+import logging
 from fastapi import APIRouter, HTTPException, status
 from typing import Dict, Any, List
+
+logger = logging.getLogger(__name__)
 try:
     from app.schemas.wizard import TimetableGenerationRequest, WizardGenerationResponse, WorkingVersionSummary
 except ImportError:
@@ -150,6 +153,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     and runs the CP-SAT solver to generate a 100% clash-free timetable matrix.
     """
     start_time = time.time()
+    logger.info(
+        "[Wizard Solve] Received timetable generation request: sections=%s, mode=%s, is_incremental=%s, target_version_id=%s, requested_timeout=%s",
+        req.sections,
+        getattr(req, "generation_mode", "incremental"),
+        getattr(req, "is_incremental", True),
+        req.target_version_id,
+        getattr(req, "solver_timeout_seconds", None),
+    )
 
     if not req.sections:
         raise HTTPException(
@@ -285,29 +296,21 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     faculty_map: Dict[str, List[str]] = {}
 
     for sec_idx, sec in enumerate(req.sections, start=1):
-        if sec in sec_db_subjects and len(sec_db_subjects[sec]) > 0:
-            # Use live verified database curriculum for this section
-            for idx, c_item in enumerate(sec_db_subjects[sec], start=101):
-                sub_id = f"{sec}_{c_item['subject_code']}_{sec_idx:02d}_{idx}"
-                fac_name = c_item["faculty_name"]
-                section_subjects.append({
-                    "section_id": sec,
-                    "subject_id": sub_id,
-                    "subject_code": c_item["subject_code"],
-                    "subject_type": c_item["subject_type"],
-                    "total_slots_needed": c_item["slots_needed"],
-                    "faculty_name": fac_name,
-                    "co_faculty": c_item.get("co_faculty", []),
-                    "continuous_slots": c_item["continuous_slots"]
-                })
-                if fac_name:
-                    faculty_map.setdefault(fac_name, []).append(c_item["subject_code"])
-        else:
-            # Fall back to user-provided assignments
-            for idx, assign in enumerate(req.assignments, start=101):
-                # HC-14: 3rd and 4th years receive exactly 0 library slots
-                sec_match = next((s for s in db_secs if s.name == sec or s.id == sec), None)
-                if sec_match and sec_match.year_level in (3, 4) and any(k in assign.subject_code.upper() for k in ("LIB", "LIBRARY")):
+        sec_match = next((s for s in db_secs if s.name == sec or s.id == sec), None)
+        is_senior = bool(sec_match and sec_match.year_level in (3, 4))
+
+        # Check for assignments designated specifically for this section
+        matched_assigns = []
+        if req.assignments:
+            matched_assigns = [
+                a for a in req.assignments
+                if (getattr(a, "section_name", None) or getattr(a, "section", None) or getattr(a, "section_id", None)) == sec
+            ]
+
+        if matched_assigns:
+            # 1. Use the specifically matched course assignments for this section
+            for idx, assign in enumerate(matched_assigns, start=101):
+                if is_senior and any(k in assign.subject_code.upper() for k in ("LIB", "LIBRARY")):
                     continue
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
@@ -327,8 +330,55 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 })
                 if fac_name:
                     faculty_map.setdefault(fac_name, []).append(assign.subject_code)
+                for co in co_facs:
+                    if co not in faculty_map:
+                        faculty_map[co] = []
+                    if assign.subject_code not in faculty_map[co]:
+                        faculty_map[co].append(assign.subject_code)
 
-                # Add co-instructors to map
+        elif sec in sec_db_subjects and len(sec_db_subjects[sec]) > 0:
+            # 2. Use live verified database curriculum for this section
+            for idx, c_item in enumerate(sec_db_subjects[sec], start=101):
+                if is_senior and any(k in c_item["subject_code"].upper() for k in ("LIB", "LIBRARY")):
+                    continue
+                sub_id = f"{sec}_{c_item['subject_code']}_{sec_idx:02d}_{idx}"
+                fac_name = c_item["faculty_name"]
+                section_subjects.append({
+                    "section_id": sec,
+                    "subject_id": sub_id,
+                    "subject_code": c_item["subject_code"],
+                    "subject_type": c_item["subject_type"],
+                    "total_slots_needed": c_item["slots_needed"],
+                    "faculty_name": fac_name,
+                    "co_faculty": c_item.get("co_faculty", []),
+                    "continuous_slots": c_item["continuous_slots"]
+                })
+                if fac_name:
+                    faculty_map.setdefault(fac_name, []).append(c_item["subject_code"])
+
+        elif req.assignments and len(req.sections) == 1:
+            # 3. Single-section request without section tags: apply submitted assignments
+            for idx, assign in enumerate(req.assignments, start=101):
+                if is_senior and any(k in assign.subject_code.upper() for k in ("LIB", "LIBRARY")):
+                    continue
+                sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
+                co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
+                needed_slots = getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
+                c_slots = getattr(assign, "continuous_slots", 3 if (assign.subject_type == "P" and needed_slots == 3) else 2 if assign.subject_type == "P" else 1)
+                fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
+
+                section_subjects.append({
+                    "section_id": sec,
+                    "subject_id": sub_id,
+                    "subject_code": assign.subject_code,
+                    "subject_type": assign.subject_type,
+                    "total_slots_needed": needed_slots,
+                    "faculty_name": fac_name,
+                    "co_faculty": co_facs,
+                    "continuous_slots": c_slots
+                })
+                if fac_name:
+                    faculty_map.setdefault(fac_name, []).append(assign.subject_code)
                 for co in co_facs:
                     if co not in faculty_map:
                         faculty_map[co] = []
@@ -367,7 +417,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         if str(r.code) not in ("--", "/AL/IL", "VIRTUAL_LIBRARY")
                     ]
         except Exception as ex:
-            print(f"[Wizard Room DB Warning] {ex}")
+            logger.warning("[Wizard Room DB Warning] %s", ex)
 
         if not rooms_list:
             from app.services.room_service import RoomService
@@ -384,6 +434,17 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 "period": period,
                 "is_blocked": False
             })
+
+    total_needed_slots = sum(s.get("total_slots_needed", 0) for s in section_subjects)
+    logger.info(
+        "[Wizard Solve] Prepared inputs: %d section(s) %s, %d subject courses (%d total slots needed), %d rooms, %d time slots",
+        len(sections_list),
+        [s.get("name") or s.get("id") for s in sections_list],
+        len(section_subjects),
+        total_needed_slots,
+        len(rooms_list),
+        len(time_slots),
+    )
 
     # 4.5 Refresh Dynamic PostgreSQL Constraint Context
     try:
@@ -490,16 +551,39 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                         if fa.faculty and fa.faculty.name:
                                             blocked_faculty_slots.add((str(fa.faculty.name).strip().upper(), ts_key))
         except Exception as ex:
-            print(f"[Incremental Block Warning] {ex}")
+            logger.warning("[Incremental Block Warning] %s", ex)
 
-    calc_timeout = max(90, min(300, len(req.sections) * 15 + 60))
-    solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout)
+    if is_incremental:
+        logger.info(
+            "[Wizard Solve] Incremental clash barriers: target_version=%s, locked_sections=%s, blocked_rooms=%d, blocked_faculty=%d",
+            target_version_obj.id if target_version_obj else "None",
+            list(locked_sections),
+            len(blocked_room_slots),
+            len(blocked_faculty_slots),
+        )
+
+    req_timeout = getattr(req, "solver_timeout_seconds", None)
+    if req_timeout and req_timeout > 0:
+        calc_timeout = int(req_timeout)
+    else:
+        calc_timeout = max(30, min(300, len(req.sections) * 15 + 45))
+    use_hierarchical = len(sections_list) > 1
+    solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
     solver = CPSATSolver(solver_cfg)
 
     # Automated AICTE compliant daily teaching cap with dynamic slack resilience
     max_cap = getattr(req, "max_classes_per_teacher_per_day", None) or getattr(req, "max_daily_teaching_hours", None) or ConstraintRules.get_faculty_daily_cap()
 
-    if len(sections_list) > 3:
+    logger.info(
+        "[Wizard Solve] Dispatching to CP-SAT solver: %d sections, %d courses, timeout=%ds, hierarchical=%s, max_daily_cap=%s",
+        len(sections_list),
+        len(section_subjects),
+        calc_timeout,
+        use_hierarchical,
+        max_cap,
+    )
+
+    if use_hierarchical:
         result = await asyncio.to_thread(
             CPSATSolver.solve_hierarchically,
             sections=sections_list,
@@ -529,6 +613,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
     elapsed = round(time.time() - start_time, 2)
     is_ok = result["status"] in ("OPTIMAL", "FEASIBLE")
+    logger.info(
+        "[Wizard Solve] Solver execution finished in %.2fs: status=%s, entries=%d, hard_violations=%d, soft_violations=%d",
+        elapsed,
+        result.get("status"),
+        len(result.get("entries", [])),
+        result.get("hard_violations", 0),
+        result.get("soft_violations", 0),
+    )
 
     db_version_id = None
     all_agent_votes = []
@@ -735,7 +827,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     from app.core.redis_cache import RedisCacheManager
                     await RedisCacheManager.invalidate_version_cache(db_version_id)
                 except Exception as ex_rc:
-                    print(f"[Redis Cache Invalidation Notice] {ex_rc}")
+                    logger.warning("[Wizard Solve] Redis Cache Invalidation Notice: %s", ex_rc)
 
                 # Verify combined timetable version with ConflictChecker
                 try:
@@ -783,11 +875,12 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     ]
                     unanimous = all(v.vote == "APPROVE" for v in all_agent_votes)
                     passed_agents = sum(1 for v in all_agent_votes if v.vote == "APPROVE")
-                    print(f"[Multi-Agent Society Consensus] {passed_agents}/7 agents voted APPROVE (Unanimous: {unanimous})")
+                    logger.info("[Wizard Solve] Multi-Agent Society Consensus: %d/7 agents voted APPROVE (Unanimous: %s)", passed_agents, unanimous)
 
                     checker = ConflictChecker()
                     c_report = checker.detect(all_ver_slots)
-                    print(f"[Combined Version Clash Gate] Total violations: {c_report.total_hard_violations}, Room clashes: {c_report.physical_room_clashes}, Faculty clashes: {c_report.faculty_clashes}")
+                    logger.info("[Wizard Solve] Combined Version Clash Gate: Total violations=%d, Room clashes=%d, Faculty clashes=%d",
+                                c_report.total_hard_violations, c_report.physical_room_clashes, c_report.faculty_clashes)
 
                     try:
                         from app.services.executive_synthesis_service import ExecutiveTimetableSynthesizer
@@ -811,13 +904,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         }
                         await db_session.commit()
                 except Exception as ex_chk:
-                    print(f"[Clash Gate Check Warning] {ex_chk}")
+                    logger.error("[Wizard Solve] Clash Gate Check Warning: %s", ex_chk, exc_info=True)
                     all_agent_votes = []
                     unanimous = is_ok
                     passed_agents = 0  # No agents voted — error path
 
         except Exception as ex:
-            print(f"[Wizard DB Save Warning] {ex}")
+            logger.error("[Wizard Solve] DB Save Warning: %s", ex, exc_info=True)
             all_agent_votes = []
             unanimous = is_ok
             passed_agents = 0  # No agents voted — error path
@@ -860,22 +953,31 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     ver_created_at_val = t_ver_obj.created_at
                     ver_updated_at_val = t_ver_obj.updated_at
         except Exception as ex_ts:
-            print(f"[Section Timestamps Read Warning] {ex_ts}")
+            logger.warning("[Wizard Solve] Section Timestamps Read Warning: %s", ex_ts)
 
     total_version_secs = len(locked_sections) + len(req.sections)
-    msg = (
-        f"✓ 100% Clash-Free Timetable Generated! ({len(req.sections)} section(s) scheduled, {len(locked_sections)} existing section(s) protected)"
-        if is_ok else (
-            f"Infeasible: {preflight['warnings'][0]}" if preflight['warnings'] else "Infeasible: Resource constraints over-subscribed."
-        )
-    )
+    if is_ok:
+        msg = f"✓ 100% Clash-Free Timetable Generated! ({len(req.sections)} section(s) scheduled, {len(locked_sections)} existing section(s) protected)"
+    elif result.get("status") == "UNKNOWN":
+        msg = f"Timeout: Solver exceeded {calc_timeout}s time limit before finding an optimal solution. Try running with an increased timeout or selecting fewer sections."
+    elif preflight.get("warnings"):
+        msg = f"Infeasible: {preflight['warnings'][0]}"
+    else:
+        msg = "Infeasible: Resource constraints over-subscribed."
 
     excel_filename = f"VFSTR_ACSE_TIMETABLE_AI_V{db_version_id}_{int(time.time())}.xlsx" if db_version_id else None
+
+    actual_entries_count = len(result.get("entries", [])) if result.get("entries") is not None else result.get("entries_count", 0)
+
+    logger.info(
+        "[Wizard Solve] Request completed: status=%s, runtime=%.2fs, entries=%d, version_id=%s, locked_sections=%d, msg=%s",
+        result.get("status"), elapsed, actual_entries_count, db_version_id, len(locked_sections), msg
+    )
 
     return WizardGenerationResponse(
         status=result["status"],
         runtime_seconds=elapsed,
-        entries_count=result.get("entries_count", 0),
+        entries_count=actual_entries_count,
         hard_violations=result.get("hard_violations", 0),
         soft_violations=result.get("soft_violations", 0),
         message=msg,

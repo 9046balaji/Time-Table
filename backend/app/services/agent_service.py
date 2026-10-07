@@ -83,6 +83,32 @@ class AgentService:
         except Exception:
             pass  # Laya unavailable — continue with regex
 
+        # --- Clef-Flash System 1 Decision Router (Colab/Docker) ---
+        try:
+            from app.services.clef_service import get_clef_engine
+            clef_engine = get_clef_engine()
+            if clef_engine.is_available and laya_confidence < 0.70:
+                clef_res = clef_engine.systemone(
+                    state={"command": raw},
+                    questions={
+                        "action": {
+                            "type": "choice",
+                            "instructions": "Classify admin disruption command type",
+                            "criteria": {
+                                "faculty_leave": "Instructor emergency absence or leave",
+                                "room_maintenance": "Physical venue closure or repair",
+                                "reschedule": "General timetable swap or move"
+                            }
+                        }
+                    }
+                )
+                clef_ans = clef_res.get("answers", {}).get("action", {})
+                if clef_ans.get("confidence", 0.0) >= 0.50:
+                    laya_action = clef_ans.get("choice", laya_action)
+                    laya_confidence = float(clef_ans.get("confidence", laya_confidence))
+        except Exception:
+            pass
+
         rooms = await ToolRegistry.get_rooms(db)
         faculty = await ToolRegistry.get_faculty(db)
 

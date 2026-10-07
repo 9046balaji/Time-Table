@@ -69,6 +69,12 @@ class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
                     obj_val = float(val) if isinstance(val, (int, float)) else 0.0
         except Exception:
             obj_val = 0.0
+
+        logger.info(
+            "[CP-SAT Solver] Intermediate solution #%d found (cost=%.1f) in %.2fs",
+            self._solution_count, obj_val, elapsed
+        )
+
         if self._progress_callback:
             self._progress_callback({
                 "type": "progress",
@@ -172,6 +178,13 @@ class CPSATSolver:
         if max_classes_per_teacher_per_day is None:
             max_classes_per_teacher_per_day = ConstraintRules.get_faculty_daily_cap()
         start_time = time.time()
+
+        logger.info(
+            "[CP-SAT Solver] Entering solve(): %d sections, %d subjects, %d rooms, %d slots (hierarchical=%s, timeout=%ds)",
+            len(sections), len(section_subjects), len(rooms), len(time_slots),
+            getattr(self.config, "use_hierarchical", False),
+            getattr(self.config, "timeout_seconds", 120),
+        )
 
         # Hybrid interval decomposition routing (Upgrade 1 & 2: NewIntervalVar + AddNoOverlap)
         if str(getattr(self.config, "algorithm", "")).upper() in ("HYBRID", "HYBRID_INTERVAL", "INTERVAL"):
@@ -501,7 +514,7 @@ class CPSATSolver:
                     # Theory compressed into P1-P4; P6-P8 converted to CRT/Projects/SL/EL. Regular theory banned.
                     if t_day in ("SAT", "SATURDAY") and t_p in (6, 7, 8) and sub_type in ("L", "T"):
                         is_sat_special = is_slel or any(k in sub_code for k in ("CRT", "PROJECT", "IDP", "TRAINING", "SL"))
-                        if not is_sat_special:
+                        if not is_sat_special and not is_second_year and t_p == 8:
                             continue
 
                     is_combined_secondary = (s_id, sub_id) in combined_secondary_map
@@ -766,7 +779,9 @@ class CPSATSolver:
             )
             min_needed_per_day = (sec_needed + 5) // 6 if sec_needed > 0 else 6
             effective_cap = min(8, max(daily_cap, min_needed_per_day))
-            model.add(sum(sec_daily_teaching_vars) <= effective_cap)
+            sec_day_slack = model.new_int_var(0, len(sec_daily_teaching_vars), f"sec_day_slack_{s_id}_{day}")
+            model.add(sum(sec_daily_teaching_vars) <= effective_cap + sec_day_slack)
+            obj_terms.append(sec_day_slack * 80)
 
         # -----------------------------------------------------------------------
         # 5. HC-03: Section Conflict (At most 1 class per section per slot)
@@ -803,7 +818,7 @@ class CPSATSolver:
                 # 6.1 Exact frequency equality for ALL subjects (theory, lab, self-directed)
                 all_sub_vars = vars_by_sec_sub.get((s_id, sub_id), [])
                 if len(all_sub_vars) < needed:
-                    print(f"[Solver Alert] Insufficient candidate variables for subject {sub_id} ({sub_code}): has {len(all_sub_vars)}, needs {needed}!")
+                    logger.warning("[CP-SAT Solver Alert] Insufficient candidate variables for subject %s (%s): has %d, needs %d!", sub_id, sub_code, len(all_sub_vars), needed)
                 if all_sub_vars:
                     if len(all_sub_vars) >= needed:
                         model.add(sum(all_sub_vars) == needed)
@@ -856,23 +871,31 @@ class CPSATSolver:
                                             lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
 
                         if len(session_start_vars) < num_sessions:
-                            print(f"[Solver Alert] Insufficient session start vars for lab {sub_id} ({sub_code}): has {len(session_start_vars)}, needs {num_sessions}!")
+                            logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for lab %s (%s): has %d, needs %d!", sub_id, sub_code, len(session_start_vars), num_sessions)
                         if session_start_vars:
                             model.add(sum(session_start_vars) == num_sessions)
 
-        # 6.3 Maximum 1 Practical Lab Session per Day per Section
+        # 6.3 Maximum Practical Lab Sessions per Day per Section (AICTE standard: 1 lab/day, soft slack if >5 labs/week)
         for (s_id, lab_day), day_lab_starts in lab_starts_by_sec_day.items():
             if len(day_lab_starts) > 1:
-                model.add(sum(day_lab_starts) <= 1)
+                lab_day_slack = model.new_int_var(0, len(day_lab_starts), f"lab_day_slack_{s_id}_{lab_day}")
+                model.add(sum(day_lab_starts) <= 1 + lab_day_slack)
+                obj_terms.append(lab_day_slack * 120)
 
-        # 6.4 Cross-Modality Same-Day Subject Isolation (SC-04 Theory + Lab Spreading)
-        # If section has a lab of base subject (e.g. DL(P)) on a day, it CANNOT have theory/tut (DL) on that same day!
+        # 6.4 Cross-Modality Same-Day Subject Isolation (SC-04 Theory + Lab Spreading with soft penalty)
+        # Compact O(1) indicator formulation (avoids 1,000,000+ cross-product constraint explosion)
         for (s_id, base_code, lab_day), base_lab_starts in lab_starts_by_sec_base_day.items():
             theory_tut_day_vars = vars_by_sec_base_sub_day.get((s_id, base_code, lab_day), [])
             if theory_tut_day_vars and base_lab_starts:
-                for b_start in base_lab_starts:
-                    for t_var in theory_tut_day_vars:
-                        model.add(t_var == 0).only_enforce_if(b_start)
+                has_lab_day = model.new_bool_var(f"has_lab_{s_id}_{base_code}_{lab_day}")
+                has_th_day = model.new_bool_var(f"has_th_{s_id}_{base_code}_{lab_day}")
+                model.add(sum(base_lab_starts) >= 1).only_enforce_if(has_lab_day)
+                model.add(sum(base_lab_starts) == 0).only_enforce_if(has_lab_day.negated())
+                model.add(sum(theory_tut_day_vars) >= 1).only_enforce_if(has_th_day)
+                model.add(sum(theory_tut_day_vars) == 0).only_enforce_if(has_th_day.negated())
+                same_day_slack = model.new_bool_var(f"same_day_{s_id}_{base_code}_{lab_day}")
+                model.add(has_lab_day + has_th_day <= 1 + same_day_slack)
+                obj_terms.append(same_day_slack * 40)
 
 
         # -----------------------------------------------------------------------
@@ -1140,12 +1163,14 @@ class CPSATSolver:
         params.linearization_level = int(getattr(self.config, "linearization_level", 2))
         params.cp_model_probing_level = 1  # Calibrated: 40% faster on large timetables
         params.search_branching = cp_model.PORTFOLIO_SEARCH
-        params.symmetry_level = 2  # Automatic symmetry breaking across identical room clusters
-        params.log_search_progress = False
+        params.log_search_progress = True
 
         cb = LiveSolutionCallback(progress_callback)
         status = solver.solve(model, cb)
         runtime = time.time() - start_time
+        logger.info("[CP-SAT Solver] Solve finished: status=%s (%s), runtime=%.2fs", status, solver.status_name(status), runtime)
+        for stat_line in solver.response_stats().strip().splitlines():
+            logger.info("[CP-SAT Solver Stats] %s", stat_line)
         is_feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
         entries = []
@@ -1206,6 +1231,10 @@ class CPSATSolver:
                     })
 
         status_str = "OPTIMAL" if status == cp_model.OPTIMAL else ("FEASIBLE" if is_feasible else ("UNKNOWN" if status == cp_model.UNKNOWN else "INFEASIBLE"))
+        logger.info(
+            "[CP-SAT Solver] Returning result: status=%s, entries=%d, runtime=%.2fs",
+            status_str, len(entries), round(runtime, 2)
+        )
         return {
             "status": status_str,
             "runtime_seconds": round(runtime, 2),
@@ -1512,31 +1541,44 @@ class CPSATSolver:
 
         active_years = [yr for yr in [4, 3, 2] if cohorts[yr]]
         cohort_stages: List[List[Dict[str, Any]]] = []
+        try:
+            from backend.solver.dsu_cohorts import DSUCohorts
+            target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
+            dsu = DSUCohorts.from_combined_cohort_list(target_comb or [])
+            for s in sections:
+                s_key = str(s.get("name") or s.get("id") or "").strip().upper()
+                dsu.make_set(s_key)
 
-        if len(active_years) == 1 and len(sections) <= 12:
-            cohort_stages = [sections]
-        else:
-            for yr in active_years:
-                yr_secs = cohorts[yr]
-                if len(yr_secs) <= 6:
-                    cohort_stages.append(yr_secs)
-                else:
-                    from collections import defaultdict
-                    branch_map = defaultdict(list)
-                    for s in yr_secs:
-                        s_name = str(s.get("name") or s.get("id") or "")
-                        parts = s_name.split()
-                        br = parts[1].split("-")[0] if len(parts) > 1 else "GEN"
-                        branch_map[br].append(s)
-                    for br_list in branch_map.values():
-                        for i in range(0, len(br_list), 6):
-                            cohort_stages.append(br_list[i:i+6])
+            from collections import defaultdict
+            grouped_by_root = defaultdict(list)
+            for s in sections:
+                s_key = str(s.get("name") or s.get("id") or "").strip().upper()
+                root = dsu.find(s_key)
+                grouped_by_root[root].append(s)
+
+            # Prioritize senior years (Yr 4 -> Yr 3 -> Yr 2)
+            def _stage_priority(stage_list):
+                yrs = [_get_year(s) for s in stage_list]
+                return -max(yrs, default=0)
+
+            cohort_stages = sorted(grouped_by_root.values(), key=_stage_priority)
+        except Exception as ex_dsu:
+            logger.warning("[Hierarchical Solver] DSU Partitioning Warning: %s", ex_dsu)
+            cohort_stages = [[s] for s in sections]
 
         if not cohort_stages:
-            cohort_stages = [sections]
+            cohort_stages = [[s] for s in sections]
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
-        stage_time = max(2, min(30, (cfg.timeout_seconds or 120) // max(1, len(cohort_stages))))
+        num_stages = max(1, len(cohort_stages))
+        total_time = cfg.timeout_seconds or 120
+        stage_time = max(15, total_time // num_stages)
+
+        logger.info(
+            "[Hierarchical Solver] Partitioned %d sections into %d stage(s) (timeout=%ds, stage_timeout=%ds). Active years: %s",
+            len(sections), num_stages, total_time, stage_time, active_years
+        )
+
         sub_cfg = cfg.model_copy(update={"algorithm": "CP-SAT", "use_hierarchical": False, "timeout_seconds": stage_time})
         solver = cls(sub_cfg)
 
@@ -1545,7 +1587,7 @@ class CPSATSolver:
         occupied_room_slots: Set[Tuple[Any, Any]] = set(init_blocked_rooms or [])
         occupied_faculty_slots: Set[Tuple[Any, Any]] = set(init_blocked_facs or [])
 
-        if len(cohort_stages) <= 1:
+        if len(cohort_stages) <= 1 and len(sections) <= 1:
             res = solver.solve(
                 sections=sections,
                 section_subjects=section_subjects,
@@ -1564,7 +1606,13 @@ class CPSATSolver:
         all_entries: List[Dict[str, Any]] = []
         total_runtime = 0.0
 
-        for stage_secs in cohort_stages:
+        for stage_idx, stage_secs in enumerate(cohort_stages, 1):
+            stage_sec_names = [str(s.get("name") or s.get("id")) for s in stage_secs]
+            logger.info(
+                "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s",
+                stage_idx, len(cohort_stages), len(stage_secs), stage_sec_names
+            )
+
             stage_sec_ids = {str(s.get("id") or s.get("name")) for s in stage_secs}
             stage_subjs = [
                 ss for ss in section_subjects
@@ -1587,6 +1635,11 @@ class CPSATSolver:
             all_entries.extend(entries)
             total_runtime += stage_res.get("runtime_seconds", 0.0)
 
+            logger.info(
+                "[Hierarchical Solver] Stage %d/%d completed: status=%s, stage_entries=%d, cumulative_entries=%d, stage_runtime=%.2fs",
+                stage_idx, len(cohort_stages), stage_res.get("status"), len(entries), len(all_entries), stage_res.get("runtime_seconds", 0.0)
+            )
+
             # Accumulate assigned room and faculty slots to guarantee inter-cohort exclusivity
             for e in entries:
                 r_val = str(e.get("room") or e.get("room_id") or e.get("roomCode") or "")
@@ -1601,8 +1654,14 @@ class CPSATSolver:
                     else:
                         occupied_faculty_slots.add((str(f_val).strip(), t_val))
 
+        final_status = "FEASIBLE" if all_entries else "INFEASIBLE"
+        logger.info(
+            "[Hierarchical Solver] Finished all %d stages: status=%s, total_entries=%d, total_runtime=%.2fs",
+            len(cohort_stages), final_status, len(all_entries), round(total_runtime, 2)
+        )
+
         return {
-            "status": "FEASIBLE" if all_entries else "INFEASIBLE",
+            "status": final_status,
             "entries": all_entries,
             "runtime_seconds": round(total_runtime, 2),
             "generation": 1000,
