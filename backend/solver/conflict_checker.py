@@ -36,7 +36,10 @@ def faculty_identity_key(raw: Any) -> str:
     if not raw:
         return ""
     key = re.sub(r"[^A-Z0-9]", "", str(raw).upper())
-    if key in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", ""):
+    if key in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", "", "VIRTUAL") or key.startswith("MENTOR") or key.startswith("FACULTY"):
+        return ""
+    # Section codes erroneously placed in faculty fields should not generate false faculty clashes
+    if any(key.startswith(p) for p in ("IIAIML", "IIIAIML", "IVAIML", "IICS", "IIICS", "IVCS", "IIDS", "IIIDS", "IVDS", "IICSBS", "IIICSBS", "IVCSBS")):
         return ""
     return key
 
@@ -258,7 +261,8 @@ class ConflictChecker:
                 elif isinstance(facs, list):
                     faculty_list = [str(f).strip() for f in facs if str(f).strip()]
 
-            if faculty_list:
+            is_self_directed_study = ConstraintRules.is_self_directed_subject(subject_type, subject_code)
+            if not is_self_directed_study and faculty_list:
                 for fac in faculty_list:
                     fac_id = faculty_identity_key(fac)
                     if fac_id:

@@ -54,6 +54,7 @@ export function getWsBaseUrl(): string {
 }
 
 const api = axios.create({
+  timeout: 900000, // 15-minute timeout for heavy multi-section constraint optimization
   headers: {
     'Content-Type': 'application/json',
   },

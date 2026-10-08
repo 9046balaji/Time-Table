@@ -2,7 +2,8 @@ import time
 import asyncio
 import logging
 from fastapi import APIRouter, HTTPException, status
-from typing import Dict, Any, List
+from collections import defaultdict
+from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger(__name__)
 try:
@@ -192,6 +193,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         for fn in fac_q.scalars().all():
             fn_clean = str(fn).strip()
             if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
+                clean_u = fn_clean.upper()
+                if any(clean_u.startswith(p) for p in ("I ", "II ", "III ", "IV ")) or any(k in clean_u for k in ("AIML-", "CS-", "DS-", "CSBS", "IOT")):
+                    continue
                 fallback_fac_pool.append(fn_clean)
 
         # Build known subject -> faculty mapping from existing SectionSubject assignments
@@ -220,6 +224,34 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 return fallback_fac_pool[idx]
             return f"Faculty ({sec_n} - {subj_c})"
 
+        # Track cumulative allocated hours to prevent faculty over-allocation beyond AICTE 18h cap
+        allocated_faculty_hours: Dict[str, int] = defaultdict(int)
+
+        def get_balanced_faculty(base_fac: Optional[str], sec_n: str, subj_c: str, role_sfx: str, slots: int) -> str:
+            clean_c = subj_c.split("(")[0].strip().upper()
+            # If explicit base faculty is provided and within AICTE 18h cap, keep them
+            if base_fac and not base_fac.startswith("Faculty (") and allocated_faculty_hours[base_fac] + slots <= 18:
+                allocated_faculty_hours[base_fac] += slots
+                return base_fac
+
+            # Look for a subject-qualified candidate within capacity
+            cands = known_sub_fac_map.get(clean_c, [])
+            for cand in cands:
+                if allocated_faculty_hours[cand] + slots <= 18:
+                    allocated_faculty_hours[cand] += slots
+                    return cand
+
+            # Look for a department pool candidate within capacity
+            for cand in fallback_fac_pool:
+                if allocated_faculty_hours[cand] + slots <= 18:
+                    allocated_faculty_hours[cand] += slots
+                    return cand
+
+            # Fallback to resolved rotation
+            fac = base_fac or resolve_real_faculty(sec_n, subj_c, role_sfx)
+            allocated_faculty_hours[fac] += slots
+            return fac
+
         # Fetch section_subjects with joined subjects and faculty
         sec_db_subjects: Dict[str, List[Dict[str, Any]]] = {}
         if sec_ids:
@@ -247,41 +279,41 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
                 # Check lecture
                 if (ss_row.lecture_slots_needed or 0) > 0:
-                    l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
-                    if not l_fac:
-                        l_fac = resolve_real_faculty(s_name, sub_code, "L")
+                    l_needed = max(2, ss_row.lecture_slots_needed) if (any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP") else ss_row.lecture_slots_needed
+                    is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE")) or any(k in sub_code for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY"))
+                    raw_l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
+                    l_fac = f"MENTOR ({s_name})" if is_self_d else get_balanced_faculty(raw_l_fac, s_name, sub_code, "L", l_needed)
                     is_idp = any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP"
-                    is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE"))
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
                         "subject_type": "IDP" if is_idp else ("L" if not is_self_d else stype),
-                        "slots_needed": max(2, ss_row.lecture_slots_needed) if is_idp else ss_row.lecture_slots_needed,
+                        "slots_needed": l_needed,
                         "faculty_name": l_fac,
                         "continuous_slots": 2 if is_idp else 1,
                         "co_faculty": []
                     })
                 # Check tutorial
                 if (ss_row.tutorial_slots_needed or 0) > 0:
-                    t_fac = ss_row.tutorial_faculty.name if ss_row.tutorial_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
-                    if not t_fac:
-                        t_fac = resolve_real_faculty(s_name, sub_code, "T")
+                    t_needed = ss_row.tutorial_slots_needed
+                    raw_t_fac = ss_row.tutorial_faculty.name if ss_row.tutorial_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
+                    t_fac = get_balanced_faculty(raw_t_fac, s_name, sub_code, "T", t_needed)
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": f"{sub_code}(T)",
                         "subject_type": "T",
-                        "slots_needed": ss_row.tutorial_slots_needed,
+                        "slots_needed": t_needed,
                         "faculty_name": t_fac,
                         "continuous_slots": 1,
                         "co_faculty": []
                     })
                 # Check lab
                 if (ss_row.lab_slots_needed or 0) > 0:
-                    p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
-                    if not p_fac:
-                        p_fac = resolve_real_faculty(s_name, sub_code, "P")
+                    p_needed = ss_row.lab_slots_needed
+                    raw_p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
+                    p_fac = get_balanced_faculty(raw_p_fac, s_name, sub_code, "P", p_needed)
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": f"{sub_code}(P)",
                         "subject_type": "P",
-                        "slots_needed": ss_row.lab_slots_needed,
+                        "slots_needed": p_needed,
                         "faculty_name": p_fac,
                         "continuous_slots": min(2, ss_row.lab_consecutive_override or 2),
                         "co_faculty": []
@@ -361,8 +393,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 if fac_name:
                     faculty_map.setdefault(fac_name, []).append(c_item["subject_code"])
 
-        elif req.assignments and len(req.sections) == 1:
-            # 3. Single-section request without section tags: apply submitted assignments
+        elif req.assignments:
+            # 3. Untagged assignments in request: broadcast/apply to selected sections
             for idx, assign in enumerate(req.assignments, start=101):
                 if is_senior and any(k in assign.subject_code.upper() for k in ("LIB", "LIBRARY")):
                     continue
@@ -584,7 +616,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     if req_timeout and req_timeout > 0:
         calc_timeout = int(req_timeout)
     else:
-        calc_timeout = max(30, min(300, len(req.sections) * 15 + 45))
+        calc_timeout = max(30, min(600, len(req.sections) * 15 + 45))
     use_hierarchical = len(sections_list) > 1
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
     solver = CPSATSolver(solver_cfg)
@@ -976,6 +1008,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     total_version_secs = len(locked_sections) + len(req.sections)
     if is_ok:
         msg = f"✓ 100% Clash-Free Timetable Generated! ({len(req.sections)} section(s) scheduled, {len(locked_sections)} existing section(s) protected)"
+    elif result.get("status") == "PARTIAL":
+        scheduled_secs_count = len({e.get("section") or e.get("section_id") for e in result.get("entries", []) if e.get("section") or e.get("section_id")})
+        msg = f"⚠ Partial Timetable Generated: {scheduled_secs_count}/{len(req.sections)} sections scheduled ({len(result.get('entries', []))} slots). Some sections encountered constraint bottlenecks."
     elif result.get("status") == "UNKNOWN":
         msg = f"Timeout: Solver exceeded {calc_timeout}s time limit before finding an optimal solution. Try running with an increased timeout or selecting fewer sections."
     elif preflight.get("warnings"):

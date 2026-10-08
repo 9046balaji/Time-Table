@@ -298,14 +298,20 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         setSelectedSections([]);
       }
     } catch (err: any) {
+      const status = err.response?.status;
       const rawDetail = err.response?.data?.detail;
       let errMsg = "Generation failed. Please check the backend solver is running.";
-      if (typeof rawDetail === "string") {
+
+      if (err.code === 'ECONNABORTED' || status === 504) {
+        errMsg = "Generation timed out on the gateway. The CP-SAT solver may still be computing in the background — please check the Timetable Versions list in a few moments.";
+      } else if (typeof rawDetail === "string") {
         errMsg = rawDetail;
       } else if (Array.isArray(rawDetail)) {
         errMsg = rawDetail.map((d: any) => (typeof d === "string" ? d : d.msg || JSON.stringify(d))).join("; ");
       } else if (rawDetail && typeof rawDetail === "object") {
         errMsg = rawDetail.msg || JSON.stringify(rawDetail);
+      } else if (err.message) {
+        errMsg = `Generation error: ${err.message}`;
       }
       setError(errMsg);
     } finally {

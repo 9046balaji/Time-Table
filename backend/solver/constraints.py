@@ -82,6 +82,16 @@ class ConstraintRules:
             return default
 
     @classmethod
+    def is_self_directed_subject(cls, sub_type: Any, sub_code: Any) -> bool:
+        """Reliably identifies whether a subject assignment is self-directed or cohort-mentored."""
+        st = str(sub_type or "").strip().upper()
+        sc = str(sub_code or "").strip().upper()
+        if any(k in sc for k in ("CRT", "COUNSELL", "MENTOR", "IDP")) or any(k in st for k in ("CRT", "COUNSELL", "MENTOR", "IDP")):
+            return False
+        keywords = ("MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE", "SL", "EL")
+        return any(k in sc for k in keywords) or any(k in st for k in keywords) or st in ("SL_EL", "LIBRARY", "LIB", "SL") or sc in ("SL", "LIB", "EL")
+
+    @classmethod
     def get_constraint_parameters(cls, constraint_code: str) -> Dict[str, Any]:
         """Fetches dynamic parameters for a constraint code from PostgreSQL context or empty dict."""
         try:

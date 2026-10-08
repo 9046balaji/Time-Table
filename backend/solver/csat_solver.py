@@ -594,30 +594,59 @@ class CPSATSolver:
                         r_u = str(r_id).strip().upper()
                         t_u = str(t_id).strip().upper()
                         r_code_u = str(r.get("code") or r_id).strip().upper()
-                        is_r_blocked = bool(norm_blocked_rooms and ((r_u, t_u) in norm_blocked_rooms or (r_code_u, t_u) in norm_blocked_rooms or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms))
+                        slot_day_p = f"{t_day}_{t_p}".upper()
+                        is_r_blocked = bool(
+                            norm_blocked_rooms and (
+                                (r_u, t_u) in norm_blocked_rooms
+                                or (r_code_u, t_u) in norm_blocked_rooms
+                                or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
+                                or (r_u, slot_day_p) in norm_blocked_rooms
+                                or (r_code_u, slot_day_p) in norm_blocked_rooms
+                                or (ConstraintRules.normalize_string(r_code_u), slot_day_p) in norm_blocked_rooms
+                            )
+                        )
                         if not is_self_directed and is_r_blocked:
                             continue
                         fac_blocked = False
                         if not is_self_directed and norm_blocked_facs and ss_facs:
                             lead_f = str(ss.get("faculty_name") or "").strip().upper()
                             if lead_f and not lead_f.startswith("FACULTY (") and not lead_f.startswith("MENTOR ("):
-                                is_lead_blocked = (lead_f, t_u) in norm_blocked_facs or (ConstraintRules.normalize_string(lead_f), t_u) in norm_blocked_facs
-                                if is_lead_blocked:
-                                    free_co = [
-                                        co for co in ss.get("co_faculty", [])
-                                        if co and (co.strip().upper(), t_u) not in norm_blocked_facs
-                                        and (ConstraintRules.normalize_string(co.strip().upper()), t_u) not in norm_blocked_facs
-                                    ]
-                                    if not free_co:
-                                        fac_blocked = True
+                                lead_norm = ConstraintRules.normalize_string(lead_f)
+                                if (
+                                    (lead_f, t_u) in norm_blocked_facs
+                                    or (lead_norm, t_u) in norm_blocked_facs
+                                    or (lead_f, slot_day_p) in norm_blocked_facs
+                                    or (lead_norm, slot_day_p) in norm_blocked_facs
+                                ):
+                                    fac_blocked = True
                             elif ss_facs:
-                                real_candidates = [f for f in ss_facs if not f.upper().startswith("FACULTY (") and not f.upper().startswith("MENTOR (")]
+                                real_candidates = [
+                                    f for f in ss_facs
+                                    if not str(f).upper().startswith("FACULTY (") and not str(f).upper().startswith("MENTOR (")
+                                ]
                                 if real_candidates and all(
-                                    (f.strip().upper(), t_u) in norm_blocked_facs
-                                    or (ConstraintRules.normalize_string(f.strip().upper()), t_u) in norm_blocked_facs
+                                    (str(f).strip().upper(), t_u) in norm_blocked_facs
+                                    or (ConstraintRules.normalize_string(str(f)), t_u) in norm_blocked_facs
+                                    or (str(f).strip().upper(), slot_day_p) in norm_blocked_facs
+                                    or (ConstraintRules.normalize_string(str(f)), slot_day_p) in norm_blocked_facs
                                     for f in real_candidates
                                 ):
                                     fac_blocked = True
+
+                            if not fac_blocked:
+                                for co in ss.get("co_faculty", []):
+                                    if co:
+                                        co_u = str(co).strip().upper()
+                                        if not co_u.startswith("FACULTY (") and not co_u.startswith("MENTOR ("):
+                                            co_norm = ConstraintRules.normalize_string(co_u)
+                                            if (
+                                                (co_u, t_u) in norm_blocked_facs
+                                                or (co_norm, t_u) in norm_blocked_facs
+                                                or (co_u, slot_day_p) in norm_blocked_facs
+                                                or (co_norm, slot_day_p) in norm_blocked_facs
+                                            ):
+                                                fac_blocked = True
+                                                break
                         if fac_blocked:
                             continue
                         var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
@@ -934,10 +963,14 @@ class CPSATSolver:
                                         lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
                                         lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
 
-                        if len(session_start_vars) < num_sessions:
-                            logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for %s (%s): has %d, needs %d!", sub_id, sub_code, len(session_start_vars), num_sessions)
                         if session_start_vars:
-                            model.add(sum(session_start_vars) == num_sessions)
+                            if len(session_start_vars) >= num_sessions:
+                                model.add(sum(session_start_vars) == num_sessions)
+                            else:
+                                logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for %s (%s): has %d, needs %d! Adding soft slack.", sub_id, sub_code, len(session_start_vars), num_sessions)
+                                slack_sess = model.new_int_var(0, num_sessions, f"slack_sess_{sub_id}")
+                                model.add(sum(session_start_vars) + slack_sess == num_sessions)
+                                obj_terms.append(slack_sess * 1000)
 
         # 6.3 Maximum Practical Lab Sessions per Day per Section (AICTE standard: 1 lab/day, soft slack if >5 labs/week)
         for (s_id, lab_day), day_lab_starts in lab_starts_by_sec_day.items():
@@ -1594,13 +1627,18 @@ class CPSATSolver:
         combined_groups: Optional[List[Dict[str, Any]]] = None,
         progress_callback: Optional[Any] = None,
         config: Optional[SolverConfig] = None,
+        blocked_room_slots: Optional[Set[Tuple[Any, Any]]] = None,
+        blocked_faculty_slots: Optional[Set[Tuple[Any, Any]]] = None,
         **kwargs: Any
     ) -> Dict[str, Any]:
         """
         Hierarchical Domain Decomposition Solver Pipeline (Yr 4 -> Yr 3 -> Yr 2).
         Solves senior cohorts first with macro constraints, carries locked state,
         and solves junior cohorts, reducing search space from O(N^4) to O(3 * (N/3)^4).
+        Partitions strictly per academic year and caps stage size to <= 2 sections.
         """
+        start_time_all = time.time()
+
         def _get_year(s: Dict[str, Any]) -> int:
             name = str(s.get("name") or s.get("id") or "").upper()
             if "IV " in name or "YEAR-4" in name or "4TH" in name or s.get("year_level") == 4:
@@ -1615,27 +1653,59 @@ class CPSATSolver:
 
         active_years = [yr for yr in [4, 3, 2] if cohorts[yr]]
         cohort_stages: List[List[Dict[str, Any]]] = []
+
         try:
             from backend.solver.dsu_cohorts import DSUCohorts
             target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
-            dsu = DSUCohorts.from_combined_cohort_list(target_comb or [])
-            for s in sections:
-                s_key = str(s.get("name") or s.get("id") or "").strip().upper()
-                dsu.make_set(s_key)
 
-            from collections import defaultdict
-            grouped_by_root = defaultdict(list)
-            for s in sections:
-                s_key = str(s.get("name") or s.get("id") or "").strip().upper()
-                root = dsu.find(s_key)
-                grouped_by_root[root].append(s)
+            # Process senior cohorts first (Yr 4 -> Yr 3 -> Yr 2)
+            # DSU partition strictly PER YEAR to prevent inter-year mega-clusters
+            for yr in [4, 3, 2]:
+                yr_secs = cohorts[yr]
+                if not yr_secs:
+                    continue
 
-            # Prioritize senior years (Yr 4 -> Yr 3 -> Yr 2)
-            def _stage_priority(stage_list):
-                yrs = [_get_year(s) for s in stage_list]
-                return -max(yrs, default=0)
+                dsu = DSUCohorts()
+                for s in yr_secs:
+                    s_key = str(s.get("name") or s.get("id") or "").strip().upper()
+                    dsu.make_set(s_key)
 
-            cohort_stages = sorted(grouped_by_root.values(), key=_stage_priority)
+                # Connect only combined groups where both sections belong to this year
+                for grp in (target_comb or []):
+                    if isinstance(grp, dict):
+                        s_raw = grp.get("section_ids", [])
+                    else:
+                        s_raw = [getattr(grp, "primary_section", "")] + getattr(grp, "secondary_sections", [])
+
+                    # Match sections in this year
+                    matching_secs = []
+                    for raw_s in s_raw:
+                        raw_u = str(raw_s).strip().upper()
+                        for s in yr_secs:
+                            s_u = str(s.get("name") or s.get("id") or "").strip().upper()
+                            if raw_u == s_u:
+                                matching_secs.append(s_u)
+                                break
+                    if len(matching_secs) >= 2:
+                        p_sec = matching_secs[0]
+                        for sec_sec in matching_secs[1:]:
+                            dsu.union(p_sec, sec_sec)
+
+                from collections import defaultdict
+                grouped_by_root = defaultdict(list)
+                for s in yr_secs:
+                    s_key = str(s.get("name") or s.get("id") or "").strip().upper()
+                    root = dsu.find(s_key)
+                    grouped_by_root[root].append(s)
+
+                # Cap stage size to at most 2 sections to avoid combinatorial explosion
+                for root_group in grouped_by_root.values():
+                    if len(root_group) <= 2:
+                        cohort_stages.append(root_group)
+                    else:
+                        for i in range(0, len(root_group), 2):
+                            cohort_stages.append(root_group[i:i+2])
+
         except Exception as ex_dsu:
             logger.warning("[Hierarchical Solver] DSU Partitioning Warning: %s", ex_dsu)
             cohort_stages = [[s] for s in sections]
@@ -1646,46 +1716,44 @@ class CPSATSolver:
         cfg = config or SolverConfig(algorithm="CP-SAT")
         num_stages = max(1, len(cohort_stages))
         total_time = cfg.timeout_seconds or 120
-        stage_time = max(15, total_time // num_stages)
 
         logger.info(
-            "[Hierarchical Solver] Partitioned %d sections into %d stage(s) (timeout=%ds, stage_timeout=%ds). Active years: %s",
-            len(sections), num_stages, total_time, stage_time, active_years
+            "[Hierarchical Solver] Partitioned %d sections into %d stage(s) (total_timeout=%ds). Active years: %s",
+            len(sections), num_stages, total_time, active_years
         )
 
-        sub_cfg = cfg.model_copy(update={"algorithm": "CP-SAT", "use_hierarchical": False, "timeout_seconds": stage_time})
-        solver = cls(sub_cfg)
-
-        init_blocked_rooms = kwargs.pop("blocked_room_slots", None)
-        init_blocked_facs = kwargs.pop("blocked_faculty_slots", None)
+        init_blocked_rooms = blocked_room_slots or kwargs.pop("blocked_room_slots", None)
+        init_blocked_facs = blocked_faculty_slots or kwargs.pop("blocked_faculty_slots", None)
         occupied_room_slots: Set[Tuple[Any, Any]] = set(init_blocked_rooms or [])
         occupied_faculty_slots: Set[Tuple[Any, Any]] = set(init_blocked_facs or [])
 
-        if len(cohort_stages) <= 1 and len(sections) <= 1:
-            res = solver.solve(
-                sections=sections,
-                section_subjects=section_subjects,
-                rooms=rooms,
-                time_slots=time_slots,
-                faculty_subject_map=faculty_subject_map,
-                combined_groups=combined_groups,
-                progress_callback=progress_callback,
-                blocked_room_slots=occupied_room_slots,
-                blocked_faculty_slots=occupied_faculty_slots,
-                **kwargs
-            )
-            res["decomposition_stages"] = len(cohort_stages)
-            return res
-
         all_entries: List[Dict[str, Any]] = []
         total_runtime = 0.0
+        failed_stages_count = 0
 
         for stage_idx, stage_secs in enumerate(cohort_stages, 1):
             stage_sec_names = [str(s.get("name") or s.get("id")) for s in stage_secs]
+            elapsed_so_far = time.time() - start_time_all
+            remaining_time = max(10, total_time - elapsed_so_far)
+            stages_left = num_stages - stage_idx + 1
+
+            # Adaptive dynamic stage time allocation:
+            # 1-section stage: 6s; 2-section stage: 10s. Floor of 4s, bounded by remaining_time // stages_left
+            base_budget = 10 if len(stage_secs) > 1 else 6
+            alloc_stage_budget = int(remaining_time / stages_left) + 2
+            stage_time = max(4, min(base_budget, alloc_stage_budget))
+
             logger.info(
-                "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s",
-                stage_idx, len(cohort_stages), len(stage_secs), stage_sec_names
+                "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%ds, remaining_time=%.1fs)",
+                stage_idx, len(cohort_stages), len(stage_secs), stage_sec_names, stage_time, remaining_time
             )
+
+            stage_cfg = cfg.model_copy(update={
+                "algorithm": "CP-SAT",
+                "use_hierarchical": False,
+                "timeout_seconds": stage_time
+            })
+            solver = cls(stage_cfg)
 
             stage_sec_ids = {str(s.get("id") or s.get("name")) for s in stage_secs}
             stage_subjs = [
@@ -1705,44 +1773,87 @@ class CPSATSolver:
                 blocked_faculty_slots=occupied_faculty_slots,
                 **kwargs
             )
+
             entries = stage_res.get("entries", [])
+            st_status = stage_res.get("status")
+            if st_status not in ("OPTIMAL", "FEASIBLE") or not entries:
+                failed_stages_count += 1
+                logger.warning(
+                    "[Hierarchical Solver] Stage %d/%d (%s) finished with non-feasible status: %s (entries=%d)",
+                    stage_idx, len(cohort_stages), stage_sec_names, st_status, len(entries)
+                )
+
             all_entries.extend(entries)
             total_runtime += stage_res.get("runtime_seconds", 0.0)
 
             logger.info(
                 "[Hierarchical Solver] Stage %d/%d completed: status=%s, stage_entries=%d, cumulative_entries=%d, stage_runtime=%.2fs",
-                stage_idx, len(cohort_stages), stage_res.get("status"), len(entries), len(all_entries), stage_res.get("runtime_seconds", 0.0)
+                stage_idx, len(cohort_stages), st_status, len(entries), len(all_entries), stage_res.get("runtime_seconds", 0.0)
             )
 
             # Accumulate assigned room and faculty slots to guarantee inter-cohort exclusivity
             for e in entries:
-                r_val = str(e.get("room") or e.get("room_id") or e.get("roomCode") or "")
-                t_val = str(e.get("time_slot_id") or f"{e.get('day')}_{e.get('period')}")
-                if r_val and r_val != "VIRTUAL_LIBRARY" and t_val:
-                    occupied_room_slots.add((r_val, t_val))
-                f_val = e.get("faculty") or e.get("faculty_name")
-                if f_val and t_val:
-                    if isinstance(f_val, list):
-                        for f_item in f_val:
-                            occupied_faculty_slots.add((str(f_item).strip(), t_val))
-                    else:
-                        occupied_faculty_slots.add((str(f_val).strip(), t_val))
+                t_val = str(e.get("time_slot_id") or "")
+                day_val = str(e.get("day") or "")
+                period_val = str(e.get("period") or "")
+                day_p = f"{day_val}_{period_val}".upper() if day_val and period_val else ""
 
-        final_status = "FEASIBLE" if all_entries else "INFEASIBLE"
+                r_val = str(e.get("room") or e.get("room_id") or e.get("roomCode") or e.get("room_code") or "").strip()
+                if r_val and r_val.upper() not in ("VIRTUAL_LIBRARY", "VIRTUAL", "--", "/AL/IL"):
+                    if t_val:
+                        occupied_room_slots.add((r_val, t_val))
+                    if day_p:
+                        occupied_room_slots.add((r_val, day_p))
+
+                # Track ALL faculty representations: lead, facultyNames list, co-faculty
+                facs_to_block = set()
+                for k in ("faculty", "faculty_name", "facultyName"):
+                    v = e.get(k)
+                    if v:
+                        if isinstance(v, list):
+                            facs_to_block.update(str(x).strip() for x in v if x)
+                        else:
+                            facs_to_block.add(str(v).strip())
+                for k in ("facultyNames", "co_faculty"):
+                    v = e.get(k)
+                    if isinstance(v, list):
+                        facs_to_block.update(str(x).strip() for x in v if x)
+
+                for f_name in facs_to_block:
+                    f_str = f_name.strip()
+                    if f_str and not f_str.upper().startswith("FACULTY (") and not f_str.upper().startswith("MENTOR (") and f_str.upper() != "VIRTUAL":
+                        if t_val:
+                            occupied_faculty_slots.add((f_str, t_val))
+                        if day_p:
+                            occupied_faculty_slots.add((f_str, day_p))
+
+        if failed_stages_count == 0 and all_entries:
+            final_status = "FEASIBLE"
+            hard_viol = 0
+        elif all_entries:
+            final_status = "PARTIAL"
+            hard_viol = failed_stages_count * 10
+        else:
+            final_status = "INFEASIBLE"
+            hard_viol = 100
+
         logger.info(
-            "[Hierarchical Solver] Finished all %d stages: status=%s, total_entries=%d, total_runtime=%.2fs",
-            len(cohort_stages), final_status, len(all_entries), round(total_runtime, 2)
+            "[Hierarchical Solver] Finished all %d stages: status=%s (failed_stages=%d), total_entries=%d, total_runtime=%.2fs",
+            len(cohort_stages), final_status, failed_stages_count, len(all_entries), round(total_runtime, 2)
         )
 
         return {
             "status": final_status,
             "entries": all_entries,
+            "schedule": all_entries,
+            "entries_count": len(all_entries),
             "runtime_seconds": round(total_runtime, 2),
             "generation": 1000,
-            "hard_violations": 0,
+            "hard_violations": hard_viol,
             "soft_violations": 0,
             "fitness_score": 0,
             "decomposition_stages": len(cohort_stages),
+            "failed_stages": failed_stages_count,
             "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)"
         }
 
