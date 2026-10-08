@@ -846,10 +846,14 @@ class CPSATSolver:
                 model.add(sum(base_theory_vars) <= 1 + slack)
                 obj_terms.append(slack * 25)
 
-        # Cap self-directed subjects (SL, LIB) to at most 2 slots per day per section
+        # Cap self-directed subjects (SL, LIB) with adaptive daily limits and soft slack to prevent infeasibility
         for (s_id, sub_id, day), sd_vars in vars_by_sec_self_directed_day.items():
-            if len(sd_vars) > 2:
-                model.add(sum(sd_vars) <= 2)
+            needed = sec_sub_needed.get((s_id, sub_id), 1)
+            daily_limit = 3 if needed > 10 else 2
+            if len(sd_vars) > daily_limit:
+                sd_slack = model.new_int_var(0, len(sd_vars), f"sd_slack_{s_id}_{sub_id}_{day}")
+                model.add(sum(sd_vars) <= daily_limit + sd_slack)
+                obj_terms.append(sd_slack * 20)
 
 
 
@@ -1738,10 +1742,15 @@ class CPSATSolver:
             stages_left = num_stages - stage_idx + 1
 
             # Adaptive dynamic stage time allocation:
-            # 1-section stage: 6s; 2-section stage: 10s. Floor of 4s, bounded by remaining_time // stages_left
-            base_budget = 10 if len(stage_secs) > 1 else 6
-            alloc_stage_budget = int(remaining_time / stages_left) + 2
-            stage_time = max(4, min(base_budget, alloc_stage_budget))
+            # Scale proportionally from remaining budget with a healthy search floor
+            # 1-section stage: floor 15s, ceiling 35s. 2-section stage: floor 20s, ceiling 50s.
+            is_multi = len(stage_secs) > 1
+            min_floor = 20 if is_multi else 15
+            max_ceiling = 50 if is_multi else 35
+            fair_share = int(remaining_time / max(1, stages_left))
+            stage_time = max(min_floor, min(max_ceiling, fair_share + 5))
+            # Bound strictly by remaining_time so we do not exceed total timeout
+            stage_time = max(4, min(int(remaining_time), stage_time))
 
             logger.info(
                 "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%ds, remaining_time=%.1fs)",

@@ -15,7 +15,7 @@ import {
   WorkingVersionSummary
 } from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
-import { getSavedState, saveState } from "@/lib/persistence";
+import { getSavedState, saveState, saveActiveVersion } from "@/lib/persistence";
 import { formatIndian12Hour } from "@/lib/dateUtils";
 import Link from "next/link";
 
@@ -283,6 +283,14 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         );
       } else {
         setResult(res.data);
+        if (res.data.version_id) {
+          saveActiveVersion(
+            res.data.version_id,
+            "version_id",
+            res.data.version_label,
+            res.data.created_at_ist || (res.data as any).version_created_at_ist
+          );
+        }
         onSuccess?.(res.data);
         fetchWorkingVersion();
         triggerExcelDownload(res.data.version_id);

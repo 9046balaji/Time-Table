@@ -61,10 +61,14 @@ class PreflightAnalyzer:
                 total_theory_demand_hours += slots
 
             if primary_fac:
-                faculty_workload_hours[primary_fac] = faculty_workload_hours.get(primary_fac, 0) + slots
+                fn_u = str(primary_fac).strip().upper()
+                if not fn_u.startswith("MENTOR (") and not fn_u.startswith("FACULTY (") and fn_u not in ("VIRTUAL", "TBA", "--"):
+                    faculty_workload_hours[primary_fac] = faculty_workload_hours.get(primary_fac, 0) + slots
             for co in co_facs:
                 if co:
-                    faculty_workload_hours[co] = faculty_workload_hours.get(co, 0) + slots
+                    co_u = str(co).strip().upper()
+                    if not co_u.startswith("MENTOR (") and not co_u.startswith("FACULTY (") and co_u not in ("VIRTUAL", "TBA", "--"):
+                        faculty_workload_hours[co] = faculty_workload_hours.get(co, 0) + slots
 
         # Check Section Capacity Cap (Max 48 discrete slots/week per section)
         overloaded_sections = []

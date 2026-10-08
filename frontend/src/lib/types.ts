@@ -191,6 +191,7 @@ export interface WizardGenerationResponse {
   soft_violations: number;
   message: string;
   version_id?: number;
+  version_label?: string;
   laya_hints_count?: number;
   generation_mode?: string;
   locked_sections_count?: number;

@@ -63,6 +63,7 @@ class WizardGenerationResponse(BaseModel):
     soft_violations: int
     message: str
     version_id: Optional[int] = None
+    version_label: Optional[str] = None
     generation_mode: str = Field("incremental", description="Generation mode used: 'incremental' or 'fresh'")
     locked_sections_count: int = Field(0, description="Number of previously scheduled sections protected against clashes")
     locked_sections: List[str] = Field(default_factory=list, description="Names of previously scheduled sections locked")

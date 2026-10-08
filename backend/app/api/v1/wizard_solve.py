@@ -342,13 +342,46 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
         if matched_assigns:
             # 1. Use the specifically matched course assignments for this section
-            for idx, assign in enumerate(matched_assigns, start=101):
+            # A. Deduplicate typo / redundant courses (e.g. MFSC when MFCS exists, duplicate LIB/LIBRARY)
+            has_mfcs = any("MFCS" in str(getattr(it, "subject_code", "")).upper() for it in matched_assigns)
+            clean_assigns = []
+            for it in matched_assigns:
+                sc_up = str(getattr(it, "subject_code", "")).strip().upper()
+                if has_mfcs and "MFSC" in sc_up:
+                    continue
+                if "LIBRARY" in sc_up and any("LIB" == str(getattr(o, "subject_code", "")).strip().upper() for o in clean_assigns):
+                    continue
+                clean_assigns.append(it)
+
+            # B. Check total demanded hours against institutional year quota (HC-12)
+            y_lvl = getattr(sec_match, "year_level", 2) or 2
+            sec_quota = 36 if y_lvl == 2 else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 45))
+            assign_needed_map = {}
+            for idx_a, assign in enumerate(clean_assigns):
+                is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
+                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
+                assign_needed_map[idx_a] = needed_slots
+
+            tot_demanded = sum(assign_needed_map.values())
+            if tot_demanded > sec_quota:
+                excess = tot_demanded - sec_quota
+                for idx_a, assign in enumerate(clean_assigns):
+                    if excess <= 0:
+                        break
+                    sc_up = str(assign.subject_code).strip().upper()
+                    cur_needed = assign_needed_map[idx_a]
+                    if sc_up in ("SL", "SL/EL", "SL_EL", "SELF LEARNING") and cur_needed > 2:
+                        trim_amount = min(excess, cur_needed - 2)
+                        assign_needed_map[idx_a] -= trim_amount
+                        excess -= trim_amount
+
+            for idx, assign in enumerate(clean_assigns, start=101):
                 if is_senior and any(k in assign.subject_code.upper() for k in ("LIB", "LIBRARY")):
                     continue
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
                 is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
-                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
+                needed_slots = assign_needed_map.get(idx - 101, 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3))
                 c_slots = 2 if is_idp else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
                 fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
 
@@ -372,7 +405,37 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
         elif sec in sec_db_subjects and len(sec_db_subjects[sec]) > 0:
             # 2. Use live verified database curriculum for this section
-            for idx, c_item in enumerate(sec_db_subjects[sec], start=101):
+            raw_c_items = sec_db_subjects[sec]
+
+            # A. Deduplicate typo / redundant courses (e.g. MFSC when MFCS exists, duplicate LIB/LIBRARY)
+            has_mfcs = any("MFCS" in str(it.get("subject_code", "")).upper() for it in raw_c_items)
+            clean_c_items = []
+            for it in raw_c_items:
+                sc_up = str(it.get("subject_code", "")).strip().upper()
+                if has_mfcs and "MFSC" in sc_up:
+                    continue  # Skip MFSC typo if MFCS already present
+                if "LIBRARY" in sc_up and any("LIB" == str(o.get("subject_code", "")).strip().upper() for o in clean_c_items):
+                    continue
+                clean_c_items.append(dict(it))
+
+            # B. Check total demanded hours against institutional year quota (HC-12)
+            # Yr 2: 36 slots/wk; Yr 3: 45 slots/wk; Yr 4: 39 slots/wk
+            y_lvl = getattr(sec_match, "year_level", 2) or 2
+            sec_quota = 36 if y_lvl == 2 else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 45))
+            tot_demanded = sum(it.get("slots_needed", 0) for it in clean_c_items)
+            if tot_demanded > sec_quota:
+                excess = tot_demanded - sec_quota
+                # Trim excess from self-learning / SL slots first
+                for it in clean_c_items:
+                    if excess <= 0:
+                        break
+                    sc_up = str(it.get("subject_code", "")).strip().upper()
+                    if sc_up in ("SL", "SL/EL", "SL_EL", "SELF LEARNING") and it.get("slots_needed", 0) > 2:
+                        trim_amount = min(excess, it["slots_needed"] - 2)
+                        it["slots_needed"] -= trim_amount
+                        excess -= trim_amount
+
+            for idx, c_item in enumerate(clean_c_items, start=101):
                 if is_senior and any(k in c_item["subject_code"].upper() for k in ("LIB", "LIBRARY")):
                     continue
                 sub_id = f"{sec}_{c_item['subject_code']}_{sec_idx:02d}_{idx}"
@@ -616,7 +679,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     if req_timeout and req_timeout > 0:
         calc_timeout = int(req_timeout)
     else:
-        calc_timeout = max(30, min(600, len(req.sections) * 15 + 45))
+        calc_timeout = max(45, min(900, len(req.sections) * 20 + 60))
     use_hierarchical = len(sections_list) > 1
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
     solver = CPSATSolver(solver_cfg)
@@ -663,13 +726,17 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
     elapsed = round(time.time() - start_time, 2)
     is_ok = result["status"] in ("OPTIMAL", "FEASIBLE")
+    entries_list = result.get("entries", [])
+    has_entries = len(entries_list) > 0
+    can_persist = is_ok or (result.get("status") == "PARTIAL" and has_entries)
     logger.info(
-        "[Wizard Solve] Solver execution finished in %.2fs: status=%s, entries=%d, hard_violations=%d, soft_violations=%d",
+        "[Wizard Solve] Solver execution finished in %.2fs: status=%s, entries=%d, hard_violations=%d, soft_violations=%d (can_persist=%s)",
         elapsed,
         result.get("status"),
-        len(result.get("entries", [])),
+        len(entries_list),
         result.get("hard_violations", 0),
         result.get("soft_violations", 0),
+        can_persist,
     )
 
     db_version_id = None
@@ -679,7 +746,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     # Start at 0 — will be set to actual vote count if consensus runs
     passed_agents = 0
 
-    if is_ok:
+    if can_persist:
         try:
             from datetime import date
             from backend.solver.conflict_checker import ConflictChecker
@@ -699,7 +766,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         run_rec = SolverRun(
                             scope_json={"scope": req.year_level or "WIZARD_SECTIONS"},
                             algorithm="CP-SAT",
-                            status="completed" if is_ok else "failed",
+                            status="completed" if is_ok else "partial",
                             hard_violations=result.get("hard_violations", 0),
                             soft_violations=result.get("soft_violations", 0),
                             runtime_seconds=elapsed,
@@ -713,6 +780,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         db_session.add(run_rec)
                         await db_session.flush()
 
+                        sched_sec_names = {e.get("section") or e.get("section_id") for e in entries_list if e.get("section") or e.get("section_id")}
+                        sec_note = f"{total_secs_count} sections scheduled (latest: {', '.join(req.sections)})" if is_ok else f"Partial: {len(sched_sec_names)}/{len(req.sections)} sections scheduled ({len(entries_list)} slots)"
+
                         if is_incremental and target_version_obj and not branch_new:
                             db_version_id = target_version_obj.id
                             target_sec_ids = [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
@@ -725,7 +795,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 )
                             t_ver = await db_session.get(TimetableVersion, db_version_id)
                             if t_ver:
-                                t_ver.notes = f"AI Generated: {total_secs_count} sections scheduled (latest: {', '.join(req.sections)})"
+                                t_ver.notes = f"AI Generated: {sec_note}"
                                 t_ver.solver_run_id = run_rec.id
                                 t_ver.is_current = True
                         else:
@@ -738,7 +808,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 valid_from=date.today(),
                                 is_current=True,
                                 solver_run_id=run_rec.id,
-                                notes=f"AI Generated: {total_secs_count} sections scheduled (latest: {', '.join(req.sections)})"
+                                notes=f"AI Generated: {sec_note}"
                             )
                             db_session.add(new_ver)
                             await db_session.flush()
@@ -969,6 +1039,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     locked_sections_info: List[Dict[str, Any]] = []
     ver_created_at_val = None
     ver_updated_at_val = None
+    ver_label_val = None
 
     if db_version_id:
         try:
@@ -1002,6 +1073,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 if t_ver_obj:
                     ver_created_at_val = t_ver_obj.created_at
                     ver_updated_at_val = t_ver_obj.updated_at
+                    ver_label_val = t_ver_obj.version_label
         except Exception as ex_ts:
             logger.warning("[Wizard Solve] Section Timestamps Read Warning: %s", ex_ts)
 
@@ -1035,6 +1107,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         soft_violations=result.get("soft_violations", 0),
         message=msg,
         version_id=db_version_id,
+        version_label=ver_label_val or (f"V{db_version_id}" if db_version_id else None),
         generation_mode="incremental" if is_incremental else "fresh",
         locked_sections_count=len(locked_sections),
         locked_sections=sorted(list(locked_sections)),
