@@ -1738,7 +1738,7 @@ class CPSATSolver:
         for stage_idx, stage_secs in enumerate(cohort_stages, 1):
             stage_sec_names = [str(s.get("name") or s.get("id")) for s in stage_secs]
             elapsed_so_far = time.time() - start_time_all
-            remaining_time = max(10, total_time - elapsed_so_far)
+            remaining_time = max(10, int(total_time - elapsed_so_far))
             stages_left = num_stages - stage_idx + 1
 
             # Adaptive dynamic stage time allocation:
@@ -1747,10 +1747,10 @@ class CPSATSolver:
             is_multi = len(stage_secs) > 1
             min_floor = 20 if is_multi else 15
             max_ceiling = 50 if is_multi else 35
-            fair_share = int(remaining_time / max(1, stages_left))
+            fair_share = remaining_time // max(1, stages_left)
             stage_time = max(min_floor, min(max_ceiling, fair_share + 5))
             # Bound strictly by remaining_time so we do not exceed total timeout
-            stage_time = max(4, min(int(remaining_time), stage_time))
+            stage_time = max(4, min(remaining_time, stage_time))
 
             logger.info(
                 "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%ds, remaining_time=%.1fs)",
