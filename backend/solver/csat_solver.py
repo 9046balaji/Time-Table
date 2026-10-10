@@ -611,14 +611,17 @@ class CPSATSolver:
                         if not is_self_directed and norm_blocked_facs and ss_facs:
                             lead_f = str(ss.get("faculty_name") or "").strip().upper()
                             if lead_f and not lead_f.startswith("FACULTY (") and not lead_f.startswith("MENTOR ("):
-                                lead_norm = ConstraintRules.normalize_string(lead_f)
-                                if (
-                                    (lead_f, t_u) in norm_blocked_facs
-                                    or (lead_norm, t_u) in norm_blocked_facs
-                                    or (lead_f, slot_day_p) in norm_blocked_facs
-                                    or (lead_norm, slot_day_p) in norm_blocked_facs
-                                ):
-                                    fac_blocked = True
+                                # If lead_f is a section code mistakenly in faculty field, do NOT treat it as a blocked faculty
+                                is_sec_name = any(lead_f.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in lead_f for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH"))
+                                if not is_sec_name:
+                                    lead_norm = ConstraintRules.normalize_string(lead_f)
+                                    if (
+                                        (lead_f, t_u) in norm_blocked_facs
+                                        or (lead_norm, t_u) in norm_blocked_facs
+                                        or (lead_f, slot_day_p) in norm_blocked_facs
+                                        or (lead_norm, slot_day_p) in norm_blocked_facs
+                                    ):
+                                        fac_blocked = True
                             elif ss_facs:
                                 real_candidates = [
                                     f for f in ss_facs
@@ -699,25 +702,29 @@ class CPSATSolver:
         # Symmetry-Breaking Room Lexicographic Inequalities (Section 4.1)
         # Groups interchangeable physical rooms (same type, building, capacity)
         # to collapse factorial branching permutations in branch-and-bound search.
-        room_equiv_classes: Dict[Tuple[str, str, int], List[Any]] = defaultdict(list)
-        for r in rooms:
-            rtype = str(r.get("room_type", "classroom")).lower()
-            bld = str(r.get("building", "")).upper()
-            cap = int(r.get("capacity", 60))
-            rid = r["id"]
-            if cap > 0 and rid != self.VIRTUAL_LIB_ROOM["id"]:
-                room_equiv_classes[(rtype, bld, cap)].append(rid)
+        # CRITICAL GUARD: Only apply when NO rooms are blocked by previous stages!
+        # In hierarchical/incremental solving, rooms have asymmetric availability.
+        # Imposing sum(r1) >= sum(r2) when r1 is blocked elsewhere destroys feasibility.
+        if not norm_blocked_rooms and not blocked_room_slots:
+            room_equiv_classes: Dict[Tuple[str, str, int], List[Any]] = defaultdict(list)
+            for r in rooms:
+                rtype = str(r.get("room_type", "classroom")).lower()
+                bld = str(r.get("building", "")).upper()
+                cap = int(r.get("capacity", 60))
+                rid = r["id"]
+                if cap > 0 and rid != self.VIRTUAL_LIB_ROOM["id"]:
+                    room_equiv_classes[(rtype, bld, cap)].append(rid)
 
-        for (rtype, bld, cap), r_ids in room_equiv_classes.items():
-            if len(r_ids) >= 2:
-                sorted_rids = sorted(r_ids, key=lambda rid: str(rid))
-                for i in range(len(sorted_rids) - 1):
-                    r1 = sorted_rids[i]
-                    r2 = sorted_rids[i + 1]
-                    r1_vars = [var for (s, c, r, t), var in x.items() if r == r1]
-                    r2_vars = [var for (s, c, r, t), var in x.items() if r == r2]
-                    if r1_vars and r2_vars:
-                        model.add(sum(r1_vars) >= sum(r2_vars))
+            for (rtype, bld, cap), r_ids in room_equiv_classes.items():
+                if len(r_ids) >= 2:
+                    sorted_rids = sorted(r_ids, key=lambda rid: str(rid))
+                    for i in range(len(sorted_rids) - 1):
+                        r1 = sorted_rids[i]
+                        r2 = sorted_rids[i + 1]
+                        r1_vars = [var for (s, c, r, t), var in x.items() if r == r1]
+                        r2_vars = [var for (s, c, r, t), var in x.items() if r == r2]
+                        if r1_vars and r2_vars:
+                            model.add(sum(r1_vars) >= sum(r2_vars))
 
         # G03: Combined cohort synchronization (HC-13)
         # Bind secondary section variables to primary section variable
@@ -1636,9 +1643,12 @@ class CPSATSolver:
         **kwargs: Any
     ) -> Dict[str, Any]:
         """
-        Hierarchical Domain Decomposition Solver Pipeline (Yr 4 -> Yr 3 -> Yr 2).
-        Solves senior cohorts first with macro constraints, carries locked state,
-        and solves junior cohorts, reducing search space from O(N^4) to O(3 * (N/3)^4).
+        Hierarchical Domain Decomposition Solver Pipeline (Yr 2 -> Yr 3 -> Yr 4).
+        CRITICAL FIX: Schedule the LARGEST / most-constrained cohort (Year 2, 12+ AIML sections)
+        FIRST so it gets priority pick of faculty and rooms before senior years consume the pool.
+        Formerly Yr4->Yr3->Yr2 order caused cascading INFEASIBLE for all II AIML sections because
+        faculty like Ms Mohitha (who teaches all 12 II AIML sections) had all her slots consumed
+        by the III AIML stages before the II AIML stages ran.
         Partitions strictly per academic year and caps stage size to <= 2 sections.
         """
         start_time_all = time.time()
@@ -1649,22 +1659,27 @@ class CPSATSolver:
                 return 4
             if "III " in name or "YEAR-3" in name or "3RD" in name or s.get("year_level") == 3:
                 return 3
+            if s.get("year_level") == 1:
+                return 1
             return 2
 
-        cohorts: Dict[int, List[Dict[str, Any]]] = {4: [], 3: [], 2: []}
+        cohorts: Dict[int, List[Dict[str, Any]]] = {1: [], 2: [], 3: [], 4: []}
         for sec in sections:
             cohorts[_get_year(sec)].append(sec)
 
-        active_years = [yr for yr in [4, 3, 2] if cohorts[yr]]
+        # FIX #1 (P0 CRITICAL): Schedule Year 2 first — it's the largest group (12+ II AIML sections)
+        # sharing faculty with Year 3. Scheduling it last caused total slot saturation for all II AIML.
+        # New order: Yr2 -> Yr3 -> Yr4 -> Yr1 (most constrained first)
+        active_years = [yr for yr in [2, 3, 4, 1] if cohorts[yr]]
         cohort_stages: List[List[Dict[str, Any]]] = []
 
         try:
             from backend.solver.dsu_cohorts import DSUCohorts
             target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
 
-            # Process senior cohorts first (Yr 4 -> Yr 3 -> Yr 2)
+            # FIX #1: Process Yr2 first (most constrained), then Yr3, Yr4, Yr1
             # DSU partition strictly PER YEAR to prevent inter-year mega-clusters
-            for yr in [4, 3, 2]:
+            for yr in [2, 3, 4, 1]:
                 yr_secs = cohorts[yr]
                 if not yr_secs:
                     continue
@@ -1719,7 +1734,18 @@ class CPSATSolver:
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
         num_stages = max(1, len(cohort_stages))
-        total_time = cfg.timeout_seconds or 120
+        total_time = max(cfg.timeout_seconds or 120, num_stages * 25)
+
+        # FIX #3: Pre-compute subject counts per stage for proportional time allocation
+        stage_subject_counts: List[int] = []
+        for stage_secs in cohort_stages:
+            stage_sec_ids = {str(s.get("id") or s.get("name")) for s in stage_secs}
+            stage_subj_count = sum(
+                1 for ss in section_subjects
+                if str(ss.get("section_id") or ss.get("sectionId")) in stage_sec_ids
+            )
+            stage_subject_counts.append(max(1, stage_subj_count))
+        total_subjects_across_stages = max(1, sum(stage_subject_counts))
 
         logger.info(
             "[Hierarchical Solver] Partitioned %d sections into %d stage(s) (total_timeout=%ds). Active years: %s",
@@ -1738,19 +1764,33 @@ class CPSATSolver:
         for stage_idx, stage_secs in enumerate(cohort_stages, 1):
             stage_sec_names = [str(s.get("name") or s.get("id")) for s in stage_secs]
             elapsed_so_far = time.time() - start_time_all
-            remaining_time = max(10, int(total_time - elapsed_so_far))
+            remaining_time = max(15, int(total_time - elapsed_so_far))
             stages_left = num_stages - stage_idx + 1
 
-            # Adaptive dynamic stage time allocation:
-            # Scale proportionally from remaining budget with a healthy search floor
-            # 1-section stage: floor 15s, ceiling 35s. 2-section stage: floor 20s, ceiling 50s.
+            # FIX #8 (P3): Early-exit if budget is critically low and many stages remain
+            if remaining_time < 12 and stages_left > 2:
+                logger.warning(
+                    "[Hierarchical Solver] Early-exit: remaining_time=%ds is insufficient for %d remaining stages. Stopping.",
+                    remaining_time, stages_left
+                )
+                failed_stages_count += stages_left
+                break
+
+            # FIX #3 (P1): Weight stage time proportionally by subject complexity, not just stage count.
+            # Sections with more subjects (e.g. II AIML: 10 subjects) need more solver time than
+            # sections with fewer subjects (e.g. IV AIML: 8 subjects).
+            this_stage_subjects = stage_subject_counts[stage_idx - 1]
+            subject_weight = this_stage_subjects / total_subjects_across_stages
+            # Time budget: give each stage a share proportional to its subject complexity
             is_multi = len(stage_secs) > 1
-            min_floor = 20 if is_multi else 15
-            max_ceiling = 50 if is_multi else 35
+            min_floor = 30 if is_multi else 18
+            max_ceiling = 60 if is_multi else 45
+            # Complexity-weighted allocation: stages with more subjects get more time from remaining budget
+            weighted_share = int(remaining_time * subject_weight * num_stages / max(1, stages_left))
             fair_share = remaining_time // max(1, stages_left)
-            stage_time = max(min_floor, min(max_ceiling, fair_share + 5))
+            stage_time = max(min_floor, min(max_ceiling, max(fair_share, weighted_share) + 5))
             # Bound strictly by remaining_time so we do not exceed total timeout
-            stage_time = max(4, min(remaining_time, stage_time))
+            stage_time = max(10, min(remaining_time, stage_time))
 
             logger.info(
                 "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%ds, remaining_time=%.1fs)",
@@ -1814,23 +1854,28 @@ class CPSATSolver:
                     if day_p:
                         occupied_room_slots.add((r_val, day_p))
 
-                # Track ALL faculty representations: lead, facultyNames list, co-faculty
+                # FIX #5 (P2): Track ALL faculty representations: lead, facultyNames list, co-faculty
+                # Normalize to UPPERCASE+stripped before adding to block set to prevent
+                # name-variant double-counting (e.g. "Ms Mohitha" vs "MS MOHITHA")
                 facs_to_block = set()
                 for k in ("faculty", "faculty_name", "facultyName"):
                     v = e.get(k)
                     if v:
                         if isinstance(v, list):
-                            facs_to_block.update(str(x).strip() for x in v if x)
+                            facs_to_block.update(str(x).strip().upper() for x in v if x)
                         else:
-                            facs_to_block.add(str(v).strip())
+                            facs_to_block.add(str(v).strip().upper())
                 for k in ("facultyNames", "co_faculty"):
                     v = e.get(k)
                     if isinstance(v, list):
-                        facs_to_block.update(str(x).strip() for x in v if x)
+                        facs_to_block.update(str(x).strip().upper() for x in v if x)
 
                 for f_name in facs_to_block:
-                    f_str = f_name.strip()
-                    if f_str and not f_str.upper().startswith("FACULTY (") and not f_str.upper().startswith("MENTOR (") and f_str.upper() != "VIRTUAL":
+                    f_str = f_name.strip().upper()  # FIX #5: Always uppercase normalized
+                    if f_str and not f_str.startswith("FACULTY (") and not f_str.startswith("MENTOR (") and f_str != "VIRTUAL":
+                        # Guard: Do NOT block timeslots on section names erroneously in faculty fields
+                        if any(f_str.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in f_str for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH")):
+                            continue
                         if t_val:
                             occupied_faculty_slots.add((f_str, t_val))
                         if day_p:
@@ -1841,14 +1886,19 @@ class CPSATSolver:
             hard_viol = 0
         elif all_entries:
             final_status = "PARTIAL"
-            hard_viol = failed_stages_count * 10
+            # FIX #2 (P1): hard_viol now reflects the actual count of unscheduled stages,
+            # not an arbitrary *10 multiplier. This count goes into 'hard_violations' in the
+            # API response as 'unscheduled_section_stages' — not actual constraint clashes.
+            # The ConflictChecker.detect() result is the real clash gate (always run after persistence).
+            hard_viol = failed_stages_count  # = number of unscheduled section stages
         else:
             final_status = "INFEASIBLE"
-            hard_viol = 100
+            hard_viol = len(cohort_stages)  # all stages failed
 
+        successful_stages = len(cohort_stages) - failed_stages_count
         logger.info(
-            "[Hierarchical Solver] Finished all %d stages: status=%s (failed_stages=%d), total_entries=%d, total_runtime=%.2fs",
-            len(cohort_stages), final_status, failed_stages_count, len(all_entries), round(total_runtime, 2)
+            "[Hierarchical Solver] Finished: status=%s, stages=%d/%d succeeded, unscheduled_stages=%d, entries=%d, runtime=%.2fs",
+            final_status, successful_stages, len(cohort_stages), failed_stages_count, len(all_entries), round(total_runtime, 2)
         )
 
         return {

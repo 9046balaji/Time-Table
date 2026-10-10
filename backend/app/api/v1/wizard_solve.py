@@ -224,30 +224,61 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 return fallback_fac_pool[idx]
             return f"Faculty ({sec_n} - {subj_c})"
 
+        def is_pseudo_or_section_faculty(f: Optional[str]) -> bool:
+            if not f:
+                return True
+            u = str(f).strip().upper()
+            if u in ("VIRTUAL", "NONE", "NULL", "TBD", "NA", "NOTASSIGNED", "-", "***", "FACULTY", "MENTOR"):
+                return True
+            if u.startswith("FACULTY (") or u.startswith("MENTOR ("):
+                return True
+            # Section codes mistakenly placed into faculty fields
+            if any(u.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")):
+                return True
+            if any(k in u for k in ("AIML", "CSBS", "IOT", "DS-", "CS-", "BS(DS)", "MSC(DS)", "MTECH(DS)")):
+                return True
+            return False
+
         # Track cumulative allocated hours to prevent faculty over-allocation beyond AICTE 18h cap
         allocated_faculty_hours: Dict[str, int] = defaultdict(int)
 
         def get_balanced_faculty(base_fac: Optional[str], sec_n: str, subj_c: str, role_sfx: str, slots: int) -> str:
             clean_c = subj_c.split("(")[0].strip().upper()
+
+            # Discard corrupted section names mistakenly stored as faculty
+            if is_pseudo_or_section_faculty(base_fac):
+                base_fac = None
+
             # If explicit base faculty is provided and within AICTE 18h cap, keep them
-            if base_fac and not base_fac.startswith("Faculty (") and allocated_faculty_hours[base_fac] + slots <= 18:
+            if base_fac and allocated_faculty_hours[base_fac] + slots <= 18:
                 allocated_faculty_hours[base_fac] += slots
                 return base_fac
 
-            # Look for a subject-qualified candidate within capacity
-            cands = known_sub_fac_map.get(clean_c, [])
-            for cand in cands:
-                if allocated_faculty_hours[cand] + slots <= 18:
-                    allocated_faculty_hours[cand] += slots
-                    return cand
+            # Look for a subject-qualified candidate within capacity (< 18h), preferring least loaded
+            cands = [c for c in known_sub_fac_map.get(clean_c, []) if not is_pseudo_or_section_faculty(c)]
+            cands_within_cap = [c for c in cands if allocated_faculty_hours[c] + slots <= 18]
+            if cands_within_cap:
+                cands_within_cap.sort(key=lambda x: allocated_faculty_hours[x])
+                chosen = cands_within_cap[0]
+                allocated_faculty_hours[chosen] += slots
+                return chosen
 
-            # Look for a department pool candidate within capacity
-            for cand in fallback_fac_pool:
-                if allocated_faculty_hours[cand] + slots <= 18:
-                    allocated_faculty_hours[cand] += slots
-                    return cand
+            # Look for a department pool candidate within capacity (< 18h), preferring least loaded
+            pool_within_cap = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c) and allocated_faculty_hours[c] + slots <= 18]
+            if pool_within_cap:
+                pool_within_cap.sort(key=lambda x: allocated_faculty_hours[x])
+                chosen = pool_within_cap[0]
+                allocated_faculty_hours[chosen] += slots
+                return chosen
 
-            # Fallback to resolved rotation
+            # Fallback: Pick candidate from pool with lowest total hours overall
+            valid_pool = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c)]
+            if valid_pool:
+                valid_pool.sort(key=lambda x: allocated_faculty_hours[x])
+                chosen = valid_pool[0]
+                allocated_faculty_hours[chosen] += slots
+                return chosen
+
             fac = base_fac or resolve_real_faculty(sec_n, subj_c, role_sfx)
             allocated_faculty_hours[fac] += slots
             return fac
@@ -279,14 +310,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
                 # Check lecture
                 if (ss_row.lecture_slots_needed or 0) > 0:
-                    l_needed = max(2, ss_row.lecture_slots_needed) if (any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP") else ss_row.lecture_slots_needed
+                    is_idp = (any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP")
+                    l_needed = max(2, ss_row.lecture_slots_needed) if is_idp else ss_row.lecture_slots_needed
                     is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE")) or any(k in sub_code for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY"))
                     raw_l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
                     l_fac = f"MENTOR ({s_name})" if is_self_d else get_balanced_faculty(raw_l_fac, s_name, sub_code, "L", l_needed)
-                    is_idp = any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP"
+                    self_d_type = stype if stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB") else ("SL_EL" if any(k in sub_code for k in ("SL", "EL")) else ("LIBRARY" if "LIB" in sub_code else ("MINORS" if "MINOR" in sub_code or "HONOR" in sub_code else "SL_EL")))
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
-                        "subject_type": "IDP" if is_idp else ("L" if not is_self_d else stype),
+                        "subject_type": "IDP" if is_idp else (self_d_type if is_self_d else "L"),
                         "slots_needed": l_needed,
                         "faculty_name": l_fac,
                         "continuous_slots": 2 if is_idp else 1,
@@ -591,6 +623,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
     gen_mode = getattr(req, "generation_mode", "incremental")
     is_incremental = getattr(req, "is_incremental", True) if gen_mode != "fresh" else False
+    if gen_mode == "fresh":
+        req.target_version_id = None
 
     if is_incremental:
         try:

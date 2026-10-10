@@ -9,7 +9,7 @@ router = APIRouter()
 @router.get("", response_model=Dict[str, Any])
 @router.get("/", response_model=Dict[str, Any])
 async def get_timetable_root(
-    version_id: int = Query(5),
+    version_id: Optional[int] = Query(None, description="Specific timetable version ID; defaults to latest active version if omitted"),
     section_name: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
@@ -368,7 +368,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
 @router.delete("/slot/{entry_id}", response_model=Dict[str, Any])
 async def delete_timetable_slot(
     entry_id: int,
-    version_id: int = Query(5),
+    version_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -393,6 +393,8 @@ async def delete_timetable_slot(
         raise HTTPException(status_code=404, detail=f"Slot {entry_id} not found.")
 
     v_id = entry.timetable_version_id or version_id
+    if not v_id:
+        v_id = await TimetableService._resolve_version_id(db, None)
 
     try:
         async with AdvisoryLockManager.acquire_version_lock(db, v_id):
@@ -401,7 +403,8 @@ async def delete_timetable_slot(
             )
             await db.delete(entry)
             await db.commit()
-            await RedisCacheManager.invalidate_version_cache(v_id)
+            if v_id:
+                await RedisCacheManager.invalidate_version_cache(v_id)
     except Exception as ex:
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to delete slot {entry_id}: {ex}")
@@ -413,7 +416,7 @@ async def delete_timetable_slot(
 @router.get("/entry/{entry_id}/explain", response_model=Dict[str, Any])
 async def explain_timetable_cell(
     entry_id: int,
-    version_id: int = Query(5),
+    version_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
     """

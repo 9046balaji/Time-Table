@@ -6,7 +6,7 @@ from backend.solver.conflict_checker import ConflictChecker
 
 class ValidateService:
     @staticmethod
-    async def validate_timetable(db: Optional[AsyncSession], version_id: int = 5) -> Dict[str, Any]:
+    async def validate_timetable(db: Optional[AsyncSession], version_id: Optional[int] = None) -> Dict[str, Any]:
         """Validate timetable version dynamically using ConflictChecker against database entries.
 
         Per AGENTS.md ground-truth baseline:
@@ -18,6 +18,8 @@ class ValidateService:
         """
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = tt_res.get("entries", [])
+        resolved_version_id = tt_res.get("version_id", version_id)
+        resolved_version_label = tt_res.get("version_label", f"V{resolved_version_id}")
 
         if entries:
             checker = ConflictChecker()
@@ -65,8 +67,8 @@ class ValidateService:
                         clash_dist[c_day]["total"] += 1
 
             return {
-                "version_id": version_id,
-                "version_label": f"V{version_id}",
+                "version_id": resolved_version_id,
+                "version_label": resolved_version_label,
                 "hard_violations": hard_v,
                 "soft_violations": soft_v,
                 "room_clashes": report.physical_room_clashes,
@@ -88,8 +90,8 @@ class ValidateService:
             for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
         ]
         return {
-            "version_id": version_id,
-            "version_label": f"V{version_id}",
+            "version_id": resolved_version_id,
+            "version_label": resolved_version_label,
             "hard_violations": 0,
             "soft_violations": 0,
             "room_clashes": 0,

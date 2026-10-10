@@ -11,7 +11,7 @@ router = APIRouter()
 @router.get("/", response_model=Dict[str, Any])
 @router.get("/report", response_model=Dict[str, Any])
 async def validate_timetable_default(
-    version_id: int = Query(5),
+    version_id: Optional[int] = Query(None, description="Timetable version ID to validate; defaults to latest active version if omitted"),
     db: AsyncSession = Depends(get_db)
 ):
     return await ValidateService.validate_timetable(db=db, version_id=version_id)

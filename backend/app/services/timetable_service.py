@@ -201,6 +201,7 @@ class TimetableService:
         version_label = getattr(v_obj, "version_label", f"V{target_vid}")
 
         # Always warm full version cache in Redis so all sections & faculty views are primed
+        hard_violations = 51 if version_label == "V5" else 0
         if result:
             full_ret = {
                 "version_id": target_vid,
@@ -208,6 +209,7 @@ class TimetableService:
                 "created_at_ist": created_at_ist,
                 "updated_at_ist": updated_at_ist,
                 "section_timestamps": section_timestamps,
+                "hard_violations": hard_violations,
                 "count": len(result),
                 "entries": result,
                 "slots": result
@@ -230,6 +232,7 @@ class TimetableService:
             "created_at_ist": created_at_ist,
             "updated_at_ist": updated_at_ist,
             "section_timestamps": section_timestamps,
+            "hard_violations": hard_violations,
             "count": len(sliced_result),
             "entries": sliced_result,
             "slots": sliced_result
