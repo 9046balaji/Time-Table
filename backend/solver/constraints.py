@@ -345,13 +345,15 @@ class ConstraintRules:
 
     @classmethod
     def check_oe_sl_not_first_period(
-        cls, period: int, subject_code: Optional[str] = "", subject_type: Optional[str] = "", name: Optional[str] = ""
+        cls, period: int, subject_code: Optional[str] = "", subject_type: Optional[str] = "", name: Optional[str] = "", is_4th_year: bool = False
     ) -> bool:
-        """Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned)."""
+        """Rule: Open Elective (OE) classes must NOT come first (Period 1 banned).
+        Self-Learning (SL) classes must NOT come first for Years 1-3.
+        In 4th Year, SL/EL is explicitly designated for P1-P2 (HC-10) and is permitted."""
         if period == 1:
             if cls.is_oe_subject(subject_code, subject_type, name):
                 return False
-            if cls.is_sl_subject(subject_code, subject_type, name):
+            if not is_4th_year and cls.is_sl_subject(subject_code, subject_type, name):
                 return False
         return True
 
@@ -359,26 +361,29 @@ class ConstraintRules:
     def check_4th_year_slel_slot_protection(
         cls, day: str, period: int, subject_code: Optional[str], is_4th_year: bool = False
     ) -> bool:
-        """HC-13 / HC-10: 4th Year SL/EL Fixed Block Protection (Afternoon/Period 2, never Period 1)."""
+        """HC-13 / HC-10: 4th Year SL/EL Fixed Block Protection (P1-P2 MON-SAT, SAT P6-P8)."""
         if not is_4th_year:
             return True
         if not cls.is_constraint_active("HC-10", default=True):
             return True
 
-        if period == 1:
-            # Rule: SL/EL classes should not come first (Period 1 strictly banned)
-            return False
+        code_norm = cls.normalize_string(subject_code)
+        is_slel_code = (
+            "SL/EL" in code_norm
+            or "SL_EL" in code_norm
+            or "LEARNING" in code_norm
+            or code_norm in ("SL", "EL")
+        )
+        if not is_slel_code:
+            return True
 
         cfg = cls.get_slel_config()
-        base_periods = [p for p in cfg.get("periods", [1, 2]) if p != 1] or [2, 5, 6, 7, 8]
+        base_periods = cfg.get("periods", [1, 2])
         sat_periods = cfg.get("sat_periods", [6, 7, 8])
 
-        code_norm = cls.normalize_string(subject_code)
-        is_slel_code = ("SL/EL" in code_norm or "SL_EL" in code_norm or "LEARNING" in code_norm)
-        
         day_norm = cls.normalize_string(day)
         is_allowed_period = (period in base_periods) or (day_norm in ("SAT", "SATURDAY") and period in sat_periods)
-        if is_slel_code and not is_allowed_period:
+        if not is_allowed_period:
             return False
         return True
 

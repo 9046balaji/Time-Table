@@ -134,23 +134,23 @@ class LayaCPSATIntegrator:
         default_classroom_id = classroom_room_ids[0] if classroom_room_ids else default_lab_id
 
         # SC-08 Anti-Congestion Lab Rotation (Neuro_Symbolic §SC-08)
-        # Rotate lab start periods across sections to prevent venue congestion
+        # Rotate lab start periods across sections to prevent venue congestion (P1, P3, P6)
         lab_rotation: List[tuple] = [
-            ("MON", 3), ("MON", 6),
-            ("TUE", 3), ("TUE", 6),
-            ("WED", 3), ("WED", 6),
-            ("THU", 3), ("THU", 6),
-            ("FRI", 3), ("FRI", 6),
+            ("MON", 1), ("MON", 3), ("MON", 6),
+            ("TUE", 1), ("TUE", 3), ("TUE", 6),
+            ("WED", 1), ("WED", 3), ("WED", 6),
+            ("THU", 1), ("THU", 3), ("THU", 6),
+            ("FRI", 1), ("FRI", 3), ("FRI", 6),
         ]
 
-        # Theory diurnal anchors (SC-09: P3-P5 morning core theory peak)
+        # Theory diurnal anchors (SC-09 & First-Period protection: P1-P5 morning core theory peak)
         theory_rotation: List[tuple] = [
-            ("MON", 3), ("MON", 4), ("MON", 5),
-            ("TUE", 3), ("TUE", 4), ("TUE", 5),
-            ("WED", 3), ("WED", 4),
-            ("THU", 3), ("THU", 4),
-            ("FRI", 3), ("FRI", 4),
-            ("SAT", 3), ("SAT", 4),
+            ("MON", 1), ("MON", 2), ("MON", 3), ("MON", 4), ("MON", 5),
+            ("TUE", 1), ("TUE", 2), ("TUE", 3), ("TUE", 4), ("TUE", 5),
+            ("WED", 1), ("WED", 2), ("WED", 3), ("WED", 4),
+            ("THU", 1), ("THU", 2), ("THU", 3), ("THU", 4),
+            ("FRI", 1), ("FRI", 2), ("FRI", 3), ("FRI", 4),
+            ("SAT", 1), ("SAT", 2), ("SAT", 3), ("SAT", 4),
         ]
 
         # Minors/Honors slots (HC-09 hard constraint)
@@ -167,14 +167,15 @@ class LayaCPSATIntegrator:
         lab_idx = 0
         theory_idx = 0
 
-        for sec in sections:
+        for sec_i, sec in enumerate(sections):
             sec_id = str(sec.get("id") or sec.get("name") or "")
             if not sec_id:
                 continue
 
             sec_ss = ss_by_section.get(sec_id, [])
-            assigned_lab_slot = lab_rotation[lab_idx % len(lab_rotation)]
+            assigned_lab_slot = lab_rotation[(lab_idx + sec_i * 2) % len(lab_rotation)]
             lab_idx += 1
+            sec_classroom = classroom_room_ids[sec_i % len(classroom_room_ids)] if classroom_room_ids else default_classroom_id
 
             for ss in sec_ss:
                 sub_id = str(ss.get("subject_id") or "")
@@ -185,7 +186,9 @@ class LayaCPSATIntegrator:
                 if sub_type in ("P", "LAB") or "(P)" in sub_code:
                     d, p = assigned_lab_slot
                     is_dl = any(k in sub_code for k in ("DL", "CV", "GENAI", "MLOP", "GPU"))
-                    target_rm = gpu_room_ids[0] if is_dl and gpu_room_ids else default_lab_id
+                    target_rm = gpu_room_ids[sec_i % len(gpu_room_ids)] if is_dl and gpu_room_ids else (
+                        comp_lab_room_ids[sec_i % len(comp_lab_room_ids)] if comp_lab_room_ids else default_lab_id
+                    )
                     if not target_rm:
                         continue
                     # Hint both consecutive slots for 2-hour lab (HC-08)
@@ -204,7 +207,7 @@ class LayaCPSATIntegrator:
                 elif "MINOR" in sub_code or "HONOR" in sub_code:
                     for d, p in minors_slots:
                         slot_id = slots_by_day_period.get((d, p))
-                        rm = classroom_room_ids[0] if classroom_room_ids else default_classroom_id
+                        rm = sec_classroom
                         if slot_id and rm:
                             hints.append({
                                 "section_id": sec_id,
@@ -215,10 +218,10 @@ class LayaCPSATIntegrator:
 
                 # --- Theory Subjects (SC-09 Diurnal Alignment) ---
                 else:
-                    t_slot_key = theory_rotation[theory_idx % len(theory_rotation)]
+                    t_slot_key = theory_rotation[(theory_idx + sec_i * 3) % len(theory_rotation)]
                     theory_idx += 1
                     slot_id = slots_by_day_period.get(t_slot_key)
-                    rm = classroom_room_ids[0] if classroom_room_ids else default_classroom_id
+                    rm = sec_classroom
                     if slot_id and rm:
                         hints.append({
                             "section_id": sec_id,

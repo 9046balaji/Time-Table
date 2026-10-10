@@ -214,8 +214,8 @@ class ConflictChecker:
                     if not ConstraintRules.check_4th_year_slel_slot_protection(day_norm, period, subject_code, is_4th_year="IV" in section):
                         report.special_slot_clashes += 1
 
-                # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned)
-                if not ConstraintRules.check_oe_sl_not_first_period(period, subject_code, subject_type):
+                # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned for Yr 1-3)
+                if not ConstraintRules.check_oe_sl_not_first_period(period, subject_code, subject_type, is_4th_year="IV" in section):
                     report.special_slot_clashes += 1
                     report.details.append(
                         ClashDetail(

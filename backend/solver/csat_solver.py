@@ -419,6 +419,10 @@ class CPSATSolver:
             is_third_year = y_lvl == 3 or "III " in s_id_str or "III_" in s_id_str or "III-" in s_id_str or "III" in s_id_str.split()
             is_second_year = y_lvl == 2 or "II " in s_id_str or "II_" in s_id_str or "II-" in s_id_str or "II" in s_id_str.split()
             sec_subjs = sec_subjs_by_sec.get(s_id, [])
+            sec_has_slel = any(
+                self.is_sl_subject(str(item.get("subject_code", "")), str(item.get("subject_type", "L")), str(item.get("name", "")))
+                for item in sec_subjs
+            )
 
             for ss in sec_subjs:
                 sub_id = ss["subject_id"]
@@ -511,23 +515,23 @@ class CPSATSolver:
                         # Non-minors cannot displace global Minors cohort slots
                         continue
 
-                    # Domain Pruning 3: Open Elective (OE) and Self-Learning (SL) Never First Rule & SL/EL Invariants
+                    # Domain Pruning 3: Open Elective (OE) Never First Rule & SL/EL Invariants
                     is_oe = self.is_oe_subject(sub_code, sub_type, ss.get("name", ""))
                     is_slel = self.is_sl_subject(sub_code, sub_type, ss.get("name", ""))
 
-                    # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 strictly banned)
-                    if (is_oe or is_slel) and t_p == 1:
+                    # Rule: Open Elective (OE) classes must NOT come first (Period 1 strictly banned)
+                    if is_oe and t_p == 1:
                         continue
 
                     if is_fourth_year:
                         if is_slel:
-                            # 4th Year SL: Banned from Period 1 ("should not come first").
-                            # Allowed in Period 2 or afternoon periods (P5-P8) / SAT P6-P8
-                            if not (t_p in (2, 5, 6, 7, 8) or (t_day == "SAT" and t_p in (6, 7, 8))):
+                            # 4th Year SL/EL: Locked strictly to P1-P2 MON-SAT (HC-10) or SAT P6-P8
+                            if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
                                 continue
                         else:
-                            # Non-SL regular subjects in 4th year are banned from morning P1-P2 (HC-10 late start clearance)
-                            if t_p in (1, 2):
+                            # If section has SL/EL assigned, regular subjects yield morning P1-P2 to SL/EL.
+                            # If section has NO SL/EL, regular subjects CAN and MUST teach in P1-P2 so morning hours are not empty!
+                            if sec_has_slel and t_p in (1, 2):
                                 continue
                     elif is_slel:
                         # For 2nd and 3rd year: SL is strictly an afternoon block (P5-P8)
@@ -1021,7 +1025,24 @@ class CPSATSolver:
         # Build a stable section-index map so each section gets a different period offset.
         # This is the key anti-homogenization mechanism: section 0 prefers early periods,
         # section 1 gets a cost boost for early periods pushing it later, etc.
-        sec_index_map: Dict[Any, int] = {sec["id"]: idx for idx, sec in enumerate(sections)}
+        # CRITICAL FIX: Derive index from section identity so single-section hierarchical stages
+        # do not all collapse to idx=0 (which caused 100% homogenization across sections).
+        sec_index_map: Dict[Any, int] = {}
+        for idx, sec in enumerate(sections):
+            sec_id = sec["id"]
+            name = str(sec.get("name") or sec_id).strip().upper()
+            m_alpha = re.search(r'[-_\s]([A-Z])$', name)
+            if m_alpha:
+                sec_idx_val = ord(m_alpha.group(1)) - ord('A')
+            else:
+                m_num = re.search(r'(\d+)$', name)
+                if m_num:
+                    sec_idx_val = max(0, int(m_num.group(1)) - 1)
+                else:
+                    branch_offsets = {"CSBS": 3, "IOT": 4, "DS": 2, "AIML": 0, "CS": 1, "IT": 5}
+                    matched_offset = next((off for b_k, off in branch_offsets.items() if b_k in name), None)
+                    sec_idx_val = matched_offset if matched_offset is not None else idx
+            sec_index_map[sec_id] = sec_idx_val
 
         # Lab period rotation: rotate preferred lab start period per section
         # so different sections land on different lab blocks (afternoons P6 and mid-mornings P3 prioritized).
@@ -1033,6 +1054,7 @@ class CPSATSolver:
         w_sc05 = ConstraintRules.get_constraint_weight("SC-05", 15) if ConstraintRules.is_constraint_active("SC-05") else 0
         w_sc06 = ConstraintRules.get_constraint_weight("SC-06", 35) if ConstraintRules.is_constraint_active("SC-06") else 0
         w_sc07 = ConstraintRules.get_constraint_weight("SC-07", 40) if ConstraintRules.is_constraint_active("SC-07") else 0
+        w_sc08 = ConstraintRules.get_constraint_weight("SC-08", 30) if ConstraintRules.is_constraint_active("SC-08") else 0
         w_sc09 = ConstraintRules.get_constraint_weight("SC-09", 25) if ConstraintRules.is_constraint_active("SC-09") else 0
         w_sc11 = ConstraintRules.get_constraint_weight("SC-11", 20) if ConstraintRules.is_constraint_active("SC-11") else 0
         w_sc12 = ConstraintRules.get_constraint_weight("SC-12", 10) if ConstraintRules.is_constraint_active("SC-12") else 0
@@ -1066,30 +1088,41 @@ class CPSATSolver:
             # Section n: rotated so each section prefers a DIFFERENT period band
             # ----------------------------------------------------------------
             if sub_type in ("P", "LAB"):
-                # For labs: cycle through preferred afternoon (P6) and mid-morning (P3) starts
-                preferred_start = LAB_PERIOD_ROTATION[sec_idx % len(LAB_PERIOD_ROTATION)]
-                if p_num in (6, 7):
-                    # Preferred afternoon lab block (P6-P8 or P6-P7)
-                    cost = 2 if (p_num == preferred_start or p_num == preferred_start + 1) else 6
+                # SC-08 Anti-Homogenization: Rotate lab start periods across sections ([1, 6, 3, 1, 6, 3, 4])
+                # Gives each section a distinct preferred lab window to prevent venue congestion and uniform schedules!
+                LAB_PERIOD_STAGGER = [1, 6, 3, 1, 6, 3, 4]
+                preferred_start = LAB_PERIOD_STAGGER[sec_idx % len(LAB_PERIOD_STAGGER)]
+                if p_num in (preferred_start, preferred_start + 1):
+                    cost = -int(w_sc08 * 0.9)  # Strong bonus matching section's staggered rotation (-27)
+                elif p_num in (6, 7):
+                    cost = 2
                 elif p_num in (3, 4, 5):
-                    # Mid-morning lab block (P3-P5 or P3-P4)
-                    cost = 4 if (p_num == preferred_start or p_num == preferred_start + 1) else 10
+                    cost = 4
                 elif p_num in (1, 2):
-                    # Soft penalty for starting labs at Period 1 (08:15 AM)
-                    # Reserve early morning periods for core theory lectures!
-                    cost = 45
+                    cost = 6
                 else:
                     cost = 80
             else:
-                # G09 FIX: Diurnal Pedagogical Alignment (SC-09)
+                # G09 FIX: Diurnal Pedagogical Alignment (SC-09) & SC-08 Anti-Homogenization
                 day_order = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                 day_idx = day_order.index(t_day) if t_day in day_order else 3
                 preferred_day_idx = (sec_idx * 2) % len(day_order)
                 day_cost = abs(day_idx - preferred_day_idx) * 2
 
                 if sub_type in ("L", "LECTURE"):
-                    if p_num in (1, 2, 3, 4):
-                        period_cost = 0  # Morning core theory is preferred (0 penalty)
+                    # Stagger core theory window per section (SC-08 & SC-09)
+                    theory_shift = sec_idx % 3
+                    if theory_shift == 0:
+                        pref_theory_periods = (1, 2, 3)
+                    elif theory_shift == 1:
+                        pref_theory_periods = (2, 3, 4)
+                    else:
+                        pref_theory_periods = (3, 4, 5)
+
+                    if p_num in pref_theory_periods:
+                        period_cost = -10
+                    elif p_num in (1, 2, 3, 4):
+                        period_cost = 0  # Morning core theory is preferred
                     elif p_num == 5:
                         period_cost = 5  # Pre-lunch theory is acceptable
                     elif p_num in (6, 7):
@@ -1099,9 +1132,12 @@ class CPSATSolver:
                     else:
                         period_cost = 10
                 elif sub_type == "T":
-                    if p_num in (1, 2, 6):
+                    # Stagger preferred tutorial period per section across bookends (P1, P2, P6, P4, P7)
+                    tut_stagger = [1, 2, 6, 4, 7]
+                    pref_tut_p = tut_stagger[sec_idx % len(tut_stagger)]
+                    if p_num == pref_tut_p or p_num in (1, 6):
                         period_cost = 0  # Bookends preferred for tutorials
-                    elif p_num in (3, 4, 7):
+                    elif p_num in (2, 3, 4, 7):
                         period_cost = 10
                     elif p_num == 8:
                         period_cost = 60 # Period 8 tutorial banned/penalized
@@ -1165,14 +1201,15 @@ class CPSATSolver:
 
             # SC-07: Afternoon Room Load Balancing
             if sub_type in ("P", "LAB") and p_num in (6, 7):
-                cost -= 15
+                cost -= 5
 
             # SC-09 & Section 4: Diurnal Pedagogical Shift
-            if sub_type in ("L", "LECTURE", "THEORY") and p_num in (3, 4, 5):
-                cost -= int(w_sc09 * 0.8)
-            elif sub_type in ("L", "LECTURE", "THEORY") and p_num in (6, 7, 8):
-                cost += int(w_sc09 * 0.8)
-            elif (sub_type in ("P", "LAB", "T", "TUTORIAL") or any(k in sub_code for k in ("CRT", "PROJECT", "MINOR", "HONOR"))) and p_num in (6, 7, 8):
+            if sub_type in ("L", "LECTURE", "THEORY"):
+                if p_num in (1, 2, 3, 4, 5):
+                    cost -= int(w_sc09 * 0.5)
+                elif p_num in (6, 7, 8):
+                    cost += int(w_sc09 * 0.8)
+            elif any(k in sub_code for k in ("CRT", "PROJECT", "MINOR", "HONOR")) and p_num in (6, 7, 8):
                 cost -= int(w_sc09 * 0.8)
 
             # SC-09 & Section 5.1: Junior & Contract Faculty Morning Loading Pattern
@@ -1202,7 +1239,7 @@ class CPSATSolver:
         for sec in sections:
             s_id = sec["id"]
             for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
-                for (p_start, p_end, p_hole) in ((3, 5, 4), (6, 8, 7)):
+                for (p_start, p_end, p_hole) in ((1, 3, 2), (2, 4, 3), (3, 5, 4), (6, 8, 7)):
                     t_start_id = slot_by_day_p.get((day, p_start), f"{day}_{p_start}")
                     t_end_id = slot_by_day_p.get((day, p_end), f"{day}_{p_end}")
                     t_hole_id = slot_by_day_p.get((day, p_hole), f"{day}_{p_hole}")
@@ -1214,6 +1251,18 @@ class CPSATSolver:
                         hole_active = model.new_bool_var(f"swiss_hole_{s_id}_{day}_{p_hole}")
                         model.add(hole_active >= sum(v_start_list) + sum(v_end_list) - sum(v_hole_list) - 1)
                         obj_terms.append(hole_active * w_sc11)
+
+                # Rule: First Hours (Period 1) Must NOT Be Empty on Active Days
+                # Penalize empty Period 1 whenever subsequent periods (P2..P5) are active
+                t_1_id = slot_by_day_p.get((day, 1), f"{day}_1")
+                v_p1_list = vars_by_sec_slot.get((s_id, t_1_id), [])
+                for p_other in (2, 3, 4, 5):
+                    t_other_id = slot_by_day_p.get((day, p_other), f"{day}_{p_other}")
+                    v_other_list = vars_by_sec_slot.get((s_id, t_other_id), [])
+                    if v_p1_list and v_other_list:
+                        empty_p1_var = model.new_bool_var(f"empty_first_hour_{s_id}_{day}_p{p_other}")
+                        model.add(empty_p1_var >= sum(v_other_list) - sum(v_p1_list))
+                        obj_terms.append(empty_p1_var * 350)
 
         if obj_terms:
             model.minimize(sum(obj_terms))
