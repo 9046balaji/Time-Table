@@ -534,8 +534,10 @@ class AgentService:
         session.current_step = "validate" if applied_ok else "observe"
         session.status = "active" if applied_ok else "blocked"
         session.summary = event.summary
+        clean_ctx = dict(session.context or {})
+        clean_ctx.pop("candidate_entries", None)
         session.context = {
-            **(session.context or {}),
+            **clean_ctx,
             "last_event": "REPAIR_DECISION",
             "last_decision": normalized_decision,
             "decision_rationale": payload["rationale"],

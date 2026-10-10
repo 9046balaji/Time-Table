@@ -38,11 +38,37 @@ class ToolRegistry:
             await db.flush()
             session_id = fallback_sess.id
 
+        # Safeguard: prevent multi-megabyte payloads from bloating agent_actions audit log
+        sanitized_result = result
+        try:
+            import json as _json
+            res_str = _json.dumps(result)
+            if len(res_str) > 5000:
+                if isinstance(result, dict):
+                    sanitized_result = {
+                        "status": result.get("status", "success"),
+                        "tool": tool_name,
+                        "summary": result.get("summary") or result.get("message") or "Payload truncated to preserve DB performance",
+                        "_truncated": True,
+                    }
+                    if "entries" in result and isinstance(result["entries"], list):
+                        sanitized_result["entries_count"] = len(result["entries"])
+                    if "moved_count" in result:
+                        sanitized_result["moved_count"] = result["moved_count"]
+                    if "stability_score" in result:
+                        sanitized_result["stability_score"] = result["stability_score"]
+                    if "risk_level" in result:
+                        sanitized_result["risk_level"] = result["risk_level"]
+                else:
+                    sanitized_result = {"summary": "Result payload truncated", "_truncated": True}
+        except Exception:
+            pass
+
         action = AgentAction(
             session_id=session_id,
             tool_name=tool_name,
             arguments=arguments,
-            result=result,
+            result=sanitized_result,
             status=status,
             execution_time_ms=execution_time_ms
         )
