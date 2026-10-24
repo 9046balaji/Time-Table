@@ -26,6 +26,7 @@ class DualPriceBid(BaseModel):
     dual_shadow_price: float
     effective_bid: float
     rationale: str
+    iot_telemetry_adjusted: bool = False
 
 
 class A2AProtocolEngine:
@@ -33,19 +34,31 @@ class A2AProtocolEngine:
     Standardized Agent-to-Agent (A2A) Protocol & Dual Shadow Price Clearing Engine.
     
     Standardizes inter-agent messaging according to FIPA/A2A communication envelopes
-    and clears contested university venue auctions using LP Relaxation Shadow Prices.
+    and clears contested university venue auctions using LP Relaxation Shadow Prices
+    coupled to live IoT SmartClass sensor telemetry.
     """
 
     WEEKLY_CAPACITY_HOURS = 48.0  # 6 days * 8 periods
 
     @classmethod
-    def calculate_shadow_price(cls, demand_hours: float, base_cost: float = 10.0) -> Tuple[float, float]:
+    def calculate_shadow_price(
+        cls,
+        demand_hours: float,
+        base_cost: float = 10.0,
+        iot_telemetry: Optional[Dict[str, Any]] = None
+    ) -> Tuple[float, float]:
         """
-        Calculates the LP dual shadow price representing the marginal scarcity cost of a venue.
+        Calculates the LP dual shadow price representing the marginal scarcity cost of a venue,
+        dynamically coupled to live IoT edge camera and sensor telemetry.
         
         Args:
             demand_hours: Total scheduled or requested hours for this resource across the semester
             base_cost: Nominal base cost of the venue
+            iot_telemetry: Optional sensor telemetry dict containing:
+                - 'is_ghost_booking': bool (room reserved on paper but sensor detected < 5 students)
+                - 'headcount': float (Kalman-filtered real headcount)
+                - 'capacity': int (physical seating limit)
+                - 'occupancy_ratio': float (headcount / capacity)
             
         Returns:
             Tuple of (scarcity_index, dual_shadow_price)
@@ -56,6 +69,22 @@ class A2AProtocolEngine:
             multiplier = 1.0 + (scarcity - 0.70) * 3.5
         else:
             multiplier = 1.0
+
+        # Dynamic coupling to live IoT sensor feedback
+        if iot_telemetry:
+            # Ghost Booking: scheduled on timetable but physically vacant (< 5 students)
+            if iot_telemetry.get("is_ghost_booking"):
+                # Discount shadow price by 50% to incentivize automated room reclamation
+                multiplier *= 0.50
+            elif "occupancy_ratio" in iot_telemetry:
+                occ = float(iot_telemetry["occupancy_ratio"])
+                if occ > 0.90:
+                    # Physical overcrowding detected: escalate scarcity cost by 1.8x
+                    multiplier *= 1.80
+                elif occ < 0.20:
+                    # Under-utilized physical space: discount scarcity cost
+                    multiplier *= 0.75
+
         shadow_price = round(base_cost * multiplier, 2)
         return scarcity, shadow_price
 
@@ -77,10 +106,13 @@ class A2AProtocolEngine:
         resource_id: str,
         proposed_cost: float,
         demand_hours: float,
-        rationale: str
+        rationale: str,
+        iot_telemetry: Optional[Dict[str, Any]] = None
     ) -> A2AMessageEnvelope:
-        """Constructs an A2A PROPOSE message containing the dual shadow price bid."""
-        scarcity, shadow_price = cls.calculate_shadow_price(demand_hours, base_cost=proposed_cost)
+        """Constructs an A2A PROPOSE message containing the dual shadow price bid coupled to IoT telemetry."""
+        scarcity, shadow_price = cls.calculate_shadow_price(
+            demand_hours, base_cost=proposed_cost, iot_telemetry=iot_telemetry
+        )
         effective_bid = round(proposed_cost + shadow_price, 2)
 
         bid_data = DualPriceBid(
@@ -90,7 +122,8 @@ class A2AProtocolEngine:
             scarcity_index=scarcity,
             dual_shadow_price=shadow_price,
             effective_bid=effective_bid,
-            rationale=rationale
+            rationale=rationale,
+            iot_telemetry_adjusted=bool(iot_telemetry)
         )
 
         return A2AMessageEnvelope(

@@ -1,6 +1,7 @@
 import logging
 from typing import Dict, List, Any, Optional
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -152,3 +153,33 @@ class ColMADDebateEngine:
             agent_reports=reports,
             rationale=f"Proposal rejected: Net social welfare decreased by {social_welfare_delta} points."
         )
+
+    @classmethod
+    async def execute_pareto_consensus_write(
+        cls,
+        db: AsyncSession,
+        session_id: int,
+        verdict: DebateVerdict,
+        entries: List[Dict[str, Any]],
+        version_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        Connects ColMAD Pareto Debate verdicts directly to atomic write_tools.py row locks.
+        Guarantees that only PARETO_CONSENSUS or COMPROMISE_ACCEPTED debate outcomes can mutate the database,
+        while DEADLOCK_REJECTED proposals are rejected before touching any row.
+        """
+        if verdict.verdict == "DEADLOCK_REJECTED":
+            raise ValueError(
+                f"Refusing to write schedule: ColMAD debate ended in DEADLOCK_REJECTED: {verdict.rationale}"
+            )
+
+        from app.services.write_tools import apply_timetable_change
+        reason = f"colmad_pareto_{verdict.verdict.lower()}_welfare_{verdict.social_welfare_delta:+0.1f}"
+        return await apply_timetable_change(
+            db=db,
+            session_id=session_id,
+            entries=entries,
+            version_id=version_id,
+            reason=reason
+        )
+

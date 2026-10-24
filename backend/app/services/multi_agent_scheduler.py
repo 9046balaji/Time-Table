@@ -13,11 +13,11 @@ from app.services.tool_registry import ToolRegistry
 try:
     from app.services.conflict_priority_ranker import ConflictPriorityRanker
     from app.services.agent_lns_negotiator import AgentNegotiatedLNS
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     try:
         from backend.app.services.conflict_priority_ranker import ConflictPriorityRanker
         from backend.app.services.agent_lns_negotiator import AgentNegotiatedLNS
-    except (ImportError, ModuleNotFoundError):
+    except ImportError:
         ConflictPriorityRanker = None
         AgentNegotiatedLNS = None
 
@@ -26,13 +26,13 @@ try:
     from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
     from backend.solver.csat_solver import CPSATSolver
     from backend.solver.conflict_explainer import SolverConflictExplainer
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
     from solver.conflict_checker import ConflictChecker, faculty_identity_key
     from solver.csat_solver import CPSATSolver
     try:
         from solver.conflict_explainer import SolverConflictExplainer
-    except (ImportError, ModuleNotFoundError):
+    except ImportError:
         SolverConflictExplainer = None
 
 
@@ -951,3 +951,42 @@ class MasterArbiterAgent:
             "summary": summary,
             "entries": candidate_entries
         }
+
+    def execute_got_arbitration(
+        self,
+        candidate_entries: List[Dict[str, Any]],
+        disruptions: List[Dict[str, Any]],
+        available_rooms: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """
+        Executes Graph of Thoughts (GoT) multi-branch search, aggregation, and refinement
+        to arbitrate complex multi-slot disputes across agent jurisdictions.
+        """
+        try:
+            from app.services.graph_of_thoughts_arbiter import GraphOfThoughtsArbiter
+        except ImportError:
+            from backend.app.services.graph_of_thoughts_arbiter import GraphOfThoughtsArbiter
+
+        arbiter = GraphOfThoughtsArbiter()
+        got_summary = arbiter.search_optimal_got_schedule(
+            initial_schedule=candidate_entries,
+            disruptions=disruptions,
+            available_rooms=available_rooms,
+        )
+
+        self._log_event(
+            self.AGENT_NAME,
+            "ALL",
+            "GOT_ARBITRATION_COMPLETE",
+            f"GoT explored {got_summary.total_vertices} states, {got_summary.total_edges} transitions. "
+            f"Optimal fitness: {got_summary.optimal_fitness:.1f}, Resolved: {got_summary.resolved}",
+            payload={
+                "best_vertex_id": got_summary.best_vertex_id,
+                "fitness": got_summary.optimal_fitness,
+                "resolved": got_summary.resolved,
+                "dag_path": got_summary.dag_path,
+            }
+        )
+
+        return got_summary.dict()
+
