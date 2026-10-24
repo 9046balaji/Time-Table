@@ -33,6 +33,7 @@ class RemoteLayaRouter:
         self.service_url = service_url.rstrip("/")
         self.device = "cuda"
         self.gpu_name = "GPU"
+        self.context_window = 1024
 
     def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
         import json
@@ -51,6 +52,138 @@ class RemoteLayaRouter:
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ConnectionResetError, OSError) as net_err:
             logger.warning("[RemoteLayaRouter] Microservice error (%s): %s", self.service_url, net_err)
             raise ConnectionError(f"Remote Laya GPU microservice error: {net_err}") from net_err
+
+
+class VonDecisionRouter:
+    """
+    Direct in-process System 1 Decision Engine powered by Von 1.3 (ModernBERT-large 395M).
+
+    Features:
+      - Bidirectional encoder + Option-Marker scoring head.
+      - 8,192 token context window (supports up to 64-80 candidates in a single forward pass).
+      - Zero token generation overhead (~20-35ms GPU latency on CUDA).
+      - Calibrated probability distributions over arbitrary dynamic options.
+    """
+
+    def __init__(self, checkpoint_dir: str, device: Optional[str] = None):
+        self.checkpoint_dir = os.path.abspath(checkpoint_dir)
+        os.environ["VON_CHECKPOINT_DIR"] = self.checkpoint_dir
+
+        self._ensure_modernbert_mask_adapter()
+
+        import torch
+
+        if device is None:
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        else:
+            self.device = device
+
+        if str(self.device).startswith("cuda") and torch.cuda.is_available():
+            self.gpu_name = torch.cuda.get_device_name(0)
+        else:
+            self.gpu_name = "CPU"
+
+        self.context_window = 8192
+        self.model = "von-1.3"
+
+        from von.engine import VonEngine
+
+        self._engine = VonEngine(backend_name="von-1.3", device=self.device)
+        logger.info(
+            "VonDecisionRouter initialized from %s [device=%s, gpu=%s, context=%d tokens]",
+            self.checkpoint_dir,
+            self.device,
+            self.gpu_name,
+            self.context_window,
+        )
+
+    @staticmethod
+    def _ensure_modernbert_mask_adapter() -> None:
+        """Adapts transformers ModernBertModel to accept custom 4D option attention masks."""
+        try:
+            import torch
+            from transformers.models.modernbert.modeling_modernbert import ModernBertModel
+
+            if getattr(ModernBertModel, "_von_mask_patched", False):
+                return
+            orig_update = ModernBertModel._update_attention_mask
+
+            def patched_update(self, attention_mask, output_attentions=False):
+                if isinstance(attention_mask, dict):
+                    full_mask = attention_mask.get("full_attention")
+                    sliding_mask = attention_mask.get("sliding_attention")
+                    dtype = self.dtype
+                    min_val = torch.finfo(dtype).min
+                    global_mask = torch.where(
+                        full_mask,
+                        torch.tensor(0.0, dtype=dtype, device=full_mask.device),
+                        torch.tensor(min_val, dtype=dtype, device=full_mask.device),
+                    )
+                    slide_mask = torch.where(
+                        sliding_mask,
+                        torch.tensor(0.0, dtype=dtype, device=sliding_mask.device),
+                        torch.tensor(min_val, dtype=dtype, device=sliding_mask.device),
+                    )
+                    return global_mask, slide_mask
+                return orig_update(self, attention_mask, output_attentions)
+
+            ModernBertModel._update_attention_mask = patched_update
+            ModernBertModel._von_mask_patched = True
+        except Exception as e:
+            logger.warning("Could not apply ModernBERT mask adapter: %s", e)
+
+    def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Runs non-autoregressive decision inference via local OptionMarkerModel.
+        """
+        adapted_questions = {}
+        for q_id, q_data in questions.items():
+            qd = dict(q_data)
+            if qd.get("type") == "choice" and "options" in qd and "criteria" not in qd:
+                qd["criteria"] = qd.pop("options")
+            adapted_questions[q_id] = qd
+
+        res = self._engine.evaluate(state=text, questions=adapted_questions)
+        out_answers = {}
+        for q_id, ans in res.answers.items():
+            q_def = questions.get(q_id, {})
+            q_type = q_def.get("type", "choice")
+            if q_type == "choice":
+                p = (
+                    ans.probabilities.get(ans.choice, ans.confidence)
+                    if getattr(ans, "probabilities", None)
+                    else ans.confidence
+                )
+                out_answers[q_id] = {
+                    "type": "choice",
+                    "choice": ans.choice,
+                    "probability": p,
+                    "confidence": ans.confidence,
+                    "probabilities": getattr(ans, "probabilities", {}),
+                }
+            elif q_type == "noul":
+                out_answers[q_id] = {
+                    "type": "noul",
+                    "noul": ans.noul,
+                    "probability": ans.noul,
+                    "confidence": ans.noul,
+                    "noul_raw": getattr(ans, "noul_raw", ans.noul),
+                }
+            elif q_type == "score":
+                crit = q_def.get("criteria", [])
+                score_label = ans.score
+                if isinstance(crit, list) and crit and isinstance(ans.score, (int, float)):
+                    idx = max(0, min(round(ans.score), len(crit) - 1))
+                    score_label = crit[idx]
+                out_answers[q_id] = {
+                    "type": "score",
+                    "score": score_label,
+                    "score_raw": ans.score,
+                    "confidence": ans.confidence,
+                    "probabilities": getattr(ans, "probabilities", {}),
+                }
+
+        return {"answers": out_answers, "model": res.model}
 
 
 class LayaDecisionEngine:
@@ -90,110 +223,161 @@ class LayaDecisionEngine:
 
     def _initialize_model(self) -> None:
         """
-        Initializes the Laya System 1 Decision Router.
-        Prioritizes connecting to a dedicated GPU microservice if available,
-        then attempts local weights, and falls back gracefully.
+        Initializes the System 1 Decision Router.
+
+        Selection strategy (via DECISION_ENGINE_BACKEND / LAYA_BACKEND env var):
+          0. "von": Local wfzyx/von 1.3 weights (ModernBERT-large 395M, 8192 context window).
+          1. "laya_gpu": Connects to dedicated high-throughput PyTorch GPU microservice.
+          2. "laya_local": Loads local safetensors via `laya.load(...)`.
+          3. "auto" (default):
+             - Checks for local Von 1.3 weights in models/von first (gold-standard local model).
+             - Probes dedicated GPU microservice (http://laya_gpu:8001) next.
+             - Attempts local safetensors in models/laya-typed-decisions.
+             - Falls back gracefully to deterministic rule engine if none available.
         """
         start_time = time.time()
-        
-        # 1. First probe for active GPU inference microservice
-        service_url = os.getenv("LAYA_SERVICE_URL")
-        probe_candidates = [
-            service_url,
-            "http://laya_gpu:8001",
-            "http://vfstr_laya_gpu:8001",
-            "http://host.docker.internal:8002",
-            "http://host.docker.internal:8001",
-            "http://127.0.0.1:8002",
-            "http://127.0.0.1:8001",
-        ]
-        # Deduplicate while preserving order
-        probe_urls = []
-        for u in probe_candidates:
-            if u and u not in probe_urls:
-                probe_urls.append(u)
+        backend_preference = (
+            os.getenv("DECISION_ENGINE_BACKEND") or
+            os.getenv("DECISION_MODEL_BACKEND") or
+            os.getenv("LAYA_BACKEND") or
+            "auto"
+        ).strip().lower()
 
-        for url in probe_urls:
-            if not url:
-                continue
-            try:
-                import json
-                import urllib.request
-                with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=0.8) as resp:
-                    health = json.loads(resp.read().decode("utf-8"))
-                if health.get("status") == "healthy" and health.get("ready"):
-                    self._router = RemoteLayaRouter(url)
-                    self._router.device = health.get("device", "cuda")
-                    self._router.gpu_name = health.get("gpu_name", "GPU")
+        # -------------------------------------------------------------
+        # 0. Von 1.3 Local Weights (ModernBERT-large 395M, 8192 Context Window)
+        # -------------------------------------------------------------
+        if backend_preference in ("von", "von_local", "auto"):
+            von_candidates = [
+                os.getenv("VON_MODEL_DIR"),
+                os.getenv("VON_CHECKPOINT_DIR"),
+                "/app/models/von",
+                os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../models/von")),
+                os.path.abspath(os.path.join(os.path.dirname(__file__), "../../models/von")),
+                os.path.abspath("models/von"),
+                os.path.abspath("../models/von"),
+            ]
+            von_weights_dir = next(
+                (c for c in von_candidates if c and os.path.exists(os.path.join(c, "option_marker.pt"))),
+                None
+            )
+            if von_weights_dir:
+                try:
+                    logger.info("Initializing Von 1.3 System 1 engine from %s...", von_weights_dir)
+                    router = VonDecisionRouter(checkpoint_dir=von_weights_dir)
+                    self._router = router
                     load_ms = round((time.time() - start_time) * 1000)
                     logger.info(
-                        "Laya System 1 connected to GPU microservice at %s [%s: %s] in %dms.",
-                        url, self._router.device, self._router.gpu_name, load_ms
+                        "System 1 Decision Engine loaded Von 1.3 (ModernBERT 395M) in %dms [Context: 8192, Device: %s].",
+                        load_ms, router.device
                     )
                     return
-            except Exception:
-                continue
+                except Exception as von_err:
+                    logger.warning("Failed to initialize Von 1.3 engine: %s", von_err)
+                    if backend_preference in ("von", "von_local"):
+                        raise
 
-
-        # 2. Local weight fallback
-        try:
-            # Must set USE_TF=0 before importing transformers/laya to prevent
-            # TensorFlow-Abseil runtime deadlock during model construction.
-            os.environ.setdefault("USE_TF", "0")
-
-            # Locate local weights — candidate paths
-            candidates = [
-                "/app/models/laya-typed-decisions",
-                os.path.abspath(
-                    os.path.join(
-                        os.path.dirname(__file__),
-                        "../../../models/laya-typed-decisions"
-                    )
-                ),
-                os.path.abspath(
-                    os.path.join(
-                        os.path.dirname(__file__),
-                        "../../models/laya-typed-decisions"
-                    )
-                ),
-                os.path.abspath("models/laya-typed-decisions"),
-                os.path.abspath("../models/laya-typed-decisions"),
+        # -------------------------------------------------------------
+        # 1. Remote GPU inference microservice (vfstr_laya_gpu)
+        # -------------------------------------------------------------
+        if backend_preference in ("laya_gpu", "gpu", "auto"):
+            service_url = os.getenv("LAYA_SERVICE_URL")
+            probe_candidates = [
+                service_url,
+                "http://laya_gpu:8001",
+                "http://vfstr_laya_gpu:8001",
+                "http://host.docker.internal:8002",
+                "http://host.docker.internal:8001",
+                "http://127.0.0.1:8002",
+                "http://127.0.0.1:8001",
             ]
-            local_weights_dir = next(
-                (c for c in candidates if os.path.exists(os.path.join(c, "model.safetensors"))),
-                candidates[0]
-            )
+            probe_urls = []
+            for u in probe_candidates:
+                if u and u not in probe_urls:
+                    probe_urls.append(u)
 
-            import warnings
-            warnings.filterwarnings("ignore", category=RuntimeWarning, module="laya.*")
-            import laya  # type: ignore[import]
-            device_target = os.getenv("LAYA_DEVICE", None)  # None = auto-detect (CUDA if available, else CPU)
+            for url in probe_urls:
+                if not url:
+                    continue
+                try:
+                    import json
+                    import urllib.request
+                    with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=0.8) as resp:
+                        health = json.loads(resp.read().decode("utf-8"))
+                    if health.get("status") == "healthy" and health.get("ready"):
+                        self._router = RemoteLayaRouter(url)
+                        self._router.device = health.get("device", "cuda")
+                        self._router.gpu_name = health.get("gpu_name", "GPU")
+                        load_ms = round((time.time() - start_time) * 1000)
+                        logger.info(
+                            "Laya System 1 connected to GPU microservice at %s [%s: %s] in %dms.",
+                            url, self._router.device, self._router.gpu_name, load_ms
+                        )
+                        return
+                except Exception:
+                    continue
 
-            if os.path.exists(os.path.join(local_weights_dir, "model.safetensors")):
+        # -------------------------------------------------------------
+        # 3. Local weight fallback (convaiinnovations/laya-typed-decisions)
+        # -------------------------------------------------------------
+        if backend_preference in ("laya_local", "local", "auto"):
+            try:
+                # Must set USE_TF=0 before importing transformers/laya to prevent
+                # TensorFlow-Abseil runtime deadlock during model construction.
+                os.environ.setdefault("USE_TF", "0")
+
+                # Locate local weights — candidate paths
+                candidates = [
+                    "/app/models/laya-typed-decisions",
+                    os.path.abspath(
+                        os.path.join(
+                            os.path.dirname(__file__),
+                            "../../../models/laya-typed-decisions"
+                        )
+                    ),
+                    os.path.abspath(
+                        os.path.join(
+                            os.path.dirname(__file__),
+                            "../../models/laya-typed-decisions"
+                        )
+                    ),
+                    os.path.abspath("models/laya-typed-decisions"),
+                    os.path.abspath("../models/laya-typed-decisions"),
+                ]
+                local_weights_dir = next(
+                    (c for c in candidates if os.path.exists(os.path.join(c, "model.safetensors"))),
+                    candidates[0]
+                )
+
+                import warnings
+                warnings.filterwarnings("ignore", category=RuntimeWarning, module="laya.*")
+                import laya  # type: ignore[import]
+                device_target = os.getenv("LAYA_DEVICE", None)  # None = auto-detect (CUDA if available, else CPU)
+
+                if os.path.exists(os.path.join(local_weights_dir, "model.safetensors")):
+                    logger.info(
+                        "Laya: Loading from local weights at %s (target device: %s)…", local_weights_dir, device_target or "auto"
+                    )
+                    self._router = laya.load(local_weights_dir, device=device_target)
+                else:
+                    logger.warning(
+                        "Laya: Local weights not found at %s. "
+                        "Attempting HuggingFace download…",
+                        local_weights_dir,
+                    )
+                    self._router = laya.load("convaiinnovations/laya-typed-decisions", device=device_target)
+
+                load_ms = round((time.time() - start_time) * 1000)
+                active_dev = getattr(self._router, "device", "unknown")
                 logger.info(
-                    "Laya: Loading from local weights at %s (target device: %s)…", local_weights_dir, device_target or "auto"
+                    "Laya System 1 Decision Model initialized on device [%s] in %dms.", active_dev, load_ms
                 )
-                self._router = laya.load(local_weights_dir, device=device_target)
-            else:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning(
-                    "Laya: Local weights not found at %s. "
-                    "Attempting HuggingFace download…",
-                    local_weights_dir,
+                    "Laya: Failed to load model (%s). "
+                    "All methods will use deterministic heuristic fallbacks.",
+                    exc,
                 )
-                self._router = laya.load("convaiinnovations/laya-typed-decisions", device=device_target)
-
-            load_ms = round((time.time() - start_time) * 1000)
-            active_dev = getattr(self._router, "device", "unknown")
-            logger.info(
-                "Laya System 1 Decision Model initialized on device [%s] in %dms.", active_dev, load_ms
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "Laya: Failed to load model (%s). "
-                "All methods will use deterministic heuristic fallbacks.",
-                exc,
-            )
-            self._router = None
+                self._router = None
 
     @property
     def is_available(self) -> bool:
@@ -422,8 +606,14 @@ class LayaDecisionEngine:
                 "rationale": "Top AICTE-ranked candidate selected by mathematical scoring.",
             }
 
-        # Cap at 16 candidates (head_max_len budget rule)
-        top_candidates = candidates[:16]
+        # Determine candidate budget based on active router capacity:
+        # Von 1.3 Option-Marker head supports 8,192-token context window (up to 64-80 options in 1 pass).
+        # Legacy Laya 421M is bounded by 256-token head budget (16 options, 60 chars).
+        is_extended_router = isinstance(self._router, VonDecisionRouter) or getattr(self._router, "context_window", 1024) > 1024
+        max_candidates = 64 if is_extended_router else 16
+        max_desc_len = 140 if is_extended_router else 60
+
+        top_candidates = candidates[:max_candidates]
         candidate_options: Dict[str, str] = {}
         id_map: Dict[str, Any] = {}
         for c in top_candidates:
@@ -433,7 +623,7 @@ class LayaDecisionEngine:
                 f"{c.get('name', 'Unknown')} ({c.get('designation', 'Asst Prof')}): "
                 f"{c.get('current_weekly_hours', 0)}h load"
             )
-            candidate_options[k] = desc[:60]  # Enforce 60-char truncation
+            candidate_options[k] = desc[:max_desc_len]
             id_map[k] = fac_id
 
         state = (

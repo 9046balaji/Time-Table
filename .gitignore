@@ -20,6 +20,8 @@ var/
 .installed.cfg
 *.egg
 .pytest_cache/
+database
+backend/data
 .coverage
 htmlcov/
 .mypy_cache/

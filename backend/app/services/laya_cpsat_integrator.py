@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 
 try:
     from backend.solver.constraints import ConstraintRules
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
 
 logger = logging.getLogger(__name__)
@@ -282,14 +282,21 @@ class LayaCPSATIntegrator:
 
         if laya_router:
             try:
-                # Cap at 16 candidates per head_max_len: 256 token rule
-                candidates = hard_vetoes[:16]
+                # Dynamic candidate capacity: 64 for extended routers (e.g. Von 1.3 with 8,192 context), 16 for legacy Laya
+                is_extended = getattr(laya_router, "context_window", 1024) > 1024
+                inner = getattr(laya_router, "_router", None)
+                if inner and getattr(inner, "context_window", 1024) > 1024:
+                    is_extended = True
+
+                max_vetoes = 64 if is_extended else 16
+                max_desc_len = 120 if is_extended else 60
+
+                candidates = hard_vetoes[:max_vetoes]
                 criteria: Dict[str, str] = {}
                 for i, veto in enumerate(candidates):
                     rule_id = getattr(veto, "rule_id", "") or str(i)
                     msg = getattr(veto, "message", "") or str(veto)
-                    # Truncate description to 60 chars (head budget accuracy rule)
-                    desc = f"{rule_id}: {msg}"[:60]
+                    desc = f"{rule_id}: {msg}"[:max_desc_len]
                     criteria[f"VETO_{i}"] = desc
 
                 questions: Dict[str, Any] = {
