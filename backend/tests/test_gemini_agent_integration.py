@@ -1,0 +1,175 @@
+"""
+Comprehensive Integration Test Suite for Google Gemini System 2 Cognitive Engine
+and Multi-Agent Timetable Scheduling Architecture.
+"""
+
+import os
+import sys
+import pytest
+import asyncio
+from typing import Dict, Any, List
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from app.services.gemini_service import gemini_system2, GeminiSystem2Service
+from app.services.react_solver_agent import ReActTimetableAgent
+from app.services.graph_of_thoughts_arbiter import GraphOfThoughtsArbiter
+from app.services.enhanced_agent_service import EnhancedAgentService, AgentWorkflowState
+from backend.solver.conflict_checker import ConflictChecker
+from backend.solver.csat_solver import CPSATSolver
+
+
+@pytest.mark.asyncio
+async def test_gemini_system2_live_connection():
+    """Verify live Gemini System 2 API connectivity, model response, and telemetry recording."""
+    assert gemini_system2.is_available is True
+    
+    res = {}
+    for _ in range(3):
+        res = await gemini_system2.generate_content(
+            prompt="Reply with the single word: CONFIRMED",
+            temperature=0.1
+        )
+        if res.get("status") == "SUCCESS":
+            break
+        await asyncio.sleep(1)
+
+    assert res.get("status") == "SUCCESS", f"Gemini connection failed: {res.get('error')}"
+    assert "text" in res
+    assert "CONFIRMED" in res["text"].upper()
+    assert res["latency_ms"] > 0
+    assert res["tokens"] > 0
+
+    from app.services.telemetry_service import agent_runtime_counters
+    assert agent_runtime_counters.gemini_tokens_burned_session > 0
+
+
+@pytest.mark.asyncio
+async def test_gemini_reason_disruption_room_clash():
+    """Verify Gemini cognitive parse of a timetable room double-booking incident."""
+    command = "Emergency in NB-604: Both II-AIML-A and II-AIML-B are scheduled at Monday Period 3"
+    reasoning = await gemini_system2.reason_disruption(command)
+
+    assert "root_cause" in reasoning
+    assert "action_type" in reasoning
+    assert reasoning.get("confidence", 0) > 0.6
+    # Ensure constraint identification recognizes room exclusivity
+    codes = reasoning.get("constraint_codes", [])
+    assert any("HC-01" in str(c).upper() or "ROOM" in str(c).upper() for c in codes) or "RELOCATE" in reasoning.get("action_type", "")
+
+
+@pytest.mark.asyncio
+async def test_gemini_react_agent_end_to_end_room_repair():
+    """Verify ReAct agent augmented with Gemini System 2 solves room collisions to 0 clashes."""
+    clashing_schedule = [
+        {"id": "slot_1", "day": "MON", "period": 3, "room": "NB-604", "section": "II AIML-A", "subject": "DS", "faculty": "Dr. Rao", "enrollment": 60, "is_lab": False},
+        {"id": "slot_2", "day": "MON", "period": 3, "room": "NB-604", "section": "II AIML-B", "subject": "AI", "faculty": "Dr. Reddy", "enrollment": 60, "is_lab": False},
+        {"id": "slot_3", "day": "MON", "period": 4, "room": "NB-605", "section": "II AIML-A", "subject": "WT", "faculty": "Dr. Anita", "enrollment": 60, "is_lab": False},
+    ]
+
+    available_rooms = [
+        {"code": "NB-604", "capacity": 70, "room_type": "CLASSROOM"},
+        {"code": "NB-605", "capacity": 70, "room_type": "CLASSROOM"},
+        {"code": "NB-606", "capacity": 70, "room_type": "CLASSROOM"},
+    ]
+
+    agent = ReActTimetableAgent()
+    trace = await agent.solve_disrupted_schedule_async(
+        disrupted_slot=clashing_schedule[1],
+        current_schedule=clashing_schedule,
+        available_rooms=available_rooms,
+        max_steps=4,
+        use_gemini=True
+    )
+
+    assert trace.status == "RESOLVED"
+    assert trace.final_violations == 0
+
+    # Mathematical integrity check via ConflictChecker
+    checker = ConflictChecker()
+    report = checker.detect(trace.repaired_entries)
+    assert report.total_hard_violations == 0
+
+
+@pytest.mark.asyncio
+async def test_gemini_got_arbitration_integration():
+    """Verify Graph of Thoughts Arbiter with asynchronous Gemini System 2 guidance."""
+    arbiter = GraphOfThoughtsArbiter()
+    
+    clashing_schedule = [
+        {"id": "c1", "day": "TUE", "period": 2, "room": "NB-601", "section": "II AIML-A", "subject": "DS", "faculty": "Dr. Rao", "enrollment": 60, "is_lab": False},
+        {"id": "c2", "day": "TUE", "period": 2, "room": "NB-601", "section": "II AIML-B", "subject": "AI", "faculty": "Dr. Suresh", "enrollment": 60, "is_lab": False},
+    ]
+
+    available_rooms = [
+        {"code": "NB-601", "capacity": 70, "room_type": "CLASSROOM"},
+        {"code": "NB-602", "capacity": 70, "room_type": "CLASSROOM"},
+        {"code": "NB-603", "capacity": 70, "room_type": "CLASSROOM"},
+    ]
+
+    summary = await arbiter.execute_got_pipeline_async(
+        initial_schedule=clashing_schedule,
+        disruptions=[clashing_schedule[1]],
+        available_rooms=available_rooms,
+        use_gemini_guidance=True
+    )
+
+    assert summary.resolved is True
+    assert summary.hard_violations == 0
+    assert len(summary.dag_path) >= 2
+
+
+@pytest.mark.asyncio
+async def test_full_agent_timetable_creation_with_gemini_audit():
+    """
+    Test full end-to-end timetable creation lifecycle:
+    Multi-Agent peer audit + Gemini System 2 clash analysis + CP-SAT deterministic solving.
+    """
+    # 1. Candidate initial schedule with an intentional physical clash
+    raw_schedule = [
+        {"id": "e1", "day": "WED", "period": 3, "room": "NB-601", "section": "II AIML-A", "subject": "DS", "faculty": "Dr. Rao", "enrollment": 50, "is_lab": False},
+        {"id": "e2", "day": "WED", "period": 3, "room": "NB-601", "section": "II AIML-C", "subject": "DMS", "faculty": "Dr. Sharma", "enrollment": 50, "is_lab": False},
+        {"id": "e3", "day": "WED", "period": 4, "room": "NB-602", "section": "II AIML-A", "subject": "AI", "faculty": "Dr. Suresh", "enrollment": 50, "is_lab": False},
+    ]
+
+    checker = ConflictChecker()
+    initial_report = checker.detect(raw_schedule)
+    assert initial_report.total_hard_violations > 0  # e1 and e2 clash in NB-601
+
+    # 2. Invoke Gemini System 2 for cognitive clash audit
+    gemini_audit = await gemini_system2.audit_schedule_clashes(
+        conflicts=[{"room": "NB-601", "day": "WED", "period": 3, "sections": ["II AIML-A", "II AIML-C"]}]
+    )
+    assert "clash_summary" in gemini_audit or "highest_severity_clashes" in gemini_audit
+
+    # 3. EnhancedAgentService LangGraph cognitive parse
+    state = AgentWorkflowState(
+        session_id="session-gemini-test-1",
+        user_intent="Resolve room collision in NB-601 between II AIML-A and II AIML-C on Wednesday Period 3"
+    )
+    parsed = await EnhancedAgentService._cognitive_parse_node(state)
+    assert parsed["parsed_action"]["type"] is not None
+
+    # 4. Deterministic CP-SAT interval repair
+    available_rooms = [
+        {"id": 1, "code": "NB-601", "room_type": "classroom"},
+        {"id": 2, "code": "NB-602", "room_type": "classroom"},
+        {"id": 3, "code": "NB-603", "room_type": "classroom"},
+    ]
+
+    repair_res = CPSATSolver.solve_lns_repair(
+        current_entries=raw_schedule,
+        unfrozen_slot_ids={"e2"},
+        available_rooms=available_rooms,
+        timeout_seconds=4.0
+    )
+
+    assert repair_res["status"] in ("OPTIMAL", "FEASIBLE")
+    final_schedule = repair_res["entries"]
+
+    # 5. Verify Zero Hard Violations Gate
+    final_report = checker.detect(final_schedule)
+    assert final_report.total_hard_violations == 0
+    assert final_report.physical_room_clashes == 0
+    assert final_report.faculty_clashes == 0

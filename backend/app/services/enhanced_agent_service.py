@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 try:
     from langgraph.graph import StateGraph, END
     LANGGRAPH_AVAILABLE = True
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     LANGGRAPH_AVAILABLE = False
     StateGraph = None
     END = None
@@ -74,7 +74,24 @@ class EnhancedAgentService:
         except Exception as e:
             logger.debug(f"Laya engine bypass: {e}")
 
-        # Tier 3 System 2 Fallback
+        # Tier 3 System 2 Fallback with Gemini
+        try:
+            from app.services.gemini_service import gemini_system2
+            if gemini_system2.is_available:
+                gemini_res = await gemini_system2.reason_disruption(intent)
+                return {
+                    "parsed_action": {
+                        "type": gemini_res.get("action_type", "RELOCATE_OR_REPAIR"),
+                        "target_entity": gemini_res.get("target_entity", "GENERAL"),
+                        "constraint_codes": gemini_res.get("constraint_codes", ["HC-01"]),
+                        "reasoning": gemini_res.get("reasoning", ""),
+                        "confidence": gemini_res.get("confidence", 0.85),
+                        "engine": f"gemini_system_2 ({gemini_res.get('model', 'gemini-3.5-flash')})"
+                    }
+                }
+        except Exception as e:
+            logger.debug(f"Gemini System 2 fallback error: {e}")
+
         return {
             "parsed_action": {
                 "type": "RELOCATE_OR_REPAIR",

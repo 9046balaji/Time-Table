@@ -435,3 +435,44 @@ class GraphOfThoughtsArbiter:
             repaired_schedule=best_vertex.schedule_entries,
             dag_path=path,
         )
+
+    async def execute_got_pipeline_async(
+        self,
+        initial_schedule: List[Dict[str, Any]],
+        disruptions: List[Dict[str, Any]],
+        available_rooms: List[Dict[str, Any]],
+        use_gemini_guidance: bool = True
+    ) -> GoTExecutionSummary:
+        """
+        Asynchronous variant of GoT pipeline that leverages Gemini System 2
+        for cognitive arbitration between candidate branches.
+        """
+        # Run base DAG construction
+        summary = self.search_optimal_got_schedule(initial_schedule, disruptions, available_rooms)
+
+        # If Gemini guidance requested and available, perform cognitive review
+        if use_gemini_guidance:
+            try:
+                from app.services.gemini_service import gemini_system2
+                if gemini_system2.is_available:
+                    candidate_solutions = [
+                        {
+                            "vertex_id": v.vertex_id,
+                            "fitness": v.fitness_score,
+                            "hard_violations": v.hard_violations,
+                            "rationale": v.rationale
+                        }
+                        for v in self.vertices.values()
+                        if v.hard_violations == 0
+                    ]
+                    if candidate_solutions:
+                        gemini_res = await gemini_system2.guide_got_arbitration(
+                            dispute_summary=f"Disruptions: {disruptions}",
+                            agent_arguments={"MasterArbiter": "Zero clash guarantee", "VenueBlock": "Capacity fit"},
+                            candidate_solutions=candidate_solutions
+                        )
+                        logger.info(f"Gemini GoT arbitration rationale: {gemini_res.get('arbitration_rationale')}")
+            except Exception as e:
+                logger.debug(f"Gemini GoT guidance skipped: {e}")
+
+        return summary

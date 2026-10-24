@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     SOLVER_MAX_WORKERS: int = 8
     MAX_UPLOAD_SIZE_BYTES: int = 15 * 1024 * 1024  # 15 MB Max Payload Capping
 
+    # Google Gemini System 2 LLM Integration
+    GEMINI_API_KEY: Optional[str] = None
+    GEMINI_MODEL: str = "gemini-3.5-flash"
+
     # Production CORS Whitelist
     ALLOWED_ORIGINS: list[str] = [
         "http://localhost",

@@ -74,9 +74,13 @@ class VonDecisionRouter:
         import torch
 
         if device is None:
-            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+            device_env = os.getenv("VON_DEVICE") or os.getenv("LAYA_DEVICE")
+            if device_env:
+                self.device = device_env.strip().lower()
+            else:
+                self.device = "cuda" if torch.cuda.is_available() else "cpu"
         else:
-            self.device = device
+            self.device = device.strip().lower()
 
         if str(self.device).startswith("cuda") and torch.cuda.is_available():
             self.gpu_name = torch.cuda.get_device_name(0)
@@ -263,7 +267,8 @@ class LayaDecisionEngine:
             if von_weights_dir:
                 try:
                     logger.info("Initializing Von 1.3 System 1 engine from %s...", von_weights_dir)
-                    router = VonDecisionRouter(checkpoint_dir=von_weights_dir)
+                    device_target = os.getenv("VON_DEVICE") or os.getenv("LAYA_DEVICE")
+                    router = VonDecisionRouter(checkpoint_dir=von_weights_dir, device=device_target)
                     self._router = router
                     load_ms = round((time.time() - start_time) * 1000)
                     logger.info(
@@ -459,12 +464,18 @@ class LayaDecisionEngine:
                 "Laya classify_intent: %s (conf=%.2f, urgency=%s) in %.1fms",
                 action, confidence, urgency, elapsed_ms,
             )
+            engine_name = "laya_system_1"
+            if getattr(self._router, "model", None) == "von-1.3":
+                engine_name = f"von_1.3 ({getattr(self._router, 'device', 'cuda')})"
+            elif hasattr(self._router, "device"):
+                engine_name = f"laya_system_1 ({getattr(self._router, 'device', 'cpu')})"
+
             out = {
                 "action": action,
                 "confidence": float(confidence),
                 "urgency": urgency,
                 "latency_ms": elapsed_ms,
-                "engine": "laya_system_1",
+                "engine": engine_name,
             }
             if len(self._intent_cache) < self._MAX_CACHE_SIZE:
                 self._intent_cache[cache_key] = out

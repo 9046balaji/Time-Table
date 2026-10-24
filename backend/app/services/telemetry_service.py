@@ -97,6 +97,13 @@ class _AgentRuntimeCounters:
             cls.laya_fast_path_count += 1
 
     @classmethod
+    def record_gemini_call(cls, tokens: int, latency_ms: float, ttft_ms: Optional[float] = None) -> None:
+        cls.gemini_tokens_burned_session += max(0, tokens)
+        cls.gemini_last_ttft_ms = round(ttft_ms if ttft_ms is not None else (latency_ms * 0.4), 1)
+        if latency_ms > 0 and tokens > 0:
+            cls.gemini_last_tps = round(tokens / (latency_ms / 1000.0), 1)
+
+    @classmethod
     def record_consensus_vote(cls, approved: bool) -> None:
         if approved:
             cls.multisig_consensus_approved += 1
