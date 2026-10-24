@@ -60,7 +60,6 @@ services:
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
       SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
-      CLEF_SERVICE_URL: ${CLEF_SERVICE_URL:-https://unilludedly-pipier-paola.ngrok-free.dev}
     depends_on:
       postgres:
         condition: service_healthy
@@ -97,7 +96,6 @@ services:
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
       SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
-      CLEF_SERVICE_URL: ${CLEF_SERVICE_URL:-https://unilludedly-pipier-paola.ngrok-free.dev}
     depends_on:
       postgres:
         condition: service_healthy
