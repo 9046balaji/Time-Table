@@ -67,9 +67,13 @@ class AgentService:
         from backend.solver.conflict_checker import faculty_identity_key
 
         raw = (command_text or "").strip()
-        text = raw.lower()
         if not raw:
             raise ValueError("Empty command")
+
+        # --- Adversarial Prompt Injection Firewall ---
+        from app.services.prompt_sanitizer import PromptSecuritySanitizer
+        raw = PromptSecuritySanitizer.assert_safe_command(raw)
+        text = raw.lower()
 
         # --- Laya System 1: Semantic Intent Classification (~33ms) ---
         laya_action: str = ""

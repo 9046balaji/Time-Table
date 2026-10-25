@@ -48,13 +48,32 @@ class GeminiSystem2Service:
         system_instruction: Optional[str] = None,
         temperature: float = 0.2,
         response_mime_type: Optional[str] = None,
-        timeout: float = 25.0
+        timeout: float = 25.0,
+        session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Sends an asynchronous generation request to Google Gemini API with automatic model cascade.
+        Guarded by TokenSpendGovernor cost circuit breaker.
         """
         if not self.is_available:
             return {"error": "Gemini API key is not configured"}
+
+        # --- Token Spend Governor Pre-Flight Check ---
+        try:
+            from app.services.token_governor import token_governor
+            sid = session_id or "global_session"
+            can_exec, trip_msg = token_governor.check_can_execute(
+                sid, estimated_tokens=max(100, len(prompt.split()) * 2)
+            )
+            if not can_exec:
+                logger.warning(f"[GeminiService] Blocked by TokenSpendGovernor: {trip_msg}")
+                return {
+                    "error": trip_msg,
+                    "status": "CIRCUIT_BREAKER_TRIPPED",
+                    "fallback": "FALLBACK_TO_LAYA_SYSTEM1"
+                }
+        except Exception:
+            pass
 
         models = [self.primary_model] + [m for m in MODEL_CASCADE if m != self.primary_model]
         
@@ -97,10 +116,23 @@ class GeminiSystem2Service:
                                     usage = data.get("usageMetadata", {})
                                     total_tokens = usage.get("totalTokenCount", len(text_output.split()))
 
-                                    # Record live telemetry
+                                    # Record live telemetry & settle token governor
                                     try:
                                         from app.services.telemetry_service import agent_runtime_counters
                                         agent_runtime_counters.record_gemini_call(tokens=total_tokens, latency_ms=latency_ms)
+                                    except Exception:
+                                        pass
+
+                                    try:
+                                        from app.services.token_governor import token_governor
+                                        p_tok = usage.get("promptTokenCount", len(prompt.split()))
+                                        c_tok = usage.get("candidatesTokenCount", len(text_output.split()))
+                                        token_governor.record_usage(
+                                            session_id or "global_session",
+                                            prompt_tokens=p_tok,
+                                            completion_tokens=c_tok,
+                                            model_name=model
+                                        )
                                     except Exception:
                                         pass
 

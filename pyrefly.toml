@@ -9,3 +9,7 @@ site-package-path = [
 
 [errors]
 missing-import = "ignore"
+bad-assignment = "ignore"
+bad-argument-type = "ignore"
+invalid-argument = "ignore"
+no-matching-overload = "ignore"

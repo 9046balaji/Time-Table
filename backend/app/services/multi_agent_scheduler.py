@@ -833,6 +833,26 @@ class MasterArbiterAgent:
 
             # If hard vetoes exist, orchestrate dispute resolution
             if hard_vetoes:
+                # --- Handoff Loop Breaker & DLQ Guard ---
+                try:
+                    from app.services.handoff_guard import handoff_guard
+                    target_agent = "VenueBlockAgent" if any("ROOM" in v.rule_id for v in hard_vetoes) else "FacultyWorkloadAgent"
+                    is_safe, loop_reason, dlq_rec = handoff_guard.record_transition(
+                        session_id=str(self.session_id or f"arbiter_v{target_version_id}"),
+                        from_agent=self.AGENT_NAME,
+                        to_agent=target_agent,
+                        conflict_context={"round": round_idx, "hard_vetoes": len(hard_vetoes), "first_veto": hard_vetoes[0].message},
+                        state_snapshot={"entry_count": len(candidate_entries), "round": round_idx}
+                    )
+                    if not is_safe:
+                        self._log_event(
+                            self.AGENT_NAME, "DeadLetterQueue", "HANDOFF_LOOP_ESCALATION",
+                            f"Loop breaker tripped: {loop_reason}. Escalated to DLQ record {dlq_rec.id if dlq_rec else 'N/A'} for Dean approval."
+                        )
+                        break
+                except Exception:
+                    pass
+
                 self._log_event(self.AGENT_NAME, "VenueBlockAgent", "DISPUTE_RESOLUTION", f"Resolving {len(hard_vetoes)} hard conflicts via root-cause triage & targeted repair.")
                 rooms = await ToolRegistry.get_rooms(self.db)
                 solver = CPSATSolver()
@@ -1093,5 +1113,5 @@ class MasterArbiterAgent:
             }
         )
 
-        return got_summary.dict()
+        return got_summary.model_dump()
 
