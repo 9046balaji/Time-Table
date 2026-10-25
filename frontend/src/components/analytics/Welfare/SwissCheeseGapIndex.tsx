@@ -31,7 +31,7 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-              Student "Swiss-Cheese" Idle Gap Index (SC-11)
+              Student &ldquo;Swiss-Cheese&rdquo; Idle Gap Index (SC-11)
             </h3>
             <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800/80 flex items-center gap-1">
               <CheckCircle2 className="w-3 h-3" />

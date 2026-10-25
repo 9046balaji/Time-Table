@@ -273,17 +273,19 @@ async def apply_timetable_change(
         if risk.get("requires_human"):
             # Persist as ApprovalRequest instead of committing immediately
             try:
-                from app.models.agent import AgentAction
-                approval = AgentAction(
+                from app.models.agent import ApprovalRequest
+                approval = ApprovalRequest(
                     session_id=session_id,
-                    action_type="apply_timetable_change",
-                    status="PENDING",
-                    requires_human=True,
-                    proposed_payload={"version_id": version_id, "reason": reason, "risk": risk},
+                    risk_level=str(risk.get("risk_level") or "medium"),
+                    status="pending_approval",
+                    rationale=f"Automated repair requires operator sign-off: {risk.get('disruption_score', 'moderate disruption')}",
+                    payload={"version_id": version_id, "reason": reason, "risk": risk},
                 )
                 db.add(approval)
                 await db.commit()
-            except Exception:
+            except Exception as _appr_err:
+                import logging as _log
+                _log.getLogger(__name__).warning("Failed to persist ApprovalRequest: %s", _appr_err)
                 await db.rollback()
             return {
                 "status": "held_for_dean_approval",
@@ -519,10 +521,10 @@ async def assign_faculty_to_entry(
         await db.execute(select(Faculty).where(Faculty.id.in_(faculty_ids)))
     ).scalars().all()
     if len(faculty_rows) != len(set(faculty_ids)):
-        missing = sorted(set(faculty_ids) - {f.id for f in faculty_rows})
+        missing = sorted(set(faculty_ids) - {int(f.id) for f in faculty_rows})
         raise ValueError(f"Unknown faculty id(s): {missing}")
 
-    names_by_id = {f.id: f.name for f in faculty_rows}
+    names_by_id: Dict[int, str] = {int(f.id): str(f.name) for f in faculty_rows}
     ordered_names = [names_by_id[fid] for fid in faculty_ids]
 
     current = await TimetableService.get_version_timetable(
@@ -618,9 +620,9 @@ async def create_timetable_entry(
             await db.execute(select(Faculty).where(Faculty.id.in_(faculty_ids)))
         ).scalars().all()
         if len(faculty_rows) != len(set(faculty_ids)):
-            missing = sorted(set(faculty_ids) - {f.id for f in faculty_rows})
+            missing = sorted(set(faculty_ids) - {int(f.id) for f in faculty_rows})
             raise ValueError(f"Unknown faculty id(s): {missing}")
-        names_by_id = {f.id: f.name for f in faculty_rows}
+        names_by_id: Dict[int, str] = {int(f.id): str(f.name) for f in faculty_rows}
         faculty_names = [names_by_id[fid] for fid in faculty_ids]
 
     current = await TimetableService.get_version_timetable(

@@ -72,13 +72,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
   const [sortField, setSortField] = useState<SortField>('slot');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
 
-  if (!repairedEntries || repairedEntries.length === 0) {
-    return null;
-  }
-
   const origMap = useMemo(() => {
     const map = new Map<string, TimetableSlot>();
-    originalEntries.forEach((e) => {
+    (originalEntries || []).forEach((e) => {
       if (e.id) map.set(String(e.id), e);
       map.set(`${e.section}_${e.day}_${e.period}`, e);
     });
@@ -87,7 +83,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
   const origSecSubjMap = useMemo(() => {
     const map = new Map<string, TimetableSlot[]>();
-    originalEntries.forEach((e) => {
+    (originalEntries || []).forEach((e) => {
       const subKey = `${e.section}_${e.subject}`;
       if (!map.has(subKey)) {
         map.set(subKey, []);
@@ -103,6 +99,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
   };
 
   const changedSlots = useMemo(() => {
+    if (!repairedEntries || repairedEntries.length === 0) return [];
     const usedOrigSlots = new Set<string>();
 
     return repairedEntries.filter((rep) => {
@@ -128,10 +125,11 @@ export const DiffView: React.FC<DiffViewProps> = ({
   const effectiveMovedCount = movedCount > 0 ? movedCount : changedSlots.length;
 
   const sortedDisplacedSections = useMemo(() => {
-    return [...displacedSections].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return [...(displacedSections || [])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }, [displacedSections]);
 
   const filteredSlots = useMemo(() => {
+    if (!repairedEntries || repairedEntries.length === 0) return [];
     const base = showOnlyChanges
       ? changedSlots.length > 0
         ? changedSlots
@@ -220,6 +218,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
       <ArrowDown className="w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400 ml-1 inline" />
     );
   };
+
+  if (!repairedEntries || repairedEntries.length === 0) {
+    return null;
+  }
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs space-y-2.5">

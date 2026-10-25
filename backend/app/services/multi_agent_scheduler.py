@@ -116,27 +116,30 @@ class SectionCurriculumAgent:
     @classmethod
     def audit(cls, slots: List[Dict[str, Any]]) -> List[AgentCritique]:
         critiques = []
-        quotas = ConstraintRules.validate_section_weekly_quotas(slots)
-        if not quotas["is_compliant"]:
-            for sec, dev in quotas["deviations"].items():
-                critiques.append(AgentCritique(
-                    agent_name=cls.AGENT_NAME,
-                    rule_id="SECTION_QUOTA",
-                    severity="HARD_VETO" if abs(dev["diff"]) >= 5 else "SOFT_PENALTY",
-                    message=f"Section {sec} has {dev['actual']} teaching slots (Expected: {dev['expected']}, deviation: {dev['diff']}).",
-                    suggested_action="Adjust slots to match official academic curriculum requirements."
-                ))
+        # Macro weekly section quota and library allocation audits apply to full schedules (>= 20 slots),
+        # not localized disruption or repair candidate slices.
+        if len(slots) >= 20:
+            quotas = ConstraintRules.validate_section_weekly_quotas(slots)
+            if not quotas["is_compliant"]:
+                for sec, dev in quotas["deviations"].items():
+                    critiques.append(AgentCritique(
+                        agent_name=cls.AGENT_NAME,
+                        rule_id="SECTION_QUOTA",
+                        severity="HARD_VETO" if abs(dev["diff"]) >= 5 else "SOFT_PENALTY",
+                        message=f"Section {sec} has {dev['actual']} teaching slots (Expected: {dev['expected']}, deviation: {dev['diff']}).",
+                        suggested_action="Adjust slots to match official academic curriculum requirements."
+                    ))
 
-        lib_report = ConstraintRules.validate_library_allocation(slots)
-        if not lib_report["is_valid"]:
-            for viol in lib_report["violations"]:
-                critiques.append(AgentCritique(
-                    agent_name=cls.AGENT_NAME,
-                    rule_id="LIBRARY_RULE",
-                    severity="HARD_VETO",
-                    message=viol,
-                    suggested_action="Enforce exactly 1 Library hour for 2nd Year, 0 for 3rd/4th Year."
-                ))
+            lib_report = ConstraintRules.validate_library_allocation(slots)
+            if not lib_report["is_valid"]:
+                for viol in lib_report["violations"]:
+                    critiques.append(AgentCritique(
+                        agent_name=cls.AGENT_NAME,
+                        rule_id="LIBRARY_RULE",
+                        severity="HARD_VETO",
+                        message=viol,
+                        suggested_action="Enforce exactly 1 Library hour for 2nd Year, 0 for 3rd/4th Year."
+                    ))
 
         for s in slots:
             day = str(s.get("day", "")).upper()
