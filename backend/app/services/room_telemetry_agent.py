@@ -1,5 +1,7 @@
 import time
-from typing import List, Dict, Any, Optional, Tuple
+import asyncio
+import inspect
+from typing import List, Dict, Any, Optional, Tuple, Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -8,7 +10,7 @@ from app.services.timetable_service import TimetableService
 from app.services.tool_registry import ToolRegistry
 try:
     from backend.solver.constraints import ConstraintRules
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
 
 
@@ -61,6 +63,18 @@ class RoomTelemetryAgent:
     AGENT_NAME = "RoomTelemetryAgent"
     _in_memory_telemetry: Dict[str, Dict[str, Any]] = {}
     _kalman_filters: Dict[str, DiscreteKalmanFilter1D] = {}
+    _reclaim_listeners: List[Callable[[Dict[str, Any]], Any]] = []
+
+    @classmethod
+    def register_reclaim_listener(cls, listener: Callable[[Dict[str, Any]], Any]) -> None:
+        """Registers a callback or hook for automated ghost room reclamation events."""
+        if listener not in cls._reclaim_listeners:
+            cls._reclaim_listeners.append(listener)
+
+    @classmethod
+    def clear_reclaim_listeners(cls) -> None:
+        """Clears all registered reclaim listeners."""
+        cls._reclaim_listeners.clear()
 
     @classmethod
     def record_sensor_telemetry(
@@ -287,6 +301,24 @@ class RoomTelemetryAgent:
         )
         db.add(action)
         await db.commit()
+
+        # Dispatch automated event notification to registered scheduler/workflow listeners
+        reclaim_payload = {
+            "room_code": norm_room,
+            "day": day,
+            "period": period,
+            "purpose": purpose,
+            "session_id": session_id,
+            "reclaimed_at": time.time()
+        }
+        for listener in list(cls._reclaim_listeners):
+            try:
+                if inspect.iscoroutinefunction(listener):
+                    asyncio.create_task(listener(reclaim_payload))
+                elif callable(listener):
+                    listener(reclaim_payload)
+            except Exception:
+                pass
 
         return {
             "status": "RECLAIMED",

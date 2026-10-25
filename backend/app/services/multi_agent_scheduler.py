@@ -1,10 +1,30 @@
 import time
 import re
 import asyncio
+import hashlib
 from typing import List, Dict, Any, Optional, Tuple, Set
 from dataclasses import dataclass, field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+
+
+def hash_schedule_state(entries: List[Dict[str, Any]]) -> str:
+    """
+    Computes a canonical deterministic SHA-256 fingerprint of a timetable candidate state.
+    Used for proving schedule state recurrence (A <-> B oscillation loops).
+    """
+    normalized = []
+    for e in entries:
+        day = str(e.get("day") or "").upper().strip()
+        period = int(e.get("period") or 0)
+        room = str(e.get("room") or e.get("roomCode") or "").upper().strip()
+        section = str(e.get("section") or "").upper().strip()
+        faculty = str(e.get("faculty") or "").strip()
+        subject = str(e.get("subject") or "").strip()
+        normalized.append((day, period, room, section, faculty, subject))
+    normalized.sort()
+    raw_str = "|".join(f"{d}:{p}:{r}:{s}:{f}:{sub}" for d, p, r, s, f, sub in normalized)
+    return hashlib.sha256(raw_str.encode("utf-8")).hexdigest()
 
 from app.models.agent import AgentSession, AgentEvent, AgentDecision
 from app.models.timetable import TimetableVersion, TimetableEntry
@@ -170,6 +190,67 @@ class SectionCurriculumAgent:
                     suggested_action="Assign 2 instructors/TAs to guide IDP batches."
                 ))
 
+        # --- Enhanced Domain Audits: CBCS Parallel Elective Baskets & Prerequisite Ordering ---
+        # 1. CBCS Parallel Elective Basket Check (RULE_ENH_ELECTIVE_BASKET_DESYNC)
+        cohort_baskets: Dict[Tuple[str, str], List[Tuple[str, int, str]]] = {}
+        section_subjects: Dict[str, List[Tuple[str, str, int, bool]]] = {}
+        day_order = {"MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
+
+        for s in slots:
+            sec = str(s.get("section") or "")
+            d = str(s.get("day", "")).upper()
+            p = int(s.get("period", 1))
+            code = str(s.get("subject") or s.get("subjectCode") or "").strip()
+            stype = str(s.get("subject_type", "")).upper()
+            is_lab = ConstraintRules.is_lab_subject(code, stype)
+
+            section_subjects.setdefault(sec, []).append((code, d, p, is_lab))
+
+            # Detect elective basket tags or basket tracks
+            basket_id = str(s.get("basket_id") or s.get("elective_basket") or "")
+            if basket_id:
+                cohort_key = (sec[:2] if len(sec) >= 2 else sec, basket_id)
+                cohort_baskets.setdefault(cohort_key, []).append((d, p, code))
+
+        for (cohort, b_id), basket_slots in cohort_baskets.items():
+            slot_times = {(d, p) for d, p, _ in basket_slots}
+            if len(slot_times) > 1:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="RULE_ENH_ELECTIVE_BASKET_DESYNC",
+                    severity="SOFT_PENALTY",
+                    message=f"CBCS Elective Basket '{b_id}' in cohort '{cohort}' has desynchronized time slots across tracks ({len(slot_times)} distinct time periods: {sorted(list(slot_times))}).",
+                    suggested_action="Lock all parallel track offerings in the same elective basket to concurrent periods."
+                ))
+
+        # 2. Prerequisite Pedagogical Ordering Check (Theory before Lab)
+        for sec, subj_records in section_subjects.items():
+            theory_earliest: Dict[str, Tuple[int, int]] = {}
+            lab_earliest: Dict[str, Tuple[int, int]] = {}
+
+            for code, d, p, is_lab in subj_records:
+                clean_base = re.sub(r"\s*(?:\(P\)|\(L\)|LAB|THEORY)\s*$", "", code, flags=re.IGNORECASE).strip().upper()
+                d_idx = day_order.get(d, 99)
+                t_val = (d_idx, p)
+                if is_lab:
+                    if clean_base not in lab_earliest or t_val < lab_earliest[clean_base]:
+                        lab_earliest[clean_base] = t_val
+                else:
+                    if clean_base not in theory_earliest or t_val < theory_earliest[clean_base]:
+                        theory_earliest[clean_base] = t_val
+
+            for base_course, lab_pos in lab_earliest.items():
+                if base_course in theory_earliest:
+                    th_pos = theory_earliest[base_course]
+                    if lab_pos < th_pos:
+                        critiques.append(AgentCritique(
+                            agent_name=cls.AGENT_NAME,
+                            rule_id="RULE_ENH_PREREQUISITE_ORDER",
+                            severity="SOFT_PENALTY",
+                            message=f"Prerequisite inversion in {sec}: Lab for {base_course} scheduled (Day {lab_pos[0]} P{lab_pos[1]}) before the first theory lecture (Day {th_pos[0]} P{th_pos[1]}).",
+                            suggested_action="Schedule initial theory lecture earlier in the week than the practical laboratory session."
+                        ))
+
         return critiques
 
     @classmethod
@@ -197,9 +278,15 @@ class FacultyWorkloadAgent:
     AGENT_NAME = "FacultyWorkloadAgent"
 
     @classmethod
-    def audit(cls, slots: List[Dict[str, Any]], faculty_rank_map: Optional[Dict[str, str]] = None) -> List[AgentCritique]:
+    def audit(
+        cls,
+        slots: List[Dict[str, Any]],
+        faculty_rank_map: Optional[Dict[str, str]] = None,
+        faculty_admin_relief_map: Optional[Dict[str, int]] = None
+    ) -> List[AgentCritique]:
         critiques = []
-        rank_map = faculty_rank_map or {}
+        rank_map = {faculty_identity_key(k) or k: v for k, v in (faculty_rank_map or {}).items()}
+        admin_relief_map = {faculty_identity_key(k) or k: v for k, v in (faculty_admin_relief_map or {}).items()}
 
         # 1. Weekly teaching hours & Daily hours per faculty
         faculty_weekly_hours: Dict[str, int] = {}
@@ -280,12 +367,24 @@ class FacultyWorkloadAgent:
                     suggested_action="Redistribute to improve daily pedagogical balance."
                 ))
 
-        # Audit Weekly Hours Cap by Rank (HC-11 / SC-01 / Rule W1)
+        # Audit Weekly Hours Cap by Rank & Academic Load Index (ALI)
         for f_key, w_hours in faculty_weekly_hours.items():
             rank = rank_map.get(f_key, "Assistant Professor")
             max_h = ConstraintRules.get_max_faculty_hours(rank)
             is_ta = any(k in rank.upper() for k in ["TEACHING ASSISTANT", "PROGRAMMER", "PROG/TA", "TEACHING ASSOCIATE"]) or rank.strip().upper() == "TA"
-            if w_hours > max_h:
+
+            # Enhanced ALI Check (teaching hours + administrative relief duties)
+            admin_relief = admin_relief_map.get(f_key, 0)
+            total_ali = w_hours + admin_relief
+            if total_ali > max_h:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="RULE_ENH_ALI_CAP_EXCEEDED",
+                    severity="HARD_VETO" if (is_ta or total_ali > max_h + 1) else "SOFT_PENALTY",
+                    message=f"Faculty {f_key} ({rank}) Academic Load Index (ALI={total_ali}h: teaching {w_hours}h + admin relief {admin_relief}h) exceeds cadre limit of {max_h}h.",
+                    suggested_action="Reduce teaching assignments to account for administrative relief credits."
+                ))
+            elif w_hours > max_h:
                 severity = "HARD_VETO" if (is_ta or w_hours > max_h + 2) else "SOFT_PENALTY"
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
@@ -319,8 +418,16 @@ class FacultyWorkloadAgent:
                     suggested_action="Consolidate assignments or reassign sections to reduce context-switching fatigue."
                 ))
 
-        # Audit Faculty Subject Spread (Rule 10: Alert if faculty teaches 6+ subjects)
+        # Audit Faculty Subject Spread (Rule 10 & Enhanced Prep Diversity: Alert if >3 distinct subjects)
         for f_key, subjs in faculty_subjects.items():
+            if len(subjs) > 3:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="RULE_ENH_EXCESSIVE_PREP_DIVERSITY",
+                    severity="SOFT_PENALTY",
+                    message=f"Faculty {f_key} assigned across {len(subjs)} distinct subjects ({', '.join(sorted(subjs))}), exceeding recommended 3-course preparation limit.",
+                    suggested_action="Consolidate subject allocations to reduce cognitive preparation load."
+                ))
             if len(subjs) >= 6:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
@@ -329,6 +436,22 @@ class FacultyWorkloadAgent:
                     message=f"Faculty {f_key} assigned across {len(subjs)} distinct subjects ({', '.join(sorted(subjs))}), exceeding recommended limit.",
                     suggested_action="Consolidate subject allocations to reduce cognitive preparation load."
                 ))
+
+        # Enhanced: Circadian Turnaround Audit (Evening P8 -> Morning P1 next day)
+        day_sequence = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        for i in range(len(day_sequence) - 1):
+            d_curr, d_next = day_sequence[i], day_sequence[i + 1]
+            for f_key in faculty_weekly_hours:
+                periods_curr = faculty_daily_periods.get((f_key, d_curr), [])
+                periods_next = faculty_daily_periods.get((f_key, d_next), [])
+                if 8 in periods_curr and 1 in periods_next:
+                    critiques.append(AgentCritique(
+                        agent_name=cls.AGENT_NAME,
+                        rule_id="RULE_ENH_CIRCADIAN_FATIGUE",
+                        severity="SOFT_PENALTY",
+                        message=f"Faculty {f_key} scheduled late on {d_curr} P8 followed by early morning on {d_next} P1 (circadian turnaround < 11h).",
+                        suggested_action="Shift {d_next} P1 lecture to a later period to guarantee adequate nocturnal rest."
+                    ))
 
         # Audit 3+ Consecutive Lectures in One Day (Rule F-11)
         for (f_key, day), periods in faculty_daily_periods.items():
@@ -356,8 +479,13 @@ class FacultyWorkloadAgent:
         return critiques
 
     @classmethod
-    def cast_vote(cls, slots: List[Dict[str, Any]], faculty_rank_map: Optional[Dict[str, str]] = None) -> AgentVote:
-        critiques = cls.audit(slots, faculty_rank_map)
+    def cast_vote(
+        cls,
+        slots: List[Dict[str, Any]],
+        faculty_rank_map: Optional[Dict[str, str]] = None,
+        faculty_admin_relief_map: Optional[Dict[str, int]] = None
+    ) -> AgentVote:
+        critiques = cls.audit(slots, faculty_rank_map, faculty_admin_relief_map)
         hard_critiques = [c for c in critiques if c.severity == "HARD_VETO"]
         passed = len(hard_critiques) == 0
         return AgentVote(
@@ -431,7 +559,7 @@ class VenueBlockAgent:
                     suggested_action="Re-route one section to an open classroom in the same block."
                 ))
 
-        # Building Block Locality & Transit (SC-09)
+        # Building Block Locality & Transit (SC-09 & Enhanced 3D Spatial Transit)
         transit_audit = ConstraintRules.calculate_block_transit_score(slots)
         if not transit_audit["is_optimal"]:
             critiques.append(AgentCritique(
@@ -441,6 +569,40 @@ class VenueBlockAgent:
                 message=f"Detected {transit_audit['cross_block_sprints']} cross-block sprints between consecutive periods across campus.",
                 suggested_action="Cluster consecutive section classes in U-Block or H-Block to maintain home-block locality."
             ))
+
+        # Enhanced 3D Spatial Campus Transit Stampede Check (RULE_ENH_CAMPUS_TRANSIT_STAMPEDE)
+        sec_day_movements: Dict[Tuple[str, str], List[Tuple[int, str]]] = {}
+        for s in slots:
+            sec = str(s.get("section") or "")
+            d = str(s.get("day", "")).upper()
+            p = int(s.get("period", 1))
+            rm = str(s.get("room") or s.get("roomCode") or "").strip().upper()
+            if rm and rm not in ConstraintRules.IGNORED_ROOM_CODES:
+                sec_day_movements.setdefault((sec, d), []).append((p, rm))
+
+        def _get_block(r: str) -> str:
+            if any(k in r for k in ["AFTF", "AFF", "APPLIED"]):
+                return "APPLIED_FACILITIES"
+            if any(k in r for k in ["NB", "60", "61", "50", "NEW"]):
+                return "NEW_BLOCK"
+            return "MAIN_BLOCK"
+
+        for (sec, d), moves in sec_day_movements.items():
+            moves.sort(key=lambda x: x[0])
+            for i in range(len(moves) - 1):
+                p1, r1 = moves[i]
+                p2, r2 = moves[i + 1]
+                if p2 == p1 + 1 and p1 != 4:  # p1=4 is followed by lunch break (no sprint)
+                    b1 = _get_block(r1)
+                    b2 = _get_block(r2)
+                    if b1 != b2 and "UNKNOWN" not in (b1, b2):
+                        critiques.append(AgentCritique(
+                            agent_name=cls.AGENT_NAME,
+                            rule_id="RULE_ENH_CAMPUS_TRANSIT_STAMPEDE",
+                            severity="SOFT_PENALTY",
+                            message=f"Campus transit stampede: Section {sec} moves between {b1} ({r1}) and {b2} ({r2}) consecutively at {d} P{p1}->P{p2} without an idle buffer.",
+                            suggested_action="Decouple inter-block transitions around lunch break or align room allocations within the same campus block."
+                        ))
 
         return critiques
 
@@ -497,6 +659,16 @@ class TemporalFlowAgent:
                     severity="SOFT_PENALTY",
                     message=f"Lab session {subj} for {sec} at {day} P{period} is configured with span=1 (Expected: 2-3 consecutive periods).",
                     suggested_action="Ensure continuous practical sessions span 2-3 periods."
+                ))
+
+            # Enhanced: Post-lunch cognitive slump audit (RULE_ENH_POST_LUNCH_SLUMP)
+            if period == 6 and not is_lab and any(h in code_norm.upper() for h in ["ML", "DL", "DMS", "QALR", "CNS", "TOC", "FLAT", "CD", "AI", "DAA"]):
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="RULE_ENH_POST_LUNCH_SLUMP",
+                    severity="SOFT_PENALTY",
+                    message=f"Heavy quantitative theory course {subj} placed in Period 6 immediately following lunch in section {sec} (circadian post-lunch cognitive slump).",
+                    suggested_action="Shift intensive theoretical lectures to morning periods (P3-P5) and schedule interactive labs or tutorials post-lunch."
                 ))
 
         # Check Free Gaps (SC-03: isolated gap between classes in a day)
@@ -770,19 +942,23 @@ class MasterArbiterAgent:
         # Collaborative Negotiation Loop
         negotiation_success = False
         final_votes: List[AgentVote] = []
+        seen_schedule_hashes: Dict[str, int] = {}
 
         def _safe_audit(agent_cls, entries: List[Dict[str, Any]]) -> List[AgentCritique]:
             try:
                 return agent_cls.audit(entries)
             except Exception as exc:
                 agent_label = getattr(agent_cls, "AGENT_NAME", agent_cls.__name__)
+                has_veto = getattr(agent_cls, "AGENT_NAME", "") in (
+                    "ValidatorAgent", "SectionCurriculumAgent", "FacultyWorkloadAgent", "VenueBlockAgent"
+                )
                 return [
                     AgentCritique(
                         agent_name=agent_label,
                         rule_id="FAULT_TOLERANCE_ISOLATION",
-                        severity="SOFT_PENALTY",
+                        severity="HARD_VETO" if has_veto else "SOFT_PENALTY",
                         message=f"Agent audit degraded due to unexpected exception: {exc}",
-                        suggested_action="Proceeding with consensus using surviving agents."
+                        suggested_action="Review agent runtime or resolve underlying data corruption."
                     )
                 ]
 
@@ -791,16 +967,42 @@ class MasterArbiterAgent:
                 return agent_cls.cast_vote(entries)
             except Exception as exc:
                 agent_label = getattr(agent_cls, "AGENT_NAME", agent_cls.__name__)
+                # Fail-Closed Security Gate: Any veto-bearing agent (or Validator) MUST vote REJECT upon exception
+                has_veto = getattr(agent_cls, "AGENT_NAME", "") in (
+                    "ValidatorAgent", "SectionCurriculumAgent", "FacultyWorkloadAgent", "VenueBlockAgent"
+                )
                 return AgentVote(
                     agent_name=agent_label,
-                    vote="APPROVE",
-                    has_veto_power=False,
-                    violations_detected=0,
-                    rationale=f"Fault tolerance fallback: Agent cast_vote experienced error ({exc}); consensus continued.",
-                    metrics={"status": "DEGRADED_AUDIT"}
+                    vote="REJECT" if has_veto else "ABSTAIN",
+                    has_veto_power=has_veto,
+                    violations_detected=1 if has_veto else 0,
+                    rationale=f"FAIL-CLOSED SECURITY: Agent cast_vote encountered unhandled exception ({exc}). Consensus blocked to prevent false consensus.",
+                    metrics={"status": "DEGRADED_EXCEPTION", "error": str(exc)}
                 )
 
         for round_idx in range(1, max_negotiation_rounds + 1):
+            # Semantic State Matrix Hashing to detect negotiation ping-pong cycles (A <-> B oscillation)
+            curr_state_hash = hash_schedule_state(candidate_entries)
+            if curr_state_hash in seen_schedule_hashes:
+                prev_round = seen_schedule_hashes[curr_state_hash]
+                self._log_event(
+                    self.AGENT_NAME, "DeadLetterQueue", "SCHEDULE_OSCILLATION_DETECTED",
+                    f"State oscillation cycle detected: Round {round_idx} fingerprint matches Round {prev_round} ({curr_state_hash[:12]}). Escaping negotiation ping-pong."
+                )
+                try:
+                    from app.services.handoff_guard import handoff_guard
+                    handoff_guard.record_transition(
+                        session_id=str(self.session_id or f"arbiter_v{target_version_id}"),
+                        from_agent=self.AGENT_NAME,
+                        to_agent="DeadLetterQueue",
+                        conflict_context={"round": round_idx, "loop_type": "SCHEDULE_OSCILLATION_DETECTED", "matching_round": prev_round},
+                        state_snapshot={"state_hash": curr_state_hash, "round": round_idx}
+                    )
+                except Exception:
+                    pass
+                break
+            seen_schedule_hashes[curr_state_hash] = round_idx
+
             if progress_callback:
                 await progress_callback({
                     "stage": f"ROUND_{round_idx}_PEER_CRITIQUE",

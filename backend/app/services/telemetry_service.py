@@ -364,7 +364,7 @@ class TelemetryService:
             if hvac_kw is not None: hvac_readings.append(float(hvac_kw))
 
         monitored_count = len(active_in_mem)
-        active_occupied = sum(1 for r in rooms_live if r["headcount"] >= 5)
+        active_occupied = sum(1 for r in rooms_live if int(r.get("headcount") or 0) >= 5)
 
         return {
             "monitored_rooms_count": monitored_count,

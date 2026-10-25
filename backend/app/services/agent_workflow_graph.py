@@ -170,14 +170,42 @@ class TimetableAgentWorkflowGraph:
 
     def step_consensus_audit(self, state: WorkflowState) -> WorkflowState:
         """Node 6: 7-Agent Consensus & Risk Evaluation."""
-        # Risk assessment: Multi-cohort moves or faculty substitution require operator sign-off
+        candidate = state.repaired_schedule if state.repaired_schedule else state.current_schedule
+        
+        # Peer Consensus Audit across domain agents
+        veto_detected = False
+        rejection_reasons = []
+        try:
+            from app.services.multi_agent_scheduler import (
+                SectionCurriculumAgent, FacultyWorkloadAgent, VenueBlockAgent, ValidatorAgent
+            )
+            v_val = ValidatorAgent.cast_vote(candidate)
+            v_cur = SectionCurriculumAgent.cast_vote(candidate)
+            v_fac = FacultyWorkloadAgent.cast_vote(candidate)
+            v_ven = VenueBlockAgent.cast_vote(candidate)
+
+            for vote in (v_val, v_cur, v_fac, v_ven):
+                if vote.vote == "REJECT" and vote.has_veto_power:
+                    veto_detected = True
+                    rejection_reasons.append(f"{vote.agent_name}: {vote.rationale}")
+
+            consensus_summary = f"Validator={v_val.vote}, Curriculum={v_cur.vote}, Faculty={v_fac.vote}, Venue={v_ven.vote}"
+        except Exception as exc:
+            consensus_summary = f"Degraded audit: {exc}"
+            veto_detected = True
+            rejection_reasons.append(f"Audit exception: {exc}")
+
+        # Risk assessment: Multi-cohort moves, faculty substitution, or agent vetoes require operator sign-off
         is_faculty_swap = bool(state.disrupted_slot.get("is_faculty_substitute"))
-        is_high_risk = is_faculty_swap or (len(state.current_schedule) > 20 and state.hard_violations > 0)
+        is_high_risk = is_faculty_swap or veto_detected or (len(state.current_schedule) > 20 and state.hard_violations > 0)
 
         state.requires_human_approval = is_high_risk
         state.audit_logs.append(
-            f"[CONSENSUS_AUDIT] Autonomous peer consensus verified. High Risk: {is_high_risk}. Requires Approval: {state.requires_human_approval}"
+            f"[CONSENSUS_AUDIT] Autonomous peer consensus ({consensus_summary}). Veto Detected: {veto_detected}. Requires Approval: {state.requires_human_approval}"
         )
+        if rejection_reasons:
+            state.audit_logs.append(f"[CONSENSUS_AUDIT] Objections: {'; '.join(rejection_reasons)}")
+
         state.phase = WorkflowPhase.APPROVAL_GATE
         return state
 

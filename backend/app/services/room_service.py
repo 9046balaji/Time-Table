@@ -46,6 +46,7 @@ class RoomService:
             pass
 
         items: List[Dict[str, Any]] = []
+        total_db = 0
         if db is not None:
             try:
                 from sqlalchemy import func
