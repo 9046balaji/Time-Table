@@ -16,7 +16,7 @@ try:
     from backend.solver.combined_cohorts import get_official_combined_groups, get_section_anchor_room
     from backend.solver.conflict_explainer import SolverConflictExplainer
     from backend.solver.reified_relaxation import ReifiedRelaxationManager
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
     from solver.campus_spatial_matrix import CampusSpatialMatrix
     from solver.hopcroft_karp_rooms import HopcroftKarpRoomAssigner
@@ -24,7 +24,7 @@ except (ImportError, ModuleNotFoundError):
     try:
         from solver.conflict_explainer import SolverConflictExplainer
         from solver.reified_relaxation import ReifiedRelaxationManager
-    except (ImportError, ModuleNotFoundError):
+    except ImportError:
         SolverConflictExplainer = None
         ReifiedRelaxationManager = None
 
@@ -95,7 +95,8 @@ class CPSATSolver:
 
     SELF_DIRECTED_TYPES: FrozenSet[str] = frozenset({
         "LIBRARY", "LIB", "IIC", "SL_EL", "SL/EL", "SL", "EL", "OE", "SPECIAL",
-        "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC", "M_H"
+        "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC", "M_H",
+        "NPTEL", "MOOC", "ONLINE", "NCC", "NSS"
     })
     
     VIRTUAL_LIB_ROOM: Dict[str, Any] = {
@@ -119,7 +120,8 @@ class CPSATSolver:
         if st in cls.SELF_DIRECTED_TYPES or sc in cls.SELF_DIRECTED_TYPES:
             return True
         keywords = (
-            "MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE"
+            "MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE",
+            "NPTEL", "MOOC", "ONLINE", "NCC", "NSS"
         )
         return any(k in sc for k in keywords) or any(k in st for k in keywords) or sc in ("SL", "LIB", "EL")
 
@@ -293,12 +295,38 @@ class CPSATSolver:
                 else:
                     ss["total_slots_needed"] = max(2, cur_n)
 
+            # Rule G-06: Double-period lecture overrides for CC, QALR, GEN AI & AS
+            if any(k in sub_c for k in ("CC", "QALR", "GEN AI", "GENAI", "GEN_AI")):
+                ss["continuous_slots"] = max(2, ss.get("continuous_slots", 2))
+
+            # Rule G-05: Tutorial sessions default to 2-period blocks (91% in empirical ground truth)
+            if sub_t == "T" or "(T)" in sub_c:
+                if ss.get("continuous_slots", 1) == 1 and (ss.get("total_slots_needed", 0) >= 2 or ss.get("prefer_2_period_tutorial", True)):
+                    ss["continuous_slots"] = 2
+
+        # Rule R-11: Filter out closed/reserved venues (e.g. NB-219)
+        rooms = [
+            r for r in rooms
+            if ConstraintRules.is_room_available(r.get("code") or r.get("id"))
+        ]
+
         sec_subjs_by_sec: Dict[Any, List[Dict[str, Any]]] = {}
         for ss in section_subjects:
             s_id = ss["section_id"]
             if s_id not in sec_subjs_by_sec:
                 sec_subjs_by_sec[s_id] = []
             sec_subjs_by_sec[s_id].append(ss)
+
+        # Rule Y-04 / 12: Skip full internship semesters with zero scheduled academic classes (e.g. II MTECH DS)
+        active_sections = []
+        for sec in sections:
+            s_id = sec.get("id")
+            s_id_str = str(sec.get("name") or s_id).upper()
+            if sec.get("is_internship_semester") or (len(sec_subjs_by_sec.get(s_id, [])) == 0 and ("MTECH" in s_id_str or "INTERN" in s_id_str)):
+                logger.info("[CP-SAT Solver] Skipping full internship section with 0 classes: %s", s_id_str)
+                continue
+            active_sections.append(sec)
+        sections = active_sections
 
         # Check if Minors/Honors exists anywhere in this solve scope
         has_minors_scope = any(
@@ -307,9 +335,12 @@ class CPSATSolver:
             for ss in section_subjects
         )
 
+        # Rule R-07: Saturday Period 8 strictly blocked across all venues
         usable_slots = [
             t for t in time_slots
-            if not t.get("is_blocked", False) and not ConstraintRules.is_break_slot(t.get("period", 0), t.get("slot_name", ""))
+            if not t.get("is_blocked", False)
+            and not ConstraintRules.is_break_slot(t.get("period", 0), t.get("slot_name", ""))
+            and not ConstraintRules.is_saturday_period_8_blocked(t.get("day", ""), t.get("period", 0))
         ]
         slot_by_day_p: Dict[Tuple[str, int], Any] = {
             (str(t.get("day", "MON")).upper(), int(t.get("period", 1))): t["id"]
@@ -411,10 +442,14 @@ class CPSATSolver:
 
 
         for sec in sections:
-
             s_id = sec["id"]
             y_lvl = sec.get("year_level")
             s_id_str = str(sec.get("name") or s_id).upper()
+
+            # Rule Y-04 / 12: Skip full internship semesters with zero scheduled academic classes (e.g. II MTECH DS)
+            if sec.get("is_internship_semester") or (len(sec_subjs_by_sec.get(s_id, [])) == 0 and ("MTECH" in s_id_str or "INTERN" in s_id_str)):
+                continue
+
             is_fourth_year = y_lvl == 4 or "IV " in s_id_str or "IV_" in s_id_str or "IV-" in s_id_str or "IV" in s_id_str.split()
             is_third_year = y_lvl == 3 or "III " in s_id_str or "III_" in s_id_str or "III-" in s_id_str or "III" in s_id_str.split()
             is_second_year = y_lvl == 2 or "II " in s_id_str or "II_" in s_id_str or "II-" in s_id_str or "II" in s_id_str.split()
@@ -523,9 +558,14 @@ class CPSATSolver:
                     if is_oe and t_p == 1:
                         continue
 
-                    if is_fourth_year:
+                    is_senior = is_fourth_year or ConstraintRules.is_blank_morning_cohort(s_id_str)
+                    is_named_exception = ConstraintRules.is_named_blank_morning_exception(s_id_str, t_day, t_p, sub_code)
+
+                    if is_named_exception:
+                        pass  # Exception whitelist (e.g. IV DS Thursday Period 1 TSAF): allowed
+                    elif is_senior:
                         if is_slel:
-                            # 4th Year SL/EL: Locked strictly to P1-P2 MON-SAT (HC-10) or SAT P6-P8
+                            # Senior SL/EL: Locked strictly to P1-P2 MON-SAT (HC-10) or SAT P6-P8
                             if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
                                 continue
                         else:
@@ -558,14 +598,18 @@ class CPSATSolver:
                             continue
 
                     # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
-                    # WED P5 is reserved globally for Student Mentoring & Counselling
+                    # WED P5 is reserved for Student Mentoring & Counselling for sections with counselling in syllabus (Rule S11)
+                    sec_has_counselling = any(
+                        any(k in str(item.get("subject_code", "")).upper() for k in ("COUNSELLING", "COUNSELING", "MENTORING"))
+                        for item in sec_subjs
+                    )
                     is_counselling = any(k in sub_code for k in ("COUNSELLING", "COUNSELING", "MENTORING"))
                     if is_counselling:
                         # HC-15: Student Mentoring & Counselling is strictly locked to Wednesday Period 5
                         if not (t_day == "WED" and t_p == 5):
                             continue
-                    elif t_day == "WED" and t_p == 5 and not any(k in sub_code for k in ("CRT", "IIC", "ADVISORY")):
-                        # Only Counselling or designated institutional slots can occupy WED P5
+                    elif sec_has_counselling and t_day == "WED" and t_p == 5 and not any(k in sub_code for k in ("CRT", "IIC", "ADVISORY")):
+                        # Only sections with counselling in syllabus reserve WED P5
                         continue
 
                     # Domain Pruning 7: Micro-Pattern 11 Tutorial Bookend — Period 8 Banned
@@ -629,13 +673,13 @@ class CPSATSolver:
                             elif ss_facs:
                                 real_candidates = [
                                     f for f in ss_facs
-                                    if not str(f).upper().startswith("FACULTY (") and not str(f).upper().startswith("MENTOR (")
+                                    if not f.upper().startswith("FACULTY (") and not f.upper().startswith("MENTOR (")
                                 ]
                                 if real_candidates and all(
-                                    (str(f).strip().upper(), t_u) in norm_blocked_facs
-                                    or (ConstraintRules.normalize_string(str(f)), t_u) in norm_blocked_facs
-                                    or (str(f).strip().upper(), slot_day_p) in norm_blocked_facs
-                                    or (ConstraintRules.normalize_string(str(f)), slot_day_p) in norm_blocked_facs
+                                    (f.strip().upper(), t_u) in norm_blocked_facs
+                                    or (ConstraintRules.normalize_string(f), t_u) in norm_blocked_facs
+                                    or (f.strip().upper(), slot_day_p) in norm_blocked_facs
+                                    or (ConstraintRules.normalize_string(f), slot_day_p) in norm_blocked_facs
                                     for f in real_candidates
                                 ):
                                     fac_blocked = True
@@ -758,19 +802,21 @@ class CPSATSolver:
                 model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day + fac_daily_slack)
                 obj_terms.append(fac_daily_slack * 60)
 
-        # SC-01 / HC-11: Faculty weekly teaching workload cap by cadre (Soft constraint SC-01 with penalty)
-        if faculty_cadres:
-            for fname, fac_week_vars in vars_by_fac_week.items():
-                if fac_week_vars:
-                    cadre = faculty_cadres.get(fname)
-                    if cadre:
-                        _, p_max, _ = ConstraintRules.get_cadre_workload_bounds(cadre)
-                        if len(fac_week_vars) > p_max:
-                            fac_week_slack = model.new_int_var(0, len(fac_week_vars), f"fac_week_slack_{fname}")
-                            model.add(sum(fac_week_vars) <= p_max + fac_week_slack)
-                            obj_terms.append(fac_week_slack * 50)
-                        else:
-                            model.add(sum(fac_week_vars) <= p_max)
+        # SC-01 / HC-11 / Fix F4: Faculty weekly teaching workload cap by cadre
+        for fname, fac_week_vars in vars_by_fac_week.items():
+            if not fac_week_vars:
+                continue
+            cadre = (faculty_cadres or {}).get(fname, "") if faculty_cadres else ""
+            _, p_max, abs_max = ConstraintRules.get_cadre_workload_bounds(cadre)
+            if abs_max < 999:
+                # Hard cap at absolute_max (e.g. 24 for Asst Prof, 22 for TA, 8 for Dean)
+                model.add(sum(fac_week_vars) <= abs_max)
+            if p_max < 20 and len(fac_week_vars) > p_max:
+                # Soft cap: penalize exceeding prescribed p_max
+                max_slack = (abs_max - p_max) if abs_max < 999 else len(fac_week_vars)
+                over_slack = model.new_int_var(0, max(1, max_slack), f"wl_over_{fname}")
+                model.add(sum(fac_week_vars) <= p_max + over_slack)
+                obj_terms.append(over_slack * 200)
 
         # Micro-Pattern 4 (Section 7): Faculty Alternating Teaching Cadence (SC-02: soft penalize >2 consecutive hours)
         # Note: 3-hour labs require 3 consecutive hours and must not cause infeasibility!
@@ -1143,6 +1189,7 @@ class CPSATSolver:
                         period_cost = 60 # Period 8 tutorial banned/penalized
                     else:
                         period_cost = 15
+
                 elif any(k in sub_code for k in ("LIB", "LIBRARY")):
                     if p_num in (3, 4, 5):
                         period_cost = 0
@@ -1156,6 +1203,18 @@ class CPSATSolver:
                     period_cost = p_num * 3
 
                 cost = period_cost + day_cost
+
+                # Gap Row 13: Mathematical tutorials belong in regular classrooms; programming tutorials in labs
+                if sub_type == "T":
+                    r_type = str(r_meta.get("room_type") or r_meta.get("type") or "").upper()
+                    if ConstraintRules.is_mathematical_tutorial(sub_code):
+                        if r_type in ("LAB", "COMPUTER_LAB") or "LAB" in r_code.upper():
+                            cost += 100  # Soft penalty for scheduling math tutorial in a computer lab
+                        else:
+                            cost -= 25   # Preferred regular classroom for math tutorial
+                    elif ConstraintRules.is_programming_tutorial(sub_code):
+                        if r_type in ("LAB", "COMPUTER_LAB") or "LAB" in r_code.upper():
+                            cost -= 30   # Bonus for scheduling programming tutorial in computer lab
 
             # SC-06: GPU Lab Suitability & SC-07: Campus Building Block Locality
             is_gpu_sub = any(k in sub_code for k in ("DL", "CV", "MLOP", "GENAI"))
@@ -1189,6 +1248,20 @@ class CPSATSolver:
                     pref_score = ConstraintRules.calculate_faculty_preference_score(sub_code, prefs)
                     if pref_score > 0:
                         cost -= int(pref_score * (w_sc03 / 25.0))
+
+            # Gap Row 10: Lab-only faculty protection (L=0 faculty should never be placed in theory lectures)
+            fname_for_sub = str(ss_meta.get("faculty_name") or "")
+            if fname_for_sub and sub_type in ("L", "LECTURE", "THEORY"):
+                cadre = (faculty_cadres or {}).get(fname_for_sub, "") if faculty_cadres else ""
+                if ConstraintRules.is_lab_only_faculty(fname_for_sub, faculty_cadre=cadre):
+                    cost += 1000  # Prohibitive penalty: lab-only faculty must not teach lectures
+
+            # Gap Row 5: Central Library Computer Labs (LIB-LAB-1, LIB-LAB-2) reserved windows
+            if ConstraintRules.is_library_lab_slot_reserved(r_code, t_day, p_num):
+                sec_code_name = str(sec_meta.get("name") or s_id).upper()
+                is_designated = any(k in sec_code_name for k in ("2AJ", "2AE", "3 DS-B", "DS-B", "CSBS"))
+                if not is_designated:
+                    cost += 500  # Penalize general section booking library lab in reserved window
 
             # SC-05: Section Home Room Anchoring
             sec_name = str(sec_meta.get("name") or s_id)
@@ -1254,15 +1327,18 @@ class CPSATSolver:
 
                 # Rule: First Hours (Period 1) Must NOT Be Empty on Active Days
                 # Penalize empty Period 1 whenever subsequent periods (P2..P5) are active
-                t_1_id = slot_by_day_p.get((day, 1), f"{day}_1")
-                v_p1_list = vars_by_sec_slot.get((s_id, t_1_id), [])
-                for p_other in (2, 3, 4, 5):
-                    t_other_id = slot_by_day_p.get((day, p_other), f"{day}_{p_other}")
-                    v_other_list = vars_by_sec_slot.get((s_id, t_other_id), [])
-                    if v_p1_list and v_other_list:
-                        empty_p1_var = model.new_bool_var(f"empty_first_hour_{s_id}_{day}_p{p_other}")
-                        model.add(empty_p1_var >= sum(v_other_list) - sum(v_p1_list))
-                        obj_terms.append(empty_p1_var * 350)
+                # GUARD (Fix F1 / Conflict R2): Skip this penalty for PG, BS(DS), and senior sections where P1 is intentionally blank
+                sec_info_name = str(sec.get("name") or s_id)
+                if not ConstraintRules.is_blank_morning_cohort(sec_info_name):
+                    t_1_id = slot_by_day_p.get((day, 1), f"{day}_1")
+                    v_p1_list = vars_by_sec_slot.get((s_id, t_1_id), [])
+                    for p_other in (2, 3, 4, 5):
+                        t_other_id = slot_by_day_p.get((day, p_other), f"{day}_{p_other}")
+                        v_other_list = vars_by_sec_slot.get((s_id, t_other_id), [])
+                        if v_p1_list and v_other_list:
+                            empty_p1_var = model.new_bool_var(f"empty_first_hour_{s_id}_{day}_p{p_other}")
+                            model.add(empty_p1_var >= sum(v_other_list) - sum(v_p1_list))
+                            obj_terms.append(empty_p1_var * 350)
 
         if obj_terms:
             model.minimize(sum(obj_terms))
@@ -1714,6 +1790,13 @@ class CPSATSolver:
 
         cohorts: Dict[int, List[Dict[str, Any]]] = {1: [], 2: [], 3: [], 4: []}
         for sec in sections:
+            s_id = sec.get("id")
+            s_id_str = str(sec.get("name") or s_id).upper()
+            if sec.get("is_internship_semester") or (
+                len([ss for ss in section_subjects if ss.get("section_id") == s_id]) == 0
+                and ("MTECH" in s_id_str or "INTERN" in s_id_str)
+            ):
+                continue
             cohorts[_get_year(sec)].append(sec)
 
         # FIX #1 (P0 CRITICAL): Schedule Year 2 first — it's the largest group (12+ II AIML sections)

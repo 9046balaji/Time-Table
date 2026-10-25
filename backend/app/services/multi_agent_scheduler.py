@@ -135,14 +135,39 @@ class SectionCurriculumAgent:
                     suggested_action="Minors/Honors locked strictly to WED P7-P8 & THU P7-P8."
                 ))
 
-            # 4th Year SL/EL check
-            if is_4th and not ConstraintRules.check_4th_year_slel_slot_protection(day, period, code, is_4th_year=True):
+            # Senior SL/EL check (extended to PG and BS(DS) via Rule G9 & G8)
+            is_senior = is_4th or ConstraintRules.is_blank_morning_cohort(sec)
+            if is_senior and not ConstraintRules.check_4th_year_slel_slot_protection(day, period, code, is_4th_year=is_4th, section_name=sec):
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="HC-10_SL_EL",
                     severity="HARD_VETO",
-                    message=f"4th Year SL/EL violation at {day} P{period} in {sec}: {code}.",
-                    suggested_action="4th Year SL/EL locked to P1-P2 MON-SAT or SAT P6-P8."
+                    message=f"Senior SL/EL violation at {day} P{period} in {sec}: {code}.",
+                    suggested_action="Senior SL/EL locked to P1-P2 MON-SAT or SAT P6-P8."
+                ))
+
+            # Rule F-18 & M4: Lab staffing ratio (>40 students requires Lead + at least 1 TA)
+            is_lab = ConstraintRules.is_lab_subject(code, str(s.get("subject_type", "")))
+            sec_strength = int(s.get("strength") or s.get("section_strength") or 0)
+            facs = s.get("faculty") or s.get("facultyNames") or []
+            fac_count = len(facs.split(",")) if isinstance(facs, str) else len(facs)
+            if is_lab and sec_strength > 40 and fac_count < 2:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="RULE_F18_LAB_STAFFING",
+                    severity="SOFT_PENALTY",
+                    message=f"Large laboratory session {code} in {sec} (strength {sec_strength} > 40) has only {fac_count} faculty assigned (requires Lab Lead + at least 1 TA).",
+                    suggested_action="Assign a co-instructor or Teaching Assistant from the TA pool."
+                ))
+
+            # Rule T-08: IDP project session staffed with 2 instructors/TAs
+            if ConstraintRules.normalize_string(code) == "IDP" and fac_count < 2:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="RULE_T08_IDP_STAFFING",
+                    severity="SOFT_PENALTY",
+                    message=f"IDP project session in {sec} has only {fac_count} instructor (Rule T-08 specifies 2 TAs/co-instructors).",
+                    suggested_action="Assign 2 instructors/TAs to guide IDP batches."
                 ))
 
         return critiques
@@ -180,16 +205,24 @@ class FacultyWorkloadAgent:
         faculty_weekly_hours: Dict[str, int] = {}
         faculty_daily_hours: Dict[Tuple[str, str], int] = {}
         faculty_time_slots: Dict[Tuple[str, int, str], List[str]] = {}
+        faculty_sections: Dict[str, Set[str]] = {}
+        faculty_subjects: Dict[str, Set[str]] = {}
+        faculty_practical_hours: Dict[str, int] = {}
+        faculty_daily_periods: Dict[Tuple[str, str], List[int]] = {}
 
         for s in slots:
             day = str(s.get("day", "")).upper()
             period = int(s.get("period", 1))
             sec = str(s.get("section", ""))
+            subj = str(s.get("subject") or s.get("subjectCode") or "").strip()
+            stype = str(s.get("subject_type", ""))
             facs = s.get("faculty") or s.get("facultyNames") or []
             if isinstance(facs, str):
                 fac_list = [f.strip() for f in facs.split(",") if f.strip()]
             else:
                 fac_list = [str(f).strip() for f in facs if str(f).strip()]
+
+            is_lab = ConstraintRules.is_lab_subject(subj, stype)
 
             for fac in fac_list:
                 f_key = faculty_identity_key(fac)
@@ -199,6 +232,18 @@ class FacultyWorkloadAgent:
                 faculty_weekly_hours[f_key] = faculty_weekly_hours.get(f_key, 0) + 1
                 day_key = (f_key, day)
                 faculty_daily_hours[day_key] = faculty_daily_hours.get(day_key, 0) + 1
+                faculty_daily_periods.setdefault(day_key, []).append(period)
+
+                if is_lab:
+                    faculty_practical_hours[f_key] = faculty_practical_hours.get(f_key, 0) + 1
+
+                if sec:
+                    faculty_sections.setdefault(f_key, set()).add(sec)
+
+                if subj:
+                    clean_subj = re.sub(r"\((?:L|P|T|T&P)\)$", "", subj).strip()
+                    if clean_subj:
+                        faculty_subjects.setdefault(f_key, set()).add(clean_subj)
 
                 time_key = (day, period, f_key)
                 faculty_time_slots.setdefault(time_key, []).append(sec)
@@ -235,17 +280,77 @@ class FacultyWorkloadAgent:
                     suggested_action="Redistribute to improve daily pedagogical balance."
                 ))
 
-        # Audit Weekly Hours Cap by Rank (HC-11 / SC-01: 12/14/16h)
+        # Audit Weekly Hours Cap by Rank (HC-11 / SC-01 / Rule W1)
         for f_key, w_hours in faculty_weekly_hours.items():
             rank = rank_map.get(f_key, "Assistant Professor")
             max_h = ConstraintRules.get_max_faculty_hours(rank)
+            is_ta = any(k in rank.upper() for k in ["TEACHING ASSISTANT", "PROGRAMMER", "PROG/TA", "TEACHING ASSOCIATE"]) or rank.strip().upper() == "TA"
             if w_hours > max_h:
+                severity = "HARD_VETO" if (is_ta or w_hours > max_h + 2) else "SOFT_PENALTY"
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="SC-01_WEEKLY_WORKLOAD",
-                    severity="SOFT_PENALTY" if w_hours <= max_h + 2 else "HARD_VETO",
-                    message=f"Faculty {f_key} ({rank}) scheduled for {w_hours} hours/week (Exceeds AICTE cap of {max_h}h).",
+                    severity=severity,
+                    message=f"Faculty {f_key} ({rank}) scheduled for {w_hours} hours/week (Exceeds AICTE/Cadre cap of {max_h}h).",
                     suggested_action="Re-allocate one theory section to parallel departmental faculty."
+                ))
+
+            # Audit High Practical Ratio (Rule F-10: >70% practicals for regular faculty)
+            if not is_ta and w_hours >= 6:
+                p_hours = faculty_practical_hours.get(f_key, 0)
+                p_ratio = p_hours / w_hours
+                if p_ratio > 0.70:
+                    critiques.append(AgentCritique(
+                        agent_name=cls.AGENT_NAME,
+                        rule_id="RULE_F10_HIGH_P_RATIO",
+                        severity="SOFT_PENALTY",
+                        message=f"Faculty {f_key} has high practical teaching ratio ({p_hours}/{w_hours} = {p_ratio:.0%} > 70% practicals).",
+                        suggested_action="Rebalance workload with theory lectures or assign lab hours to Teaching Assistants."
+                    ))
+
+        # Audit Faculty Section Load (Rule 10: Alert if faculty teaches 6+ sections)
+        for f_key, secs in faculty_sections.items():
+            if len(secs) >= 6:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="SC-01_SECTION_SPREAD",
+                    severity="SOFT_PENALTY",
+                    message=f"Faculty {f_key} assigned across {len(secs)} sections ({', '.join(sorted(secs))}), exceeding recommended 5-section limit.",
+                    suggested_action="Consolidate assignments or reassign sections to reduce context-switching fatigue."
+                ))
+
+        # Audit Faculty Subject Spread (Rule 10: Alert if faculty teaches 6+ subjects)
+        for f_key, subjs in faculty_subjects.items():
+            if len(subjs) >= 6:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="SC-01_SUBJECT_SPREAD",
+                    severity="SOFT_PENALTY",
+                    message=f"Faculty {f_key} assigned across {len(subjs)} distinct subjects ({', '.join(sorted(subjs))}), exceeding recommended limit.",
+                    suggested_action="Consolidate subject allocations to reduce cognitive preparation load."
+                ))
+
+        # Audit 3+ Consecutive Lectures in One Day (Rule F-11)
+        for (f_key, day), periods in faculty_daily_periods.items():
+            sorted_p = sorted(set(periods))
+            consec = 1
+            max_consec = 1
+            best_start = sorted_p[0] if sorted_p else 1
+            for i in range(1, len(sorted_p)):
+                if sorted_p[i] == sorted_p[i - 1] + 1:
+                    consec += 1
+                    if consec > max_consec:
+                        max_consec = consec
+                        best_start = sorted_p[i - consec + 1]
+                else:
+                    consec = 1
+            if max_consec >= 3:
+                critiques.append(AgentCritique(
+                    agent_name=cls.AGENT_NAME,
+                    rule_id="RULE_F11_CONSECUTIVE_LECTURES",
+                    severity="SOFT_PENALTY",
+                    message=f"Faculty {f_key} scheduled for {max_consec} consecutive teaching periods on {day} (Periods {best_start}-{best_start + max_consec - 1}).",
+                    suggested_action="Introduce an idle period buffer or break to mitigate vocal and cognitive fatigue."
                 ))
 
         return critiques

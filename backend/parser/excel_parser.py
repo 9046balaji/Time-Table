@@ -83,6 +83,34 @@ class ParsedSlot:
     time_window: str = ""
     class_teacher: str = ""
 
+    def __init__(
+        self,
+        section: str,
+        day: str,
+        period: int,
+        subject_code: str,
+        room: str,
+        subject_type: str = "L",
+        faculty_list: Optional[List[str]] = None,
+        faculty_candidates: Optional[List[str]] = None,
+        raw_cell: str = "",
+        sheet_name: str = "",
+        time_window: str = "",
+        class_teacher: str = "",
+    ):
+        self.section = section
+        self.day = day
+        self.period = period
+        self.subject_code = subject_code
+        self.room = room
+        self.subject_type = subject_type
+        self.faculty_list = faculty_list if faculty_list is not None else []
+        self.faculty_candidates = faculty_candidates if faculty_candidates is not None else []
+        self.raw_cell = raw_cell
+        self.sheet_name = sheet_name
+        self.time_window = time_window
+        self.class_teacher = class_teacher
+
 
 @dataclass
 class ParsedResult:
@@ -256,9 +284,15 @@ class ExcelTimetableParser:
 
             clean_code, _ = normalize_subject_code(course_name)
 
+            from backend.solver.constraints import ConstraintRules
+            parsed_wl = ConstraintRules.parse_prescribed_workload(current_ta_prescribed)
+
             ta_records.append({
                 "name": current_ta_name,
                 "prescribed_workload": current_ta_prescribed,
+                "workload_cap": parsed_wl["max_hours"],
+                "workload_range": (parsed_wl["min_hours"], parsed_wl["max_hours"]),
+                "is_numeric_workload": parsed_wl["is_numeric"],
                 "program": prog,
                 "year": year,
                 "sections": sec_list,
@@ -650,3 +684,60 @@ class ExcelTimetableParser:
         faculty_map[section][f"{clean_code}(T&P)"] = fac_names
         if suffix:
             faculty_map[section][f"{clean_code}{suffix}"] = fac_names
+
+    @classmethod
+    def parse_for_timetable_bundling(cls, filepath: str) -> List[Dict[str, Any]]:
+        """
+        Rule F1 / Gap Row 9 / Action List 14:
+        Parses branch sheets in the Faculty Allotment workbook to extract explicit
+        'For Time Table' directives (e.g. 'with DS - A', 'with II CSBS').
+        Returns structured combined cohort links for solver and database ingestion.
+        """
+        import openpyxl  # type: ignore[import-untyped]
+        wb = openpyxl.load_workbook(filepath, data_only=True)
+        bundling_records: List[Dict[str, Any]] = []
+
+        branch_sheets = [s for s in wb.sheetnames if s not in (
+            "Faculty Options", "Faculty Allocation", "Teaching Assistants", "Sheet21", "1st Year"
+        )]
+
+        for sname in branch_sheets:
+            ws = wb[sname]
+            max_r = ws.max_row
+            max_c = ws.max_column
+            if max_r < 3:
+                continue
+
+            ftt_col = None
+            course_col = None
+            sec_header = str(ws.cell(1, 1).value or "").strip()
+
+            for c in range(1, max_c + 1):
+                val = str(ws.cell(2, c).value or "").strip().upper()
+                if "FOR TIME TABLE" in val or "REMARKS" in val:
+                    ftt_col = c
+                elif "COURSE" in val:
+                    course_col = c
+
+            if not ftt_col:
+                continue
+
+            for r in range(3, max_r + 1):
+                note = str(ws.cell(r, ftt_col).value or "").strip()
+                if not note or note.lower() in ("-", "none", "nil"):
+                    continue
+
+                if "WITH " in note.upper():
+                    partner_sec = re.sub(r"(?i)with\s*", "", note).strip()
+                    c_name = str(ws.cell(r, course_col or 2).value or "").strip()
+                    clean_c, _ = normalize_subject_code(c_name)
+                    bundling_records.append({
+                        "source_sheet": sname,
+                        "section_header": sec_header,
+                        "course_name": c_name,
+                        "course_code": clean_c or c_name,
+                        "bundling_note": note,
+                        "partner_section": partner_sec,
+                    })
+
+        return bundling_records

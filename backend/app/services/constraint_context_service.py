@@ -81,7 +81,12 @@ class ConstraintContextService:
             for r in rooms:
                 code_norm = str(r.code).strip().upper()
                 rtype = str(r.room_type or "").lower()
-                is_gpu = getattr(r, "gpu_capable", False) or "AFTF" in code_norm
+                is_gpu = (
+                    getattr(r, "gpu_capable", False)
+                    or "AFTF" in code_norm
+                    or "AFF" in code_norm
+                    or code_norm in {"AFF-09", "AFF09", "AFF-10", "AFF10", "AFTF-7E", "AFTF7E", "AFTF-07E"}
+                )
 
                 if is_gpu:
                     gpu_labs.add(code_norm)
@@ -303,7 +308,7 @@ class ConstraintContextService:
         if fname in cls._faculty_workload_caps:
             return cls._faculty_workload_caps[fname]
         from backend.solver.constraints import ConstraintRules
-        return ConstraintRules.FACULTY_RANK_MAX_HOURS.get(designation, 16)
+        return ConstraintRules.get_max_faculty_hours(designation)
 
     @classmethod
     def get_slot_locks(cls) -> List[Dict[str, Any]]:

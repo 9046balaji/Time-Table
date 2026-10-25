@@ -31,11 +31,36 @@ class ConstraintRules:
         "AFTF-01", "AFTF-02", "AFTF-03", "AFTF-04", "AFTF-05", "AFTF-06",
         "AFTF12", "AFTF13", "AFTF14", "AFTF15", "AFTF16", "AFTF17",
         "AFTF01", "AFTF02", "AFTF03", "AFTF04", "AFTF05", "AFTF06",
+        "AFTF-7E", "AFTF7E", "AFTF-07E", "AFF-09", "AFF09", "AFF-9", "AFF-10", "AFF10",
+        "LIB-LAB-1", "LIB-LAB-2", "LIBLAB1", "LIBLAB2",
         "NBL-1", "NBL-2", "NBL-3", "NBL-4", "NBL-5", "NBL-6",
         "NBL1", "NBL2", "NBL3", "NBL4", "NBL5", "NBL6",
         "NBL-01", "NBL-02", "NBL-03", "NBL-04", "NBL-05", "NBL-06",
     }
     LAB_ROOMS: Set[str] = _DEFAULT_LAB_ROOMS
+
+    # Rule R-11: Closed / Reserved venues that must not be assigned to regular classes
+    RESERVED_ROOM_CODES: Set[str] = {"NB-219", "NB219", "219"}
+
+    @classmethod
+    def is_room_available(cls, room_code: Optional[str]) -> bool:
+        """Rule R-11: Check if room is available for scheduling (NB-219 is closed/reserved)."""
+        if not room_code:
+            return True
+        norm = cls.normalize_string(room_code)
+        norm_clean = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', norm).replace("-", "").replace(" ", "")
+        return norm not in cls.RESERVED_ROOM_CODES and norm_clean not in {"219"}
+
+    @classmethod
+    def is_saturday_period_8_blocked(cls, day: str, period: int) -> bool:
+        """
+        Rule R-07: Saturday Period 8 has 0 bookings across all 37 physical rooms in ground truth.
+        Must be strictly blocked from regular class assignments.
+        """
+        if not cls.is_constraint_active("R-07", default=True):
+            return False
+        d = cls.normalize_string(day)
+        return (d in ("SAT", "SATURDAY")) and period == 8
 
     @classmethod
     def get_classroom_rooms(cls) -> Set[str]:
@@ -70,7 +95,10 @@ class ConstraintRules:
                 return ConstraintContextService._gpu_lab_rooms
         except Exception:
             pass
-        return {"AFTF-12", "AFTF-13", "AFTF-14", "AFTF12", "AFTF13", "AFTF14"}
+        return {
+            "AFTF-12", "AFTF-13", "AFTF-14", "AFTF12", "AFTF13", "AFTF14",
+            "AFTF-7E", "AFTF7E", "AFTF-07E", "AFF-09", "AFF09", "AFF-9", "AFF-10", "AFF10"
+        }
 
     @classmethod
     def get_constraint_weight(cls, code: str, default: int = 1000) -> int:
@@ -181,19 +209,50 @@ class ConstraintRules:
         "", "NONE", "N/A", "NA", "-", "TBD", "UNASSIGNED", "TBA", "FACULTY"
     }
 
-    # Faculty workload limits (hours per week) based on rank
+    # Faculty workload limits (hours per week) based on rank and designation
+    # Ground Truth Baseline: Rule W1 from Timetable_Rules_Complete_v2.xlsx & New_Findings_Report.xlsx
+    FACULTY_RANK_RANGES: Dict[str, Tuple[int, int]] = {
+        "Dean": (4, 6),
+        "Associate Dean": (4, 6),
+        "Head of Department": (8, 10),
+        "HOD": (8, 10),
+        "Associate Professor Academic Lead": (12, 14),
+        "Academic Lead": (12, 14),
+        "Professor": (12, 14),
+        "Associate Professor": (12, 14),
+        "CAP": (12, 14),
+        "Assistant Professor Senior": (14, 18),
+        "Senior Assistant Professor": (14, 18),
+        "Assistant Professor": (16, 18),
+        "Contract Faculty": (16, 18),
+        "Teaching Associate": (16, 18),
+        "ERA": (6, 8),
+        "Programmer / TA": (18, 20),
+        "Teaching Assistant": (0, 20),
+        "Default": (14, 16),
+    }
+
     FACULTY_RANK_MAX_HOURS: Dict[str, int] = {
-        "Professor": 12,
-        "Associate Professor": 14,
-        "Assistant Professor": 16,
-        "Default": 16,
         "Dean": 6,
         "Associate Dean": 6,
         "Head of Department": 10,
+        "HOD": 10,
+        "Associate Professor Academic Lead": 14,
         "Academic Lead": 14,
+        "Professor": 14,
+        "Associate Professor": 14,
+        "CAP": 14,
+        "Assistant Professor Senior": 18,
+        "Senior Assistant Professor": 18,
+        "Assistant Professor": 18,
         "Contract Faculty": 18,
         "Teaching Associate": 18,
+        "ERA": 8,
+        "Programmer / TA": 20,
+        "Programmer": 20,
         "Teaching Assistant": 20,
+        "TA": 20,
+        "Default": 16,
     }
 
     BREAK_GUARD_PAIRS: Set[Tuple[int, int]] = {(2, 3), (5, 6)}
@@ -252,11 +311,90 @@ class ConstraintRules:
         return False
 
     @classmethod
+    def normalize_faculty_rank(cls, rank: Optional[str]) -> str:
+        """Normalizes free-text or abbreviation faculty designations into canonical rank names."""
+        if not rank:
+            return "Default"
+        r = rank.strip().upper()
+        if any(k in r for k in ("DEAN", "ASSOCIATE DEAN", "ASSOC DEAN")):
+            return "Associate Dean" if ("ASSOC" in r) else "Dean"
+        if any(k in r for k in ("HOD", "HEAD OF THE DEPARTMENT", "HEAD OF DEPARTMENT")):
+            return "Head of Department"
+        if "ERA" in r:
+            return "ERA"
+        if "CAP" in r:
+            return "CAP"
+        if "ACADEMIC LEAD" in r or "LEAD" in r:
+            return "Associate Professor Academic Lead"
+        if any(k in r for k in ("PROGRAMMER", "PROG/TA", "PROG / TA")):
+            return "Programmer / TA"
+        if "TEACHING ASSOCIATE" in r:
+            return "Teaching Associate"
+        if "TEACHING ASSISTANT" in r or r == "TA":
+            return "Teaching Assistant"
+        if "CONTRACT" in r:
+            return "Contract Faculty"
+        if ("SENIOR" in r or "SR" in r) and ("ASST" in r or "ASSISTANT" in r or "PROF" in r):
+            return "Assistant Professor Senior"
+        if "ASSOC" in r:
+            return "Associate Professor"
+        if "ASST" in r or "ASSISTANT" in r:
+            return "Assistant Professor"
+        if "PROF" in r:
+            return "Professor"
+        return rank.strip()
+
+    @classmethod
     def get_max_faculty_hours(cls, rank: Optional[str]) -> int:
-        """HC-11: Faculty Workload Limit by Rank."""
+        """HC-11 / Rule W1: Faculty Workload Limit by Rank and Designation."""
         if not rank:
             return cls.FACULTY_RANK_MAX_HOURS["Default"]
-        return cls.FACULTY_RANK_MAX_HOURS.get(rank.strip(), cls.FACULTY_RANK_MAX_HOURS["Default"])
+        canonical_rank = cls.normalize_faculty_rank(rank)
+        return cls.FACULTY_RANK_MAX_HOURS.get(canonical_rank, cls.FACULTY_RANK_MAX_HOURS.get(rank.strip(), cls.FACULTY_RANK_MAX_HOURS["Default"]))
+
+    @classmethod
+    def get_faculty_workload_range(cls, rank: Optional[str]) -> Tuple[int, int]:
+        """Rule W1: Returns (min_hours, max_hours) teaching workload expectation for rank."""
+        if not rank:
+            return cls.FACULTY_RANK_RANGES["Default"]
+        canonical_rank = cls.normalize_faculty_rank(rank)
+        return cls.FACULTY_RANK_RANGES.get(canonical_rank, cls.FACULTY_RANK_RANGES.get(rank.strip(), cls.FACULTY_RANK_RANGES["Default"]))
+
+    @classmethod
+    def parse_prescribed_workload(cls, val: Any) -> Dict[str, Any]:
+        """
+        Parses prescribed workload from Excel cells.
+        Handles numeric, range string ('16-18', '8-10'), Excel date-corrupted strings ('2026-08-10' -> '8-10'),
+        and non-numeric text comments ('Only CS Spl. courses').
+        """
+        if val is None or val == "":
+            return {"min_hours": 0, "max_hours": 16, "is_numeric": False, "raw": "", "is_comment": False}
+        
+        if isinstance(val, (int, float)):
+            v = round(val)
+            return {"min_hours": v, "max_hours": v, "is_numeric": True, "raw": str(val), "is_comment": False}
+        
+        s = str(val).strip()
+        
+        # Check for Excel date corruption e.g. "2026-08-10" or "2026-10-08" or "2026-04-06"
+        date_match = re.match(r'^(\d{4})-(\d{1,2})-(\d{1,2})', s)
+        if date_match:
+            p1, p2 = int(date_match.group(2)), int(date_match.group(3))
+            lo, hi = min(p1, p2), max(p1, p2)
+            if 2 <= lo <= 20 and 4 <= hi <= 26:
+                return {"min_hours": lo, "max_hours": hi, "is_numeric": True, "raw": s, "is_comment": False, "date_repaired": True}
+
+        # Check for standard range string e.g. "16-18", "8-10", "12-14", "16 - 18"
+        range_match = re.match(r'^(\d{1,2})\s*[-–—]\s*(\d{1,2})$', s)
+        if range_match:
+            lo, hi = int(range_match.group(1)), int(range_match.group(2))
+            return {"min_hours": min(lo, hi), "max_hours": max(lo, hi), "is_numeric": True, "raw": s, "is_comment": False}
+        
+        if s.isdigit():
+            v = int(s)
+            return {"min_hours": v, "max_hours": v, "is_numeric": True, "raw": s, "is_comment": False}
+        
+        return {"min_hours": 0, "max_hours": 20, "is_numeric": False, "raw": s, "is_comment": True}
 
     @classmethod
     def is_valid_lab_pair(cls, p1: int, p2: int, day: str = "MON") -> bool:
@@ -332,46 +470,95 @@ class ConstraintRules:
 
     @classmethod
     def is_sl_subject(cls, sub_code: Optional[str] = "", sub_type: Optional[str] = "", name: Optional[str] = "") -> bool:
-        """Determines if a subject is Self-Learning (SL / SL/EL / LEARNING)."""
+        """Determines if a subject is Self-Learning (SL / SL/EL / SELF-LEARNING).
+        Note: Bare 'LEARNING' is strictly excluded to prevent false matches with 'MACHINE LEARNING' etc. (Fix F3)
+        """
         c = cls.normalize_string(sub_code)
         t = cls.normalize_string(sub_type)
         n = cls.normalize_string(name)
         return (
             c in ("SL", "SL/EL", "SL_EL", "SL-EL")
-            or any(k in c for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING", "LEARNING"))
+            or any(k in c for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in t for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in n for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
         )
 
     @classmethod
+    def is_blank_morning_cohort(cls, section_name: Optional[str]) -> bool:
+        """
+        Rule G9 / Fix F2: Blank morning periods (P1-P2) extend to:
+        - 4th-Year UG sections ('IV')
+        - All PG sections (M.Tech, M.Sc, MCA)
+        - All BS(DS) / B.Sc sections
+        Uses tokenized matching to avoid false positives like 'CIVIL-IV' or 'DIV-A'.
+        """
+        if not section_name:
+            return False
+        sec = cls.normalize_string(section_name)
+        tokens = set(re.sub(r"[-_/.,]", " ", sec).split())
+        return (
+            "IV" in tokens
+            or any(pg in sec for pg in ("MTECH", "M.TECH", "MSC", "M.SC", "MCA", "BS(DS)", "BS-DS"))
+            or ("BS" in tokens and "DS" in tokens)
+        )
+
+    @classmethod
+    def is_named_blank_morning_exception(cls, section_name: Optional[str], day: str, period: int, subject_code: Optional[str] = "") -> bool:
+        """
+        Rule G8: IV DS Thursday Period 1 has a scheduled class (TSAF) as a confirmed empirical exception.
+        """
+        if not section_name:
+            return False
+        sec = cls.normalize_string(section_name)
+        d = cls.normalize_string(day)
+        # IV DS Thursday Period 1 is a known scheduled class in ground truth
+        if ("IV" in sec and "DS" in sec) and d in ("THU", "THURSDAY") and period == 1:
+            return True
+        return False
+
+    @classmethod
     def check_oe_sl_not_first_period(
-        cls, period: int, subject_code: Optional[str] = "", subject_type: Optional[str] = "", name: Optional[str] = "", is_4th_year: bool = False
+        cls, period: int, subject_code: Optional[str] = "", subject_type: Optional[str] = "", name: Optional[str] = "", is_4th_year: bool = False, section_name: Optional[str] = None, day: str = "MON"
     ) -> bool:
         """Rule: Open Elective (OE) classes must NOT come first (Period 1 banned).
         Self-Learning (SL) classes must NOT come first for Years 1-3.
-        In 4th Year, SL/EL is explicitly designated for P1-P2 (HC-10) and is permitted."""
+        In 4th Year and PG/BS(DS), SL/EL is explicitly designated for P1-P2 (HC-10) and is permitted.
+        Named exception: IV DS Thursday P1 (TSAF)."""
         if period == 1:
+            if section_name and cls.is_named_blank_morning_exception(section_name, day, period, subject_code):
+                return True
             if cls.is_oe_subject(subject_code, subject_type, name):
                 return False
-            if not is_4th_year and cls.is_sl_subject(subject_code, subject_type, name):
+            is_senior = is_4th_year or (section_name and cls.is_blank_morning_cohort(section_name))
+            if not is_senior and cls.is_sl_subject(subject_code, subject_type, name):
                 return False
         return True
 
     @classmethod
     def check_4th_year_slel_slot_protection(
-        cls, day: str, period: int, subject_code: Optional[str], is_4th_year: bool = False
+        cls, day: str, period: int, subject_code: Optional[str], is_4th_year: bool = False, section_name: Optional[str] = None
     ) -> bool:
-        """HC-13 / HC-10: 4th Year SL/EL Fixed Block Protection (P1-P2 MON-SAT, SAT P6-P8)."""
-        if not is_4th_year:
+        """HC-13 / HC-10 / Rule G9: 4th Year & PG SL/EL Fixed Block Protection (P1-P2 MON-SAT, SAT P6-P8)."""
+        is_senior = is_4th_year or (section_name and cls.is_blank_morning_cohort(section_name))
+        if not is_senior:
             return True
         if not cls.is_constraint_active("HC-10", default=True):
+            return True
+
+        # Rule G8: Named exception for IV DS Thursday P1
+        if section_name and cls.is_named_blank_morning_exception(section_name, day, period, subject_code):
+            return True
+
+        # Rule Gap 8 / Action List 18: IV AIML-E has 7 confirmed empirical SL blocks across the week
+        if section_name and "IV" in section_name and "AIML-E" in section_name:
             return True
 
         code_norm = cls.normalize_string(subject_code)
         is_slel_code = (
             "SL/EL" in code_norm
             or "SL_EL" in code_norm
-            or "LEARNING" in code_norm
+            or "SELF-LEARNING" in code_norm
+            or "SELF LEARNING" in code_norm
             or code_norm in ("SL", "EL")
         )
         if not is_slel_code:
@@ -388,14 +575,22 @@ class ConstraintRules:
         return True
 
     @classmethod
-    def check_wednesday_counselling_lock(cls, day: str, period: int, subject_code: Optional[str]) -> bool:
-        """HC-15 / G10: Wednesday Period 5 is universally locked for Student Mentoring & Counselling."""
+    def check_wednesday_counselling_lock(
+        cls, day: str, period: int, subject_code: Optional[str], section_has_counselling: bool = True
+    ) -> bool:
+        """
+        HC-15 / Rule S11: Student Mentoring & Counselling slot.
+        Counselling is soft and per-section optional (Rule S11).
+        Sections without counselling (e.g. II DS-A, PG) are permitted to schedule regular classes.
+        """
         if not cls.is_constraint_active("HC-15", default=True):
+            return True
+        if not section_has_counselling:
             return True
         day_norm = cls.normalize_string(day)
         if day_norm in ("WED", "WEDNESDAY") and period == 5:
             code_norm = cls.normalize_string(subject_code)
-            allowed_keywords = ("COUNSEL", "MENTOR", "CRT", "IIC", "ADVISORY", "GUIDANCE")
+            allowed_keywords = ("COUNSEL", "MENTOR", "CRT", "IIC", "ADVISORY", "GUIDANCE", "SL", "LIB")
             if not any(k in code_norm for k in allowed_keywords):
                 return False
         return True
@@ -595,13 +790,25 @@ class ConstraintRules:
             if code not in ("LIBRARY", "BREAK", "LUNCH") and stype not in ("BREAK", "LUNCH", "LIBRARY"):
                 counts_by_sec[sec] = counts_by_sec.get(sec, 0) + 1
 
-        YEAR_QUOTAS = {"II": 36, "III": 45, "IV": 39}
+        # Fix F5 / Conflict R3: 36, 45, 39 are AICTE contact hour credits, NOT raw timetable slot counts.
+        # Empirical slot counts from ground truth: II=38-48, III=65-76, IV=34-48
+        YEAR_SLOT_RANGES = {
+            "II": (35, 50),   # 2nd year: 35-50 slots/week (empirical: 38-48)
+            "III": (60, 80),  # 3rd year: 60-80 slots/week (empirical: 65-76)
+            "IV": (30, 50),   # 4th year: 30-50 slots/week (empirical: 34-48)
+        }
         deviations = {}
         for sec, count in counts_by_sec.items():
             year = cls._get_year_from_section(sec)
-            expected = YEAR_QUOTAS.get(year, 36)  # Default 36 for postgrad/allied
-            if count != expected:
-                deviations[sec] = {"actual": count, "expected": expected, "diff": count - expected}
+            expected_range = YEAR_SLOT_RANGES.get(year, (25, 60))
+            if not (expected_range[0] <= count <= expected_range[1]):
+                diff = count - expected_range[1] if count > expected_range[1] else count - expected_range[0]
+                deviations[sec] = {
+                    "actual": count,
+                    "expected": f"{expected_range[0]}-{expected_range[1]}",
+                    "expected_range": expected_range,
+                    "diff": diff,
+                }
 
         return {
             "total_sections_checked": len(counts_by_sec),
@@ -626,11 +833,15 @@ class ConstraintRules:
             if "LIBRARY" in code or stype == "LIBRARY":
                 lib_slots_by_sec.setdefault(sec, []).append(int(s.get("period") or 1))
 
+        # Whitelisted known 3rd-year sections with legitimate empirical library slots (Conflict R6)
+        KNOWN_3RD_YEAR_LIB_EXCEPTIONS = {"III AIML-B", "III-AIML-B", "III AIML-D", "III-AIML-D", "III AIML-G", "III-AIML-G"}
         violations = []
         for sec, p_list in lib_slots_by_sec.items():
             year = cls._get_year_from_section(sec)
+            sec_clean = sec.strip().upper()
             if year in ("III", "IV"):
-                violations.append(f"{sec} has {len(p_list)} Library slot(s) (Expected: 0 for 3rd/4th Year)")
+                if not any(exc in sec_clean for exc in KNOWN_3RD_YEAR_LIB_EXCEPTIONS):
+                    violations.append(f"{sec} has {len(p_list)} Library slot(s) (Expected: 0 for 3rd/4th Year)")
             elif year == "II":
                 if len(p_list) != 1:
                     violations.append(f"{sec} has {len(p_list)} Library slot(s) (Expected: 1 for 2nd Year)")
@@ -644,6 +855,82 @@ class ConstraintRules:
             "is_valid": len(violations) == 0,
             "violations": violations
         }
+
+    # Dedicated reserved booking windows for Central Library computer labs (Rule R-05 & R-06)
+    LIBRARY_LAB_RESERVED_WINDOWS = {
+        "LIB-LAB-1": {
+            ("MON", 3), ("MON", 4), ("MON", 5),  # Reserved for 2AJ
+            ("THU", 3), ("THU", 4), ("THU", 5),  # Reserved for 2AJ
+            ("WED", 3), ("WED", 4), ("WED", 5),  # Reserved for 2AE
+        },
+        "LIB-LAB-2": {
+            ("WED", 3), ("WED", 4),              # Reserved for 3 DS-B
+        },
+    }
+
+    @classmethod
+    def is_library_lab_slot_reserved(cls, room_code: str, day: str, period: int) -> bool:
+        """
+        Rule R-05 & R-06 / Gap Row 5:
+        Library labs (LIB-LAB-1, LIB-LAB-2) have dedicated reserved windows for specific cohorts.
+        Other sections cannot book these rooms during these windows.
+        """
+        r = cls.normalize_string(room_code)
+        d = cls.normalize_string(day)
+        p = period
+        for lib_room, blocked_slots in cls.LIBRARY_LAB_RESERVED_WINDOWS.items():
+            if lib_room.replace("-", "").replace(" ", "") in r.replace("-", "").replace(" ", ""):
+                return (d, p) in blocked_slots
+        return False
+
+    @classmethod
+    def is_lab_only_faculty(cls, faculty_name: Optional[str], faculty_cadre: Optional[str] = None, is_lab_only: bool = False) -> bool:
+        """
+        Rule F-15 / Action List 14:
+        Detects lab-only faculty who have 0 Lecture assignments (L=0) and should never be placed in theory lectures.
+        Includes Teaching Assistants, Programmers, and faculty flagged as lab-only.
+        """
+        if is_lab_only:
+            return True
+        if not faculty_name:
+            return False
+        fn = cls.normalize_string(faculty_name)
+        cadre = cls.normalize_faculty_rank(faculty_cadre or "")
+        if cadre in ("Teaching Assistant", "Programmer / TA"):
+            return True
+        KNOWN_L0_FACULTY = {
+            "ANIRUDH KHADE",
+            "M SRAVIKA",
+            "K PHANINDRA",
+            "S. UDAY KIRAN",
+            "S UDAY KIRAN",
+            "MANASA",
+            "VEMURI LAKSHMI RAVALI",
+            "N. MURALI KRISHNA",
+            "N MURALI KRISHNA",
+        }
+        return any(k in fn for k in KNOWN_L0_FACULTY)
+
+    @classmethod
+    def get_3rd_year_curriculum_requirements(cls, branch: str) -> Dict[str, int]:
+        """
+        Rule Y2 & Gap Row 7:
+        3rd-Year subject requirements differ by branch:
+        - Universal for engineering branches: IDP=2, CRT=4, QALR=3, Minor/Honors=4
+        - III BS(DS) has custom curriculum: QALR=3, OE=1, Minor/Honors=4, IDP=0, CRT=0, SL=0
+        - SL is branch-specific: present in AIML, CS, DS; absent in CSBS, IoT
+        - OE is branch-specific: present in DS (4 slots), BS(DS) (1 slot); absent elsewhere
+        """
+        b = cls.normalize_string(branch)
+        if "BS" in b or "BS(DS)" in b or "BS-DS" in b:
+            return {"IDP": 0, "CRT": 0, "QALR": 3, "OE": 1, "MINOR_HONORS": 4, "SL": 0}
+
+        req = {"IDP": 2, "CRT": 4, "QALR": 3, "MINOR_HONORS": 4}
+        if any(x in b for x in ("AIML", "CS", "DS")) and "CSBS" not in b:
+            req["SL"] = 1
+        if "DS" in b:
+            req["OE"] = 4
+        return req
 
     @classmethod
     def calculate_shannon_entropy_dispersion(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:

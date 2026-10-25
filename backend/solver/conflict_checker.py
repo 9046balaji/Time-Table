@@ -12,11 +12,11 @@ for p in (_parent_dir, _root_dir):
 try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.bitset_engine import FastScheduleRegistry, BitsetTimetable
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     try:
         from solver.constraints import ConstraintRules
         from solver.bitset_engine import FastScheduleRegistry, BitsetTimetable
-    except (ImportError, ModuleNotFoundError):
+    except ImportError:
         from constraints import ConstraintRules
         from bitset_engine import FastScheduleRegistry, BitsetTimetable
 
@@ -209,13 +209,17 @@ class ConflictChecker:
                     if not ConstraintRules.check_minors_honors_slot_protection(day_norm, period, subject_code):
                         report.special_slot_clashes += 1
 
-                # HC-10 4th Year SL/EL block
+                # HC-10 4th Year & Senior SL/EL block (Rule G9 & G8)
                 if ConstraintRules.is_constraint_active("HC-10"):
-                    if not ConstraintRules.check_4th_year_slel_slot_protection(day_norm, period, subject_code, is_4th_year="IV" in section):
+                    if not ConstraintRules.check_4th_year_slel_slot_protection(
+                        day_norm, period, subject_code, is_4th_year="IV" in section, section_name=section
+                    ):
                         report.special_slot_clashes += 1
 
                 # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned for Yr 1-3)
-                if not ConstraintRules.check_oe_sl_not_first_period(period, subject_code, subject_type, is_4th_year="IV" in section):
+                if not ConstraintRules.check_oe_sl_not_first_period(
+                    period, subject_code, subject_type, is_4th_year="IV" in section, section_name=section, day=day_norm
+                ):
                     report.special_slot_clashes += 1
                     report.details.append(
                         ClashDetail(
@@ -230,6 +234,24 @@ class ConflictChecker:
                             message=f"[OE_SL_FIRST_PERIOD_CLASH] {subject_code} ({subject_type}) scheduled in Period 1 for {section}",
                         )
                     )
+
+                # Rule R-07: Saturday Period 8 is strictly blocked across all physical rooms
+                if ConstraintRules.is_constraint_active("R-07", default=True):
+                    if ConstraintRules.is_saturday_period_8_blocked(day_norm, period):
+                        report.special_slot_clashes += 1
+                        report.details.append(
+                            ClashDetail(
+                                clash_type="SATURDAY_P8_BLOCKED",
+                                day=day_norm,
+                                period=period,
+                                key=code_norm,
+                                section_a=section,
+                                subject_a=subject_code,
+                                section_b="N/A",
+                                subject_b="N/A",
+                                message=f"[SATURDAY_P8_BLOCKED] Class {subject_code} scheduled in forbidden Saturday Period 8 for {section}",
+                            )
+                        )
 
 
             # ---------------------------------------------------------
