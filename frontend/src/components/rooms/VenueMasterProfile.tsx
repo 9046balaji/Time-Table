@@ -74,23 +74,30 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
   // Filtered & Sorted Rooms
   const filteredRooms = useMemo(() => {
+    const compareCodes = (c1: string, c2: string) => c1.localeCompare(c2, undefined, { numeric: true });
+
     return roomList
       .filter((rm) => {
         if (searchQuery) {
           const q = searchQuery.toLowerCase();
           const matchCode = (rm.code || "").toLowerCase().includes(q);
           const matchBlock = (rm.block || "").toLowerCase().includes(q);
-          if (!matchCode && !matchBlock) return false;
+          const matchType = (rm.room_type || (rm as any).type || "").toLowerCase().includes(q);
+          const matchCap = String(rm.capacity || "").includes(q);
+          const matchFloor = String((rm as any).floor || "").toLowerCase().includes(q);
+          const matchGpu = rm.gpu_capable && 'gpu'.includes(q);
+          if (!matchCode && !matchBlock && !matchType && !matchCap && !matchFloor && !matchGpu) return false;
         }
 
+        const normType = (rm.room_type || (rm as any).type || "").toLowerCase();
         if (quickFilter === "CLASS") {
-          return (rm.room_type === "classroom" || (rm as any).type === "classroom") && !rm.gpu_capable;
+          return normType.includes("class") && !rm.gpu_capable;
         }
         if (quickFilter === "LAB") {
-          return rm.room_type === "computer_lab" || rm.room_type === "gpu_lab" || (rm as any).type === "computer_lab";
+          return normType.includes("lab") || normType.includes("computer");
         }
         if (quickFilter === "GPU") {
-          return rm.gpu_capable || (rm.code || "").includes("AFTF");
+          return Boolean(rm.gpu_capable) || (rm.code || "").toUpperCase().includes("AFTF") || normType.includes("gpu");
         }
 
         return true;
@@ -98,17 +105,17 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
       .sort((a, b) => {
         if (sortBy === "CAPACITY_DESC") {
           const diff = (b.capacity || 0) - (a.capacity || 0);
-          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+          return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
         }
         if (sortBy === "CAPACITY_ASC") {
           const diff = (a.capacity || 0) - (b.capacity || 0);
-          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+          return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
         }
         if (sortBy === "BLOCK_ASC") {
           const diff = (a.block || "").localeCompare(b.block || "");
-          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+          return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
         }
-        return (a.code || "").localeCompare(b.code || "");
+        return compareCodes(a.code || "", b.code || "");
       });
   }, [roomList, searchQuery, quickFilter, sortBy]);
 

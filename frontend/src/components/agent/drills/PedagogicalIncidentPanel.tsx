@@ -1,22 +1,24 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Sunrise,
-  Scale,
-  Calendar,
-  Clock,
-  Play,
-  GraduationCap,
-  Sparkles,
   ShieldCheck,
+  Play,
+  Clock,
+  Sparkles,
+  BookOpen,
+  Calendar,
+  Layers,
+  Search,
+  Filter,
+  Users,
   CheckCircle2,
-  AlertCircle,
 } from 'lucide-react';
-import { DrillScenarioId } from './types';
+import { DrillScenarioId, SectionEntity } from './types';
 
 interface PedagogicalIncidentPanelProps {
-  sortedSections: string[];
+  sections: SectionEntity[];
   selectedCohort: string;
   setSelectedCohort: (val: string) => void;
   onTriggerScenario: (
@@ -30,186 +32,234 @@ interface PedagogicalIncidentPanelProps {
 }
 
 export function PedagogicalIncidentPanel({
-  sortedSections,
+  sections,
   selectedCohort,
   setSelectedCohort,
   onTriggerScenario,
   loading,
   activeScenarioId,
 }: PedagogicalIncidentPanelProps) {
-  const [priorityFocus, setPriorityFocus] = useState<string>('Campus Placement Drives & Technical Coding');
-  const [labPolicyFocus, setLabPolicyFocus] = useState<string>('Strict 3-Hour Lab Consecutiveness & Lunch Guard');
+  // Search & Year filter
+  const [searchQuery, setSearchQuery] = useState('');
+  const [yearFilter, setYearFilter] = useState<'ALL' | 'II' | 'III' | 'IV'>('ALL');
+  const [sortBy, setSortBy] = useState<'name' | 'students' | 'quota'>('name');
+
+  // Policy toggles
+  const [lockWednesdayCounselling, setLockWednesdayCounselling] = useState(true);
+  const [lockMinorsHonors, setLockMinorsHonors] = useState(true);
+  const [lockFourthYearSL, setLockFourthYearSL] = useState(true);
+
+  // Filter & sort all 44 sections
+  const filteredSections = useMemo(() => {
+    return sections
+      .filter((s) => {
+        const name = s.name.toUpperCase();
+        if (yearFilter === 'II' && !name.startsWith('II ')) return false;
+        if (yearFilter === 'III' && !name.startsWith('III ')) return false;
+        if (yearFilter === 'IV' && !name.startsWith('IV ')) return false;
+
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase().trim();
+          if (!name.toLowerCase().includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'students') return (b.student_count || 65) - (a.student_count || 65);
+        if (sortBy === 'quota') return (b.quota_hours || 40) - (a.quota_hours || 40);
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      });
+  }, [sections, yearFilter, searchQuery, sortBy]);
 
   const isSimulatingThis = (id: string) => activeScenarioId === id && loading;
 
   return (
-    <div className="space-y-4">
-      {/* Informational Sub-header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-2xl bg-gradient-to-r from-emerald-50/70 via-teal-50/40 to-indigo-50/50 dark:from-emerald-950/20 dark:via-teal-950/10 dark:to-indigo-950/20 border border-emerald-200/60 dark:border-emerald-900/40 text-xs">
+    <div className="space-y-4 font-sans text-xs w-full max-w-full">
+      {/* ── TOP STATUTORY INVARIANT LOCKS & POLICY CONTROLS ── */}
+      <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
-            <Sunrise className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="font-extrabold text-slate-900 dark:text-white">Pedagogical Flow &amp; Institutional Policy Drills</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Test diurnal rhythm shifts, morning placement prioritization, and university-wide lab continuity guards.
-            </p>
+          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" /> Statutory Invariants:
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lockWednesdayCounselling}
+                onChange={(e) => setLockWednesdayCounselling(e.target.checked)}
+                className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+              />
+              <span>Wed P5 Counselling (HC-15)</span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lockMinorsHonors}
+                onChange={(e) => setLockMinorsHonors(e.target.checked)}
+                className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+              />
+              <span>Wed/Thu P7-P8 Minors Lock (HC-09)</span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lockFourthYearSL}
+                onChange={(e) => setLockFourthYearSL(e.target.checked)}
+                className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+              />
+              <span>Yr 4 P1-P2 Self-Learning (HC-10)</span>
+            </label>
           </div>
         </div>
-        <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 shrink-0 self-start sm:self-auto shadow-2xs">
-          Audited by: TemporalFlowAgent &amp; StudentWelfareAgent
-        </span>
+
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => onTriggerScenario('constraint_adjustment')}
+          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold text-xs shadow-xs cursor-pointer transition-all disabled:opacity-50 flex items-center gap-1 self-start lg:self-auto"
+        >
+          <Play className="w-3 h-3" /> Run University-Wide Lunch Guard Audit (HC-08)
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        
-        {/* Incident 1: Morning Diurnal Priority Re-route */}
-        <div className="rounded-2xl border-2 border-emerald-200/80 dark:border-emerald-900/60 bg-white dark:bg-slate-900 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 relative overflow-hidden">
-          <div className="space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 shrink-0">
-                  <Sunrise className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="font-black text-sm text-slate-900 dark:text-white">Morning Diurnal Priority</h4>
-                  <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
-                    Placement &amp; Exam Alignment
-                  </span>
-                </div>
-              </div>
-              <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                SC-09 Pacing
-              </span>
-            </div>
-
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Prioritizes high-focus theory and placement training in morning slots (P1–P4) for graduating cohorts while enforcing Senior Leadership morning exclusions.
-            </p>
-
-            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Target Student Cohort:
-                </label>
-                <select
-                  value={selectedCohort}
-                  onChange={(e) => setSelectedCohort(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer focus:ring-2 focus:ring-emerald-500"
-                >
-                  {sortedSections.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Pedagogical Focus:
-                </label>
-                <select
-                  value={priorityFocus}
-                  onChange={(e) => setPriorityFocus(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-medium text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-                >
-                  <option value="Campus Placement Drives & Technical Coding">Campus Placement Drives &amp; Coding</option>
-                  <option value="GATE & Competitive Exam Preparation">GATE &amp; Competitive Exam Preparation</option>
-                  <option value="Industrial Internship / Capstone Project Prep">Industrial Internship / Capstone Prep</option>
-                </select>
-              </div>
-            </div>
+      {/* ── FULL-PAGE SECTION CURRICULUM COMMAND TABLE (All 44 Sections) ── */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden">
+        {/* Table Search & Filter Toolbar */}
+        <div className="p-3 bg-slate-50/80 dark:bg-slate-800/60 border-b border-slate-200/90 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search student cohort (e.g. II CS-A, III AIML-A, IV CS)..."
+              className="w-full pl-9 pr-3 py-1.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-emerald-500"
+            />
           </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              onTriggerScenario('priority_reroute', selectedCohort, [selectedCohort], {
-                focus: priorityFocus,
-              })
-            }
-            className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          >
-            <Play className={`w-3.5 h-3.5 ${isSimulatingThis('priority_reroute') ? 'animate-spin' : ''}`} />
-            <span>{isSimulatingThis('priority_reroute') ? 'Re-aligning Diurnal Slots...' : 'Simulate Morning Re-route'}</span>
-          </button>
-        </div>
-
-        {/* Incident 2: Lab Continuity & Lunch Guard Policy Drill */}
-        <div className="rounded-2xl border-2 border-purple-200/80 dark:border-purple-900/60 bg-white dark:bg-slate-900 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 relative overflow-hidden">
-          <div className="space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800 shrink-0">
-                  <Scale className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="font-black text-sm text-slate-900 dark:text-white">Lab Continuity &amp; Lunch Guard</h4>
-                  <span className="text-[10px] font-semibold text-purple-600 dark:text-purple-400 uppercase tracking-wider block">
-                    Institutional Invariant Drill
-                  </span>
-                </div>
-              </div>
-              <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300">
-                HC-07 &amp; HC-08
-              </span>
-            </div>
-
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Tests universal compliance with university practical rules: 3-hour labs can only start at Period 3 or Period 6. Labs cannot split across the 12:40–13:40 lunch block.
-            </p>
-
-            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Policy Constraint Scope:
-                </label>
-                <div className="p-2 rounded-xl bg-purple-50/50 dark:bg-purple-950/30 border border-purple-200/60 dark:border-purple-800/60 space-y-1 text-[11px]">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                    <span>Global Constraint HC-08 (Consecutive Labs)</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                    Applies to all 44 sections and 15 physical computer &amp; GPU labs across campus.
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Enforcement Strictness:
-                </label>
-                <select
-                  value={labPolicyFocus}
-                  onChange={(e) => setLabPolicyFocus(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-medium text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <span className="text-[10px] font-bold text-slate-400 px-1.5">Year:</span>
+              {(['ALL', 'II', 'III', 'IV'] as const).map((y) => (
+                <button
+                  key={y}
+                  type="button"
+                  onClick={() => setYearFilter(y)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    yearFilter === y
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
                 >
-                  <option value="Strict 3-Hour Lab Consecutiveness & Lunch Guard">Strict 3-Hour Lab Consecutiveness &amp; Lunch Guard</option>
-                  <option value="Anti-Homogenized Lab Start Periods [1, 3, 6, 4, 7]">Anti-Homogenized Lab Start Periods [1, 3, 6, 4, 7]</option>
-                  <option value="Saturday Afternoon Server Maintenance Guard">Saturday Afternoon Server Maintenance Guard</option>
-                </select>
-              </div>
+                  {y === 'ALL' ? 'All (44)' : `Year ${y}`}
+                </button>
+              ))}
             </div>
-          </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              onTriggerScenario('constraint_adjustment', 'HC-08', ['ALL'], {
-                policy_focus: labPolicyFocus,
-              })
-            }
-            className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-xs shadow-md shadow-purple-600/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          >
-            <Play className={`w-3.5 h-3.5 ${isSimulatingThis('constraint_adjustment') ? 'animate-spin' : ''}`} />
-            <span>{isSimulatingThis('constraint_adjustment') ? 'Auditing Global Pacing...' : 'Simulate Policy Audit'}</span>
-          </button>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-[10.5px] font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+            >
+              <option value="name">Sort: Section Name</option>
+              <option value="students">Sort: Student Count</option>
+              <option value="quota">Sort: Weekly Quota Hours</option>
+            </select>
+          </div>
         </div>
 
+        {/* Full-Page Table */}
+        <div className="overflow-x-auto max-h-[580px] overflow-y-auto custom-scrollbar">
+          <table className="w-full text-left border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-100/90 dark:bg-slate-800/90 backdrop-blur-xs text-[10px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th className="py-2.5 px-3">Student Section</th>
+                <th className="py-2.5 px-3">Academic Cohort</th>
+                <th className="py-2.5 px-3">Enrolled Strength</th>
+                <th className="py-2.5 px-3">Weekly Quota Fulfillment</th>
+                <th className="py-2.5 px-3">Diurnal Rhythm Flow</th>
+                <th className="py-2.5 px-3 text-right">Pedagogical Drill Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredSections.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-slate-400">
+                    No student sections found matching criteria.
+                  </td>
+                </tr>
+              ) : (
+                filteredSections.map((sec) => {
+                  const quota = sec.quota_hours || (sec.year === 'II' ? 36 : sec.year === 'III' ? 45 : 39);
+                  const dailyCap = sec.year === 'II' ? 6 : sec.year === 'III' ? 8 : 7;
+
+                  return (
+                    <tr
+                      key={sec.name}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+                    >
+                      {/* Name */}
+                      <td className="py-2.5 px-3 font-extrabold text-slate-900 dark:text-white font-mono text-xs">
+                        {sec.name}
+                      </td>
+
+                      {/* Year */}
+                      <td className="py-2.5 px-3">
+                        <span className="inline-flex items-center gap-1 font-bold text-[10px] px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                          Year {sec.year} Cohort
+                        </span>
+                      </td>
+
+                      {/* Student Count */}
+                      <td className="py-2.5 px-3 font-mono font-bold text-slate-800 dark:text-slate-200">
+                        {sec.student_count || 68} Students
+                      </td>
+
+                      {/* Quota */}
+                      <td className="py-2.5 px-3">
+                        <div className="font-mono text-xs font-extrabold text-indigo-600 dark:text-indigo-400">
+                          {quota} Slots / Week
+                        </div>
+                        <span className="text-[10px] text-slate-400">
+                          Daily Cap &le; {dailyCap} classes/day
+                        </span>
+                      </td>
+
+                      {/* Diurnal Rhythm */}
+                      <td className="py-2.5 px-3">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                          Theory in P3–P5 • Labs in P6–P8
+                        </span>
+                      </td>
+
+                      {/* Action */}
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => {
+                            setSelectedCohort(sec.name);
+                            onTriggerScenario('priority_reroute', undefined, [sec.name], {
+                              counselling_lock: lockWednesdayCounselling,
+                              minors_lock: lockMinorsHonors,
+                              sl_lock: lockFourthYearSL,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800 text-white font-bold text-[10.5px] shadow-xs cursor-pointer transition-all disabled:opacity-50 flex items-center gap-1 ml-auto"
+                        >
+                          <Play className="w-3 h-3" /> Optimize Diurnal Shift
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

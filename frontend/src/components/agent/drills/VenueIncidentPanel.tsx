@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   DoorClosed,
   Server,
@@ -8,16 +8,20 @@ import {
   AlertTriangle,
   Play,
   Building2,
-  Sparkles,
-  Layers,
+  Search,
+  Filter,
   CheckCircle2,
-  Info,
+  Clock,
+  Cpu,
+  Layers,
+  ArrowRight,
+  ShieldCheck,
+  Zap,
 } from 'lucide-react';
-import { DrillScenarioId } from './types';
+import { DrillScenarioId, RoomEntity, DisruptionScope, RelocationPolicy } from './types';
 
 interface VenueIncidentPanelProps {
-  sortedClassrooms: string[];
-  sortedLabs: string[];
+  rooms: RoomEntity[];
   selectedClassroom: string;
   setSelectedClassroom: (val: string) => void;
   selectedGpuLab: string;
@@ -33,8 +37,7 @@ interface VenueIncidentPanelProps {
 }
 
 export function VenueIncidentPanel({
-  sortedClassrooms,
-  sortedLabs,
+  rooms,
   selectedClassroom,
   setSelectedClassroom,
   selectedGpuLab,
@@ -43,271 +46,347 @@ export function VenueIncidentPanel({
   loading,
   activeScenarioId,
 }: VenueIncidentPanelProps) {
-  // Scenario 1: Classroom Failure options
-  const [classroomReason, setClassroomReason] = useState<string>('AC & Ventilation Failure');
+  // Global incident parameters
+  const [scope, setScope] = useState<DisruptionScope>('TODAY');
+  const [policy, setPolicy] = useState<RelocationPolicy>('BLOCK_LOCALITY');
+  const [broadcastEdge, setBroadcastEdge] = useState<boolean>(true);
 
-  // Scenario 2: GPU Lab Failure options
-  const [gpuReason, setGpuReason] = useState<string>('NVIDIA Driver & Hardware Thermal Outage');
+  // Table search & filters (Full screen data table)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [buildingFilter, setBuildingFilter] = useState<'ALL' | 'NB' | 'AF'>('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'CLASSROOM' | 'LAB' | 'GPU'>('ALL');
+  const [sortBy, setSortBy] = useState<'code' | 'capacity_desc' | 'capacity_asc'>('code');
 
-  // Scenario 3: Capacity Surge options
-  const [surgeRoom, setSurgeRoom] = useState<string>(selectedClassroom || '215');
-  const [surgeStudentCount, setSurgeStudentCount] = useState<number>(95);
+  // Active targeted room for in-row actions
+  const [targetRoom, setTargetRoom] = useState<string>('215');
+  const [incidentReason, setIncidentReason] = useState<string>('AC & Ventilation Failure');
+  const [surgeStudents, setSurgeStudents] = useState<number>(95);
+
+  // Filter & sort all 39 rooms
+  const filteredRooms = useMemo(() => {
+    return rooms
+      .filter((r) => {
+        const type = (r.room_type || '').toLowerCase();
+        const code = r.code.toUpperCase();
+
+        if (buildingFilter === 'NB' && (code.includes('AFTF') || r.building === 'Applied Facilities')) return false;
+        if (buildingFilter === 'AF' && !code.includes('AFTF') && r.building !== 'Applied Facilities') return false;
+
+        if (typeFilter === 'CLASSROOM' && !type.includes('classroom')) return false;
+        if (typeFilter === 'GPU' && !code.includes('AFTF') && !type.includes('gpu')) return false;
+        if (typeFilter === 'LAB' && !type.includes('lab') && !code.includes('AFTF')) return false;
+
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase().trim();
+          const matchCode = code.toLowerCase().includes(q);
+          const matchType = type.includes(q);
+          const matchBldg = (r.building || '').toLowerCase().includes(q);
+          const matchCap = String(r.capacity || '').includes(q);
+          const matchFloor = String((r as any).floor || '').toLowerCase().includes(q);
+          if (!matchCode && !matchType && !matchBldg && !matchCap && !matchFloor) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'capacity_desc') return (b.capacity || 60) - (a.capacity || 60);
+        if (sortBy === 'capacity_asc') return (a.capacity || 60) - (b.capacity || 60);
+        return a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' });
+      });
+  }, [rooms, buildingFilter, typeFilter, searchQuery, sortBy]);
 
   const isSimulatingThis = (id: string) => activeScenarioId === id && loading;
 
   return (
-    <div className="space-y-4">
-      {/* Informational Sub-header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-2xl bg-gradient-to-r from-rose-50/70 via-amber-50/40 to-indigo-50/50 dark:from-rose-950/20 dark:via-amber-950/10 dark:to-indigo-950/20 border border-rose-200/60 dark:border-rose-900/40 text-xs">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 shrink-0">
-            <Building2 className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="font-extrabold text-slate-900 dark:text-white">Physical Venues &amp; Computing Infrastructure Drills</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Stress-test the solver by closing facilities or overflowing room capacities. Relocations preserve block locality and 0 room clashes.
-            </p>
+    <div className="space-y-4 font-sans text-xs w-full max-w-full">
+      {/* ── TOP FULL-WIDTH OPERATIONS & DISRUPTION CONTROL BAR ── */}
+      <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        {/* Left: Disruption Scope */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
+            <Clock className="w-3.5 h-3.5 text-rose-500" /> Disruption Scope:
+          </span>
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+            {(
+              [
+                { id: 'IMMEDIATE', label: '1 Period (Next 50m)' },
+                { id: 'TODAY', label: "Today's Remainder" },
+                { id: 'REST_OF_WEEK', label: 'Rest of Week' },
+                { id: 'FULL_WEEK', label: 'Full 6-Day Timetable' },
+              ] as const
+            ).map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setScope(id)}
+                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                  scope === id
+                    ? 'bg-rose-600 text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
-        <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 shrink-0 self-start sm:self-auto shadow-2xs">
-          Audited by: VenueBlockAgent &amp; LabTechInfraAgent
-        </span>
+
+        {/* Right: Optimization Policy & IoT Notice Toggle */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">
+              Relocation Policy:
+            </span>
+            <select
+              value={policy}
+              onChange={(e) => setPolicy(e.target.value as any)}
+              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+            >
+              <option value="BLOCK_LOCALITY">Block Locality First (Zero Inter-Building Transit)</option>
+              <option value="CAPACITY_MATCH">Strict Seat Fit First (Capacity &ge; Enrollment)</option>
+              <option value="MINIMAL_MOVES">Minimal Timetable Disruption</option>
+            </select>
+          </div>
+
+          <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-bold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={broadcastEdge}
+              onChange={(e) => setBroadcastEdge(e.target.checked)}
+              className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4 cursor-pointer"
+            />
+            <span>Broadcast SmartClass IoT Notice</span>
+          </label>
+        </div>
       </div>
 
-      {/* Grid of 3 Venue Incidents */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        
-        {/* Incident 1: Classroom Emergency Closure */}
-        <div className="rounded-2xl border-2 border-rose-200/80 dark:border-rose-900/60 bg-white dark:bg-slate-900 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 relative overflow-hidden">
-          <div className="space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 shrink-0">
-                  <DoorClosed className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="font-black text-sm text-slate-900 dark:text-white">Classroom Closed</h4>
-                  <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 uppercase tracking-wider block">
-                    Room Evacuation Drill
-                  </span>
-                </div>
-              </div>
-              <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                HC-01 Veto
-              </span>
-            </div>
-
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Simulates immediate venue shutdown. Relocates all booked cohorts to empty rooms in the same academic block.
-            </p>
-
-            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Target Classroom:
-                </label>
-                <select
-                  value={selectedClassroom}
-                  onChange={(e) => setSelectedClassroom(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer focus:ring-2 focus:ring-rose-500"
-                >
-                  {sortedClassrooms.map((c) => (
-                    <option key={c} value={c}>
-                      Room {c} (Standard Lecture Hall)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Incident Reason:
-                </label>
-                <select
-                  value={classroomReason}
-                  onChange={(e) => setClassroomReason(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-medium text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-                >
-                  <option value="AC & Ventilation Failure">AC &amp; Ventilation Failure</option>
-                  <option value="Roof Water Seepage & Maintenance">Roof Water Seepage &amp; Maintenance</option>
-                  <option value="Electrical Short Circuit">Electrical Short Circuit</option>
-                  <option value="Urgent University Exam Sealing">Urgent University Exam Sealing</option>
-                </select>
-              </div>
-            </div>
+      {/* ── FULL-PAGE CAMPUS VENUES COMMAND & INCIDENT TABLE (All 39 Rooms) ── */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden">
+        {/* Table Filter Toolbar */}
+        <div className="p-3 bg-slate-50/80 dark:bg-slate-800/60 border-b border-slate-200/90 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* Search */}
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by Room # (e.g. 215, 601, AFTF-12) or Building..."
+              className="w-full pl-9 pr-3 py-1.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-rose-500"
+            />
           </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              onTriggerScenario('room_failure', selectedClassroom, [], { reason: classroomReason })
-            }
-            className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs shadow-md shadow-rose-600/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          >
-            <Play className={`w-3.5 h-3.5 ${isSimulatingThis('room_failure') ? 'animate-spin' : ''}`} />
-            <span>{isSimulatingThis('room_failure') ? 'Evacuating & Relocating...' : 'Simulate Closure & Relocate'}</span>
-          </button>
-        </div>
-
-        {/* Incident 2: GPU High-Performance Lab Outage */}
-        <div className="rounded-2xl border-2 border-indigo-200/80 dark:border-indigo-900/60 bg-white dark:bg-slate-900 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 relative overflow-hidden">
-          <div className="space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 shrink-0">
-                  <Server className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="font-black text-sm text-slate-900 dark:text-white">GPU Lab Outage</h4>
-                  <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider block">
-                    High-Density Cluster Down
-                  </span>
-                </div>
-              </div>
-              <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                SC-06 Priority
-              </span>
+          {/* Filters: Block & Type */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <span className="text-[10px] font-bold text-slate-400 px-1.5">Block:</span>
+              {(['ALL', 'NB', 'AF'] as const).map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => setBuildingFilter(b)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    buildingFilter === b
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  {b === 'ALL' ? 'All (39)' : b === 'NB' ? 'New Block (24)' : 'Applied Fac (15)'}
+                </button>
+              ))}
             </div>
 
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Simulates server crash in high-performance labs. Reroutes AI/ML practicals to alternate GPU venues while preserving 3h lab continuity.
-            </p>
-
-            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Target Lab Cluster:
-                </label>
-                <select
-                  value={selectedGpuLab}
-                  onChange={(e) => setSelectedGpuLab(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer focus:ring-2 focus:ring-indigo-500"
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <span className="text-[10px] font-bold text-slate-400 px-1.5">Type:</span>
+              {(['ALL', 'CLASSROOM', 'LAB', 'GPU'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTypeFilter(t)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    typeFilter === t
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
                 >
-                  {sortedLabs.map((l) => (
-                    <option key={l} value={l}>
-                      {l} {l.includes('AFTF') ? '(GPU Computing Cluster)' : '(Computer Lab)'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Failure Diagnostic:
-                </label>
-                <select
-                  value={gpuReason}
-                  onChange={(e) => setGpuReason(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-medium text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-                >
-                  <option value="NVIDIA Driver & Hardware Thermal Outage">NVIDIA Driver &amp; Thermal Shutdown</option>
-                  <option value="UPS Power Supply Trip in AFTF Block">UPS Power Supply Trip in AFTF Block</option>
-                  <option value="Campus Network Core Switch Disconnect">Campus Network Core Switch Disconnect</option>
-                  <option value="CUDA/PyTorch Environment Corruption">CUDA/PyTorch Environment Corruption</option>
-                </select>
-              </div>
+                  {t === 'ALL' ? 'All Types' : t === 'CLASSROOM' ? 'Classrooms' : t === 'LAB' ? 'Labs' : 'GPU Clusters'}
+                </button>
+              ))}
             </div>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-[10.5px] font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+            >
+              <option value="code">Sort: Room #</option>
+              <option value="capacity_desc">Capacity: High &rarr; Low</option>
+              <option value="capacity_asc">Capacity: Low &rarr; High</option>
+            </select>
           </div>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              onTriggerScenario('gpu_lab_failure', selectedGpuLab, [], { reason: gpuReason })
-            }
-            className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-bold text-xs shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          >
-            <Play className={`w-3.5 h-3.5 ${isSimulatingThis('gpu_lab_failure') ? 'animate-spin' : ''}`} />
-            <span>{isSimulatingThis('gpu_lab_failure') ? 'Re-routing AI Clusters...' : 'Simulate Outage & Reroute'}</span>
-          </button>
         </div>
 
-        {/* Incident 3: Enrollment & Capacity Surge */}
-        <div className="rounded-2xl border-2 border-sky-200/80 dark:border-sky-900/60 bg-white dark:bg-slate-900 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 relative overflow-hidden">
-          <div className="space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 border border-sky-200 dark:border-sky-800 shrink-0">
-                  <Maximize2 className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="font-black text-sm text-slate-900 dark:text-white">Capacity Surge</h4>
-                  <span className="text-[10px] font-semibold text-sky-600 dark:text-sky-400 uppercase tracking-wider block">
-                    Overcrowding Guard
-                  </span>
-                </div>
-              </div>
-              <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300">
-                HC-05 Capacity
-              </span>
-            </div>
+        {/* Full-Page Venues Table */}
+        <div className="overflow-x-auto max-h-[580px] overflow-y-auto custom-scrollbar">
+          <table className="w-full text-left border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-100/90 dark:bg-slate-800/90 backdrop-blur-xs text-[10px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th className="py-2.5 px-3">Room / Venue</th>
+                <th className="py-2.5 px-3">Building &amp; Floor</th>
+                <th className="py-2.5 px-3">Type &amp; Hardware</th>
+                <th className="py-2.5 px-3">Capacity</th>
+                <th className="py-2.5 px-3">Status Today</th>
+                <th className="py-2.5 px-3">Booked Cohorts</th>
+                <th className="py-2.5 px-3 text-right">Drill Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredRooms.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                    No physical venues found matching current search/filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredRooms.map((room) => {
+                  const isGpu = room.is_gpu || room.code.includes('AFTF');
+                  const isSimulating = loading && (activeScenarioId === 'room_failure' || activeScenarioId === 'gpu_lab_failure');
 
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Tests venue capacity overflow (e.g. combined cohorts or elective merger). Solver upgrades section to larger lecture halls or auditoriums.
-            </p>
+                  return (
+                    <tr
+                      key={room.code}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+                    >
+                      {/* Venue Code */}
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-2">
+                          <div
+                            className={`p-1.5 rounded-lg shrink-0 border ${
+                              isGpu
+                                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 border-indigo-200 dark:border-indigo-800'
+                                : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 border-rose-200 dark:border-rose-800'
+                            }`}
+                          >
+                            {isGpu ? <Cpu className="w-3.5 h-3.5" /> : <DoorClosed className="w-3.5 h-3.5" />}
+                          </div>
+                          <div>
+                            <span className="font-extrabold text-slate-900 dark:text-white font-mono text-xs">
+                              Room {room.code}
+                            </span>
+                            <span className="block text-[9.5px] text-slate-400">{room.name}</span>
+                          </div>
+                        </div>
+                      </td>
 
-            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Surge Location:
-                </label>
-                <select
-                  value={surgeRoom}
-                  onChange={(e) => setSurgeRoom(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer focus:ring-2 focus:ring-sky-500"
-                >
-                  {sortedClassrooms.map((c) => (
-                    <option key={c} value={c}>
-                      Room {c} (Standard Capacity: 60)
-                    </option>
-                  ))}
-                </select>
-              </div>
+                      {/* Building & Floor */}
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-slate-800 dark:text-slate-200">
+                          {room.building || (isGpu ? 'Applied Facilities' : 'New Block')}
+                        </div>
+                        <span className="text-[10px] text-slate-400">Floor {room.floor || 2}</span>
+                      </td>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    New Student Enrollment:
-                  </label>
-                  <span className="font-mono font-bold text-sky-600 dark:text-sky-400 text-xs">
-                    {surgeStudentCount} Students
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={70}
-                  max={130}
-                  step={5}
-                  value={surgeStudentCount}
-                  onChange={(e) => setSurgeStudentCount(Number(e.target.value))}
-                  className="w-full accent-sky-600 cursor-pointer"
-                />
-                <div className="flex justify-between text-[9px] text-slate-400">
-                  <span>70 (Minor)</span>
-                  <span>95 (Standard Combined)</span>
-                  <span>130 (Auditorium Fit)</span>
-                </div>
-              </div>
-            </div>
-          </div>
+                      {/* Type & Hardware */}
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`inline-flex items-center gap-1 font-bold text-[10px] px-2 py-0.5 rounded-md ${
+                            isGpu
+                              ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300'
+                              : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {isGpu ? 'NVIDIA GPU Cluster' : room.room_type || 'Lecture Hall'}
+                        </span>
+                      </td>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              onTriggerScenario('capacity_surge', surgeRoom, [], {
-                new_student_count: surgeStudentCount,
-              })
-            }
-            className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-sky-600 to-sky-700 hover:from-sky-700 hover:to-sky-800 text-white font-bold text-xs shadow-md shadow-sky-600/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          >
-            <Play className={`w-3.5 h-3.5 ${isSimulatingThis('capacity_surge') ? 'animate-spin' : ''}`} />
-            <span>{isSimulatingThis('capacity_surge') ? 'Auditing Capacity Fit...' : 'Simulate Surge & Upgrade Venue'}</span>
-          </button>
+                      {/* Capacity */}
+                      <td className="py-2.5 px-3 font-mono font-bold text-slate-800 dark:text-slate-200">
+                        {room.capacity || 70} Seats
+                      </td>
+
+                      {/* Status */}
+                      <td className="py-2.5 px-3">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          Operational
+                        </span>
+                      </td>
+
+                      {/* Booked Cohorts Today */}
+                      <td className="py-2.5 px-3">
+                        <div className="flex flex-wrap gap-1 max-w-xs">
+                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            II CS-A (P1)
+                          </span>
+                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            III AIML (P3-P5)
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* Actions */}
+                      <td className="py-2.5 px-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {isGpu ? (
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() => {
+                                setSelectedGpuLab(room.code);
+                                onTriggerScenario('gpu_lab_failure', room.code, [], {
+                                  reason: 'Hardware GPU Thermal Throttling / Outage',
+                                  scope,
+                                  policy,
+                                  broadcast: broadcastEdge,
+                                });
+                              }}
+                              className="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10.5px] shadow-xs cursor-pointer transition-all disabled:opacity-50 flex items-center gap-1"
+                            >
+                              <Play className="w-3 h-3" /> Failover GPU
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() => {
+                                setSelectedClassroom(room.code);
+                                onTriggerScenario('room_failure', room.code, [], {
+                                  reason: 'AC & Ventilation Emergency Failure',
+                                  scope,
+                                  policy,
+                                  broadcast: broadcastEdge,
+                                });
+                              }}
+                              className="px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10.5px] shadow-xs cursor-pointer transition-all disabled:opacity-50 flex items-center gap-1"
+                            >
+                              <Play className="w-3 h-3" /> Evacuate &amp; Relocate
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => {
+                              onTriggerScenario('capacity_surge', room.code, [], {
+                                student_count: 95,
+                                scope,
+                                policy,
+                              });
+                            }}
+                            className="px-2 py-1 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-bold text-[10.5px] hover:bg-amber-100 cursor-pointer transition-all disabled:opacity-50"
+                            title="Test cohort surge overflow"
+                          >
+                            Surge Test
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
-
       </div>
     </div>
   );

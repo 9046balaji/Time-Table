@@ -125,30 +125,7 @@ export default function ConfigurePage() {
   const [sectionList, setSectionList] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Section Tab Pagination & Search State
-  const [sectionSearch, setSectionSearch] = useState("");
-  const [sectionPage, setSectionPage] = useState(1);
-  const sectionsPerPage = 12;
 
-  // Sync search with section search if on sections tab
-  useEffect(() => {
-    if (urlSearch && urlTab === 'sections') {
-      setSectionSearch(decodeURIComponent(urlSearch));
-    }
-  }, [urlSearch, urlTab]);
-
-  const filteredSections = useMemo(() => {
-    return sectionList.filter((s: Section) =>
-      s.name.toLowerCase().includes(sectionSearch.toLowerCase())
-    );
-  }, [sectionList, sectionSearch]);
-
-  const paginatedSections = useMemo(() => {
-    const start = (sectionPage - 1) * sectionsPerPage;
-    return filteredSections.slice(start, start + sectionsPerPage);
-  }, [filteredSections, sectionPage]);
-
-  const totalSectionPages = Math.ceil(filteredSections.length / sectionsPerPage) || 1;
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToast({ message, type });

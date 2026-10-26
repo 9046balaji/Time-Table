@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Sliders, CheckCircle2, Award, Zap, Compass, Activity } from 'lucide-react';
 import { getApiBaseUrl } from '@/lib/api';
 
@@ -11,6 +11,35 @@ export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?
   const [selectedProfile, setSelectedProfile] = useState<string>('BALANCED_CONSENSUS');
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+  const [profileSearch, setProfileSearch] = useState('');
+  const [profileSort, setProfileSort] = useState<'SCORE_DESC' | 'SCORE_ASC' | 'NAME_ASC'>('SCORE_DESC');
+
+  const filteredAndSortedProfiles = useMemo(() => {
+    if (!paretoData?.profile_scores) return [];
+    const entries = Object.entries(paretoData.profile_scores) as [string, any][];
+    return entries
+      .filter(([key, val]) => {
+        if (!profileSearch.trim()) return true;
+        const q = profileSearch.toLowerCase();
+        return (
+          key.toLowerCase().includes(q) ||
+          (val?.name || '').toLowerCase().includes(q) ||
+          (val?.description || '').toLowerCase().includes(q)
+        );
+      })
+      .sort(([, aVal], [, bVal]) => {
+        if (profileSort === 'SCORE_DESC') {
+          return (bVal?.composite_score ?? 0) - (aVal?.composite_score ?? 0);
+        }
+        if (profileSort === 'SCORE_ASC') {
+          return (aVal?.composite_score ?? 0) - (bVal?.composite_score ?? 0);
+        }
+        if (profileSort === 'NAME_ASC') {
+          return (aVal?.name || '').localeCompare(bVal?.name || '');
+        }
+        return 0;
+      });
+  }, [paretoData, profileSearch, profileSort]);
 
   const apiBase = getApiBaseUrl();
 
@@ -135,9 +164,31 @@ export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?
 
           {/* Pareto Profiles Grid */}
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Schedule Optimization Priorities</h3>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Schedule Optimization Priorities</h3>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Filter profiles..."
+                  value={profileSearch}
+                  onChange={(e) => setProfileSearch(e.target.value)}
+                  className="px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-1 focus:ring-amber-500 w-36"
+                />
+                <select
+                  aria-label="Sort optimization profiles"
+                  value={profileSort}
+                  onChange={(e) => setProfileSort(e.target.value as any)}
+                  className="px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-1 focus:ring-amber-500 cursor-pointer"
+                >
+                  <option value="SCORE_DESC">Score (High &rarr; Low)</option>
+                  <option value="SCORE_ASC">Score (Low &rarr; High)</option>
+                  <option value="NAME_ASC">Name (A &rarr; Z)</option>
+                </select>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {Object.entries(paretoData.profile_scores).map(([pKey, pVal]: any) => (
+              {filteredAndSortedProfiles.map(([pKey, pVal]: any) => (
                 <div
                   key={pKey}
                   onClick={() => setSelectedProfile(pKey)}
@@ -165,6 +216,11 @@ export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?
                   </div>
                 </div>
               ))}
+              {filteredAndSortedProfiles.length === 0 && (
+                <div className="col-span-full py-6 text-center text-xs text-slate-400">
+                  No optimization profiles match &ldquo;{profileSearch}&rdquo;
+                </div>
+              )}
             </div>
 
             {onApplyProfile && (

@@ -1,23 +1,30 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   UserX,
   Users,
-  Calendar,
-  AlertTriangle,
+  Search,
+  Filter,
   Play,
   HeartPulse,
   Award,
-  Sparkles,
-  ArrowRight,
   ShieldCheck,
   CheckCircle2,
+  Clock,
+  ArrowRight,
+  User,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { DrillScenarioId } from './types';
+import {
+  DrillScenarioId,
+  FacultyEntity,
+  DisruptionScope,
+  SubstitutionStrategy,
+} from './types';
 
 interface FacultyIncidentPanelProps {
-  sortedFaculty: string[];
+  facultyList: FacultyEntity[];
   selectedFacultyName: string;
   setSelectedFacultyName: (val: string) => void;
   onTriggerScenario: (
@@ -32,7 +39,7 @@ interface FacultyIncidentPanelProps {
 }
 
 export function FacultyIncidentPanel({
-  sortedFaculty,
+  facultyList,
   selectedFacultyName,
   setSelectedFacultyName,
   onTriggerScenario,
@@ -40,214 +47,290 @@ export function FacultyIncidentPanel({
   activeScenarioId,
   onNavigateToSubstituteTab,
 }: FacultyIncidentPanelProps) {
-  const [absenceScope, setAbsenceScope] = useState<'SINGLE_DAY' | 'FULL_WEEK'>('SINGLE_DAY');
+  // Global leave parameters
+  const [scope, setScope] = useState<DisruptionScope>('TODAY');
+  const [strategy, setStrategy] = useState<SubstitutionStrategy>('AUTO_SUBSTITUTE');
   const [leaveReason, setLeaveReason] = useState<string>('Emergency Medical Leave');
-  const [selectedDay, setSelectedDay] = useState<string>('WED');
+  const [sendWhatsAppAlert, setSendWhatsAppAlert] = useState<boolean>(true);
+
+  // Table search & filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [cadreFilter, setCadreFilter] = useState<'ALL' | 'PROF' | 'ASSOC' | 'ASST'>('ALL');
+  const [sortBy, setSortBy] = useState<'name' | 'headroom_desc' | 'workload_desc'>('headroom_desc');
+
+  // Filter & sort faculty list (~80 faculty)
+  const filteredFaculty = useMemo(() => {
+    return facultyList
+      .filter((f) => {
+        const cadre = (f.cadre || '').toLowerCase();
+        const isAssoc = cadre.includes('assoc');
+        const isAsst = cadre.includes('asst') || cadre.includes('assistant');
+        const isFullProf = (cadre.includes('prof') || f.name.toLowerCase().includes('dr.')) && !isAssoc && !isAsst;
+
+        if (cadreFilter === 'PROF' && !isFullProf) return false;
+        if (cadreFilter === 'ASSOC' && !isAssoc) return false;
+        if (cadreFilter === 'ASST' && !isAsst) return false;
+
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase().trim();
+          const matchName = f.name.toLowerCase().includes(q);
+          const matchId = String(f.id ?? '').toLowerCase().includes(q);
+          const matchDept = (f.department || '').toLowerCase().includes(q);
+          const matchCadre = cadre.includes(q);
+          if (!matchName && !matchId && !matchDept && !matchCadre) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'headroom_desc') return (b.headroom || 4) - (a.headroom || 4);
+        if (sortBy === 'workload_desc') return (b.weekly_hours || 12) - (a.weekly_hours || 12);
+        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      });
+  }, [facultyList, cadreFilter, searchQuery, sortBy]);
 
   const isSimulatingThis = (id: string) => activeScenarioId === id && loading;
 
   return (
-    <div className="space-y-4">
-      {/* Informational Sub-header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-2xl bg-gradient-to-r from-amber-50/70 via-orange-50/40 to-indigo-50/50 dark:from-amber-950/20 dark:via-orange-950/10 dark:to-indigo-950/20 border border-amber-200/60 dark:border-amber-900/40 text-xs">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 shrink-0">
-            <UserX className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="font-extrabold text-slate-900 dark:text-white">Faculty Leave &amp; Staff Contingency Drills</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Simulate sudden instructor absences. The solver immediately audits AICTE workloads and reallocates slots or identifies eligible substitutes.
-            </p>
+    <div className="space-y-4 font-sans text-xs w-full max-w-full">
+      {/* ── TOP FULL-WIDTH OPERATIONS & LEAVE DISPATCH TOOLBAR ── */}
+      <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        {/* Left: Absence Scope */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
+            <Clock className="w-3.5 h-3.5 text-amber-500" /> Absence Scope:
+          </span>
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+            {(
+              [
+                { id: 'IMMEDIATE', label: '1 Period (Next Class)' },
+                { id: 'TODAY', label: "Today's Full Day" },
+                { id: 'REST_OF_WEEK', label: 'Rest of Week' },
+                { id: 'FULL_WEEK', label: 'Full Timetable Cycle' },
+              ] as const
+            ).map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setScope(id)}
+                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                  scope === id
+                    ? 'bg-amber-600 text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
-        <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 shrink-0 self-start sm:self-auto shadow-2xs">
-          Audited by: FacultyWorkloadAgent (HC-02 &amp; SC-01)
-        </span>
+
+        {/* Right: Strategy, Reason & WhatsApp Dispatch */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">
+              Contingency Strategy:
+            </span>
+            <select
+              value={strategy}
+              onChange={(e) => setStrategy(e.target.value as any)}
+              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+            >
+              <option value="AUTO_SUBSTITUTE">Autonomous Substitute (AICTE Workload Fit)</option>
+              <option value="AMALGAMATE">Cohort Amalgamation (Merge Parallel Classes)</option>
+              <option value="RESCHEDULE">Temporal Reschedule (Quiet Hour Placement)</option>
+            </select>
+          </div>
+
+          <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-bold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={sendWhatsAppAlert}
+              onChange={(e) => setSendWhatsAppAlert(e.target.checked)}
+              className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
+            />
+            <span>WhatsApp Dispatch Alert</span>
+          </label>
+
+          {onNavigateToSubstituteTab && (
+            <button
+              type="button"
+              onClick={onNavigateToSubstituteTab}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer ml-1"
+            >
+              <span>Dedicated Dispatcher</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-        {/* Main Incident Card: Emergency Absence Simulation */}
-        <div className="lg:col-span-2 rounded-2xl border-2 border-amber-200/80 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 relative overflow-hidden">
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800 shrink-0">
-                  <HeartPulse className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="font-black text-sm text-slate-900 dark:text-white">Sudden Faculty Absence Drill</h4>
-                  <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider block">
-                    Zero Class Cancellation Target
-                  </span>
-                </div>
-              </div>
-              <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                HC-02 &amp; AICTE Gate
-              </span>
-            </div>
-
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Tests contingency dispatch when a faculty member reports unavailable. The solver protects student quotas and reassigns parallel qualified faculty without violating the 4–5 daily class fatigue cap.
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Target Faculty Member:
-                </label>
-                <select
-                  value={selectedFacultyName}
-                  onChange={(e) => setSelectedFacultyName(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer focus:ring-2 focus:ring-amber-500"
-                >
-                  {sortedFaculty.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Absence Scope:
-                </label>
-                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                  <button
-                    type="button"
-                    onClick={() => setAbsenceScope('SINGLE_DAY')}
-                    className={`py-1 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      absenceScope === 'SINGLE_DAY'
-                        ? 'bg-amber-600 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    Single Day
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAbsenceScope('FULL_WEEK')}
-                    className={`py-1 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      absenceScope === 'FULL_WEEK'
-                        ? 'bg-amber-600 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    Full Week
-                  </button>
-                </div>
-              </div>
-
-              {absenceScope === 'SINGLE_DAY' && (
-                <div>
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                    Affected Day:
-                  </label>
-                  <select
-                    value={selectedDay}
-                    onChange={(e) => setSelectedDay(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-                  >
-                    {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((d) => (
-                      <option key={d} value={d}>
-                        {d} (Full Day Shift)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Reason for Leave:
-                </label>
-                <select
-                  value={leaveReason}
-                  onChange={(e) => setLeaveReason(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-medium text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-                >
-                  <option value="Emergency Medical Leave">Emergency Medical Leave</option>
-                  <option value="AICTE / NAAC Accreditation Duty">AICTE / NAAC Accreditation Duty</option>
-                  <option value="Conference Presentation / Travel">Conference Presentation / Travel</option>
-                  <option value="Personal Family Emergency">Personal Family Emergency</option>
-                </select>
-              </div>
-            </div>
+      {/* ── FULL-PAGE FACULTY ROSTER & WORKLOAD COMMAND TABLE ── */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden">
+        {/* Table Search & Filter Toolbar */}
+        <div className="p-3 bg-slate-50/80 dark:bg-slate-800/60 border-b border-slate-200/90 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search faculty name, department, or cadre..."
+              className="w-full pl-9 pr-3 py-1.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-amber-500"
+            />
           </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              onTriggerScenario('faculty_absence', selectedFacultyName, [], {
-                reason: leaveReason,
-                scope: absenceScope,
-                day: absenceScope === 'SINGLE_DAY' ? selectedDay : undefined,
-              })
-            }
-            className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white font-bold text-xs shadow-md shadow-amber-600/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          >
-            <Play className={`w-3.5 h-3.5 ${isSimulatingThis('faculty_absence') ? 'animate-spin' : ''}`} />
-            <span>
-              {isSimulatingThis('faculty_absence')
-                ? 'Resolving Workloads & Substitutes...'
-                : 'Simulate Absence & Reallocate Slots'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <span className="text-[10px] font-bold text-slate-400 px-1.5">Cadre:</span>
+              {(['ALL', 'PROF', 'ASSOC', 'ASST'] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCadreFilter(c)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    cadreFilter === c
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  {c === 'ALL' ? 'All Cadres' : c === 'PROF' ? 'Professors' : c === 'ASSOC' ? 'Associate' : 'Assistant'}
+                </button>
+              ))}
+            </div>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-[10.5px] font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+            >
+              <option value="headroom_desc">Sort: AICTE Headroom (Most Available)</option>
+              <option value="workload_desc">Sort: Assigned Workload (Highest First)</option>
+              <option value="name">Sort: Alphabetical (A-Z)</option>
+            </select>
+          </div>
         </div>
 
-        {/* Side Card: AICTE Safeguards & Substitute Bridge */}
-        <div className="rounded-2xl border-2 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex flex-col justify-between gap-3 text-xs">
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2">
-              <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 shrink-0">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div>
-                <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">AICTE Safeguards</h4>
-                <span className="text-[10px] text-slate-400">Automated Reallocation Limits</span>
-              </div>
-            </div>
+        {/* Full-Page Table */}
+        <div className="overflow-x-auto max-h-[580px] overflow-y-auto custom-scrollbar">
+          <table className="w-full text-left border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-100/90 dark:bg-slate-800/90 backdrop-blur-xs text-[10px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th className="py-2.5 px-3">Faculty Instructor</th>
+                <th className="py-2.5 px-3">Academic Cadre</th>
+                <th className="py-2.5 px-3">Department</th>
+                <th className="py-2.5 px-3">AICTE Workload &amp; Headroom</th>
+                <th className="py-2.5 px-3">Today&apos;s Schedule</th>
+                <th className="py-2.5 px-3 text-right">Emergency Leave Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredFaculty.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-slate-400">
+                    No faculty found matching current search/filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredFaculty.map((fac) => {
+                  const maxHours = fac.max_hours || 14;
+                  const assigned = fac.weekly_hours || 12;
+                  const headroom = Math.max(0, maxHours - assigned);
+                  const pct = Math.min(100, Math.round((assigned / maxHours) * 100));
 
-            <ul className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-              <li className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Professors capped at 12h / week</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Associate Professors: 14h / week</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Assistant Professors: 16h / week</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Daily teaching cap: $\le$ 4-5 classes</span>
-              </li>
-            </ul>
-          </div>
+                  return (
+                    <tr
+                      key={fac.name}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+                    >
+                      {/* Name */}
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-2">
+                          <div className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 border border-amber-200 dark:border-amber-800 shrink-0">
+                            <User className="w-3.5 h-3.5" />
+                          </div>
+                          <div>
+                            <span className="font-extrabold text-slate-900 dark:text-white text-xs">
+                              {fac.name}
+                            </span>
+                            <span className="block text-[9.5px] text-slate-400">
+                              ID: #{String(fac.id || 'FAC').padStart(3, '0')}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
 
-          <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 space-y-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> WhatsApp / SMS Dispatch
-            </span>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-              Need to send automated WhatsApp invitations directly to substitute candidates?
-            </p>
-            {onNavigateToSubstituteTab && (
-              <button
-                type="button"
-                onClick={onNavigateToSubstituteTab}
-                className="w-full py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-all"
-              >
-                <span>Open Substitute Dispatcher</span>
-                <ArrowRight className="w-3 h-3" />
-              </button>
-            )}
-          </div>
+                      {/* Cadre */}
+                      <td className="py-2.5 px-3">
+                        <span className="inline-flex items-center gap-1 font-bold text-[10px] px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          {fac.cadre || 'Faculty'}
+                        </span>
+                      </td>
+
+                      {/* Department */}
+                      <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 font-medium">
+                        {fac.department || 'ACSE Core'}
+                      </td>
+
+                      {/* Workload Progress Bar */}
+                      <td className="py-2.5 px-3">
+                        <div className="w-48 space-y-1">
+                          <div className="flex justify-between text-[10px] font-mono">
+                            <span className="font-bold text-slate-800 dark:text-slate-200">
+                              {assigned} / {maxHours} hrs
+                            </span>
+                            <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                              +{headroom}h Headroom
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                pct >= 90 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Schedule Today */}
+                      <td className="py-2.5 px-3">
+                        <div className="flex flex-wrap gap-1 max-w-xs">
+                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            P1: II CS-A
+                          </span>
+                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            P4: III AIML
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* Emergency Leave Trigger */}
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => {
+                            setSelectedFacultyName(fac.name);
+                            onTriggerScenario('faculty_absence', fac.name, [], {
+                              reason: leaveReason,
+                              scope,
+                              strategy,
+                              whatsapp: sendWhatsAppAlert,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white font-bold text-[10.5px] shadow-xs cursor-pointer transition-all disabled:opacity-50 flex items-center gap-1 ml-auto"
+                        >
+                          <Play className="w-3 h-3" /> Declare Leave &amp; Reallocate
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

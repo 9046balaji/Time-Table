@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Calendar, ShieldCheck, CheckCircle2, Clock, Users, Building, Play, 
   Download, Search, Filter, BookOpen, UserCheck, Layers, Eye, RefreshCw, 
-  ChevronRight, AlertCircle, Sparkles
+  ChevronRight, AlertCircle, Sparkles, ChevronUp, ChevronDown, ArrowUpDown
 } from 'lucide-react';
 import { getApiBaseUrl } from '@/lib/api';
 
@@ -49,6 +49,32 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
   const [sessionFilter, setSessionFilter] = useState<'ALL' | 'MORNING' | 'AFTERNOON'>('ALL');
   const [page, setPage] = useState(1);
   const pageSize = 15;
+  const [examSortBy, setExamSortBy] = useState<'DATE' | 'SESSION' | 'SECTION' | 'SUBJECT'>('DATE');
+  const [examSortOrder, setExamSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  const toggleExamSort = (col: 'DATE' | 'SESSION' | 'SECTION' | 'SUBJECT') => {
+    if (examSortBy === col) {
+      setExamSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setExamSortBy(col);
+      setExamSortOrder('asc');
+    }
+  };
+
+  const sortSectionNames = (a: string, b: string) => {
+    const parseRoman = (s: string) => {
+      if (/^IV\b/i.test(s)) return 4;
+      if (/^III\b/i.test(s)) return 3;
+      if (/^II\b/i.test(s)) return 2;
+      if (/^I\b/i.test(s)) return 1;
+      const m = s.match(/\d+/);
+      return m ? parseInt(m[0], 10) : 99;
+    };
+    const yA = parseRoman(a);
+    const yB = parseRoman(b);
+    if (yA !== yB) return yA - yB;
+    return a.localeCompare(b, undefined, { numeric: true });
+  };
 
   const apiBase = getApiBaseUrl();
 
@@ -74,14 +100,25 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
   // Update target sections when cohort preset changes
   useEffect(() => {
     if (!overviewData) return;
+    const findSections = (yr: number) => {
+      const byYear = overviewData.sections_by_year || {};
+      for (const [key, val] of Object.entries(byYear)) {
+        const k = key.toLowerCase();
+        if (yr === 2 && (k.includes('2') || k.includes('ii') || k === '2')) return (val || []).map((s: any) => s.name);
+        if (yr === 3 && (k.includes('3') || k.includes('iii') || k === '3')) return (val || []).map((s: any) => s.name);
+        if (yr === 4 && (k.includes('4') || k.includes('iv') || k === '4')) return (val || []).map((s: any) => s.name);
+      }
+      return [];
+    };
+
     if (selectedCohortPreset === 'ALL') {
       setSelectedSections([]);
     } else if (selectedCohortPreset === 'YEAR_2') {
-      setSelectedSections((overviewData.sections_by_year['Year 2'] || []).map((s) => s.name));
+      setSelectedSections(findSections(2));
     } else if (selectedCohortPreset === 'YEAR_3') {
-      setSelectedSections((overviewData.sections_by_year['Year 3'] || []).map((s) => s.name));
+      setSelectedSections(findSections(3));
     } else if (selectedCohortPreset === 'YEAR_4') {
-      setSelectedSections((overviewData.sections_by_year['Year 4'] || []).map((s) => s.name));
+      setSelectedSections(findSections(4));
     }
   }, [selectedCohortPreset, overviewData]);
 
@@ -144,9 +181,9 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
     document.body.removeChild(link);
   };
 
-  // Filtered exams for Master View
+  // Filtered & Sorted exams for Master View
   const filteredExams = useMemo(() => {
-    return (examResult?.scheduled_exams || []).filter((ex: any) => {
+    const list = (examResult?.scheduled_exams || []).filter((ex: any) => {
       if (sessionFilter !== 'ALL' && ex.session !== sessionFilter) return false;
       if (!searchQuery) return true;
       const q = searchQuery.toLowerCase();
@@ -158,7 +195,27 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
         (ex.course_teachers || []).some((ct: string) => ct.toLowerCase().includes(q))
       );
     });
-  }, [examResult, searchQuery, sessionFilter]);
+
+    return [...list].sort((a: any, b: any) => {
+      let diff = 0;
+      switch (examSortBy) {
+        case 'DATE':
+          diff = (a.date || '').localeCompare(b.date || '');
+          if (diff === 0) diff = (a.period || 0) - (b.period || 0);
+          break;
+        case 'SECTION':
+          diff = sortSectionNames(a.section || '', b.section || '');
+          break;
+        case 'SUBJECT':
+          diff = (a.subject || '').localeCompare(b.subject || '');
+          break;
+        case 'SESSION':
+          diff = (a.session || '').localeCompare(b.session || '');
+          break;
+      }
+      return examSortOrder === 'desc' ? -diff : diff;
+    });
+  }, [examResult, searchQuery, sessionFilter, examSortBy, examSortOrder]);
 
   // Section-specific exams
   const sectionExams = useMemo(() => {
@@ -174,14 +231,14 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
     );
   }, [examResult, selectedFacultyFilter]);
 
-  // Distinct section names in result
+  // Distinct section names in result, sorted naturally by Year II -> III -> IV
   const resultSections = useMemo<string[]>(() => {
     if (!examResult?.scheduled_exams) return [];
     const secSet = new Set<string>();
     examResult.scheduled_exams.forEach((ex: any) => {
       if (ex.section) secSet.add(String(ex.section));
     });
-    return Array.from(secSet).sort();
+    return Array.from(secSet).sort(sortSectionNames);
   }, [examResult]);
 
   // Invigilator duties summary list sorted by duty count desc
@@ -608,12 +665,64 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
               {/* Master Table */}
               <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto shadow-2xs">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
+                  <thead className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 select-none">
                     <tr>
-                      <th className="py-2.5 px-3 font-bold">Exam Date</th>
-                      <th className="py-2.5 px-3 font-bold">Session</th>
-                      <th className="py-2.5 px-3 font-bold">Section</th>
-                      <th className="py-2.5 px-3 font-bold">Subject Code</th>
+                      <th
+                        onClick={() => toggleExamSort('DATE')}
+                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
+                        title="Sort by Exam Date"
+                      >
+                        <div className="flex items-center gap-1">
+                          <span>Exam Date</span>
+                          {examSortBy === 'DATE' ? (
+                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => toggleExamSort('SESSION')}
+                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
+                        title="Sort by Session"
+                      >
+                        <div className="flex items-center gap-1">
+                          <span>Session</span>
+                          {examSortBy === 'SESSION' ? (
+                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => toggleExamSort('SECTION')}
+                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
+                        title="Sort by Section Cohort"
+                      >
+                        <div className="flex items-center gap-1">
+                          <span>Section</span>
+                          {examSortBy === 'SECTION' ? (
+                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => toggleExamSort('SUBJECT')}
+                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
+                        title="Sort by Subject Code"
+                      >
+                        <div className="flex items-center gap-1">
+                          <span>Subject Code</span>
+                          {examSortBy === 'SUBJECT' ? (
+                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                          )}
+                        </div>
+                      </th>
                       <th className="py-2.5 px-3 font-bold">Exam Venues</th>
                       <th className="py-2.5 px-3 font-bold">Invigilators</th>
                       <th className="py-2.5 px-3 font-bold">Course Faculty</th>

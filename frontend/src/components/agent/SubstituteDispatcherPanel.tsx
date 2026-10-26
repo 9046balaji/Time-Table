@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   UserCheck, AlertTriangle, ShieldCheck, UserX, Clock, BookOpen, 
   CheckCircle, ArrowRight, Smartphone, CheckCheck, Send, Search, 
-  Calendar, MapPin, Sparkles, RefreshCw, ChevronDown
+  Calendar, MapPin, Sparkles, RefreshCw, ChevronDown, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { getActiveVersion, saveActiveVersion } from '@/lib/persistence';
@@ -62,6 +62,52 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   const [dispatchSuccess, setDispatchSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [whatsappLogs, setWhatsappLogs] = useState<WhatsAppLogEvent[]>([]);
+
+  // Candidate Search, Filter, Sort, and Pagination State
+  const [candidateSearch, setCandidateSearch] = useState('');
+  const [candidateSortBy, setCandidateSortBy] = useState<'MATCH' | 'NAME' | 'WORKLOAD_ASC' | 'WORKLOAD_DESC'>('MATCH');
+  const [candidateFilter, setCandidateFilter] = useState<'ALL' | 'RECOMMENDED' | 'ELIGIBLE'>('ALL');
+  const [candidatePage, setCandidatePage] = useState(1);
+  const candidatesPerPage = 9;
+
+  const filteredCandidates = useMemo(() => {
+    if (!candidatesData?.candidates) return [];
+    return (candidatesData.candidates as any[])
+      .filter((c: any) => {
+        if (candidateFilter === 'RECOMMENDED' && c.status !== 'RECOMMENDED') return false;
+        if (candidateFilter === 'ELIGIBLE' && !c.is_eligible) return false;
+        if (candidateSearch.trim()) {
+          const q = candidateSearch.toLowerCase().trim();
+          const matchName = (c.name || '').toLowerCase().includes(q);
+          const matchDesig = (c.designation || '').toLowerCase().includes(q);
+          const matchDept = (c.department || '').toLowerCase().includes(q);
+          if (!matchName && !matchDesig && !matchDept) return false;
+        }
+        return true;
+      })
+      .sort((a: any, b: any) => {
+        if (candidateSortBy === 'NAME') {
+          return (a.name || '').localeCompare(b.name || '');
+        }
+        if (candidateSortBy === 'WORKLOAD_ASC') {
+          return (a.current_weekly_hours || 0) - (b.current_weekly_hours || 0);
+        }
+        if (candidateSortBy === 'WORKLOAD_DESC') {
+          return (b.current_weekly_hours || 0) - (a.current_weekly_hours || 0);
+        }
+        const statusScore = (s: string) => (s === 'RECOMMENDED' ? 2 : s === 'ELIGIBLE' ? 1 : 0);
+        const scoreDiff = statusScore(b.status) - statusScore(a.status);
+        if (scoreDiff !== 0) return scoreDiff;
+        return (a.name || '').localeCompare(b.name || '');
+      });
+  }, [candidatesData, candidateSearch, candidateSortBy, candidateFilter]);
+
+  const paginatedCandidates = useMemo(() => {
+    const start = (candidatePage - 1) * candidatesPerPage;
+    return filteredCandidates.slice(start, start + candidatesPerPage);
+  }, [filteredCandidates, candidatePage, candidatesPerPage]);
+
+  const totalCandidatePages = Math.ceil(filteredCandidates.length / candidatesPerPage) || 1;
 
   const apiBase = getApiBaseUrl();
 
@@ -623,100 +669,194 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
             </div>
           )}
 
-          {/* Results Summary */}
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              Qualified Substitute Candidates ({candidatesData.eligible_candidates_count} available of {candidatesData.total_candidates} instructors evaluated)
-            </h3>
-            <span className="text-xs text-slate-500 font-mono">
-              Solver Execution: {candidatesData.execution_time_ms}ms
-            </span>
+          {/* Candidate Search, Filter & Sort Toolbar */}
+          <div className="bg-slate-50 dark:bg-slate-850 p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                Qualified Substitute Candidates ({filteredCandidates.length} of {candidatesData.total_candidates} instructors evaluated)
+              </h3>
+              <span className="text-xs text-slate-500 font-mono">
+                Solver Execution: {candidatesData.execution_time_ms}ms
+              </span>
+            </div>
+
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+              {/* Candidate Search Bar */}
+              <div className="relative flex-1 max-w-sm">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search candidates by name, designation, department..."
+                  value={candidateSearch}
+                  onChange={(e) => { setCandidateSearch(e.target.value); setCandidatePage(1); }}
+                  className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 pl-8 pr-3 py-1.5 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all placeholder:text-slate-400"
+                />
+              </div>
+
+              {/* Filters & Sort Controls */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs">
+                  <button
+                    onClick={() => { setCandidateFilter('ALL'); setCandidatePage(1); }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                      candidateFilter === 'ALL'
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    All ({candidatesData.candidates?.length || 0})
+                  </button>
+                  <button
+                    onClick={() => { setCandidateFilter('RECOMMENDED'); setCandidatePage(1); }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                      candidateFilter === 'RECOMMENDED'
+                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-900'
+                    }`}
+                  >
+                    ★ Best Match
+                  </button>
+                  <button
+                    onClick={() => { setCandidateFilter('ELIGIBLE'); setCandidatePage(1); }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                      candidateFilter === 'ELIGIBLE'
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'text-blue-700 dark:text-blue-400 hover:text-blue-900'
+                    }`}
+                  >
+                    Available
+                  </button>
+                </div>
+
+                <select
+                  value={candidateSortBy}
+                  onChange={(e) => setCandidateSortBy(e.target.value as any)}
+                  className="px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg focus:outline-none cursor-pointer"
+                >
+                  <option value="MATCH">Sort: Recommended First</option>
+                  <option value="NAME">Sort: Name A–Z</option>
+                  <option value="WORKLOAD_ASC">Sort: Lowest Workload</option>
+                  <option value="WORKLOAD_DESC">Sort: Highest Workload</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           {/* Candidate Cards Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {candidatesData.candidates.slice(0, 9).map((c: any) => (
-              <div
-                key={c.id}
-                className={`p-4 rounded-xl border transition-all ${
-                  c.is_eligible
-                    ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xs hover:border-blue-400'
-                    : 'border-slate-200 dark:border-slate-800 opacity-60 bg-slate-50 dark:bg-slate-850'
-                }`}
-              >
-                <div className="flex justify-between items-start mb-2">
-                  <div>
-                    <h4 className="font-bold text-slate-900 dark:text-white text-sm">{c.name}</h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{c.designation}</p>
+          {paginatedCandidates.length === 0 ? (
+            <div className="p-8 text-center bg-white dark:bg-slate-850 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 text-xs">
+              No substitute candidates match your search or filter criteria.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {paginatedCandidates.map((c: any) => (
+                <div
+                  key={c.id}
+                  className={`p-4 rounded-xl border transition-all ${
+                    c.is_eligible
+                      ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xs hover:border-blue-400'
+                      : 'border-slate-200 dark:border-slate-800 opacity-60 bg-slate-50 dark:bg-slate-850'
+                  }`}
+                >
+                  <div className="flex justify-between items-start mb-2">
+                    <div>
+                      <h4 className="font-bold text-slate-900 dark:text-white text-sm">{c.name}</h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{c.designation}</p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        c.status === 'RECOMMENDED'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300'
+                          : c.status === 'ELIGIBLE'
+                          ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-300'
+                          : 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                      }`}
+                    >
+                      {c.status === 'RECOMMENDED' ? '★ Best Match' : (c.status === 'ELIGIBLE' ? 'Available' : 'Unavailable')}
+                    </span>
                   </div>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                      c.status === 'RECOMMENDED'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300'
-                        : c.status === 'ELIGIBLE'
-                        ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-300'
-                        : 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
-                    }`}
-                  >
-                    {c.status === 'RECOMMENDED' ? '★ Best Match' : (c.status === 'ELIGIBLE' ? 'Available' : 'Unavailable')}
-                  </span>
+
+                  <div className="space-y-1.5 my-3 text-xs text-slate-600 dark:text-slate-300">
+                    <div className="flex justify-between">
+                      <span>Weekly AICTE Workload:</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {c.current_weekly_hours} / {c.max_weekly_hours}h
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Classes on {day}:</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {c.daily_hours_at_target_day} classes
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Subject Match:</span>
+                      <span className={`font-semibold ${c.teaches_subject ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
+                        {c.teaches_subject ? 'Yes (Teaches course)' : 'General Faculty'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between pt-1 border-t border-slate-100 dark:border-slate-700/60">
+                      <span>Suitability Score:</span>
+                      <span className="font-bold text-blue-600 dark:text-blue-400">
+                        {c.suitability_score}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {c.rejection_reasons.length > 0 && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400 mb-3 font-medium">
+                      Constraint Block: {c.rejection_reasons.join(', ')}
+                    </p>
+                  )}
+
+                  {c.is_eligible && (
+                    <button
+                      onClick={() => handleDispatch(c.id, c.name)}
+                      disabled={dispatching === c.id}
+                      className="w-full mt-2 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                    >
+                      {dispatching === c.id ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          Dispatching WhatsApp...
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-3.5 h-3.5" />
+                          Send WhatsApp Request
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
+              ))}
+            </div>
+          )}
 
-                <div className="space-y-1.5 my-3 text-xs text-slate-600 dark:text-slate-300">
-                  <div className="flex justify-between">
-                    <span>Weekly AICTE Workload:</span>
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      {c.current_weekly_hours} / {c.max_weekly_hours}h
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Classes on {day}:</span>
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      {c.daily_hours_at_target_day} classes
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Subject Match:</span>
-                    <span className={`font-semibold ${c.teaches_subject ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
-                      {c.teaches_subject ? 'Yes (Teaches course)' : 'General Faculty'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between pt-1 border-t border-slate-100 dark:border-slate-700/60">
-                    <span>Suitability Score:</span>
-                    <span className="font-bold text-blue-600 dark:text-blue-400">
-                      {c.suitability_score}%
-                    </span>
-                  </div>
-                </div>
-
-                {c.rejection_reasons.length > 0 && (
-                  <p className="text-[11px] text-red-600 dark:text-red-400 mb-3 font-medium">
-                    Constraint Block: {c.rejection_reasons.join(', ')}
-                  </p>
-                )}
-
-                {c.is_eligible && (
-                  <button
-                    onClick={() => handleDispatch(c.id, c.name)}
-                    disabled={dispatching === c.id}
-                    className="w-full mt-2 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-                  >
-                    {dispatching === c.id ? (
-                      <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        Dispatching WhatsApp...
-                      </>
-                    ) : (
-                      <>
-                        <Send className="w-3.5 h-3.5" />
-                        Send WhatsApp Request
-                      </>
-                    )}
-                  </button>
-                )}
+          {/* Pagination Footer */}
+          {totalCandidatePages > 1 && (
+            <div className="flex items-center justify-between pt-2">
+              <span className="text-xs text-slate-500 font-medium">
+                Page {candidatePage} of {totalCandidatePages} ({filteredCandidates.length} substitute candidates)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setCandidatePage((p) => Math.max(1, p - 1))}
+                  disabled={candidatePage === 1}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                </button>
+                <button
+                  onClick={() => setCandidatePage((p) => Math.min(totalCandidatePages, p + 1))}
+                  disabled={candidatePage === totalCandidatePages}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  Next <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
 
           {/* TWO-WAY WHATSAPP WEBHOOK STREAM */}
           <div className="mt-6 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/50 via-white to-teal-50/30 dark:from-emerald-950/20 dark:via-slate-900 dark:to-teal-950/20 shadow-xs space-y-3">

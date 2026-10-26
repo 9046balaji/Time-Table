@@ -36,7 +36,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [quickFilter, setQuickFilter] = useState<"ALL" | "LEC" | "LAB" | "GPU">("ALL");
-  const [sortBy, setSortBy] = useState<"CODE_ASC" | "NAME_ASC" | "HOURS_DESC" | "HOURS_ASC">("CODE_ASC");
+  const [sortBy, setSortBy] = useState<"CODE_ASC" | "CODE_DESC" | "NAME_ASC" | "NAME_DESC" | "HOURS_DESC" | "HOURS_ASC">("CODE_ASC");
 
   useEffect(() => {
     if (initialSearch) {
@@ -53,13 +53,19 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
 
   // Filtered & Sorted Subjects
   const filteredSubjects = useMemo(() => {
+    const compareCodes = (c1: string, c2: string) => c1.localeCompare(c2, undefined, { numeric: true });
+
     return subjectList
       .filter((sub) => {
         if (searchQuery) {
           const q = searchQuery.toLowerCase();
           const matchCode = (sub.code || "").toLowerCase().includes(q);
           const matchName = (sub.full_name || (sub as any).name || "").toLowerCase().includes(q);
-          if (!matchCode && !matchName) return false;
+          const matchDept = ((sub as any).department || "").toLowerCase().includes(q);
+          const matchCredits = String((sub as any).credits || "").includes(q);
+          const matchSlotType = (sub.slot_type || "").toLowerCase().includes(q);
+          const matchCat = ((sub as any).category || "").toLowerCase().includes(q);
+          if (!matchCode && !matchName && !matchDept && !matchCredits && !matchSlotType && !matchCat) return false;
         }
 
         const isLab = sub.is_lab || sub.slot_type === "P" || (sub.lab_hours || 0) > 0;
@@ -72,25 +78,33 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         return true;
       })
       .sort((a, b) => {
+        const nameA = a.full_name || (a as any).name || a.code || "";
+        const nameB = b.full_name || (b as any).name || b.code || "";
+
         if (sortBy === "NAME_ASC") {
-          const nameA = a.full_name || (a as any).name || a.code || "";
-          const nameB = b.full_name || (b as any).name || b.code || "";
           const diff = nameA.localeCompare(nameB);
-          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+          return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
+        }
+        if (sortBy === "NAME_DESC") {
+          const diff = nameB.localeCompare(nameA);
+          return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
+        }
+        if (sortBy === "CODE_DESC") {
+          return compareCodes(b.code || "", a.code || "");
         }
         if (sortBy === "HOURS_DESC") {
-          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
-          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
+          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0) + Number((a as any).credits || 0);
+          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0) + Number((b as any).credits || 0);
           const diff = hB - hA;
-          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+          return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
         }
         if (sortBy === "HOURS_ASC") {
-          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
-          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
+          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0) + Number((a as any).credits || 0);
+          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0) + Number((b as any).credits || 0);
           const diff = hA - hB;
-          return diff !== 0 ? diff : (a.code || "").localeCompare(b.code || "");
+          return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
         }
-        return (a.code || "").localeCompare(b.code || "");
+        return compareCodes(a.code || "", b.code || "");
       });
   }, [subjectList, searchQuery, quickFilter, sortBy]);
 
@@ -229,7 +243,9 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer"
           >
             <option value="CODE_ASC">Sort: Code A–Z</option>
+            <option value="CODE_DESC">Sort: Code Z–A</option>
             <option value="NAME_ASC">Sort: Title A–Z</option>
+            <option value="NAME_DESC">Sort: Title Z–A</option>
             <option value="HOURS_DESC">Sort: Credits ↓</option>
             <option value="HOURS_ASC">Sort: Credits ↑</option>
           </select>

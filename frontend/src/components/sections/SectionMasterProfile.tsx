@@ -72,18 +72,30 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   }, [selectedSection, activeVersionId]);
 
   // Filtered & Sorted Sections
-  const filteredSections = useMemo(() => {
-    // Helper: extract numeric year from a section
-    const getYearNum = (s: Section): number => {
-      const raw = (s as any).year ?? s.year_level ?? 2;
-      return typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10) || 2;
-    };
-    // Helper: extract program from section name e.g. "II AIML-A" -> "AIML", "III CS-A" -> "CS"
-    const getProgramCode = (name: string): string => {
-      const withoutYear = name.replace(/^(I{1,4}V?|IV)\s+/i, '').trim();
-      return withoutYear.split(/[-\s]/)[0] || 'ACSE';
-    };
+  const getYearNum = (s: Section): number => {
+    const raw = (s as any).year ?? s.year_level;
+    if (typeof raw === 'number' && !isNaN(raw) && raw >= 1 && raw <= 4) return raw;
+    const str = String(raw ?? s.name ?? '').trim();
+    if (/^IV\b/i.test(str) || /\bYear\s*4\b/i.test(str) || /\b4th\b/i.test(str)) return 4;
+    if (/^III\b/i.test(str) || /\bYear\s*3\b/i.test(str) || /\b3rd\b/i.test(str)) return 3;
+    if (/^II\b/i.test(str) || /\bYear\s*2\b/i.test(str) || /\b2nd\b/i.test(str)) return 2;
+    if (/^I\b/i.test(str) || /\bYear\s*1\b/i.test(str) || /\b1st\b/i.test(str)) return 1;
+    const d = str.replace(/\D/g, '');
+    if (d) {
+      const n = parseInt(d.charAt(0), 10);
+      if (n >= 1 && n <= 4) return n;
+    }
+    return 2;
+  };
 
+  const getProgramCode = (name: string): string => {
+    if (!name) return 'ACSE';
+    const withoutRoman = name.replace(/^(IV|III|II|I)\s+/i, '').trim();
+    const cleaned = withoutRoman.replace(/^\d+(st|nd|rd|th)?\s*(year)?\s*/i, '').trim();
+    return cleaned.split(/[-\s]/)[0]?.toUpperCase() || 'ACSE';
+  };
+
+  const filteredSections = useMemo(() => {
     return sectionList
       .filter((sec) => {
         if (searchQuery) {
@@ -97,14 +109,14 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 
         if (yearFilter !== 'ALL') {
           const yr = getYearNum(sec);
-          return String(yr).charAt(0) === yearFilter;
+          return String(yr) === yearFilter;
         }
 
         return true;
       })
       .sort((a, b) => {
-        const yA = ((s: Section) => { const raw = (s as any).year ?? s.year_level ?? 2; return typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10) || 2; })(a);
-        const yB = ((s: Section) => { const raw = (s as any).year ?? s.year_level ?? 2; return typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10) || 2; })(b);
+        const yA = getYearNum(a);
+        const yB = getYearNum(b);
         if (sortBy === 'YEAR_ASC') {
           const diff = yA - yB;
           return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
@@ -117,6 +129,13 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
           const diff = (b.strength || 0) - (a.strength || 0);
           return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
         }
+        if ((sortBy as string) === 'STRENGTH_ASC') {
+          const diff = (a.strength || 0) - (b.strength || 0);
+          return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
+        }
+        if ((sortBy as string) === 'NAME_DESC') {
+          return (b.name || '').localeCompare(a.name || '');
+        }
         // NAME_ASC (default)
         return (a.name || '').localeCompare(b.name || '');
       });
@@ -124,15 +143,11 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 
   // Year Level Counts for Quick Filter Badges
   const yearCounts = useMemo(() => {
-    const getYear = (s: Section) => {
-      const y = (s as any).year ?? s.year_level;
-      return String(y).replace(/\D/g, '').charAt(0);
-    };
     return {
-      y1: sectionList.filter(s => getYear(s) === '1').length,
-      y2: sectionList.filter(s => getYear(s) === '2').length,
-      y3: sectionList.filter(s => getYear(s) === '3').length,
-      y4: sectionList.filter(s => getYear(s) === '4').length,
+      y1: sectionList.filter((s) => getYearNum(s) === 1).length,
+      y2: sectionList.filter((s) => getYearNum(s) === 2).length,
+      y3: sectionList.filter((s) => getYearNum(s) === 3).length,
+      y4: sectionList.filter((s) => getYearNum(s) === 4).length,
     };
   }, [sectionList]);
 

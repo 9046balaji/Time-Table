@@ -90,6 +90,7 @@ export function MultiAgentSynthesisWorkspace({
     by_year: Record<string, string[]>;
   }>({ all_sections: [], by_year: {} });
   const [selectedSections, setSelectedSections] = useState<string[]>([]);
+  const [sectionSearch, setSectionSearch] = useState<string>('');
   const [userDirective, setUserDirective] = useState<string>(initialDirective || '');
   const [activePreviewSection, setActivePreviewSection] = useState<string>('');
   const [showAgentRules, setShowAgentRules] = useState<boolean>(false);
@@ -562,35 +563,73 @@ export function MultiAgentSynthesisWorkspace({
 
         {/* Custom Section Multi-Select if scope === 'CUSTOM' */}
         {scope === 'CUSTOM' && (
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-              <span>Select Target Sections:</span>
-              <span className="text-[11px] text-indigo-600 font-mono font-normal">
-                {selectedSections.length} of {availableSections.all_sections?.length || 0} selected
-              </span>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-700 dark:text-slate-300">Select Target Sections:</span>
+                <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-mono font-medium">
+                  {selectedSections.length} of {availableSections.all_sections?.length || 0} selected
+                </span>
+              </div>
+
+              {/* Search Bar & Bulk Toggles */}
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search sections..."
+                    value={sectionSearch}
+                    onChange={(e) => setSectionSearch(e.target.value)}
+                    className="w-40 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 pl-7 pr-2 py-1 rounded-lg text-xs font-medium focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const matches = (availableSections.all_sections || []).filter((s) =>
+                      s.toLowerCase().includes(sectionSearch.toLowerCase())
+                    );
+                    setSelectedSections((prev) => Array.from(new Set([...prev, ...matches])));
+                  }}
+                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold cursor-pointer"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSections([])}
+                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 hover:text-slate-700 text-[11px] font-bold cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-0.5">
-              {(availableSections.all_sections || []).map((sec) => {
-                const isSelected = selectedSections.includes(sec);
-                return (
-                  <button
-                    key={sec}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSections((prev) =>
-                        isSelected ? prev.filter((s) => s !== sec) : [...prev, sec]
-                      );
-                    }}
-                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-all border cursor-pointer ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                    }`}
-                  >
-                    {sec}
-                  </button>
-                );
-              })}
+
+            <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto pt-0.5">
+              {(availableSections.all_sections || [])
+                .filter((sec) => !sectionSearch || sec.toLowerCase().includes(sectionSearch.toLowerCase()))
+                .map((sec) => {
+                  const isSelected = selectedSections.includes(sec);
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSections((prev) =>
+                          isSelected ? prev.filter((s) => s !== sec) : [...prev, sec]
+                        );
+                      }}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-all border cursor-pointer ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                      }`}
+                    >
+                      {sec}
+                    </button>
+                  );
+                })}
             </div>
           </div>
         )}

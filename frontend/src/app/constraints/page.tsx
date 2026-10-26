@@ -43,6 +43,7 @@ import {
   FolderTree,
   Maximize2,
   Minimize2,
+  ArrowUpDown,
 } from 'lucide-react';
 import { constraintsApi } from '@/lib/api';
 import { getSavedState, saveState } from '@/lib/persistence';
@@ -134,6 +135,17 @@ export default function ConstraintsManagementPage() {
   const [strictnessFilter, setStrictnessFilter] = useState<'ALL' | 'HARD' | 'SOFT'>('ALL');
   const [lockFilter, setLockFilter] = useState<'ALL' | 'LOCKED' | 'UNLOCKED'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISABLED'>('ALL');
+  const [sortBy, setSortBy] = useState<'CODE' | 'NAME' | 'TYPE' | 'WEIGHT' | 'DOMAIN'>('CODE');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  const toggleSort = (col: 'CODE' | 'NAME' | 'TYPE' | 'WEIGHT' | 'DOMAIN') => {
+    if (sortBy === col) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortOrder('asc');
+    }
+  };
 
   // Collapsible section state for grouped view (domainId -> boolean)
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -214,9 +226,26 @@ export default function ConstraintsManagementPage() {
     });
   }, [constraints]);
 
-  // Filtered Rules
+  // Natural comparator for constraint codes (HC-01..HC-15, SC-01..SC-12, etc.)
+  const compareConstraintCodes = (a: string, b: string): number => {
+    const parseCode = (code: string) => {
+      const m = code.match(/^([A-Za-z]+)-?(\d+)/);
+      if (m) return { prefix: m[1].toUpperCase(), num: parseInt(m[2], 10) };
+      return { prefix: code.toUpperCase(), num: 0 };
+    };
+    const pA = parseCode(a);
+    const pB = parseCode(b);
+    const prefixPriority: Record<string, number> = { HC: 1, SC: 2 };
+    const prioA = prefixPriority[pA.prefix] ?? 99;
+    const prioB = prefixPriority[pB.prefix] ?? 99;
+    if (prioA !== prioB) return prioA - prioB;
+    if (pA.prefix === pB.prefix && pA.num !== pB.num) return pA.num - pB.num;
+    return a.localeCompare(b, undefined, { numeric: true });
+  };
+
+  // Filtered & Sorted Rules
   const filteredConstraints = useMemo(() => {
-    return enrichedConstraints.filter((item) => {
+    const filtered = enrichedConstraints.filter((item) => {
       // Domain filter
       if (selectedDomain !== 'ALL') {
         const domainDef = DOMAIN_SECTIONS.find((d) => d.id === selectedDomain);
@@ -240,24 +269,32 @@ export default function ConstraintsManagementPage() {
       // Search Query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const matchCode = item.code.toLowerCase().includes(q);
-        const matchName = item.name.toLowerCase().includes(q);
-        const matchFriendly = item.meta.friendlyName.toLowerCase().includes(q);
-        const matchSummary = item.meta.shortSummary.toLowerCase().includes(q);
-        const matchWhy = item.meta.whyItMatters.toLowerCase().includes(q);
+        const matchCode = (item.code || '').toLowerCase().includes(q);
+        const matchName = (item.name || '').toLowerCase().includes(q);
+        const matchType = (item.type || '').toLowerCase().includes(q);
+        const matchFriendly = (item.meta?.friendlyName || '').toLowerCase().includes(q);
+        const matchSummary = (item.meta?.shortSummary || '').toLowerCase().includes(q);
+        const matchWhy = (item.meta?.whyItMatters || '').toLowerCase().includes(q);
         const matchDesc = (item.description || '').toLowerCase().includes(q);
-        const matchCategory = item.category.toLowerCase().includes(q);
-        const matchTags = (item.meta.tags || []).some((t) => t.toLowerCase().includes(q));
+        const matchCategory = (item.category || '').toLowerCase().includes(q);
+        const matchCategoryLabel = (item.meta?.categoryLabel || '').toLowerCase().includes(q);
+        const matchLock = (item.is_locked ? 'locked' : 'unlocked').includes(q);
+        const matchStatus = (item.is_active ? 'active' : 'disabled').includes(q);
+        const matchTags = (item.meta?.tags || []).some((t) => t.toLowerCase().includes(q));
         const matchParams = item.parameters ? JSON.stringify(item.parameters).toLowerCase().includes(q) : false;
 
         if (
           !matchCode &&
           !matchName &&
+          !matchType &&
           !matchFriendly &&
           !matchSummary &&
           !matchWhy &&
           !matchDesc &&
           !matchCategory &&
+          !matchCategoryLabel &&
+          !matchLock &&
+          !matchStatus &&
           !matchTags &&
           !matchParams
         ) {
@@ -267,7 +304,35 @@ export default function ConstraintsManagementPage() {
 
       return true;
     });
-  }, [enrichedConstraints, selectedDomain, strictnessFilter, lockFilter, statusFilter, searchQuery]);
+
+    // Apply Sorting
+    return [...filtered].sort((a, b) => {
+      let comparison = 0;
+      switch (sortBy) {
+        case 'CODE':
+          comparison = compareConstraintCodes(a.code, b.code);
+          break;
+        case 'NAME':
+          comparison = (a.meta?.friendlyName || a.name).localeCompare(b.meta?.friendlyName || b.name);
+          break;
+        case 'TYPE':
+          comparison = a.type.localeCompare(b.type);
+          if (comparison === 0) comparison = compareConstraintCodes(a.code, b.code);
+          break;
+        case 'WEIGHT':
+          comparison = (a.weight ?? 0) - (b.weight ?? 0);
+          if (comparison === 0) comparison = compareConstraintCodes(a.code, b.code);
+          break;
+        case 'DOMAIN':
+          comparison = (a.meta?.categoryLabel || a.category || '').localeCompare(b.meta?.categoryLabel || b.category || '');
+          if (comparison === 0) comparison = compareConstraintCodes(a.code, b.code);
+          break;
+        default:
+          comparison = compareConstraintCodes(a.code, b.code);
+      }
+      return sortOrder === 'desc' ? -comparison : comparison;
+    });
+  }, [enrichedConstraints, selectedDomain, strictnessFilter, lockFilter, statusFilter, searchQuery, sortBy, sortOrder]);
 
   // Group filtered constraints by domain for the structured view
   const domainGroups = useMemo(() => {
@@ -789,6 +854,29 @@ export default function ConstraintsManagementPage() {
               </select>
             </div>
 
+            {/* Sort Control */}
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+              <span className="text-slate-400 font-bold">Sort:</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+              >
+                <option value="CODE">Code (HC / SC)</option>
+                <option value="NAME">Rule Name</option>
+                <option value="TYPE">Strictness</option>
+                <option value="WEIGHT">Weight</option>
+                <option value="DOMAIN">Academic Domain</option>
+              </select>
+              <button
+                onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                className="text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 p-0.5 rounded cursor-pointer transition-colors"
+                title={`Sort Order: ${sortOrder.toUpperCase()} (Click to toggle)`}
+              >
+                {sortOrder === 'asc' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+
             {/* View Mode Toggle */}
             <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
               <button
@@ -861,13 +949,15 @@ export default function ConstraintsManagementPage() {
                   : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >
-              {constraints.length}
+              {searchQuery ? filteredConstraints.length : constraints.length}
             </span>
           </button>
 
           {DOMAIN_SECTIONS.map((domain) => {
-            const count = constraints.filter((c) => domain.match(c.code, c.is_custom)).length;
-            if (count === 0 && domain.id === 'CUSTOM') return null;
+            const count = searchQuery
+              ? filteredConstraints.filter((c) => domain.match(c.code, c.is_custom)).length
+              : constraints.filter((c) => domain.match(c.code, c.is_custom)).length;
+            if (count === 0 && domain.id === 'CUSTOM' && !searchQuery) return null;
 
             const isSelected = selectedDomain === domain.id;
             const theme = getDomainTheme(domain.id);
@@ -1250,13 +1340,78 @@ export default function ConstraintsManagementPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold uppercase text-[10px] tracking-wider">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold uppercase text-[10px] tracking-wider select-none">
                   <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">Code</th>
-                  <th className="py-2.5 px-3">Rule Name &amp; Real-World Meaning</th>
-                  <th className="py-2.5 px-2.5">Strictness</th>
-                  <th className="py-2.5 px-3">Domain</th>
-                  <th className="py-2.5 px-3 text-center">Weight</th>
+                  <th
+                    onClick={() => toggleSort('CODE')}
+                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    title="Sort by Rule Code (HC/SC)"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span>Code</span>
+                      {sortBy === 'CODE' ? (
+                        sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => toggleSort('NAME')}
+                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    title="Sort by Rule Name"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span>Rule Name &amp; Real-World Meaning</span>
+                      {sortBy === 'NAME' ? (
+                        sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => toggleSort('TYPE')}
+                    className="py-2.5 px-2.5 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    title="Sort by Strictness (Hard vs Soft)"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span>Strictness</span>
+                      {sortBy === 'TYPE' ? (
+                        sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => toggleSort('DOMAIN')}
+                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    title="Sort by Academic Domain"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span>Domain</span>
+                      {sortBy === 'DOMAIN' ? (
+                        sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => toggleSort('WEIGHT')}
+                    className="py-2.5 px-3 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    title="Sort by Weight / Priority"
+                  >
+                    <div className="flex items-center justify-center gap-1">
+                      <span>Weight</span>
+                      {sortBy === 'WEIGHT' ? (
+                        sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
+                      )}
+                    </div>
+                  </th>
                   <th className="py-2.5 px-2.5 text-center">Lock</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>

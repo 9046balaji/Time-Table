@@ -88,7 +88,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   }, [initialSearch]);
 
   const [quickFilter, setQuickFilter] = useState<"ALL" | "PROF" | "ASSOC" | "ASST" | "CAP" | "OVERLOAD">("ALL");
-  const [sortBy, setSortBy] = useState<"NAME" | "LOAD_DESC" | "LOAD_ASC">("NAME");
+  const [sortBy, setSortBy] = useState<"NAME" | "NAME_DESC" | "LOAD_DESC" | "LOAD_ASC" | "CADRE">("NAME");
   const [viewMode, setViewMode] = useState<"GRID" | "TABLE">("GRID");
 
   // Derive effective weekly hours: use current_weekly_hours if non-zero,
@@ -133,8 +133,12 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           const q = searchQuery.toLowerCase();
           const matchName = (fac.name || "").toLowerCase().includes(q);
           const matchEmpId = (fac.employee_id || "").toLowerCase().includes(q);
+          const matchDesig = (fac.designation || "").toLowerCase().includes(q);
+          const matchDept = ((fac as any).department || "").toLowerCase().includes(q);
+          const matchEmail = (fac.email || "").toLowerCase().includes(q);
+          const matchPhone = (fac.phone || "").toLowerCase().includes(q);
           const matchSubj = (fac.subjects_taught || []).some((s) => s.toLowerCase().includes(q));
-          if (!matchName && !matchEmpId && !matchSubj) return false;
+          if (!matchName && !matchEmpId && !matchDesig && !matchDept && !matchEmail && !matchPhone && !matchSubj) return false;
         }
 
         const curHours = getEffectiveHours(fac);
@@ -152,6 +156,22 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         return true;
       })
       .sort((a, b) => {
+        if (sortBy === "NAME_DESC") {
+          return (b.name || "").localeCompare(a.name || "");
+        }
+        if (sortBy === "CADRE") {
+          const cadreOrder = (d?: string) => {
+            const s = (d || '').toLowerCase();
+            if (s.includes('dean') || s.includes('hod') || s.includes('head')) return 0;
+            if (s.includes('prof') && !s.includes('assoc') && !s.includes('asst')) return 1;
+            if (s.includes('assoc')) return 2;
+            if (s.includes('asst')) return 3;
+            return 4;
+          };
+          const diff = cadreOrder(a.designation) - cadreOrder(b.designation);
+          if (diff !== 0) return diff;
+          return (a.name || "").localeCompare(b.name || "");
+        }
         const loadA = getEffectiveHours(a);
         const loadB = getEffectiveHours(b);
         if (sortBy === "LOAD_DESC") {
@@ -444,12 +464,14 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           {/* Sort control */}
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as "NAME" | "LOAD_DESC" | "LOAD_ASC")}
+            onChange={(e) => setSortBy(e.target.value as any)}
             className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
           >
-            <option value="NAME">Sort: A–Z</option>
-            <option value="LOAD_DESC">Sort: Load ↓</option>
-            <option value="LOAD_ASC">Sort: Load ↑</option>
+            <option value="NAME">Sort: Name A–Z</option>
+            <option value="NAME_DESC">Sort: Name Z–A</option>
+            <option value="CADRE">Sort: Seniority / Cadre</option>
+            <option value="LOAD_DESC">Sort: Workload ↓</option>
+            <option value="LOAD_ASC">Sort: Workload ↑</option>
           </select>
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
