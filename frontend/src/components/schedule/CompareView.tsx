@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Columns,
   Users,
@@ -51,6 +51,8 @@ export interface CompareViewProps {
   sectionSortBy?: string;
   onSelectSortBy?: (val: string) => void;
   filteredAndSortedSections?: any[];
+  searchQuery?: string;
+  setSearchQuery?: (val: string) => void;
   onOpenInspector?: () => void;
   onExportICal?: () => void;
   onDownloadPdf?: () => void;
@@ -76,11 +78,16 @@ export function CompareView({
   sectionSortBy,
   onSelectSortBy,
   filteredAndSortedSections,
+  searchQuery: externalSearchQuery,
+  setSearchQuery,
   onOpenInspector,
   onExportICal,
   onDownloadPdf,
   onPrint,
 }: CompareViewProps) {
+  const [localSearchQuery, setLocalSearchQuery] = useState<string>('');
+  const activeSearchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
+  const handleSearchChange = setSearchQuery || setLocalSearchQuery;
   return (
     <div className="w-full rounded-2xl border-2 border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-xl overflow-hidden transition-all print:shadow-none print:border-none">
       {/* 1. EXECUTIVE INSTITUTIONAL BANNER (Matching Section Grid Pattern) */}
@@ -277,6 +284,8 @@ export function CompareView({
             >
               <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
               <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
+              <option value="YEAR_ASC" className="bg-white dark:bg-slate-900">Year (I→IV)</option>
+              <option value="YEAR_DESC" className="bg-white dark:bg-slate-900">Year (IV→I)</option>
             </select>
           )}
 
@@ -288,8 +297,28 @@ export function CompareView({
           )}
         </div>
 
-        {/* Right: Actions Cluster */}
+        {/* Right: Quick Search & Actions Cluster */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Quick Search across compared slots */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Find in compared slots..."
+              value={activeSearchQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              className="pl-7 pr-6 py-1 w-32 sm:w-44 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold outline-none focus:ring-1 focus:ring-purple-500 placeholder:text-slate-400 shadow-2xs"
+            />
+            {activeSearchQuery && (
+              <button
+                onClick={() => handleSearchChange('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
           {onExportICal && (
             <button
               onClick={onExportICal}
@@ -342,6 +371,7 @@ export function CompareView({
               hideToolbar={true}
               hideRoster={true}
               compact={true}
+              searchQuery={activeSearchQuery}
             />
           </div>
 
@@ -363,6 +393,7 @@ export function CompareView({
               hideToolbar={true}
               hideRoster={true}
               compact={true}
+              searchQuery={activeSearchQuery}
             />
           </div>
         </div>

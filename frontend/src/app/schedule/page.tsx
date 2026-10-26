@@ -182,7 +182,7 @@ export default function SchedulePage() {
   const [facultyCadreFilter, setFacultyCadreFilter] = useState<string>("ALL");
   const [facultyDeptFilter, setFacultyDeptFilter] = useState<string>("ALL");
   const [inspectorSearchQuery, setInspectorSearchQuery] = useState("");
-  const [inspectorSortBy, setInspectorSortBy] = useState<"CODE_ASC" | "CAPACITY_DESC">("CODE_ASC");
+  const [inspectorSortBy, setInspectorSortBy] = useState<'CODE_ASC' | 'CODE_DESC' | 'CAP_DESC' | 'CAP_ASC'>("CODE_ASC");
 
   // Dynamic Section Filtering & Sorting states
   const [dbSectionsList, setDbSectionsList] = useState<any[]>([]);
@@ -314,28 +314,33 @@ export default function SchedulePage() {
       .catch(() => setAllVersionSlots([]));
   }, [selectedVersionId, urlSection]);
 
-  // Filtered & Sorted Sections List — 100% DB driven, no hardcoded fallback
-  const filteredAndSortedSections = useMemo(() => {
-    // If sections haven't loaded yet, return empty — show loading state in UI
-    let rawList = dbSectionsList;
+  // Roman numeral rank mapping for robust cohort sorting
+  const ROMAN_YEAR_RANK: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4 };
 
-    let filtered = rawList.filter((s) => {
+  // Helper to extract true academic year cohort without Roman numeral substring collisions
+  const getSectionYearLevel = (s: any): string => {
+    if (typeof s === 'object' && s !== null) {
+      const rawLevel = s.year_level !== undefined && s.year_level !== null ? String(s.year_level) : "";
+      const rawYear = s.year !== undefined && s.year !== null ? String(s.year) : "";
+      if (rawYear === "1" || rawLevel.includes("1")) return "I";
+      if (rawYear === "2" || rawLevel.includes("2")) return "II";
+      if (rawYear === "3" || rawLevel.includes("3")) return "III";
+      if (rawYear === "4" || rawLevel.includes("4")) return "IV";
+    }
+    const sName = typeof s === 'string' ? s : (s.name || s.section_name || "");
+    // Check descending length order: IV -> III -> II -> I to prevent substring overlap
+    const match = sName.trim().match(/^(IV|III|II|I)\b/i);
+    if (match) return match[1].toUpperCase();
+    return "II";
+  };
+
+  // Filtered & Sorted Sections List — 100% DB driven with strict cohort equality
+  const filteredAndSortedSections = useMemo(() => {
+    const rawList = dbSectionsList;
+
+    const filtered = rawList.filter((s) => {
       const sName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
-      
-      const rawYear = typeof s === 'object' && s.year ? String(s.year) : "";
-      const rawLevel = typeof s === 'object' && s.year_level ? String(s.year_level) : "";
-      let sYear = "";
-      if (rawYear === "1" || rawLevel.includes("1") || sName.startsWith("I ") || sName.startsWith("I-")) {
-        sYear = "I";
-      } else if (rawYear === "2" || rawLevel.includes("2") || sName.startsWith("II ") || sName.startsWith("II-")) {
-        sYear = "II";
-      } else if (rawYear === "3" || rawLevel.includes("3") || sName.startsWith("III ") || sName.startsWith("III-")) {
-        sYear = "III";
-      } else if (rawYear === "4" || rawLevel.includes("4") || sName.startsWith("IV ") || sName.startsWith("IV-")) {
-        sYear = "IV";
-      } else {
-        sYear = "II";
-      }
+      const sYear = getSectionYearLevel(s);
 
       let sBranch = typeof s === 'object' && s.branch ? String(s.branch).toUpperCase() : "";
       if (!sBranch || sBranch === "UNDEFINED") {
@@ -350,36 +355,36 @@ export default function SchedulePage() {
         else sBranch = "AIML";
       }
 
+      // Strict equality comparison for Academic Year filter (prevents "I" matching "II", "III", "IV")
       if (sectionYearFilter !== "ALL" && sYear !== sectionYearFilter) return false;
       if (sectionBranchFilter !== "ALL" && !sBranch.includes(sectionBranchFilter) && !sName.includes(sectionBranchFilter)) return false;
+
+      // Filter by global gridSearchQuery across section name and branch
+      if (gridSearchQuery && gridSearchQuery.trim()) {
+        const q = gridSearchQuery.toLowerCase().trim();
+        const matchesName = sName.toLowerCase().includes(q);
+        const matchesBranch = sBranch.toLowerCase().includes(q);
+        if (!matchesName && !matchesBranch) return false;
+      }
+
       return true;
     });
-
-    if (filtered.length === 0) {
-      filtered = rawList.filter((s) => {
-        const sName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
-        if (sectionYearFilter !== "ALL" && !sName.includes(sectionYearFilter)) return false;
-        return true;
-      });
-    }
-
-    if (filtered.length === 0) {
-      filtered = rawList; // show all DB sections if filters return nothing
-    }
 
     return filtered.sort((a, b) => {
       const nameA = typeof a === 'string' ? a : (a.name || a.section_name || String(a));
       const nameB = typeof b === 'string' ? b : (b.name || b.section_name || String(b));
-      const yearA = typeof a === 'object' && a.year ? String(a.year) : "";
-      const yearB = typeof b === 'object' && b.year ? String(b.year) : "";
+      const yearA = getSectionYearLevel(a);
+      const yearB = getSectionYearLevel(b);
+      const rankA = ROMAN_YEAR_RANK[yearA] || 2;
+      const rankB = ROMAN_YEAR_RANK[yearB] || 2;
 
       if (sectionSortBy === "NAME_ASC") return nameA.localeCompare(nameB, undefined, { numeric: true });
       if (sectionSortBy === "NAME_DESC") return nameB.localeCompare(nameA, undefined, { numeric: true });
-      if (sectionSortBy === "YEAR_ASC") return yearA.localeCompare(yearB) || nameA.localeCompare(nameB, undefined, { numeric: true });
-      if (sectionSortBy === "YEAR_DESC") return yearB.localeCompare(yearA) || nameA.localeCompare(nameB, undefined, { numeric: true });
+      if (sectionSortBy === "YEAR_ASC") return (rankA - rankB) || nameA.localeCompare(nameB, undefined, { numeric: true });
+      if (sectionSortBy === "YEAR_DESC") return (rankB - rankA) || nameA.localeCompare(nameB, undefined, { numeric: true });
       return 0;
     });
-  }, [dbSectionsList, sectionYearFilter, sectionBranchFilter, sectionSortBy]);
+  }, [dbSectionsList, sectionYearFilter, sectionBranchFilter, sectionSortBy, gridSearchQuery]);
 
   // Auto-sync selectedSection & compareSection if current selection is filtered out
   useEffect(() => {
@@ -595,9 +600,10 @@ export default function SchedulePage() {
     });
   }, [allVersionSlots, cohortAllSlots, inspectDay, inspectPeriod, roomList, facultyList, inspectorSearchQuery, inspectorRoomTypeFilter]);
 
-  // Dynamic Map of Teaching Hours per Faculty in the Selected Version
-  const facultyHoursMap = useMemo(() => {
-    const map = new Map<number, number>();
+  // Dynamic Map of Teaching Hours and Taught Branches per Faculty in the Selected Version
+  const { facultyHoursMap, facultyBranchesMap } = useMemo(() => {
+    const hoursMap = new Map<number, number>();
+    const branchesMap = new Map<number, Set<string>>();
     const slots = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
     for (const s of slots) {
       const fids: any[] = Array.isArray(s.faculty_ids)
@@ -605,14 +611,30 @@ export default function SchedulePage() {
         : s.faculty_id
         ? [s.faculty_id]
         : [];
+
+      const secName = String(s.section || s.section_name || s.sectionName || "").toUpperCase();
+      let sBranch = "AIML";
+      if (secName.includes("CSBS")) sBranch = "CSBS";
+      else if (secName.includes("BS(DS)") || secName.includes("BS (DS)")) sBranch = "DS";
+      else if (secName.includes("MSC(DS)") || secName.includes("MSC (DS)")) sBranch = "DS";
+      else if (secName.includes("MTECH") || secName.includes("M.TECH")) sBranch = "DS";
+      else if (secName.includes("DS")) sBranch = "DS";
+      else if (secName.includes("IOT")) sBranch = "IOT";
+      else if (secName.includes("CS")) sBranch = "CS";
+      else if (secName.includes("AIML")) sBranch = "AIML";
+
       for (const fid of fids) {
         const numId = Number(fid);
         if (!isNaN(numId) && numId > 0) {
-          map.set(numId, (map.get(numId) || 0) + 1);
+          hoursMap.set(numId, (hoursMap.get(numId) || 0) + 1);
+          if (!branchesMap.has(numId)) {
+            branchesMap.set(numId, new Set<string>());
+          }
+          branchesMap.get(numId)!.add(sBranch);
         }
       }
     }
-    return map;
+    return { facultyHoursMap: hoursMap, facultyBranchesMap: branchesMap };
   }, [allVersionSlots, cohortAllSlots]);
 
   // Auto-switch to an active faculty member on initial load if current selected faculty has 0 hours
@@ -657,10 +679,20 @@ export default function SchedulePage() {
         if (facultyCadreFilter === "ASST" && !desig.includes("ASST")) return false;
         if (facultyCadreFilter === "HOD_DEAN" && !desig.includes("HOD") && !desig.includes("DEAN") && !desig.includes("HEAD")) return false;
       }
-      // Department filter: support dept_id === 1 as ACSE
+      // Department / Specialization filter: support department name or taught branch specialization
       if (facultyDeptFilter !== "ALL") {
-        const dept = (f.department || (f.dept_id === 1 ? "ACSE" : "")).toUpperCase();
-        if (!dept.includes(facultyDeptFilter.toUpperCase())) return false;
+        if (facultyDeptFilter === "ACSE") {
+          const dept = (f.department || (f.dept_id === 1 ? "ACSE" : "")).toUpperCase();
+          if (!dept.includes("ACSE")) return false;
+        } else {
+          // For AIML, DS, CSBS: Check if instructor teaches in sections of that branch or has branch in metadata
+          const taughtBranches = facultyBranchesMap.get(f.id);
+          const hasTaught = taughtBranches ? taughtBranches.has(facultyDeptFilter) : false;
+          const dept = (f.department || "").toUpperCase();
+          const desig = (f.designation || "").toUpperCase();
+          const matchesMeta = dept.includes(facultyDeptFilter) || desig.includes(facultyDeptFilter);
+          if (!hasTaught && !matchesMeta) return false;
+        }
       }
       return true;
     });
@@ -674,7 +706,7 @@ export default function SchedulePage() {
       if (b.hours !== a.hours) return b.hours - a.hours;
       return a.name.localeCompare(b.name);
     });
-  }, [facultyList, facultyHoursMap, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultySortBy]);
+  }, [facultyList, facultyHoursMap, facultyBranchesMap, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultySortBy]);
 
   // Auto-sync selectedFacultyId if current selection is filtered out
   useEffect(() => {
@@ -961,6 +993,8 @@ export default function SchedulePage() {
                 selectedSection={selectedSection}
                 onSelectSection={setSelectedSection}
                 filteredAndSortedSections={filteredAndSortedSections}
+                searchQuery={gridSearchQuery}
+                onSearchQueryChange={setGridSearchQuery}
                 onOpenInspector={() => setMode('inspector')}
                 onExportICal={handleExportICalFeed}
               />
@@ -990,6 +1024,8 @@ export default function SchedulePage() {
           sectionSortBy={sectionSortBy}
           onSelectSortBy={setSectionSortBy}
           filteredAndSortedSections={filteredAndSortedSections}
+          searchQuery={gridSearchQuery}
+          setSearchQuery={setGridSearchQuery}
           onOpenInspector={() => setMode('inspector')}
           onExportICal={handleExportICalFeed}
           onDownloadPdf={handleDownloadSinglePdf}
@@ -1051,6 +1087,10 @@ export default function SchedulePage() {
           setInspectDay={setInspectDay}
           inspectPeriod={inspectPeriod}
           setInspectPeriod={setInspectPeriod}
+          searchQuery={inspectorSearchQuery}
+          setSearchQuery={setInspectorSearchQuery}
+          sortBy={inspectorSortBy}
+          setSortBy={setInspectorSortBy}
           onCellClick={handleCellClick}
           onSelectFaculty={(facId) => {
             setSelectedFacultyId(facId);

@@ -316,11 +316,13 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
               <select
                 value={sectionSortBy || "NAME_ASC"}
                 onChange={(e) => onSelectSortBy(e.target.value)}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[100px] truncate shrink-0"
+                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[115px] truncate shrink-0"
                 title="Sort Sections Order"
               >
                 <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Sort A-Z</option>
                 <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Sort Z-A</option>
+                <option value="YEAR_ASC" className="bg-white dark:bg-slate-900">Year (I→IV)</option>
+                <option value="YEAR_DESC" className="bg-white dark:bg-slate-900">Year (IV→I)</option>
               </select>
             )}
 

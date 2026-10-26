@@ -40,6 +40,10 @@ export interface VenueInspectorViewProps {
   setInspectDay: (d: string) => void;
   inspectPeriod: number;
   setInspectPeriod: (p: number) => void;
+  searchQuery?: string;
+  setSearchQuery?: (q: string) => void;
+  sortBy?: 'CODE_ASC' | 'CODE_DESC' | 'CAP_DESC' | 'CAP_ASC';
+  setSortBy?: (s: 'CODE_ASC' | 'CODE_DESC' | 'CAP_DESC' | 'CAP_ASC') => void;
   onCellClick?: (slot: SlotEntry) => void;
   onSelectFaculty?: (id: number) => void;
 }
@@ -57,6 +61,10 @@ export function VenueInspectorView({
   setInspectDay,
   inspectPeriod,
   setInspectPeriod,
+  searchQuery: externalSearchQuery,
+  setSearchQuery,
+  sortBy: externalSortBy,
+  setSortBy,
   onCellClick,
   onSelectFaculty,
 }: VenueInspectorViewProps) {
@@ -85,10 +93,15 @@ export function VenueInspectorView({
     }
   }, [roomList, selectedRoomCode]);
 
-  // Filter & Search states
+  // Filter & Search states (supports controlled or local state)
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'CLASSROOM' | 'LAB' | 'GPU' | 'FACULTY' | 'OCCUPIED'>('ALL');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [sortBy, setSortBy] = useState<'CODE_ASC' | 'CODE_DESC' | 'CAP_DESC' | 'CAP_ASC'>('CODE_ASC');
+  const [localSearchQuery, setLocalSearchQuery] = useState<string>('');
+  const [localSortBy, setLocalSortBy] = useState<'CODE_ASC' | 'CODE_DESC' | 'CAP_DESC' | 'CAP_ASC'>('CODE_ASC');
+
+  const activeSearchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
+  const activeSetSearchQuery = setSearchQuery || setLocalSearchQuery;
+  const activeSortBy = externalSortBy !== undefined ? externalSortBy : localSortBy;
+  const activeSetSortBy = setSortBy || setLocalSortBy;
 
   // Active slots source
   const activeSlots = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
@@ -208,7 +221,11 @@ export function VenueInspectorView({
     let list: any[] = [];
 
     if (categoryFilter === 'ALL') {
-      list = vacantRooms.map((r) => ({ ...r, _kind: 'venue' }));
+      list = [
+        ...vacantRooms.map((r) => ({ ...r, _kind: 'venue' })),
+        ...availableFaculty.map((f) => ({ ...f, _kind: 'faculty' })),
+        ...occupiedRoomsList.map((r) => ({ ...r, _kind: 'occupied' })),
+      ];
     } else if (categoryFilter === 'CLASSROOM') {
       list = freeClassrooms.map((r) => ({ ...r, _kind: 'venue' }));
     } else if (categoryFilter === 'LAB') {
@@ -222,8 +239,8 @@ export function VenueInspectorView({
     }
 
     // Search filter
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase().trim();
+    if (activeSearchQuery) {
+      const q = activeSearchQuery.toLowerCase().trim();
       list = list.filter((item) => {
         if (item._kind === 'faculty') {
           return (
@@ -248,28 +265,29 @@ export function VenueInspectorView({
 
     // Sorting
     return list.sort((a, b) => {
-      if (a._kind === 'faculty') {
-        if (sortBy === 'CODE_DESC') return b.name.localeCompare(a.name);
-        return a.name.localeCompare(b.name);
+      // In ALL view, preserve group precedence: vacant rooms first, then available faculty, then occupied
+      if (categoryFilter === 'ALL' && a._kind !== b._kind) {
+        const order: Record<string, number> = { venue: 1, faculty: 2, occupied: 3 };
+        return (order[a._kind] || 99) - (order[b._kind] || 99);
       }
 
-      // In ALL view, put vacant rooms first, then occupied
-      if (categoryFilter === 'ALL' && a._kind !== b._kind) {
-        return a._kind === 'venue' ? -1 : 1;
+      if (a._kind === 'faculty' && b._kind === 'faculty') {
+        if (activeSortBy === 'CODE_DESC') return (b.name || '').localeCompare(a.name || '');
+        return (a.name || '').localeCompare(b.name || '');
       }
 
       const codeA = String(a.code || a.room_code || '');
       const codeB = String(b.code || b.room_code || '');
-      const capA = a.capacity || 60;
-      const capB = b.capacity || 60;
+      const capA = Number(a.capacity || 60);
+      const capB = Number(b.capacity || 60);
 
-      if (sortBy === 'CODE_ASC') return codeA.localeCompare(codeB, undefined, { numeric: true });
-      if (sortBy === 'CODE_DESC') return codeB.localeCompare(codeA, undefined, { numeric: true });
-      if (sortBy === 'CAP_DESC') return capB - capA;
-      if (sortBy === 'CAP_ASC') return capA - capB;
+      if (activeSortBy === 'CODE_ASC') return codeA.localeCompare(codeB, undefined, { numeric: true });
+      if (activeSortBy === 'CODE_DESC') return codeB.localeCompare(codeA, undefined, { numeric: true });
+      if (activeSortBy === 'CAP_DESC') return capB - capA;
+      if (activeSortBy === 'CAP_ASC') return capA - capB;
       return 0;
     });
-  }, [categoryFilter, vacantRooms, freeClassrooms, freeLabs, freeGpuLabs, availableFaculty, occupiedRoomsList, searchQuery, sortBy]);
+  }, [categoryFilter, vacantRooms, freeClassrooms, freeLabs, freeGpuLabs, availableFaculty, occupiedRoomsList, activeSearchQuery, activeSortBy]);
 
   // Weekly Room Matrix Entries for the selected room
   const roomWeeklyEntries = useMemo((): SlotEntry[] => {
@@ -482,13 +500,13 @@ export function VenueInspectorView({
               <input
                 type="text"
                 placeholder="Search room, faculty, subject..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={activeSearchQuery}
+                onChange={(e) => activeSetSearchQuery(e.target.value)}
                 className="pl-7 pr-3 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500 w-32 sm:w-40 shadow-2xs"
               />
-              {searchQuery && (
+              {activeSearchQuery && (
                 <button
-                  onClick={() => setSearchQuery('')}
+                  onClick={() => activeSetSearchQuery('')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
                 >
                   ✕
@@ -498,8 +516,8 @@ export function VenueInspectorView({
 
             {/* 4-Way Sorting */}
             <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
+              value={activeSortBy}
+              onChange={(e) => activeSetSortBy(e.target.value as any)}
               className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[110px] truncate shrink-0"
               title="Sort Available Resources"
             >
@@ -805,6 +823,9 @@ export function VenueInspectorView({
             sectionName={`Room ${selectedRoomCode}`}
             entries={roomWeeklyEntries}
             mode="room"
+            versions={versions}
+            selectedVersionId={selectedVersionId}
+            onSelectVersionId={onSelectVersionId}
             onCellClick={onCellClick}
             hideHeader={false}
             showDownloadBtn={true}

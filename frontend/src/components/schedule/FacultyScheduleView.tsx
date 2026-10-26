@@ -240,6 +240,8 @@ export function FacultyScheduleView({
             processedFacultyList={processedFacultyList}
             facultySortBy={facultySortBy}
             onSelectFacultySortBy={setFacultySortBy}
+            searchQuery={facultySearchQuery}
+            onSearchQueryChange={setFacultySearchQuery}
             onOpenInspector={onOpenInspector}
             onExportICal={onExportICal}
           />

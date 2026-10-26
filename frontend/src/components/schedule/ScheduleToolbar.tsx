@@ -6,6 +6,7 @@ import {
   Columns,
   UserCheck,
   Building2,
+  Search,
 } from "lucide-react";
 
 interface ScheduleToolbarProps {
@@ -45,11 +46,15 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
   setSectionYearFilter,
   sectionBranchFilter,
   setSectionBranchFilter,
+  sectionSortBy,
+  setSectionSortBy,
   selectedSection,
   setSelectedSection,
   compareSection,
   setCompareSection,
   filteredAndSortedSections,
+  gridSearchQuery,
+  setGridSearchQuery,
 }) => {
   return (
     <div className="space-y-1">
@@ -63,6 +68,28 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
             Interactive Section Grids, Side-by-Side Comparison &amp; Faculty Schedules
           </p>
         </div>
+
+        {/* Global Quick Search across Sections */}
+        {setGridSearchQuery && (
+          <div className="relative shrink-0 w-full sm:w-56 md:w-64">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search section / cohort..."
+              value={gridSearchQuery || ""}
+              onChange={(e) => setGridSearchQuery(e.target.value)}
+              className="w-full pl-8 pr-6 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
+            />
+            {gridSearchQuery && (
+              <button
+                onClick={() => setGridSearchQuery("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Mode Selector */}
         <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0 overflow-x-auto">

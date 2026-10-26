@@ -611,10 +611,12 @@ class TestVonDecisionRouter:
         """VonDecisionRouter initializes with 8,192 token context window and ModernBERT-large backbone."""
         from app.services.laya_service import VonDecisionRouter
 
-        with patch("von.engine.VonEngine") as mock_engine_cls:
-            mock_engine_instance = MagicMock()
-            mock_engine_cls.return_value = mock_engine_instance
+        mock_von = MagicMock()
+        mock_von_engine = MagicMock()
+        mock_engine_instance = MagicMock()
+        mock_von_engine.VonEngine.return_value = mock_engine_instance
 
+        with patch.dict("sys.modules", {"von": mock_von, "von.engine": mock_von_engine}):
             router = VonDecisionRouter("models/von", device="cpu")
             assert router.context_window == 8192
             assert router.model == "von-1.3"
@@ -624,9 +626,12 @@ class TestVonDecisionRouter:
         """predict() normalizes Von SystemOneResponse into standardized dict format."""
         from app.services.laya_service import VonDecisionRouter
 
-        with patch("von.engine.VonEngine") as mock_engine_cls:
-            mock_engine_instance = MagicMock()
-            mock_engine_cls.return_value = mock_engine_instance
+        mock_von = MagicMock()
+        mock_von_engine = MagicMock()
+        mock_engine_instance = MagicMock()
+        mock_von_engine.VonEngine.return_value = mock_engine_instance
+
+        with patch.dict("sys.modules", {"von": mock_von, "von.engine": mock_von_engine}):
 
             # Mock answers
             mock_choice_ans = MagicMock()

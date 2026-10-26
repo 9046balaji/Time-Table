@@ -94,6 +94,8 @@ interface TimetableGridProps {
   processedFacultyList?: any[];
   facultySortBy?: string;
   onSelectFacultySortBy?: (val: string) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (val: string) => void;
 }
 
 const PERIODS = [
@@ -248,10 +250,14 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
   processedFacultyList,
   facultySortBy,
   onSelectFacultySortBy,
+  searchQuery: externalSearchQuery,
+  onSearchQueryChange,
 }) => {
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [localSearchQuery, setLocalSearchQuery] = useState<string>("");
+  const activeSearchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
+  const handleSearchChange = onSearchQueryChange || setLocalSearchQuery;
   const [density, setDensity] = useState<"compact" | "normal" | "spacious">("normal");
   const [showRoster, setShowRoster] = useState<boolean>(true);
   const [selectedSlot, setSelectedSlot] = useState<SlotEntry | null>(null);
@@ -474,7 +480,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       (activeFilter === "TUTORIAL" && (entry.subjectType === "T" || entry.subjectCode?.includes("(T)"))) ||
       (activeFilter === "LIBRARY" && (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")));
 
-    const q = searchQuery.toLowerCase().trim();
+    const q = activeSearchQuery.toLowerCase().trim();
     const fullNameFromMap = SUBJECT_NAMES[cleanSubject]?.toLowerCase() || "";
     const matchesSearch =
       !q ||
@@ -487,16 +493,17 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       (entry.clashReason && entry.clashReason.toLowerCase().includes(q));
 
     const isDimmed = !(matchesFilter && matchesSearch && matchesHighlight);
-    const isHighlighted = (highlightSubject && cleanSubject === highlightSubject) || (searchQuery.trim().length > 0 && matchesSearch);
+    const isHighlighted = (highlightSubject && cleanSubject === highlightSubject) || (q.length > 0 && matchesSearch);
 
     // 1. Hard Clash
     if (entry.hasClash) {
+      const clashDimmed = q.length > 0 ? !matchesSearch : false;
       return {
         cardStyle: "bg-rose-50/95 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-800 border-l-[4px] border-l-rose-600 ring-1 ring-inset ring-rose-500/40 text-rose-950 dark:text-rose-100 shadow-sm",
         badgeStyle: "bg-rose-600 text-white font-bold",
         type: "CLASH",
-        isDimmed: false,
-        isHighlighted: true,
+        isDimmed: clashDimmed,
+        isHighlighted: !clashDimmed,
       };
     }
 
@@ -617,8 +624,8 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
           activeFilter={activeFilter}
           setActiveFilter={setActiveFilter}
           stats={stats}
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
+          searchQuery={activeSearchQuery}
+          setSearchQuery={handleSearchChange}
           density={density}
           setDensity={setDensity}
           onPrint={handlePrint}

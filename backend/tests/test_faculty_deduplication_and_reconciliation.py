@@ -82,6 +82,10 @@ class TestFacultyDeduplicationAndNormalization:
         1. Zero composite faculty records exist with chr(10) or chr(13).
         2. Zero duplicate faculty records exist.
         """
+        import shutil
+        if not shutil.which("docker"):
+            pytest.skip("Docker CLI not available in test runner environment (running inside container)")
+
         cmd = [
             "docker", "exec", "-i", "vfstr_postgres",
             "psql", "-U", "vfstr", "-d", "timetable_db", "-t", "-A", "-c",
