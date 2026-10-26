@@ -401,7 +401,7 @@ class CPSATSolver:
         sub_alias_to_id: Dict[str, Set[Any]] = {}
         for ss_list in sec_subjs_by_sec.values():
             for ss in ss_list:
-                s_sub_id = ss["subject_id"]
+                s_sub_id = ss.get("subject_id") or ss.get("id")
                 for key in (str(s_sub_id), str(ss.get("subject_code", "")), str(ss.get("subject_name", ""))):
                     k_norm = key.strip().upper()
                     if k_norm:
@@ -817,6 +817,29 @@ class CPSATSolver:
                 over_slack = model.new_int_var(0, max(1, max_slack), f"wl_over_{fname}")
                 model.add(sum(fac_week_vars) <= p_max + over_slack)
                 obj_terms.append(over_slack * 200)
+
+        # HC-10 / Hard Constraint: Maximum 3 Consecutive Teaching Hours per Faculty per Day
+        # Institutional Rule:
+        # - Morning block: Periods 1-5. Morning Tea Break (between P2 and P3) is a 15-minute recess, NOT a gap.
+        # - Afternoon block: Periods 6-8.
+        # - Lunch Break (between P5 and P6) is a 60-minute gap that decouples morning and afternoon.
+        # - Therefore, in the continuous morning block, no faculty may teach >= 4 consecutive periods (P1-P4, P2-P5, or P1-P5).
+        if ConstraintRules.is_constraint_active("HC-10", default=True):
+            for (fname, day) in list(vars_by_fac_day.keys()):
+                fname_norm = ConstraintRules.normalize_string(fname)
+                for morn_window in ((1, 2, 3, 4), (2, 3, 4, 5)):
+                    window_vars = []
+                    prior_committed = 0
+                    for p in morn_window:
+                        p_vars = vars_by_fac_day_period.get((fname, day, p), [])
+                        window_vars.extend(p_vars)
+                        day_p = f"{day}_{p}".upper()
+                        if (fname.upper(), day_p) in norm_blocked_facs or (fname_norm, day_p) in norm_blocked_facs:
+                            prior_committed += 1
+
+                    if window_vars:
+                        max_allowed = max(0, 3 - prior_committed)
+                        model.add(sum(window_vars) <= max_allowed)
 
         # Micro-Pattern 4 (Section 7): Faculty Alternating Teaching Cadence (SC-02: soft penalize >2 consecutive hours)
         # Note: 3-hour labs require 3 consecutive hours and must not cause infeasibility!

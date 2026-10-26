@@ -456,28 +456,57 @@ class FacultyWorkloadAgent:
                         suggested_action="Shift {d_next} P1 lecture to a later period to guarantee adequate nocturnal rest."
                     ))
 
-        # Audit 3+ Consecutive Lectures in One Day (Rule F-11)
+        # Audit Consecutive Lectures in One Day (Rule F-11 & HC-10)
+        # Institutional rules:
+        # - Morning block: Periods 1-5. Morning Tea Break (between P2 and P3) is a 15-minute recess, NOT a gap.
+        # - Afternoon block: Periods 6-8.
+        # - Lunch Break (between P5 and P6) IS a 60-minute gap that resets the consecutive streak.
+        # - Max allowed consecutive teaching hours: 3.
+        # - If > 3 consecutive hours (e.g. 4 or 5 hours): HARD_VETO!
+        # - If == 3 consecutive hours (e.g. 3-hour lab or 3 theory lectures): SOFT_PENALTY.
         for (f_key, day), periods in faculty_daily_periods.items():
-            sorted_p = sorted(set(periods))
-            consec = 1
-            max_consec = 1
-            best_start = sorted_p[0] if sorted_p else 1
-            for i in range(1, len(sorted_p)):
-                if sorted_p[i] == sorted_p[i - 1] + 1:
-                    consec += 1
-                    if consec > max_consec:
-                        max_consec = consec
-                        best_start = sorted_p[i - consec + 1]
+            p_set = set(periods)
+            morn_streaks = []
+            cur_streak = []
+            for p in (1, 2, 3, 4, 5):
+                if p in p_set:
+                    cur_streak.append(p)
                 else:
-                    consec = 1
-            if max_consec >= 3:
-                critiques.append(AgentCritique(
-                    agent_name=cls.AGENT_NAME,
-                    rule_id="RULE_F11_CONSECUTIVE_LECTURES",
-                    severity="SOFT_PENALTY",
-                    message=f"Faculty {f_key} scheduled for {max_consec} consecutive teaching periods on {day} (Periods {best_start}-{best_start + max_consec - 1}).",
-                    suggested_action="Introduce an idle period buffer or break to mitigate vocal and cognitive fatigue."
-                ))
+                    if cur_streak:
+                        morn_streaks.append(cur_streak)
+                        cur_streak = []
+            if cur_streak:
+                morn_streaks.append(cur_streak)
+
+            aft_streaks = []
+            cur_streak = []
+            for p in (6, 7, 8):
+                if p in p_set:
+                    cur_streak.append(p)
+                else:
+                    if cur_streak:
+                        aft_streaks.append(cur_streak)
+                        cur_streak = []
+            if cur_streak:
+                aft_streaks.append(cur_streak)
+
+            for s in morn_streaks + aft_streaks:
+                if len(s) > 3:
+                    critiques.append(AgentCritique(
+                        agent_name=cls.AGENT_NAME,
+                        rule_id="RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING",
+                        severity="HARD_VETO",
+                        message=f"Faculty {f_key} scheduled for {len(s)} consecutive teaching periods on {day} (Periods {s[0]}-{s[-1]}), violating statutory max 3-hour limit (morning break is not a gap).",
+                        suggested_action="Reassign or reschedule one of the periods to introduce an idle gap or shift across lunch."
+                    ))
+                elif len(s) == 3:
+                    critiques.append(AgentCritique(
+                        agent_name=cls.AGENT_NAME,
+                        rule_id="RULE_F11_CONSECUTIVE_LECTURES",
+                        severity="SOFT_PENALTY",
+                        message=f"Faculty {f_key} scheduled for 3 consecutive teaching periods on {day} (Periods {s[0]}-{s[-1]}).",
+                        suggested_action="Introduce an idle period buffer or break to mitigate vocal and cognitive fatigue."
+                    ))
 
         return critiques
 

@@ -417,8 +417,8 @@ class ConstraintRules:
         return daily_classes_count <= effective_cap
 
     @staticmethod
-    def check_continuous_teaching_limit(consecutive_periods_count: int, max_consecutive: int = 4) -> bool:
-        """HC-10: Max Continuous Teaching Limit (max 4 consecutive periods)."""
+    def check_continuous_teaching_limit(consecutive_periods_count: int, max_consecutive: int = 3) -> bool:
+        """HC-10: Max Continuous Teaching Limit (max 3 consecutive periods)."""
         return consecutive_periods_count <= max_consecutive
 
     @classmethod
@@ -1568,25 +1568,53 @@ class ConstraintRules:
 
     # 3.1 Consecutive Lecture Avoidance (SC-04)
     @classmethod
+    def get_max_consecutive_teaching_streak(cls, periods: List[int]) -> int:
+        """
+        Calculates the maximum consecutive teaching hours for a faculty member on a day.
+        Respects institutional schedule boundaries:
+        - Morning block: Periods 1-5 (Periods 1, 2, 3, 4, 5).
+          Morning Tea Break (09:55-10:10 between P2 and P3) is a 15-minute short recess and
+          is NOT treated as a gap (P1 through P5 are contiguous in workload fatigue).
+        - Afternoon block: Periods 6-8 (Periods 6, 7, 8).
+        - Lunch Break (12:40-13:40 between P5 and P6) IS a genuine 60-minute gap that resets the streak.
+        """
+        if not periods:
+            return 0
+        p_set = set(periods)
+
+        # Morning block streak (Periods 1 through 5)
+        morn_max = 0
+        cur = 0
+        for p in (1, 2, 3, 4, 5):
+            if p in p_set:
+                cur += 1
+                if cur > morn_max:
+                    morn_max = cur
+            else:
+                cur = 0
+
+        # Afternoon block streak (Periods 6 through 8)
+        aft_max = 0
+        cur = 0
+        for p in (6, 7, 8):
+            if p in p_set:
+                cur += 1
+                if cur > aft_max:
+                    aft_max = cur
+            else:
+                cur = 0
+
+        return max(morn_max, aft_max)
+
+    @classmethod
     def check_consecutive_teaching_hours(
-        cls, periods: List[int], max_consecutive: int = 2
+        cls, periods: List[int], max_consecutive: int = 3
     ) -> bool:
         """
-        Section 3.1 / SC-04: Maximum 2 consecutive lecture/tutorial hours
-        for instructor or section.
+        Validates that a faculty member does not exceed the statutory max consecutive teaching hours (default 3).
+        Morning tea break is NOT treated as a gap; lunch break (between P5 and P6) IS treated as a gap.
         """
-        if not periods or len(periods) <= max_consecutive:
-            return True
-        sorted_p = sorted(set(periods))
-        current_streak = 1
-        for i in range(len(sorted_p) - 1):
-            if sorted_p[i + 1] == sorted_p[i] + 1:
-                current_streak += 1
-                if current_streak > max_consecutive:
-                    return False
-            else:
-                current_streak = 1
-        return True
+        return cls.get_max_consecutive_teaching_streak(periods) <= max_consecutive
 
     # 5.3 Section Home Room Anchoring (SC-05)
     @classmethod

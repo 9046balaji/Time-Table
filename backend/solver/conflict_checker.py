@@ -1,4 +1,5 @@
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Set, Tuple, Optional
 import sys
@@ -98,6 +99,7 @@ class ClashReport:
     special_slot_clashes: int = 0
     leadership_morning_clashes: int = 0
     lab_start_period_clashes: int = 0
+    faculty_consecutive_clashes: int = 0
     total_hard_violations: int = 0
     details: List[ClashDetail] = field(default_factory=list)
 
@@ -495,6 +497,66 @@ class ConflictChecker:
                     )
                 )
 
+            # HC-10: Faculty Consecutive Teaching Limit Audit (max 3 hours; morning break is not a gap, lunch break is)
+            fac_day_periods: Dict[Tuple[str, str], List[int]] = defaultdict(list)
+            fac_day_names: Dict[str, str] = {}
+            for s in dict_slots:
+                day_norm = ConstraintRules.normalize_string(s.get("day", ""))
+                p = s.get("period")
+                f = s.get("faculty") or s.get("facultyName") or ""
+                f_id = faculty_identity_key(f)
+                st = s.get("subject_type") or s.get("type") or ""
+                sc = s.get("subject_code") or s.get("subject") or ""
+                if f_id and p and not ConstraintRules.is_self_directed_subject(st, sc):
+                    fac_day_periods[(f_id, day_norm)].append(int(p))
+                    if f_id not in fac_day_names:
+                        fac_day_names[f_id] = str(f).strip()
+
+            for (f_id, day_norm), p_list in fac_day_periods.items():
+                p_set = set(p_list)
+                morn_streaks = []
+                cur_streak = []
+                for p in (1, 2, 3, 4, 5):
+                    if p in p_set:
+                        cur_streak.append(p)
+                    else:
+                        if cur_streak:
+                            morn_streaks.append(cur_streak)
+                            cur_streak = []
+                if cur_streak:
+                    morn_streaks.append(cur_streak)
+
+                aft_streaks = []
+                cur_streak = []
+                for p in (6, 7, 8):
+                    if p in p_set:
+                        cur_streak.append(p)
+                    else:
+                        if cur_streak:
+                            aft_streaks.append(cur_streak)
+                            cur_streak = []
+                if cur_streak:
+                    aft_streaks.append(cur_streak)
+
+                for streak in morn_streaks + aft_streaks:
+                    if len(streak) > 3:
+                        report.faculty_consecutive_clashes += 1
+                        display_name = fac_day_names.get(f_id, f_id)
+                        report.details.append(
+                            ClashDetail(
+                                clash_type="FACULTY_CONSECUTIVE_LIMIT",
+                                day=day_norm,
+                                period=streak[0],
+                                key=display_name,
+                                section_a="",
+                                subject_a="",
+                                section_b="",
+                                subject_b="",
+                                message=f"[FACULTY_CONSECUTIVE_LIMIT] Faculty {display_name} scheduled for {len(streak)} consecutive periods on {day_norm} (Periods {streak[0]}-{streak[-1]}), exceeding max 3-hour limit (morning break is not a gap).",
+                                is_violation=True,
+                            )
+                        )
+
             report.total_hard_violations += (
                 report.capacity_clashes
                 + report.room_type_clashes
@@ -502,6 +564,7 @@ class ConflictChecker:
                 + report.special_slot_clashes
                 + report.leadership_morning_clashes
                 + report.lab_start_period_clashes
+                + report.faculty_consecutive_clashes
             )
         return report
 
