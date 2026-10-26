@@ -434,9 +434,9 @@ export default function AgentConsolePage() {
                 className="p-3 rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
               >
                 <div className={`font-bold text-xs flex items-center gap-1.5 ${color === 'blue' ? 'text-blue-700 dark:text-blue-300' :
-                    color === 'indigo' ? 'text-indigo-700 dark:text-indigo-300' :
-                      color === 'purple' ? 'text-purple-700 dark:text-purple-300' :
-                        'text-emerald-700 dark:text-emerald-300'
+                  color === 'indigo' ? 'text-indigo-700 dark:text-indigo-300' :
+                    color === 'purple' ? 'text-purple-700 dark:text-purple-300' :
+                      'text-emerald-700 dark:text-emerald-300'
                   }`}>
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{title}</span>
@@ -510,8 +510,8 @@ export default function AgentConsolePage() {
                 tabIndex={isSelected ? 0 : -1}
                 onClick={() => setActiveTab(id)}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${isSelected
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold ring-1 ring-slate-900/5 dark:ring-white/10'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-slate-700/40'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold ring-1 ring-slate-900/5 dark:ring-white/10'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-slate-700/40'
                   }`}
               >
                 <Icon className={`w-3.5 h-3.5 ${isSelected ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500'}`} />

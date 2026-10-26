@@ -357,10 +357,14 @@ class CPSATSolver:
         if blocked_faculty_slots:
             for f_k, t_k in blocked_faculty_slots:
                 f_str = str(f_k).strip().upper()
-                norm_blocked_facs.add((f_str, str(t_k).strip().upper()))
+                t_str = str(t_k).strip().upper()
+                norm_blocked_facs.add((f_str, t_str))
                 norm_f = ConstraintRules.normalize_string(f_str)
                 if norm_f:
-                    norm_blocked_facs.add((norm_f, str(t_k).strip().upper()))
+                    norm_blocked_facs.add((norm_f, t_str))
+                canon_f = re.sub(r'[^A-Z0-9]', '', f_str)
+                if canon_f:
+                    norm_blocked_facs.add((canon_f, t_str))
 
         # -----------------------------------------------------------------------
         # 2. Decision Variable Initialization & Fast Pre-indexing
@@ -371,8 +375,12 @@ class CPSATSolver:
         vars_by_sec_sub: Dict[Tuple[Any, Any], List[cp_model.IntVar]] = {}
         vars_by_sec_sub_start: Dict[Tuple[Any, Any], List[cp_model.IntVar]] = {}
         vars_by_fac_slot: Dict[Tuple[str, Any], List[cp_model.IntVar]] = {}
+        vars_by_fac_canon_slot: Dict[Tuple[str, Any], List[cp_model.IntVar]] = {}
         vars_by_fac_day: Dict[Tuple[str, str], List[cp_model.IntVar]] = {}
+        vars_by_fac_canon_day: Dict[Tuple[str, str], List[cp_model.IntVar]] = {}
         vars_by_fac_day_period: Dict[Tuple[str, str, int], List[cp_model.IntVar]] = {}
+        vars_by_fac_canon_day_period: Dict[Tuple[str, str, int], List[cp_model.IntVar]] = {}
+        vars_by_fac_canon_theory_day_period: Dict[Tuple[str, str, int], List[cp_model.IntVar]] = {}
         vars_by_fac_week: Dict[str, List[cp_model.IntVar]] = {}
         vars_by_sec_day_teaching: Dict[Tuple[Any, str], List[cp_model.IntVar]] = {}
         vars_by_sec_sub_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
@@ -657,47 +665,27 @@ class CPSATSolver:
                             continue
                         fac_blocked = False
                         if not is_self_directed and norm_blocked_facs and ss_facs:
-                            lead_f = str(ss.get("faculty_name") or "").strip().upper()
-                            if lead_f and not lead_f.startswith("FACULTY (") and not lead_f.startswith("MENTOR ("):
-                                # If lead_f is a section code mistakenly in faculty field, do NOT treat it as a blocked faculty
-                                is_sec_name = any(lead_f.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in lead_f for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH"))
-                                if not is_sec_name:
-                                    lead_norm = ConstraintRules.normalize_string(lead_f)
-                                    if (
-                                        (lead_f, t_u) in norm_blocked_facs
-                                        or (lead_norm, t_u) in norm_blocked_facs
-                                        or (lead_f, slot_day_p) in norm_blocked_facs
-                                        or (lead_norm, slot_day_p) in norm_blocked_facs
-                                    ):
-                                        fac_blocked = True
-                            elif ss_facs:
-                                real_candidates = [
-                                    f for f in ss_facs
-                                    if not f.upper().startswith("FACULTY (") and not f.upper().startswith("MENTOR (")
-                                ]
-                                if real_candidates and all(
-                                    (f.strip().upper(), t_u) in norm_blocked_facs
-                                    or (ConstraintRules.normalize_string(f), t_u) in norm_blocked_facs
-                                    or (f.strip().upper(), slot_day_p) in norm_blocked_facs
-                                    or (ConstraintRules.normalize_string(f), slot_day_p) in norm_blocked_facs
-                                    for f in real_candidates
+                            for f_cand in ss_facs:
+                                if not f_cand:
+                                    continue
+                                fc_str = f_cand.strip().upper()
+                                if fc_str.startswith("FACULTY (") or fc_str.startswith("MENTOR (") or fc_str == "VIRTUAL":
+                                    continue
+                                # Guard: Do NOT block timeslots on section names erroneously in faculty fields
+                                if any(fc_str.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in fc_str for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH")):
+                                    continue
+                                fc_norm = ConstraintRules.normalize_string(fc_str)
+                                fc_canon = re.sub(r'[^A-Z0-9]', '', fc_str)
+                                if (
+                                    (fc_str, t_u) in norm_blocked_facs
+                                    or (fc_norm, t_u) in norm_blocked_facs
+                                    or (fc_canon, t_u) in norm_blocked_facs
+                                    or (fc_str, slot_day_p) in norm_blocked_facs
+                                    or (fc_norm, slot_day_p) in norm_blocked_facs
+                                    or (fc_canon, slot_day_p) in norm_blocked_facs
                                 ):
                                     fac_blocked = True
-
-                            if not fac_blocked:
-                                for co in ss.get("co_faculty", []):
-                                    if co:
-                                        co_u = str(co).strip().upper()
-                                        if not co_u.startswith("FACULTY (") and not co_u.startswith("MENTOR ("):
-                                            co_norm = ConstraintRules.normalize_string(co_u)
-                                            if (
-                                                (co_u, t_u) in norm_blocked_facs
-                                                or (co_norm, t_u) in norm_blocked_facs
-                                                or (co_u, slot_day_p) in norm_blocked_facs
-                                                or (co_norm, slot_day_p) in norm_blocked_facs
-                                            ):
-                                                fac_blocked = True
-                                                break
+                                    break
                         if fac_blocked:
                             continue
                         var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
@@ -733,11 +721,22 @@ class CPSATSolver:
                             vars_by_sec_day_teaching.setdefault((s_id, t_day), []).append(var)
 
                         if not is_self_directed and not is_combined_secondary:
+                            sess_span = 2 if is_idp else (min(3, int(getattr(ss, "continuous_slots", 2) or 2)) if is_lab else 1)
                             for fname in ss_facs:
                                 vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
                                 vars_by_fac_day.setdefault((fname, t_day), []).append(var)
-                                vars_by_fac_day_period.setdefault((fname, t_day, t_p), []).append(var)
-                                vars_by_fac_week.setdefault(fname, []).append(var)
+                                vars_by_fac_week.setdefault(fname, []).extend([var] * sess_span)
+                                f_canon = re.sub(r'[^A-Z0-9]', '', fname.upper())
+                                for offset in range(sess_span):
+                                    covered_p = t_p + offset
+                                    vars_by_fac_day_period.setdefault((fname, t_day, covered_p), []).append(var)
+                                    if f_canon:
+                                        vars_by_fac_canon_day_period.setdefault((f_canon, t_day, covered_p), []).append(var)
+                                        if not is_lab and not is_idp:
+                                            vars_by_fac_canon_theory_day_period.setdefault((f_canon, t_day, covered_p), []).append(var)
+                                if f_canon:
+                                    vars_by_fac_canon_slot.setdefault((f_canon, t_id), []).append(var)
+                                    vars_by_fac_canon_day.setdefault((f_canon, t_day), []).append(var)
 
 
         # -----------------------------------------------------------------------
@@ -791,14 +790,14 @@ class CPSATSolver:
         # -----------------------------------------------------------------------
         # 4. HC-02: Faculty Assignments & Double-Booking Guard
         # -----------------------------------------------------------------------
-        for (fname, t_id), f_vars in vars_by_fac_slot.items():
+        for (f_canon, t_id), f_vars in vars_by_fac_canon_slot.items():
             if len(f_vars) > 1:
                 model.add_at_most_one(f_vars)
 
         # Teacher daily teaching cap constraint (AICTE standard: 5-6h max daily, with soft relaxation slack to eliminate artificial infeasibility)
-        for (fname, day), fac_daily_vars in vars_by_fac_day.items():
+        for (f_canon, day), fac_daily_vars in vars_by_fac_canon_day.items():
             if fac_daily_vars:
-                fac_daily_slack = model.new_int_var(0, len(fac_daily_vars), f"fac_daily_slack_{fname}_{day}")
+                fac_daily_slack = model.new_int_var(0, len(fac_daily_vars), f"fac_daily_slack_{f_canon}_{day}")
                 model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day + fac_daily_slack)
                 obj_terms.append(fac_daily_slack * 60)
 
@@ -818,50 +817,73 @@ class CPSATSolver:
                 model.add(sum(fac_week_vars) <= p_max + over_slack)
                 obj_terms.append(over_slack * 200)
 
-        # HC-10 / Hard Constraint: Maximum 3 Consecutive Teaching Hours per Faculty per Day
-        # Institutional Rule:
-        # - Morning block: Periods 1-5. Morning Tea Break (between P2 and P3) is a 15-minute recess, NOT a gap.
-        # - Afternoon block: Periods 6-8.
-        # - Lunch Break (between P5 and P6) is a 60-minute gap that decouples morning and afternoon.
-        # - Therefore, in the continuous morning block, no faculty may teach >= 4 consecutive periods (P1-P4, P2-P5, or P1-P5).
+        # HC-10 & Micro-Pattern 4: Maximum Consecutive Teaching Hours per Faculty per Day
+        # Institutional Rules:
+        # 1. Continuous morning block: no faculty may teach >= 4 consecutive periods (P1-P4, P2-P5, or P1-P5).
+        # 2. For faculty without a 3-hour lab, ANY streak of 3 consecutive periods is strictly forbidden (<= 2).
+        # 3. For ALL faculty, 3 consecutive theory lecture periods is strictly forbidden (<= 2).
+        # 4. Windows checked: (1, 2, 3), (2, 3, 4), (3, 4, 5), (6, 7, 8).
+        facs_with_3h_lab: Set[str] = set()
+        for ss_item in section_subjects:
+            c_slots_val = getattr(ss_item, "continuous_slots", None) or ss_item.get("continuous_slots", 1) or 1
+            if c_slots_val >= 3:
+                fn_lead = ss_item.get("faculty_name")
+                if fn_lead:
+                    c_lead = re.sub(r'[^A-Z0-9]', '', str(fn_lead).upper())
+                    if c_lead:
+                        facs_with_3h_lab.add(c_lead)
+                for co in ss_item.get("co_faculty", []):
+                    if co:
+                        c_co = re.sub(r'[^A-Z0-9]', '', str(co).upper())
+                        if c_co:
+                            facs_with_3h_lab.add(c_co)
+
         if ConstraintRules.is_constraint_active("HC-10", default=True):
-            for (fname, day) in list(vars_by_fac_day.keys()):
-                fname_norm = ConstraintRules.normalize_string(fname)
+            for (f_canon, day) in list(vars_by_fac_canon_day.keys()):
+                # Standard 4-period window rule (max 3 hours)
                 for morn_window in ((1, 2, 3, 4), (2, 3, 4, 5)):
                     window_vars = []
                     prior_committed = 0
                     for p in morn_window:
-                        p_vars = vars_by_fac_day_period.get((fname, day, p), [])
+                        p_vars = vars_by_fac_canon_day_period.get((f_canon, day, p), [])
                         window_vars.extend(p_vars)
                         day_p = f"{day}_{p}".upper()
-                        if (fname.upper(), day_p) in norm_blocked_facs or (fname_norm, day_p) in norm_blocked_facs:
+                        if (f_canon, day_p) in norm_blocked_facs:
                             prior_committed += 1
 
                     if window_vars:
                         max_allowed = max(0, 3 - prior_committed)
                         model.add(sum(window_vars) <= max_allowed)
 
-        # Micro-Pattern 4 (Section 7): Faculty Alternating Teaching Cadence (SC-02: soft penalize >2 consecutive hours)
-        # Note: 3-hour labs require 3 consecutive hours and must not cause infeasibility!
-        for (fname, day) in vars_by_fac_day.keys():
-            for start_p in (1, 2, 3):
-                p1_vars = vars_by_fac_day_period.get((fname, day, start_p), [])
-                p2_vars = vars_by_fac_day_period.get((fname, day, start_p + 1), [])
-                p3_vars = vars_by_fac_day_period.get((fname, day, start_p + 2), [])
-                consec_vars = p1_vars + p2_vars + p3_vars
-                if len(consec_vars) >= 3:
-                    cadence_slack = model.new_bool_var(f"fac_cadence_{fname}_{day}_{start_p}")
-                    model.add(sum(consec_vars) <= 2 + cadence_slack)
-                    obj_terms.append(cadence_slack * 15)
+                # Strict 3-period window rule:
+                has_3h_lab = f_canon in facs_with_3h_lab
+                for consec_window in ((1, 2, 3), (2, 3, 4), (3, 4, 5), (6, 7, 8)):
+                    # A. Theory lectures can NEVER be 3 in a row for any faculty
+                    w_theory_vars = []
+                    prior_committed_theory = 0
+                    for p in consec_window:
+                        p_vars = vars_by_fac_canon_theory_day_period.get((f_canon, day, p), [])
+                        w_theory_vars.extend(p_vars)
+                        day_p = f"{day}_{p}".upper()
+                        if (f_canon, day_p) in norm_blocked_facs:
+                            prior_committed_theory += 1
+                    if w_theory_vars:
+                        max_allowed = max(0, 2 - prior_committed_theory)
+                        model.add(sum(w_theory_vars) <= max_allowed)
 
-            p6_vars = vars_by_fac_day_period.get((fname, day, 6), [])
-            p7_vars = vars_by_fac_day_period.get((fname, day, 7), [])
-            p8_vars = vars_by_fac_day_period.get((fname, day, 8), [])
-            consec_pm = p6_vars + p7_vars + p8_vars
-            if len(consec_pm) >= 3:
-                cadence_pm_slack = model.new_bool_var(f"fac_cadence_pm_{fname}_{day}")
-                model.add(sum(consec_pm) <= 2 + cadence_pm_slack)
-                obj_terms.append(cadence_pm_slack * 15)
+                    # B. If faculty has NO 3-hour lab, all classes combined cannot be 3 consecutive
+                    if not has_3h_lab:
+                        w_all_vars = []
+                        prior_committed_all = 0
+                        for p in consec_window:
+                            p_vars = vars_by_fac_canon_day_period.get((f_canon, day, p), [])
+                            w_all_vars.extend(p_vars)
+                            day_p = f"{day}_{p}".upper()
+                            if (f_canon, day_p) in norm_blocked_facs:
+                                prior_committed_all += 1
+                        if w_all_vars:
+                            max_allowed = max(0, 2 - prior_committed_all)
+                            model.add(sum(w_all_vars) <= max_allowed)
 
         # Student Section Cognitive Fatigue Guard: Soft preference against 3 consecutive theory lecture hours
         for sec in sections:
@@ -1889,7 +1911,7 @@ class CPSATSolver:
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
         num_stages = max(1, len(cohort_stages))
-        total_time = max(cfg.timeout_seconds or 120, num_stages * 25)
+        total_time = max(cfg.timeout_seconds or 240, num_stages * 60)
 
         # FIX #3: Pre-compute subject counts per stage for proportional time allocation
         stage_subject_counts: List[int] = []
@@ -1938,14 +1960,14 @@ class CPSATSolver:
             subject_weight = this_stage_subjects / total_subjects_across_stages
             # Time budget: give each stage a share proportional to its subject complexity
             is_multi = len(stage_secs) > 1
-            min_floor = 30 if is_multi else 18
-            max_ceiling = 60 if is_multi else 45
+            min_floor = 60 if is_multi else 30
+            max_ceiling = max(240, int(total_time * 0.50)) if is_multi else max(120, int(total_time * 0.25))
             # Complexity-weighted allocation: stages with more subjects get more time from remaining budget
             weighted_share = int(remaining_time * subject_weight * num_stages / max(1, stages_left))
             fair_share = remaining_time // max(1, stages_left)
-            stage_time = max(min_floor, min(max_ceiling, max(fair_share, weighted_share) + 5))
+            stage_time = max(min_floor, min(max_ceiling, max(fair_share, weighted_share) + 15))
             # Bound strictly by remaining_time so we do not exceed total timeout
-            stage_time = max(10, min(remaining_time, stage_time))
+            stage_time = max(15, min(remaining_time, stage_time))
 
             logger.info(
                 "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%ds, remaining_time=%.1fs)",
@@ -2031,10 +2053,15 @@ class CPSATSolver:
                         # Guard: Do NOT block timeslots on section names erroneously in faculty fields
                         if any(f_str.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in f_str for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH")):
                             continue
+                        f_canon = re.sub(r'[^A-Z0-9]', '', f_str)
                         if t_val:
                             occupied_faculty_slots.add((f_str, t_val))
+                            if f_canon:
+                                occupied_faculty_slots.add((f_canon, t_val))
                         if day_p:
                             occupied_faculty_slots.add((f_str, day_p))
+                            if f_canon:
+                                occupied_faculty_slots.add((f_canon, day_p))
 
         if failed_stages_count == 0 and all_entries:
             final_status = "FEASIBLE"

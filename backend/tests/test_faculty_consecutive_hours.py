@@ -184,3 +184,54 @@ class TestFacultyConsecutiveHoursRule:
             time_slots=time_slots,
         )
         assert res["status"] in ("INFEASIBLE", "MODEL_INVALID") or len(res.get("entries", [])) < 4
+
+    def test_cp_sat_solver_hard_constraint_prevents_4_consecutive_hours_across_spelling_variants(self):
+        """Cross-section spelling variants (Dr. Strict vs DR. STRICT) are canonically indexed and capped at 3 hours."""
+        cfg = SolverConfig(timeout_seconds=5, use_hierarchical=False)
+        solver = CPSATSolver(config=cfg)
+
+        sections = [
+            {"id": "SEC1", "name": "II AIML-A"},
+            {"id": "SEC2", "name": "II AIML-B"},
+        ]
+        # 2 slots in Sec 1 with "Dr. Strict", 2 slots in Sec 2 with "DR. STRICT"
+        section_subjects = [
+            {"id": "SUB1", "subject_id": "SUB1", "section_id": "SEC1", "subject_code": "SUB1", "faculty_name": "Dr. Strict", "slots_needed": 2, "continuous_slots": 1},
+            {"id": "SUB2", "subject_id": "SUB2", "section_id": "SEC2", "subject_code": "SUB2", "faculty_name": "DR. STRICT", "slots_needed": 2, "continuous_slots": 1},
+        ]
+        rooms = [
+            {"id": "R1", "code": "NB101", "room_type": "classroom", "capacity": 60},
+            {"id": "R2", "code": "NB102", "room_type": "classroom", "capacity": 60},
+        ]
+        # Only 4 morning slots available: P1, P2, P3, P4 on MON
+        time_slots = [
+            {"id": "TS1", "day": "MON", "period": 1, "is_blocked": False},
+            {"id": "TS2", "day": "MON", "period": 2, "is_blocked": False},
+            {"id": "TS3", "day": "MON", "period": 3, "is_blocked": False},
+            {"id": "TS4", "day": "MON", "period": 4, "is_blocked": False},
+        ]
+
+        # Total needed is 4 slots, but Dr. Strict cannot teach >3 hours on MON
+        res = solver.solve(
+            sections=sections,
+            section_subjects=section_subjects,
+            rooms=rooms,
+            time_slots=time_slots,
+        )
+        assert res["status"] in ("INFEASIBLE", "MODEL_INVALID") or len(res.get("entries", [])) < 4
+
+    def test_conflict_checker_ignores_room_numbers_in_faculty_field(self):
+        """Room codes and numeric room numbers in faculty fields do not produce false consecutive faculty clashes."""
+        checker = ConflictChecker()
+        slots_with_room_as_faculty = [
+            {"day": "FRI", "period": 1, "section": "III AIML-C", "subject": "CV", "faculty": "418", "room": "418"},
+            {"day": "FRI", "period": 2, "section": "III AIML-C", "subject": "CRT-FSD", "faculty": "418", "room": "418"},
+            {"day": "FRI", "period": 3, "section": "III AIML-C", "subject": "WT", "faculty": "418", "room": "418"},
+            {"day": "FRI", "period": 4, "section": "III AIML-C", "subject": "ADS", "faculty": "418", "room": "418"},
+            {"day": "TUE", "period": 1, "section": "III AIML-F", "subject": "QALR", "faculty": "NB-518", "room": "NB-518"},
+            {"day": "TUE", "period": 2, "section": "III AIML-F", "subject": "FIP", "faculty": "NB-518", "room": "NB-518"},
+            {"day": "TUE", "period": 3, "section": "III AIML-F", "subject": "DL", "faculty": "NB-518", "room": "NB-518"},
+            {"day": "TUE", "period": 4, "section": "III AIML-F", "subject": "CRT-FSD", "faculty": "NB-518", "room": "NB-518"},
+        ]
+        report = checker.detect(slots_with_room_as_faculty, check_extended_rules=True)
+        assert report.faculty_consecutive_clashes == 0

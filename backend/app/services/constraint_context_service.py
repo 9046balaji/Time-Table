@@ -381,13 +381,13 @@ class ConstraintContextService:
         days = []
         periods = []
         if "primary_slot" in p_hc09 and isinstance(p_hc09["primary_slot"], dict):
-            days.append(p_hc09["primary_slot"].get("day", "THU"))
+            days.append(p_hc09["primary_slot"].get("day", "WED"))
             periods.extend(p_hc09["primary_slot"].get("periods", [7, 8]))
         if "secondary_slot" in p_hc09 and isinstance(p_hc09["secondary_slot"], dict):
-            days.append(p_hc09["secondary_slot"].get("day", "MON"))
+            days.append(p_hc09["secondary_slot"].get("day", "THU"))
             periods.extend(p_hc09["secondary_slot"].get("periods", [7, 8]))
         if not days:
-            days = p_hc09.get("days", ["THU", "MON"])
+            days = p_hc09.get("days", ["WED", "THU"])
         if not periods:
             periods = p_hc09.get("periods", [7, 8])
         return {"days": [str(d).upper() for d in days], "periods": [int(p) for p in sorted(set(periods))]}

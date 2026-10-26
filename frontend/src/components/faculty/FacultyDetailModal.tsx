@@ -79,12 +79,34 @@ export function FacultyDetailModal({
 
   const getScheduledSlot = (day: string, period: number) => {
     const dUpper = day.toUpperCase().slice(0, 3);
+    // 1. Direct match first
+    const direct = facultySchedule.find((s) => {
+      const sDay = String(s.day || '').toUpperCase().slice(0, 3);
+      return sDay === dUpper && Number(s.period) === period;
+    });
+    if (direct) return direct;
+
+    // 2. Only expand from the START of a multi-period session within the same group
+    const periodGroups = [[1, 2], [3, 4, 5], [6, 7, 8]];
+    const targetGroup = periodGroups.find((g) => g.includes(period));
+
     return facultySchedule.find((s) => {
       const sDay = String(s.day || '').toUpperCase().slice(0, 3);
       if (sDay !== dUpper) return false;
       const sPeriod = Number(s.period);
+      if (!targetGroup || !targetGroup.includes(sPeriod)) return false;
+
+      // If s is preceded by a slot of same subject, s is a continuation and should not expand
+      const isContinuation = facultySchedule.some(
+        (o) =>
+          String(o.day || '').toUpperCase().slice(0, 3) === dUpper &&
+          Number(o.period) === sPeriod - 1 &&
+          (o.subjectCode || o.subject || '') === (s.subjectCode || s.subject || '')
+      );
+      if (isContinuation) return false;
+
       const span = Number(s.span_periods || s.spanPeriods || 1);
-      return sPeriod === period || (period >= sPeriod && period < sPeriod + span);
+      return period >= sPeriod && period < sPeriod + span;
     });
   };
 

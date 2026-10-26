@@ -97,7 +97,7 @@ class TimetableService:
                     sliced = [
                         e for e in full_cached["entries"]
                         if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
-                        or str(e.get("section_id", "")) == str(section_name).strip()
+                        or str(e.get("section_id", "")) == section_name.strip()
                     ]
                     if sliced:
                         ret = {
@@ -155,7 +155,13 @@ class TimetableService:
                     if c_ist and sec_name not in section_timestamps:
                         section_timestamps[sec_name] = c_ist
 
-                    subj_code = e.subject.code if e.subject else (e.raw_subject_text or "DS")
+                    raw_txt = (e.raw_subject_text or "").strip()
+                    if raw_txt and any(raw_txt.endswith(sfx) for sfx in ("(P)", "(T)", "(T&P)", "(L)")):
+                        subj_code = raw_txt
+                    elif (e.entry_type == "P" or getattr(e.subject, "is_lab", False)) and raw_txt:
+                        subj_code = raw_txt if raw_txt.endswith("(P)") else f"{raw_txt}(P)"
+                    else:
+                        subj_code = e.subject.code if e.subject else (raw_txt or "DS")
                     subj_name = (getattr(e.subject, "full_name", None) or getattr(e.subject, "name", None)) if e.subject else subj_code
                     primary_fac = fac_names[0] if fac_names else ""
 
@@ -223,7 +229,7 @@ class TimetableService:
             sliced_result = [
                 e for e in result
                 if str(e.get("section", "")).replace(" ", "").replace("-", "").upper() == target_norm
-                or str(e.get("section_id", "")) == str(section_name).strip()
+                or str(e.get("section_id", "")) == section_name.strip()
             ]
 
         ret = {

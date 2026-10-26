@@ -279,19 +279,44 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
 
   const slotMap = useMemo(() => {
     const map = new Map<string, SlotEntry>();
+    // 1. Populate all explicit entries first
     entries.forEach((e) => {
       map.set(`${e.day}_${e.period}`, e);
+    });
+
+    const periodGroups = [
+      [1, 2],
+      [3, 4, 5],
+      [6, 7, 8],
+    ];
+    const groupOf = (p: number) => periodGroups.find((g) => g.includes(p));
+
+    // 2. Expand only if this is the start of a multi-period session and subsequent periods are absent
+    entries.forEach((e) => {
+      const isContinuation = entries.some(
+        (o) =>
+          o.day === e.day &&
+          o.period === e.period - 1 &&
+          (o.subjectCode || "") === (e.subjectCode || "") &&
+          (o.roomCode || "") === (e.roomCode || "")
+      );
+      if (isContinuation) return;
+
       const span = e.spanPeriods || (e.subjectType === "P" || e.subjectCode?.includes("(P)") ? 2 : 1);
       if (span > 1) {
-        for (let s = 1; s < span; s++) {
-          const targetP = e.period + s;
-          if (!map.has(`${e.day}_${targetP}`)) {
-            map.set(`${e.day}_${targetP}`, {
-              ...e,
-              id: `${e.id || "slot"}_p${targetP}`,
-              period: targetP,
-              spanPeriods: 1,
-            });
+        const grp = groupOf(e.period);
+        if (grp) {
+          const maxPInGroup = Math.max(...grp);
+          for (let s = 1; s < span; s++) {
+            const targetP = e.period + s;
+            if (targetP <= maxPInGroup && !map.has(`${e.day}_${targetP}`)) {
+              map.set(`${e.day}_${targetP}`, {
+                ...e,
+                id: `${e.id || "slot"}_p${targetP}`,
+                period: targetP,
+                spanPeriods: 1,
+              });
+            }
           }
         }
       }

@@ -194,16 +194,25 @@ class ExcelTimetableExporter:
                         co_str = ", ".join([c for c in co_facs if c])
                         fac = f"{fac}, {co_str}" if fac else co_str
 
-                    # Check for lab span or adjacent matching slot
-                    span = m.get("spanPeriods", 1) or m.get("continuous_slots", 1) or 1
-                    if span == 1 and p_idx + 1 < len(period_mapping):
+                    # Check for lab span or adjacent matching slot (never cross Morning Break after P2 or Lunch after P5)
+                    is_lab_session = (
+                        "(P)" in subj
+                        or "(T&P)" in subj
+                        or "LAB" in subj.upper()
+                        or m.get("entry_type") == "P"
+                        or m.get("subject_type") == "P"
+                        or m.get("entry_type") == "IDP"
+                        or m.get("subject_type") == "IDP"
+                    )
+                    span = 1
+                    if is_lab_session and p_num not in (2, 5, 8) and p_idx + 1 < len(period_mapping):
                         next_p_num, _ = period_mapping[p_idx + 1]
                         next_matching = [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name) and s.get("day") == day and s.get("period") == next_p_num]
                         if next_matching:
                             next_m = next_matching[0]
                             next_subj = next_m.get("subject") or next_m.get("subjectCode") or next_m.get("subject_code") or ""
                             next_room = next_m.get("room") or next_m.get("roomCode") or next_m.get("room_id") or ""
-                            if subj and next_subj == subj and room and next_room == room and ("(P)" in subj or "LAB" in subj.upper() or "(T&P)" in subj):
+                            if subj and next_subj == subj and room and next_room == room:
                                 span = 2
 
                     if span > 1 and (p_idx + span - 1) < len(period_mapping):
@@ -239,7 +248,7 @@ class ExcelTimetableExporter:
                         SKIP = {"BREAK", "LUNCH", "LIBRARY", "SL/EL", "IDP", "MINORS_HONORS", "CRT"}
                         if clean_code and clean_code not in SKIP:
                             full_subj_name = SUBJECT_FULL_NAMES.get(clean_code, clean_code)
-                            if "(P)" in subj or "(T&P)" in subj or "Lab" in subj or "(T)" in subj:
+                            if "(P)" in subj or "(T&P)" in subj or "Lab" in subj or "(T)" in subj or m.get("entry_type") == "P" or m.get("subject_type") == "P":
                                 type_suffix = "(T&P)" if "(T&P)" in subj else ("(T)" if "(T)" in subj else "(P)")
                                 key = f"{full_subj_name}{type_suffix}"
                                 if key not in faculty_lab_map or (not faculty_lab_map[key] and fac):

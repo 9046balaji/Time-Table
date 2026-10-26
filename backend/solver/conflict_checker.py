@@ -39,6 +39,12 @@ def faculty_identity_key(raw: Any) -> str:
     key = re.sub(r"[^A-Z0-9]", "", str(raw).upper())
     if key in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", "", "VIRTUAL") or key.startswith("MENTOR") or key.startswith("FACULTY"):
         return ""
+    # Pure numeric strings (e.g. 418, 514, 606, 607) are room numbers erroneously in faculty fields
+    if key.isdigit():
+        return ""
+    # Physical room codes (e.g. NB518, NB607, AFTF12, NBL1, LIBLAB1) erroneously placed in faculty fields
+    if any(key.startswith(p) for p in ("NB", "AFTF", "AFF", "NBL", "LIBLAB", "ROOM", "HALL")) and any(c.isdigit() for c in key):
+        return ""
     # Section codes erroneously placed in faculty fields should not generate false faculty clashes
     if any(key.startswith(p) for p in ("IIAIML", "IIIAIML", "IVAIML", "IICS", "IIICS", "IVCS", "IIDS", "IIIDS", "IVDS", "IICSBS", "IIICSBS", "IVCSBS")):
         return ""
@@ -188,9 +194,10 @@ class ConflictChecker:
             # ---------------------------------------------------------
             if check_extended_rules:
                 room_code = ConstraintRules.normalize_string(self._get_attr(slot, "room", ""))
-                # HC-06 Room Type: Lab in classroom
+                # HC-06 Room Type: Lab in classroom (Rule G2: IDP can use classrooms or project labs)
                 if ConstraintRules.is_constraint_active("HC-06"):
-                    if (subject_type in ("P", "LAB") or code_norm in ConstraintRules.LAB_SUBJECTS) and room_code in ConstraintRules.get_classroom_rooms():
+                    is_idp = "IDP" in code_norm or "INTERDISCIPLINARY" in code_norm or subject_type == "IDP"
+                    if not is_idp and (subject_type in ("P", "LAB") or code_norm in ConstraintRules.LAB_SUBJECTS) and room_code in ConstraintRules.get_classroom_rooms():
                         report.room_type_clashes += 1
                         report.details.append(
                             ClashDetail(

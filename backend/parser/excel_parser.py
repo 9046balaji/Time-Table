@@ -671,14 +671,18 @@ class ExcelTimetableParser:
         if not clean_code:
             return
 
-        # Write all variant keys so lookup by code, code+(T), code+(P) etc all hit
-        faculty_map[section][clean_code] = fac_names
-        faculty_map[section][f"{clean_code}(L)"] = fac_names
-        faculty_map[section][f"{clean_code}(P)"] = fac_names
-        faculty_map[section][f"{clean_code}(T)"] = fac_names
-        faculty_map[section][f"{clean_code}(T&P)"] = fac_names
         if suffix:
             faculty_map[section][f"{clean_code}{suffix}"] = fac_names
+            # If suffix is (L), also set bare clean_code if not already set or as default lecture
+            if suffix == "(L)" or clean_code not in faculty_map[section]:
+                faculty_map[section][clean_code] = fac_names
+        else:
+            # No explicit suffix in legend: populate all suffixes that are not yet explicitly set
+            if clean_code not in faculty_map[section]:
+                faculty_map[section][clean_code] = fac_names
+            for sfx in ("(L)", "(P)", "(T)", "(T&P)"):
+                if f"{clean_code}{sfx}" not in faculty_map[section]:
+                    faculty_map[section][f"{clean_code}{sfx}"] = fac_names
 
     @classmethod
     def parse_for_timetable_bundling(cls, filepath: str) -> List[Dict[str, Any]]:

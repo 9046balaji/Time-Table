@@ -63,7 +63,7 @@ async def get_working_version_summary():
         sec_q = await db_session.execute(
             select(Section.name).where(Section.is_active == True).order_by(Section.name)
         )
-        all_sections = [str(sn).strip() for sn in sec_q.scalars().all() if sn]
+        all_sections = [sn.strip() for sn in sec_q.scalars().all() if sn]
 
         ver_q = await db_session.execute(
             select(TimetableVersion)
@@ -181,53 +181,38 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         sec_q = await db_session.execute(select(Section).where(Section.name.in_(req.sections)))
         db_secs = sec_q.scalars().all()
         for s in db_secs:
-            section_db_map[s.name] = s
+            section_db_map[str(s.name)] = s
             sections_list.append({"id": s.name, "student_count": s.strength or 60})
 
         sec_ids = [s.id for s in db_secs]
 
-        # Fetch active faculty names for pool
+        # Fetch active faculty names and caps for pool
         fac_q = await db_session.execute(
-            select(Faculty.name).where(Faculty.name.isnot(None)).order_by(Faculty.name)
+            select(Faculty.name, Faculty.max_hours_per_week, Faculty.designation, Faculty.cadre)
+            .where(Faculty.name.isnot(None))
+            .order_by(Faculty.name)
         )
-        for fn in fac_q.scalars().all():
+        fac_caps: Dict[str, int] = {}
+        for fn, max_h, desig, cadre in fac_q.all():
             fn_clean = str(fn).strip()
             if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
                 clean_u = fn_clean.upper()
                 if any(clean_u.startswith(p) for p in ("I ", "II ", "III ", "IV ")) or any(k in clean_u for k in ("AIML-", "CS-", "DS-", "CSBS", "IOT")):
                     continue
                 fallback_fac_pool.append(fn_clean)
-
-        # Build known subject -> faculty mapping from existing SectionSubject assignments
-        known_sub_fac_q = await db_session.execute(
-            select(Subject.code, Faculty.name)
-            .join(SectionSubject, SectionSubject.subject_id == Subject.id)
-            .join(Faculty, SectionSubject.lecture_faculty_id == Faculty.id)
-            .where(SectionSubject.lecture_faculty_id.isnot(None))
-        )
-        known_sub_fac_map: Dict[str, List[str]] = {}
-        for s_code, f_name in known_sub_fac_q.all():
-            if s_code and f_name:
-                clean_sc = str(s_code).strip().upper()
-                clean_fn = str(f_name).strip()
-                if clean_fn in fallback_fac_pool:
-                    known_sub_fac_map.setdefault(clean_sc, []).append(clean_fn)
-
-        def resolve_real_faculty(sec_n: str, subj_c: str, role_sfx: str = "") -> str:
-            clean_c = subj_c.split("(")[0].strip().upper()
-            cands = known_sub_fac_map.get(clean_c, [])
-            if cands:
-                idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(cands)
-                return cands[idx]
-            if fallback_fac_pool:
-                idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(fallback_fac_pool)
-                return fallback_fac_pool[idx]
-            return f"Faculty ({sec_n} - {subj_c})"
+                eff_cap = max_h if max_h and 6 <= max_h <= 26 else 14
+                d_up = (desig or "").upper()
+                if "PROFESSOR" in d_up and "ASSISTANT" not in d_up and "ASSOCIATE" not in d_up:
+                    eff_cap = min(eff_cap, 12)  # HC-11 & AICTE Professor max cap
+                elif "ASSOCIATE" in d_up:
+                    eff_cap = min(eff_cap, 14)
+                fac_caps[fn_clean] = eff_cap
+                fac_caps[clean_u] = eff_cap
 
         def is_pseudo_or_section_faculty(f: Optional[str]) -> bool:
             if not f:
                 return True
-            u = str(f).strip().upper()
+            u = f.strip().upper()
             if u in ("VIRTUAL", "NONE", "NULL", "TBD", "NA", "NOTASSIGNED", "-", "***", "FACULTY", "MENTOR"):
                 return True
             if u.startswith("FACULTY (") or u.startswith("MENTOR ("):
@@ -239,7 +224,55 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 return True
             return False
 
-        # Track cumulative allocated hours to prevent faculty over-allocation beyond AICTE 18h cap
+        def is_self_directed_subject(sub_code: str, stype: str = "") -> bool:
+            sc_u = sub_code.strip().upper()
+            st_u = stype.strip().upper()
+            if st_u in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB"):
+                return True
+            if sc_u in ("SL", "LIB", "COUNSELLING", "MINORS", "HONORS", "MINORS/HONORS", "CRT-FSD", "OE", "LIBRARY"):
+                return True
+            if any(k in sc_u for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY", "COUNSELL")):
+                return True
+            return False
+
+        def get_faculty_cap(f_name: Optional[str]) -> int:
+            if not f_name:
+                return 14
+            f_clean = f_name.strip()
+            if f_clean in fac_caps:
+                return fac_caps[f_clean]
+            if f_clean.upper() in fac_caps:
+                return fac_caps[f_clean.upper()]
+            return 14
+
+        # Build known subject -> faculty mapping from existing SectionSubject assignments across all roles
+        known_sub_fac_map: Dict[str, List[str]] = {}
+        for role_col in (SectionSubject.lecture_faculty_id, SectionSubject.lab_lead_faculty_id, SectionSubject.tutorial_faculty_id):
+            sub_fac_q = await db_session.execute(
+                select(Subject.code, Faculty.name)
+                .join(SectionSubject, SectionSubject.subject_id == Subject.id)
+                .join(Faculty, role_col == Faculty.id)
+                .where(role_col.isnot(None))
+            )
+            for s_code, f_name in sub_fac_q.all():
+                if s_code and f_name:
+                    clean_sc = str(s_code).strip().upper()
+                    clean_fn = str(f_name).strip()
+                    if clean_fn in fallback_fac_pool:
+                        if clean_fn not in known_sub_fac_map.setdefault(clean_sc, []):
+                            known_sub_fac_map[clean_sc].append(clean_fn)
+        def resolve_real_faculty(sec_n: str, subj_c: str, role_sfx: str = "") -> str:
+            clean_c = subj_c.split("(")[0].strip().upper()
+            cands = known_sub_fac_map.get(clean_c, [])
+            if cands:
+                idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(cands)
+                return cands[idx]
+            if fallback_fac_pool:
+                idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(fallback_fac_pool)
+                return fallback_fac_pool[idx]
+            return f"Faculty ({sec_n} - {subj_c})"
+
+        # Track cumulative allocated hours to prevent faculty over-allocation beyond individual caps
         allocated_faculty_hours: Dict[str, int] = defaultdict(int)
 
         def get_balanced_faculty(base_fac: Optional[str], sec_n: str, subj_c: str, role_sfx: str, slots: int) -> str:
@@ -249,24 +282,26 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             if is_pseudo_or_section_faculty(base_fac):
                 base_fac = None
 
-            # If explicit base faculty is provided and within AICTE 18h cap, keep them
-            if base_fac and allocated_faculty_hours[base_fac] + slots <= 18:
-                allocated_faculty_hours[base_fac] += slots
-                return base_fac
+            # If explicit base faculty is provided and within their individual cap, keep them
+            if base_fac:
+                cap = get_faculty_cap(base_fac)
+                if allocated_faculty_hours[base_fac] + slots <= cap:
+                    allocated_faculty_hours[base_fac] += slots
+                    return base_fac
 
-            # Look for a subject-qualified candidate within capacity (< 18h), preferring least loaded
+            # Look for a subject-qualified candidate within their cap, preferring least loaded
             cands = [c for c in known_sub_fac_map.get(clean_c, []) if not is_pseudo_or_section_faculty(c)]
-            cands_within_cap = [c for c in cands if allocated_faculty_hours[c] + slots <= 18]
+            cands_within_cap = [c for c in cands if allocated_faculty_hours[c] + slots <= get_faculty_cap(c)]
             if cands_within_cap:
-                cands_within_cap.sort(key=lambda x: allocated_faculty_hours[x])
+                cands_within_cap.sort(key=lambda x: (allocated_faculty_hours[x], x))
                 chosen = cands_within_cap[0]
                 allocated_faculty_hours[chosen] += slots
                 return chosen
 
-            # Look for a department pool candidate within capacity (< 18h), preferring least loaded
-            pool_within_cap = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c) and allocated_faculty_hours[c] + slots <= 18]
+            # Look for a department pool candidate within capacity, preferring least loaded
+            pool_within_cap = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c) and allocated_faculty_hours[c] + slots <= get_faculty_cap(c)]
             if pool_within_cap:
-                pool_within_cap.sort(key=lambda x: allocated_faculty_hours[x])
+                pool_within_cap.sort(key=lambda x: (allocated_faculty_hours[x], x))
                 chosen = pool_within_cap[0]
                 allocated_faculty_hours[chosen] += slots
                 return chosen
@@ -274,7 +309,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             # Fallback: Pick candidate from pool with lowest total hours overall
             valid_pool = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c)]
             if valid_pool:
-                valid_pool.sort(key=lambda x: allocated_faculty_hours[x])
+                valid_pool.sort(key=lambda x: (allocated_faculty_hours[x], x))
                 chosen = valid_pool[0]
                 allocated_faculty_hours[chosen] += slots
                 return chosen
@@ -524,11 +559,65 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         st_u = str(ss_item.get("subject_type", "")).strip().upper()
         if "IDP" in sc_u or "INTERDISCIPLINARY" in sc_u or st_u == "IDP":
             ss_item["continuous_slots"] = 2
-            cur_slots = ss_item.get("total_slots_needed") or 2
+            cur_slots = int(ss_item.get("total_slots_needed") or 2)
             if cur_slots < 2:
                 ss_item["total_slots_needed"] = 2
             elif cur_slots % 2 != 0:
                 ss_item["total_slots_needed"] = (cur_slots // 2 + 1) * 2
+
+    # HC-12: Universal Section Quota Normalization (Yr 2: 36 slots/wk, Yr 3: 45 slots/wk, Yr 4: 39 slots/wk)
+    for sec_name in req.sections:
+        sec_str = sec_name.strip().upper()
+        if any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
+            target_quota = 36
+        elif any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str:
+            target_quota = 39
+        else:
+            target_quota = 45  # Default 3rd Year: 45 slots/week
+
+        sec_items = [
+            it for it in section_subjects
+            if str(it.get("section_id", "")).strip().upper() == sec_str
+            or str(it.get("section_name", "")).strip().upper() == sec_str
+        ]
+        sec_total = sum(int(it.get("total_slots_needed") or 0) for it in sec_items)
+        if (not req.assignments or sec_total >= 25) and sec_total < target_quota:
+            diff = target_quota - sec_total
+            sl_item = next(
+                (it for it in sec_items if is_self_directed_subject(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
+                None
+            )
+            if sl_item:
+                sl_item["total_slots_needed"] = int(sl_item.get("total_slots_needed") or 0) + diff
+            else:
+                mentor_name = f"MENTOR ({sec_name})"
+                new_sl = {
+                    "id": f"{sec_name}_SL_PAD",
+                    "section_id": sec_name,
+                    "section_name": sec_name,
+                    "subject_id": "SL",
+                    "subject_code": "SL",
+                    "subject_name": "Self Learning",
+                    "subject_type": "SL",
+                    "faculty_name": mentor_name,
+                    "co_faculty": [],
+                    "total_slots_needed": diff,
+                    "continuous_slots": 1,
+                    "is_self_directed": True
+                }
+                section_subjects.append(new_sl)
+                if mentor_name not in faculty_map:
+                    faculty_map[mentor_name] = ["SL"]
+        elif sec_total > target_quota:
+            excess = sec_total - target_quota
+            for it in sec_items:
+                if excess <= 0:
+                    break
+                if is_self_directed_subject(str(it.get("subject_code", "")), str(it.get("subject_type", ""))):
+                    cur_val = int(it.get("total_slots_needed") or 0)
+                    can_trim = min(cur_val, excess)
+                    it["total_slots_needed"] = cur_val - can_trim
+                    excess -= can_trim
 
     if not section_subjects:
         raise HTTPException(
@@ -713,7 +802,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     if req_timeout and req_timeout > 0:
         calc_timeout = int(req_timeout)
     else:
-        calc_timeout = max(45, min(900, len(req.sections) * 20 + 60))
+        calc_timeout = max(60, min(1200, len(req.sections) * 60 + 60))
     use_hierarchical = len(sections_list) > 1
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
     solver = CPSATSolver(solver_cfg)
@@ -889,7 +978,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                     await db_session.flush()
 
                         sec_res = await db_session.execute(select(Section))
-                        sec_map = {s.name: s.id for s in sec_res.scalars().all()}
+                        sec_map = {str(s.name): s.id for s in sec_res.scalars().all()}
 
                         ts_res = await db_session.execute(select(TimeSlot))
                         ts_map = {(ts.day, ts.period): ts.id for ts in ts_res.scalars().all()}
@@ -898,11 +987,11 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         sub_map: Dict[str, Any] = {}
                         for s in sub_res.scalars().all():
                             if s.code:
-                                sub_map[s.code] = s.id
-                                sub_map[s.code.strip().upper()] = s.id
+                                sub_map[str(s.code)] = s.id
+                                sub_map[str(s.code).strip().upper()] = s.id
 
                         room_res = await db_session.execute(select(Room))
-                        room_map = {r.code: r.id for r in room_res.scalars().all() if r.code}
+                        room_map = {str(r.code): r.id for r in room_res.scalars().all() if r.code}
 
                         fac_res = await db_session.execute(select(Faculty))
                         fac_map: Dict[str, Any] = {}

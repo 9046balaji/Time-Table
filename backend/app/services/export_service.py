@@ -41,13 +41,20 @@ class ExportService:
                 for e in tt_res.get("entries", []):
                     fac = e.get("faculty")
                     fac_str = ", ".join(fac) if isinstance(fac, list) else str(fac or "")
+                    sub_val = e.get("subject", "")
+                    if e.get("entry_type") == "P" and not sub_val.endswith("(P)"):
+                        sub_val = f"{sub_val}(P)"
                     slots.append({
                         "section": e.get("section", ""),
                         "day": e.get("day", ""),
                         "period": e.get("period", 1),
-                        "subject": e.get("subject", ""),
+                        "subject": sub_val,
                         "room": e.get("room", ""),
-                        "faculty": fac_str
+                        "faculty": fac_str,
+                        "entry_type": e.get("entry_type", "L"),
+                        "subject_type": e.get("entry_type", "L"),
+                        "span_periods": e.get("span_periods", 1),
+                        "spanPeriods": e.get("span_periods", 1)
                     })
                 if slots:
                     timetable_data["slots"] = slots

@@ -171,7 +171,7 @@ class ConstraintRules:
             from app.services.constraint_context_service import ConstraintContextService
             return ConstraintContextService.get_minors_honors_config()
         except Exception:
-            return {"days": ["MON", "THU", "WED"], "periods": [7, 8]}
+            return {"days": ["WED", "THU"], "periods": [7, 8]}
 
     @classmethod
     def get_slel_config(cls) -> Dict[str, Any]:
