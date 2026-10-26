@@ -262,7 +262,7 @@ services:
   # Free Self-Hosted WhatsApp REST API Gateway (WAHA)
   # ---------------------------------------------------------------------------
   whatsapp_gateway:
-    image: devlikeapro/waha:latest
+    image: devlikeapro/waha:noweb
     container_name: vfstr_whatsapp_gateway
     restart: unless-stopped
     ports:
@@ -275,7 +275,8 @@ services:
       - WAHA_DASHBOARD_ENABLED=true
       - WAHA_WEBHOOK_URL=http://backend:8000/api/v1/agent/substitute/webhook
       - WAHA_WEBHOOK_EVENTS=message
-      - WHATSAPP_DEFAULT_ENGINE=WEBJS
+      - WHATSAPP_DEFAULT_ENGINE=NOWEB
+      - WAHA_NOWEB_WA_VERSION=auto-web
       - WAHA_BASE_URL=http://localhost:3000
     volumes:
       - ./waha_sessions:/app/.sessions
