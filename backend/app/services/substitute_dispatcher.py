@@ -19,7 +19,7 @@ try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
     from backend.solver.priority_substitute import PrioritySubstituteSelector
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
     from solver.conflict_checker import ConflictChecker, faculty_identity_key
     from solver.priority_substitute import PrioritySubstituteSelector
@@ -723,10 +723,22 @@ class SubstituteDispatcher:
         Extracts action ('ACCEPT' vs 'REJECT') and token/phone, executes atomic schedule
         mutation on acceptance, or automatically cascades to the next qualified candidate on rejection.
         """
-        raw_body = str(payload.get("Body") or payload.get("body") or payload.get("text") or "").strip().upper()
-        raw_from = str(payload.get("From") or payload.get("from") or payload.get("phone") or "").replace("whatsapp:", "").strip()
-        direct_token = str(payload.get("token") or payload.get("callback_token") or "").strip().upper()
-        direct_action = str(payload.get("action") or "").strip().upper()
+        # Check for WAHA Event Payload (event: message, nested inside payload)
+        if "event" in payload and "payload" in payload and isinstance(payload["payload"], dict):
+            waha_inner = payload["payload"]
+            # 1. Ignore outgoing messages sent by the bot itself
+            if waha_inner.get("fromMe") is True:
+                return {"status": "IGNORED", "reason": "Self-sent outgoing message"}
+
+            raw_body = str(waha_inner.get("body") or "").strip().upper()
+            raw_from = str(waha_inner.get("from") or "").replace("@c.us", "").replace("whatsapp:", "").strip()
+            direct_token = str(waha_inner.get("token") or waha_inner.get("callback_token") or "").strip().upper()
+            direct_action = str(waha_inner.get("action") or "").strip().upper()
+        else:
+            raw_body = str(payload.get("Body") or payload.get("body") or payload.get("text") or "").strip().upper()
+            raw_from = str(payload.get("From") or payload.get("from") or payload.get("phone") or "").replace("@c.us", "").replace("whatsapp:", "").strip()
+            direct_token = str(payload.get("token") or payload.get("callback_token") or "").strip().upper()
+            direct_action = str(payload.get("action") or "").strip().upper()
 
         # Extract Meta WhatsApp Business API Quick Reply button clicks
         button_id = None
@@ -751,7 +763,7 @@ class SubstituteDispatcher:
                             if isinstance(btn, dict):
                                 button_id = str(btn.get("id") or "")
                         if not raw_from:
-                            raw_from = str(msg_0.get("from") or "").replace("whatsapp:", "").strip()
+                            raw_from = str(msg_0.get("from") or "").replace("@c.us", "").replace("whatsapp:", "").strip()
 
         btn_entry_id = None
         btn_faculty_id = None
@@ -759,9 +771,9 @@ class SubstituteDispatcher:
 
         if button_id:
             btn_lower = button_id.lower()
-            if "accept" in btn_lower or "confirm" in btn_lower:
+            if "accept" in btn_lower or "confirm" in btn_lower or btn_lower == "1":
                 action = "ACCEPT"
-            elif "reject" in btn_lower or "decline" in btn_lower:
+            elif "reject" in btn_lower or "decline" in btn_lower or btn_lower in ("2", "0"):
                 action = "REJECT"
             
             # Match sub_accept_{entry_id}_{faculty_id} or sub_decline_{entry_id}_{faculty_id}
@@ -772,7 +784,7 @@ class SubstituteDispatcher:
 
         # 1. Parse Action from body using word boundaries to prevent token hex false positives
         if not action:
-            if re.search(r'\b(REJECT|NO|DECLINE|PASS|DENY)\b', raw_body) or raw_body.strip() == "0":
+            if re.search(r'\b(REJECT|NO|DECLINE|PASS|DENY)\b', raw_body) or raw_body.strip() in ("2", "0"):
                 action = "REJECT"
             elif re.search(r'\b(ACCEPT|YES|CONFIRM|AGREE|OK)\b', raw_body) or raw_body.strip() == "1":
                 action = "ACCEPT"
@@ -795,11 +807,16 @@ class SubstituteDispatcher:
             if match and match.group(0) in cls._pending_requests:
                 target_token = match.group(0)
             elif raw_from:
-                # Match by phone number
-                for tok, req in cls._pending_requests.items():
-                    if req.get("status") == "PENDING" and req.get("phone_number") and (req["phone_number"] in raw_from or raw_from in req["phone_number"]):
-                        target_token = tok
-                        break
+                # Robust match by phone number (last 10 digits)
+                from_digits = re.sub(r'[^0-9]', '', raw_from)
+                if len(from_digits) >= 10:
+                    last10 = from_digits[-10:]
+                    for tok, req in cls._pending_requests.items():
+                        if req.get("status") == "PENDING":
+                            req_phone = re.sub(r'[^0-9]', '', str(req.get("phone_number") or req.get("to_phone") or ""))
+                            if req_phone and req_phone.endswith(last10):
+                                target_token = tok
+                                break
 
         # Fallback to latest pending request if single active request exists
         if not target_token:

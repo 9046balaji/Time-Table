@@ -1,8 +1,11 @@
 import os
+import re
+import asyncio
 import logging
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -260,14 +263,170 @@ class TwilioWhatsAppAdapter(NotificationGatewayPort):
         }
 
 
+class WAHAWhatsAppAdapter(NotificationGatewayPort):
+    """
+    Self-hosted WAHA (WhatsApp HTTP API) production adapter.
+    Features:
+    - 100% free, unlimited, two-way messaging over WhatsApp Web protocol.
+    - Indian phone number sanitization (+91 / 10-digit -> 91XXXXXXXXXX@c.us).
+    - Built-in rate limiting (1.5s delay) to comply with WhatsApp safety heuristics.
+    - Automatic graceful fallback to simulation if WAHA container is starting/unreachable.
+    """
+
+    def __init__(
+        self,
+        base_url: Optional[str] = None,
+        session_name: str = "default",
+        rate_limit_seconds: float = 1.5
+    ):
+        self.base_url = (base_url or os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000")).rstrip("/")
+        self.session_name = os.getenv("WAHA_SESSION", session_name)
+        self.rate_limit_seconds = rate_limit_seconds
+        self._last_send_time: float = 0.0
+        self._fallback = ConsoleNotificationAdapter()
+
+    @staticmethod
+    def format_chat_id(phone: str) -> str:
+        """Converts raw phone number (e.g. '+91 98000 00001') to WAHA international JID: '919800000001@c.us'."""
+        digits = re.sub(r"[^0-9]", "", phone)
+        if len(digits) == 10 and not digits.startswith("91"):
+            digits = f"91{digits}"
+        return f"{digits}@c.us"
+
+    async def _rate_limit_guard(self) -> None:
+        """Enforces minimum pause between outbound WhatsApp messages to prevent anti-spam triggers."""
+        try:
+            loop = asyncio.get_running_loop()
+            now = loop.time()
+        except RuntimeError:
+            now = asyncio.get_event_loop().time()
+        elapsed = now - self._last_send_time
+        if elapsed < self.rate_limit_seconds:
+            await asyncio.sleep(self.rate_limit_seconds - elapsed)
+        self._last_send_time = asyncio.get_event_loop().time()
+
+    async def send_message(self, to_phone: str, text: str) -> Dict[str, Any]:
+        """Dispatches an outbound text message via WAHA REST API."""
+        chat_id = self.format_chat_id(to_phone)
+        payload = {
+            "session": self.session_name,
+            "chatId": chat_id,
+            "text": text
+        }
+        await self._rate_limit_guard()
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.post(f"{self.base_url}/api/sendText", json=payload)
+                if res.status_code in (200, 201):
+                    data = res.json()
+                    logger.info(f"[WAHA] Message dispatched to {chat_id} (msg_id: {data.get('id')})")
+                    return {
+                        "status": "DISPATCHED_WAHA",
+                        "message_id": data.get("id"),
+                        "chat_id": chat_id,
+                        "raw": data
+                    }
+                else:
+                    logger.error(f"[WAHA] HTTP {res.status_code} Error: {res.text}. Falling back to simulation.")
+                    return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
+        except Exception as ex:
+            logger.warning(f"[WAHA] Connection failed to {self.base_url}: {ex}. Falling back to simulation.")
+            return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
+
+    async def send_substitute_request(
+        self,
+        to_phone: str,
+        faculty_name: str,
+        slot_info: Dict[str, Any],
+        callback_token: str
+    ) -> Dict[str, Any]:
+        day = slot_info.get("day", "N/A")
+        period = slot_info.get("period", "N/A")
+        subject = slot_info.get("subject", "N/A")
+        section = slot_info.get("section", "N/A")
+        room = slot_info.get("room", "N/A")
+
+        body = (
+            f"⚡ *VFSTR ACSE Emergency Timetable Dispatch*\n\n"
+            f"Dear Prof. *{faculty_name}*,\n\n"
+            f"You have been ranked as the primary eligible substitute for:\n"
+            f"• *Section*: {section}\n"
+            f"• *Course*: {subject}\n"
+            f"• *Schedule*: {day} Period {period}\n"
+            f"• *Venue*: Room {room}\n\n"
+            f"👉 Reply *1* (or *ACCEPT*) to confirm assignment.\n"
+            f"👉 Reply *2* (or *REJECT*) to decline assignment.\n\n"
+            f"_(Callback Token: `{callback_token}` • Auto-cascades in 15 mins)_"
+        )
+        return await self.send_message(to_phone, body)
+
+    async def send_dispatch_confirmation(
+        self,
+        to_phone: str,
+        faculty_name: str,
+        slot_info: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        day = slot_info.get("day", "N/A")
+        period = slot_info.get("period", "N/A")
+        subject = slot_info.get("subject", "N/A")
+        section = slot_info.get("section", "N/A")
+        room = slot_info.get("room", "N/A")
+
+        body = (
+            f"✅ *VFSTR ACSE Timetable Update Confirmed*\n\n"
+            f"Thank you, Prof. *{faculty_name}*.\n"
+            f"You are officially assigned to teach *{section} - {subject}* on *{day} Period {period}* in *Room {room}*.\n\n"
+            f"The master timetable has been updated with Zero Clashes."
+        )
+        return await self.send_message(to_phone, body)
+
+    async def send_rejection_notice(
+        self,
+        to_phone: str,
+        faculty_name: str,
+        slot_info: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        body = (
+            f"Decline noted for Prof. *{faculty_name}*.\n"
+            f"The emergency system is automatically dispatching to the next qualified candidate."
+        )
+        return await self.send_message(to_phone, body)
+
+    async def get_session_status(self) -> Dict[str, Any]:
+        """Queries WAHA session health and pairing status."""
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                res = await client.get(f"{self.base_url}/api/sessions/{self.session_name}")
+                if res.status_code == 200:
+                    data = res.json()
+                    me = data.get("me") or {}
+                    return {
+                        "configured": True,
+                        "status": data.get("status", "UNKNOWN"),
+                        "phone": me.get("id", "").replace("@c.us", ""),
+                        "push_name": me.get("pushName", ""),
+                        "engine": data.get("config", {}).get("engine", "WEBJS")
+                    }
+                elif res.status_code == 404:
+                    return {"configured": True, "status": "NOT_INITIALIZED", "phone": None}
+        except Exception as ex:
+            logger.warning(f"[WAHA] Status check failed: {ex}")
+        return {"configured": False, "status": "UNREACHABLE", "phone": None}
+
+
 # Singleton gateway instance
 _global_notification_gateway: Optional[NotificationGatewayPort] = None
+_gateway_mode: str = os.getenv("WHATSAPP_GATEWAY_MODE", "waha").lower()
 
 
 def get_notification_gateway() -> NotificationGatewayPort:
-    global _global_notification_gateway
+    global _global_notification_gateway, _gateway_mode
     if _global_notification_gateway is None:
-        if os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"):
+        mode = os.getenv("WHATSAPP_GATEWAY_MODE", _gateway_mode).lower()
+        if mode == "waha":
+            _global_notification_gateway = WAHAWhatsAppAdapter()
+        elif mode == "twilio" and os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"):
             _global_notification_gateway = TwilioWhatsAppAdapter()
         else:
             _global_notification_gateway = ConsoleNotificationAdapter()
@@ -277,3 +436,17 @@ def get_notification_gateway() -> NotificationGatewayPort:
 def set_notification_gateway(gateway: NotificationGatewayPort) -> None:
     global _global_notification_gateway
     _global_notification_gateway = gateway
+
+
+def set_gateway_mode(mode: str) -> NotificationGatewayPort:
+    """Dynamically reconfigures the notification gateway mode ('waha', 'twilio', 'console')."""
+    global _global_notification_gateway, _gateway_mode
+    _gateway_mode = mode.lower()
+    if _gateway_mode == "waha":
+        _global_notification_gateway = WAHAWhatsAppAdapter()
+    elif _gateway_mode == "twilio" and os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"):
+        _global_notification_gateway = TwilioWhatsAppAdapter()
+    else:
+        _global_notification_gateway = ConsoleNotificationAdapter()
+    return _global_notification_gateway
+

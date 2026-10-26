@@ -75,3 +75,7 @@ postgres_data/
 
 # Benchmarks output
 benchmarks/
+
+# WAHA WhatsApp Session Storage
+waha_sessions/
+

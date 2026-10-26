@@ -31,7 +31,10 @@ import {
   Bot,
   Trash2,
   X,
-  AlertTriangle
+  AlertTriangle,
+  QrCode,
+  Smartphone,
+  Send
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { useTelemetryStore } from '@/lib/telemetryStore';
@@ -131,6 +134,80 @@ export default function SettingsPage() {
     auto_cascade_timeout_mins: 15,
     max_substitute_duties_per_week: 2,
   });
+
+  // WhatsApp Gateway State (WAHA / Twilio / Console)
+  const [gatewayMode, setGatewayMode] = useState<'waha' | 'twilio' | 'console'>('waha');
+  const [gatewayStatus, setGatewayStatus] = useState<any>(null);
+  const [loadingGateway, setLoadingGateway] = useState(false);
+  const [qrKey, setQrKey] = useState<number>(Date.now());
+  const [testPhone, setTestPhone] = useState('+91');
+  const [sendingTest, setSendingTest] = useState(false);
+  const [restartingSession, setRestartingSession] = useState(false);
+
+  const fetchGatewayStatus = async () => {
+    try {
+      setLoadingGateway(true);
+      const res = await timetableApi.getWhatsAppStatus();
+      const data = res.data || res;
+      setGatewayStatus(data);
+      if (data.mode) setGatewayMode(data.mode);
+    } catch {
+      setGatewayStatus({ configured: false, status: 'UNREACHABLE' });
+    } finally {
+      setLoadingGateway(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'webhooks') {
+      fetchGatewayStatus();
+      const interval = setInterval(() => {
+        fetchGatewayStatus();
+      }, 6000);
+      return () => clearInterval(interval);
+    }
+  }, [activeTab]);
+
+  const handleModeChange = async (mode: 'waha' | 'twilio' | 'console') => {
+    setGatewayMode(mode);
+    try {
+      await timetableApi.setWhatsAppMode(mode);
+      setToastMessage(`Switched WhatsApp Gateway to ${mode.toUpperCase()} mode.`);
+      fetchGatewayStatus();
+    } catch (err: any) {
+      setToastMessage(`Failed to switch gateway mode: ${err.message}`);
+    }
+  };
+
+  const handleRestartSession = async () => {
+    setRestartingSession(true);
+    try {
+      await timetableApi.restartWhatsAppSession();
+      setToastMessage('WhatsApp session restart requested. Generating new QR...');
+      setQrKey(Date.now());
+      setTimeout(fetchGatewayStatus, 2500);
+    } catch (err: any) {
+      setToastMessage(`Error restarting session: ${err.message}`);
+    } finally {
+      setRestartingSession(false);
+    }
+  };
+
+  const handleSendTestMessage = async () => {
+    if (!testPhone.trim() || testPhone.trim() === '+91') {
+      setToastMessage('Please enter a 10-digit mobile number (+91...) for the test message.');
+      return;
+    }
+    setSendingTest(true);
+    try {
+      await timetableApi.sendTestWhatsApp(testPhone.trim());
+      setToastMessage(`Test WhatsApp message dispatched to ${testPhone.trim()}!`);
+    } catch (err: any) {
+      setToastMessage(`Failed to dispatch test message: ${err.message}`);
+    } finally {
+      setSendingTest(false);
+    }
+  };
 
   // Maintenance & IoT Thresholds
   const [maintenance, setMaintenance] = useState({
@@ -571,49 +648,246 @@ export default function SettingsPage() {
 
           {/* WhatsApp Substitute Gateway Card */}
           <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4 gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 rounded-2xl text-emerald-600 dark:text-emerald-400">
                   <MessageSquare className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Automated WhatsApp Substitute Dispatcher Gateway</h3>
-                  <p className="text-xs text-slate-500">Configure Twilio API credentials and 15-minute auto-cascade timeouts for emergency leave dispatch</p>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-extrabold text-base text-slate-900 dark:text-white">WhatsApp Emergency Substitute Dispatcher</h3>
+                    {gatewayMode === 'waha' && (
+                      <span className={`px-2.5 py-0.5 rounded-full font-mono text-[11px] font-bold flex items-center gap-1.5 ${
+                        gatewayStatus?.status === 'WORKING'
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                          : gatewayStatus?.status === 'SCAN_QR_CODE'
+                          ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                          : 'bg-slate-500/10 text-slate-500 border border-slate-500/20'
+                      }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${
+                          gatewayStatus?.status === 'WORKING' ? 'bg-emerald-500 animate-pulse' : gatewayStatus?.status === 'SCAN_QR_CODE' ? 'bg-amber-500 animate-ping' : 'bg-slate-400'
+                        }`} />
+                        {gatewayStatus?.status || (loadingGateway ? 'CHECKING...' : 'STANDBY')}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500">Autonomous WhatsApp dispatching, interactive two-way smartphone replies, and auto-cascading</p>
                 </div>
               </div>
+
+              {/* Mode Switcher Tabs */}
+              <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('waha')}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${
+                    gatewayMode === 'waha'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  WAHA (Free Docker)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('console')}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${
+                    gatewayMode === 'console'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  Console Sim
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('twilio')}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${
+                    gatewayMode === 'twilio'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  Twilio API
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Twilio Account SID / Auth</label>
-                <input
-                  type="password" value={whatsapp.account_sid}
-                  onChange={e => setWhatsapp({ ...whatsapp, account_sid: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold"
-                />
+            {/* WAHA SELF-HOSTED GATEWAY PANEL */}
+            {gatewayMode === 'waha' && (
+              <div className="space-y-6">
+                {gatewayStatus?.status === 'WORKING' ? (
+                  /* Connected State Card */
+                  <div className="p-5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5">
+                      <div className="p-3 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-2xl shrink-0">
+                        <CheckCircle2 className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">Department Gateway Connected</h4>
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono font-bold">
+                            ONLINE
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 font-mono mt-0.5">
+                          Linked Phone: +{gatewayStatus.phone || '91XXXXXXXXXX'} {gatewayStatus.push_name ? `(${gatewayStatus.push_name})` : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Engine: {gatewayStatus.engine || 'WEBJS'} • Zero per-message API fees • Unlimited two-way dispatching
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 w-full md:w-auto justify-end">
+                      <button
+                        type="button"
+                        onClick={handleRestartSession}
+                        disabled={restartingSession}
+                        className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 transition-colors"
+                      >
+                        {restartingSession ? 'Restarting...' : 'Unlink / Re-pair'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  /* QR Code Pairing Card */
+                  <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <QrCode className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                        <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">Pair Department WhatsApp Account</h4>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setQrKey(Date.now()); fetchGatewayStatus(); }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Refresh QR
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col md:flex-row items-center gap-8 justify-center py-2">
+                      <div className="p-3 bg-white rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
+                        <img
+                          src={`/api/v1/agent/whatsapp/qr?t=${qrKey}`}
+                          alt="WhatsApp Pairing QR Code"
+                          className="w-48 h-48 object-contain"
+                          onError={(e) => {
+                            // Fallback placeholder if container is starting up
+                            (e.target as HTMLImageElement).src = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="200" height="200" fill="%23f1f5f9"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" font-family="sans-serif" font-size="12" fill="%2364748b">Loading QR Stream...</text></svg>';
+                          }}
+                        />
+                      </div>
+
+                      <div className="space-y-3 max-w-sm text-xs text-slate-600 dark:text-slate-300">
+                        <div className="flex items-start gap-2.5">
+                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">1</span>
+                          <p>Open <b>WhatsApp</b> on the designated department smartphone.</p>
+                        </div>
+                        <div className="flex items-start gap-2.5">
+                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">2</span>
+                          <p>Go to <b>Settings</b> or <b>⋮ (Menu)</b> and tap <b>Linked Devices</b>.</p>
+                        </div>
+                        <div className="flex items-start gap-2.5">
+                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">3</span>
+                          <p>Tap <b>Link a Device</b> and point your phone at this screen.</p>
+                        </div>
+                        <p className="text-[11px] text-slate-400 pt-1">
+                          * Session tokens are persisted securely in <code>waha_sessions/</code> and automatically restore across server reboots.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Test Dispatch Sub-Bar */}
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2.5 w-full md:w-auto">
+                    <Smartphone className="w-4 h-4 text-slate-500" />
+                    <span className="font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">Test Gateway Dispatch:</span>
+                    <input
+                      type="text"
+                      placeholder="+919800000001"
+                      value={testPhone}
+                      onChange={e => setTestPhone(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-white w-44"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSendTestMessage}
+                    disabled={sendingTest}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-all shadow-xs w-full md:w-auto justify-center"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {sendingTest ? 'Sending Ping...' : 'Send Test WhatsApp'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* CONSOLE SIMULATION PANEL */}
+            {gatewayMode === 'console' && (
+              <div className="p-4 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-500/20 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
+                <div className="flex items-center gap-2 font-bold text-indigo-700 dark:text-indigo-300">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>In-Memory Console Simulation Active</span>
+                </div>
+                <p>
+                  All emergency substitute notifications and confirmations execute with sub-millisecond in-memory dispatch. Ideal for unit tests, offline demos, and staging environments without live mobile network connections.
+                </p>
+              </div>
+            )}
+
+            {/* TWILIO CLOUD PANEL */}
+            {gatewayMode === 'twilio' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Twilio Account SID / Auth</label>
+                  <input
+                    type="password" value={whatsapp.account_sid}
+                    onChange={e => setWhatsapp({ ...whatsapp, account_sid: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Sender Phone Number</label>
+                  <input
+                    type="text" value={whatsapp.sender_phone}
+                    onChange={e => setWhatsapp({ ...whatsapp, sender_phone: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Auto-Cascade Timeout Configuration */}
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4 text-xs">
+              <div className="flex items-center gap-3">
+                <Clock className="w-4 h-4 text-slate-500" />
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300">Auto-Cascade Response Timeout</label>
+                  <p className="text-[11px] text-slate-400">If substitute faculty does not respond within this window, the system automatically dispatches to candidate #2</p>
+                </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Sender Phone Number</label>
+              <div className="flex items-center gap-2">
                 <input
-                  type="text" value={whatsapp.sender_phone}
-                  onChange={e => setWhatsapp({ ...whatsapp, sender_phone: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Auto-Cascade Timeout (Mins)</label>
-                <input
-                  type="number" value={whatsapp.auto_cascade_timeout_mins}
+                  type="number"
+                  min={2}
+                  max={60}
+                  value={whatsapp.auto_cascade_timeout_mins}
                   onChange={e => setWhatsapp({ ...whatsapp, auto_cascade_timeout_mins: Number(e.target.value) })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                  className="w-20 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-center"
                 />
-                <span className="text-[10px] text-slate-400 mt-1 block">Time before dispatching to next candidate</span>
+                <span className="font-bold text-slate-500">Mins</span>
               </div>
             </div>
 
-            <div className="flex justify-end pt-3">
+            <div className="flex justify-end pt-2">
               <button
                 type="submit"
                 className="px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs"

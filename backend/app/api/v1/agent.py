@@ -1,7 +1,8 @@
 import os
 from typing import Any, Dict, List, Optional
+import httpx
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -1085,25 +1086,92 @@ async def list_pending_substitute_requests():
     }
 
 
-@router.post("/substitute/webhook", response_model=Dict[str, Any])
-async def substitute_whatsapp_webhook(
-    payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Inbound WhatsApp callback endpoint.
+@router.get("/whatsapp/status", response_model=Dict[str, Any])
+async def get_whatsapp_gateway_status():
+    """Returns WAHA connection status, paired phone number, and engine info."""
+    from app.services.notification_gateway import get_notification_gateway, WAHAWhatsAppAdapter
+    gw = get_notification_gateway()
+    if isinstance(gw, WAHAWhatsAppAdapter):
+        return await gw.get_session_status()
 
-    Accepts both Twilio's standard POST format (``From`` + ``Body`` fields)
-    and a simplified direct JSON format (``token`` + ``action`` fields).
-    On ACCEPT: atomically commits the substitute assignment and ConflictChecker
-    validates zero hard violations.
-    On REJECT: automatically cascades to the next ranked candidate.
-    """
-    from app.services.substitute_dispatcher import SubstituteDispatcher
+    # If in Twilio or Console mode
+    mode = os.getenv("WHATSAPP_GATEWAY_MODE", "waha").lower()
+    return {
+        "configured": True,
+        "mode": mode,
+        "status": "WORKING" if mode == "console" else ("CONFIGURED" if os.getenv("TWILIO_ACCOUNT_SID") else "NOT_CONFIGURED"),
+        "phone": None
+    }
 
+
+@router.get("/whatsapp/qr")
+async def get_whatsapp_pairing_qr():
+    """Proxies the pairing QR code PNG stream directly from WAHA to the frontend."""
+    waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
+    session = os.getenv("WAHA_SESSION", "default")
     try:
-        result = await SubstituteDispatcher.handle_whatsapp_webhook(db=db, payload=payload)
-        return result
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            res = await client.get(f"{waha_url}/api/{session}/auth/qr", headers={"Accept": "image/png"})
+            if res.status_code == 200 and res.content:
+                return Response(content=res.content, media_type="image/png")
+            # Fallback to screenshot if QR format is in browser view
+            res_ss = await client.get(f"{waha_url}/api/screenshot?session={session}")
+            if res_ss.status_code == 200 and res_ss.content:
+                return Response(content=res_ss.content, media_type="image/png")
+    except Exception as ex:
+        pass
+    raise HTTPException(status_code=503, detail="WhatsApp Gateway QR is not currently available. Please check container status.")
+
+
+@router.post("/whatsapp/restart", response_model=Dict[str, Any])
+async def restart_whatsapp_session():
+    """Restarts or unlinks the WAHA default session."""
+    waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
+    session = os.getenv("WAHA_SESSION", "default")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.post(f"{waha_url}/api/sessions/{session}/restart")
+            return {"status": "RESTARTED", "code": res.status_code}
+    except Exception as ex:
+        raise HTTPException(status_code=502, detail=f"Failed to restart WAHA session: {ex}") from ex
+
+
+@router.post("/whatsapp/mode", response_model=Dict[str, Any])
+async def set_whatsapp_gateway_mode(payload: Dict[str, Any]):
+    """Dynamically sets gateway mode ('waha', 'console', 'twilio')."""
+    from app.services.notification_gateway import set_gateway_mode
+    mode = str(payload.get("mode") or "waha").strip().lower()
+    gw = set_gateway_mode(mode)
+    return {
+        "status": "UPDATED",
+        "mode": mode,
+        "adapter": type(gw).__name__
+    }
+
+
+@router.post("/whatsapp/test-message", response_model=Dict[str, Any])
+async def send_test_whatsapp_message(payload: Dict[str, Any]):
+    """Dispatches a test ping message through the active notification gateway."""
+    from app.services.notification_gateway import get_notification_gateway, WAHAWhatsAppAdapter
+    to_phone = str(payload.get("phone") or "").strip()
+    if not to_phone:
+        raise HTTPException(status_code=400, detail="Phone number is required")
+
+    gw = get_notification_gateway()
+    test_text = (
+        "⚡ *VFSTR ACSE Timetable System Test*\n\n"
+        "This is an automated test ping from the VFSTR ACSE Timetable Scheduler WhatsApp Gateway.\n"
+        "Your mobile device is successfully paired and ready to receive emergency substitute requests!"
+    )
+    if isinstance(gw, WAHAWhatsAppAdapter):
+        res = await gw.send_message(to_phone=to_phone, text=test_text)
+    else:
+        res = await gw.send_substitute_request(
+            to_phone=to_phone,
+            faculty_name="Faculty Test",
+            slot_info={"day": "MON", "period": 1, "section": "III AIML-A", "subject": "Test Ping", "room": "NB101"},
+            callback_token="TEST99"
+        )
+    return {"status": "SENT", "response": res}
+
 

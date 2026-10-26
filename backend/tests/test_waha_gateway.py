@@ -1,0 +1,190 @@
+import pytest
+from unittest.mock import patch, AsyncMock, MagicMock
+from app.services.notification_gateway import (
+    WAHAWhatsAppAdapter,
+    ConsoleNotificationAdapter,
+    TwilioWhatsAppAdapter,
+    get_notification_gateway,
+    set_gateway_mode,
+)
+from app.services.substitute_dispatcher import SubstituteDispatcher
+
+
+class TestWAHAGatewayIntegration:
+    """Validator test suite verifying self-hosted WAHA WhatsApp gateway adapter, webhook unwrapping, and safety gates."""
+
+    def test_waha_format_chat_id(self):
+        """Verifies robust normalization of Indian phone numbers to international WAHA JIDs."""
+        adapter = WAHAWhatsAppAdapter()
+
+        # 1. Standard 10-digit without country code
+        assert adapter.format_chat_id("9800000001") == "919800000001@c.us"
+
+        # 2. Formatted with +91 and spaces
+        assert adapter.format_chat_id("+91 98000 00001") == "919800000001@c.us"
+
+        # 3. Already starts with 91
+        assert adapter.format_chat_id("919800000001") == "919800000001@c.us"
+
+        # 4. Formatted with dashes
+        assert adapter.format_chat_id("+91-98765-43210") == "919876543210@c.us"
+
+    @pytest.mark.asyncio
+    async def test_waha_outbound_dispatch_success(self):
+        """Mocks HTTP 201 response from WAHA microservice and validates return payload."""
+        adapter = WAHAWhatsAppAdapter(base_url="http://mock_waha:3000")
+
+        mock_response = MagicMock()
+        mock_response.status_code = 201
+        mock_response.json.return_value = {
+            "id": "false_919800000001@c.us_3EB0F1A2B3C4D5",
+            "from": "918000000000@c.us",
+            "to": "919800000001@c.us",
+            "body": "⚡ VFSTR ACSE Emergency Timetable Dispatch",
+        }
+
+        with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+            mock_post.return_value = mock_response
+            res = await adapter.send_substitute_request(
+                to_phone="+91 98000 00001",
+                faculty_name="Dr. Test Prof",
+                slot_info={
+                    "day": "TUE",
+                    "period": 3,
+                    "section": "III AIML-A",
+                    "subject": "Deep Learning",
+                    "room": "NB101",
+                },
+                callback_token="A1B2C3D4",
+            )
+
+            assert res["status"] == "DISPATCHED_WAHA"
+            assert res["chat_id"] == "919800000001@c.us"
+            assert "3EB0F1A2B3C4D5" in res["message_id"]
+
+    @pytest.mark.asyncio
+    async def test_waha_fallback_on_unreachable(self):
+        """Verifies graceful fallback to simulated dispatch if WAHA container is unreachable or restarts."""
+        adapter = WAHAWhatsAppAdapter(base_url="http://unreachable_waha:3000")
+
+        with patch("httpx.AsyncClient.post", side_effect=Exception("Connection refused")):
+            res = await adapter.send_substitute_request(
+                to_phone="+91 98000 00001",
+                faculty_name="Dr. Test Prof",
+                slot_info={"day": "MON", "period": 1, "section": "III AIML-A", "subject": "ML", "room": "NB101"},
+                callback_token="A1B2C3D4",
+            )
+            # Must fall back gracefully to simulation rather than crashing
+            assert res["status"] == "DISPATCHED_SIMULATED"
+
+    @pytest.mark.asyncio
+    async def test_waha_webhook_ignores_self_sent_messages(self):
+        """Verifies that outgoing bot messages forwarded by WAHA webhooks (fromMe: true) are discarded."""
+        payload = {
+            "event": "message",
+            "session": "default",
+            "payload": {
+                "id": "true_918000000000@c.us_12345",
+                "from": "918000000000@c.us",
+                "fromMe": True,
+                "body": "⚡ VFSTR ACSE Emergency Timetable Dispatch...",
+            },
+        }
+
+        mock_db = AsyncMock()
+        res = await SubstituteDispatcher.handle_whatsapp_webhook(db=mock_db, payload=payload)
+        assert res["status"] == "IGNORED"
+        assert "Self-sent" in res["reason"]
+
+    @pytest.mark.asyncio
+    async def test_waha_webhook_numeric_quick_reply_parsing(self):
+        """Verifies that numeric quick replies ('1' for ACCEPT, '2' for REJECT) are accurately parsed."""
+        # 1. Register a mock pending request
+        token = "TESTTOK1"
+        SubstituteDispatcher._pending_requests[token] = {
+            "status": "PENDING",
+            "phone_number": "+919800000001",
+            "substitute_name": "Dr. Candidate One",
+            "substitute_faculty_id": 999,
+            "session_id": 1,
+            "entry_id": 100,
+            "slot_info": {"day": "MON", "period": 1, "section": "III AIML-A", "subject": "ML", "room": "NB101"},
+            "candidate_queue": [
+                {"id": 888, "name": "Dr. Candidate Two"}
+            ]
+        }
+
+        mock_db = AsyncMock()
+
+        # Mock dispatch_substitute to avoid DB dependencies in unit test
+        with patch.object(SubstituteDispatcher, "dispatch_substitute", new_callable=AsyncMock) as mock_dispatch:
+            mock_dispatch.return_value = {"status": "SUCCESS"}
+
+            # Send '1' from candidate phone
+            accept_payload = {
+                "event": "message",
+                "session": "default",
+                "payload": {
+                    "from": "919800000001@c.us",
+                    "fromMe": False,
+                    "body": "1",
+                },
+            }
+
+            res = await SubstituteDispatcher.handle_whatsapp_webhook(db=mock_db, payload=accept_payload)
+            assert res["status"] == "CONFIRMED"
+            assert res["action"] == "ACCEPT"
+            assert res["request_token"] == token
+
+        # Clean up
+        SubstituteDispatcher._pending_requests.pop(token, None)
+
+    @pytest.mark.asyncio
+    async def test_waha_webhook_rejection_auto_cascades(self):
+        """Verifies that replying '2' or 'REJECT' marks candidate declined and auto-cascades to candidate #2."""
+        token = "TESTTOK2"
+        SubstituteDispatcher._pending_requests[token] = {
+            "status": "PENDING",
+            "phone_number": "+919800000002",
+            "substitute_name": "Dr. Candidate One",
+            "substitute_faculty_id": 999,
+            "session_id": 1,
+            "entry_id": 100,
+            "slot_info": {"day": "MON", "period": 1, "section": "III AIML-A", "subject": "ML", "room": "NB101"},
+            "candidate_queue": [
+                {"id": 888, "name": "Dr. Candidate Two"}
+            ]
+        }
+
+        mock_db = AsyncMock()
+
+        # Reply '2' (or 'REJECT')
+        reject_payload = {
+            "event": "message",
+            "session": "default",
+            "payload": {
+                "from": "919800000002@c.us",
+                "fromMe": False,
+                "body": "2",
+            },
+        }
+
+        res = await SubstituteDispatcher.handle_whatsapp_webhook(db=mock_db, payload=reject_payload)
+        assert res["status"] == "CASCADED"
+        assert res["next_substitute_faculty_id"] == 888
+        assert "Candidate Two" in res["cascaded_to"]
+
+        # Clean up
+        SubstituteDispatcher._pending_requests.pop(token, None)
+
+    def test_gateway_mode_switching(self):
+        """Verifies runtime switching between WAHA, Console, and Twilio modes."""
+        gw_waha = set_gateway_mode("waha")
+        assert isinstance(gw_waha, WAHAWhatsAppAdapter)
+
+        gw_console = set_gateway_mode("console")
+        assert isinstance(gw_console, ConsoleNotificationAdapter)
+
+        # Switch back to WAHA
+        gw_back = set_gateway_mode("waha")
+        assert isinstance(gw_back, WAHAWhatsAppAdapter)

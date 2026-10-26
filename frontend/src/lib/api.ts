@@ -411,6 +411,11 @@ export const timetableApi = {
   getDispatches: () => api.get('/api/v1/substitute/dispatches'),
   getFacultyICalFeedUrl: (id: string | number) => `${getApiBaseUrl()}/api/v1/calendar/faculty/${id}.ics`,
   getSectionICalFeedUrl: (name: string) => `${getApiBaseUrl()}/api/v1/calendar/section/${encodeURIComponent(name)}.ics`,
+  getWhatsAppStatus: () => api.get('/api/v1/agent/whatsapp/status'),
+  getWhatsAppQrUrl: () => `${getApiBaseUrl()}/api/v1/agent/whatsapp/qr`,
+  restartWhatsAppSession: () => api.post('/api/v1/agent/whatsapp/restart'),
+  setWhatsAppMode: (mode: string) => api.post('/api/v1/agent/whatsapp/mode', { mode }),
+  sendTestWhatsApp: (phone: string) => api.post('/api/v1/agent/whatsapp/test-message', { phone }),
 };
 
 
