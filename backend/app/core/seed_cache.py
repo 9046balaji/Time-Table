@@ -2,6 +2,8 @@ import os
 import json
 from typing import Dict, Any, List
 
+from backend.parser.normalizer import extract_individual_faculty_names
+
 _SEED_CACHE: Dict[str, Any] = {}
 
 IGNORED_ROOM_CODES = {
@@ -13,12 +15,18 @@ IGNORED_ROOM_CODES = {
 
 def _normalize_entry_faculty(entries):
     """
-    Ensure all assigned instructors on each seeded entry are retained for individual timetable lookup.
+    Ensure all assigned instructors on each seeded entry are retained for individual timetable lookup,
+    splitting any multiline or comma-separated composite faculty cells into individual persons.
     """
     for entry in entries or []:
         names = entry.get("faculty") or []
         if isinstance(names, str):
-            names = [n.strip() for n in names.split(",") if n.strip()]
+            names = extract_individual_faculty_names(names)
+        elif isinstance(names, list):
+            flat_names = []
+            for n in names:
+                flat_names.extend(extract_individual_faculty_names(n))
+            names = flat_names
         entry["faculty_candidates"] = list(names)
         entry["faculty"] = list(names) if names else []
     return entries

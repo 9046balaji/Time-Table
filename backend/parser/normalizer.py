@@ -1,5 +1,5 @@
 import re
-from typing import Tuple, Dict, Optional, Set
+from typing import Tuple, Dict, Optional, Set, List
 
 
 # Full-title → short-code bridge (50+ subject variants from VFSTR ACSE)
@@ -56,18 +56,68 @@ SUBJECT_TITLE_TO_CODE: Dict[str, str] = {
 def normalize_faculty_name(raw: Optional[str]) -> str:
     """
     Strips legend artefacts like '(P):' / '(L):' prefixes, leading dots,
-    collapsed whitespace and trailing punctuation from raw faculty name strings.
+    standardizes honorifics (e.g. 'Dr ' -> 'Dr. '), collapses whitespace,
+    and removes trailing punctuation from raw faculty name strings.
     """
     if not raw:
         return ""
     name = raw.strip()
+    # If a composite string with newlines is passed directly, take the first non-empty line
+    if "\n" in name or "\r" in name:
+        lines = [line.strip() for line in re.split(r"[\r\n]+", name) if line.strip()]
+        name = lines[0] if lines else ""
+        if not name:
+            return ""
+
     # Remove type-prefix artefacts e.g. "(P):Dr. Name", "(T&P):Name"
     name = re.sub(r'^\([A-Z&]+\)\s*:', '', name).strip()
+    # Standardize honorifics e.g. 'Dr ' -> 'Dr. '
+    name = re.sub(r'^(Dr|Prof|Mr|Ms|Mrs)\s+', r'\1. ', name, flags=re.IGNORECASE)
     # Remove leading dots or commas
     name = name.lstrip('.').lstrip(',').strip()
     # Collapse multiple spaces
     name = re.sub(r'\s+', ' ', name)
     return name
+
+
+def extract_individual_faculty_names(raw: Optional[str]) -> List[str]:
+    """
+    Splits multiline cells and multi-instructor strings (Lead Faculty + TAs)
+    into individual clean normalized faculty names.
+    Handles newlines, commas, semicolons, ampersands, slashes, and 'and'.
+    Filters out noise tokens like 'TOTAL', 'HOURS', 'NIL', '***'.
+    """
+    if not raw:
+        return []
+    raw_str = raw.strip()
+    if not raw_str:
+        return []
+
+    # Split on newlines, commas, semicolons, ampersands, slashes, or 'and'
+    tokens = re.split(r'[\r\n,;&/]+|\band\b|\bwith\b', raw_str, flags=re.IGNORECASE)
+    result: List[str] = []
+    seen: Set[str] = set()
+
+    for t in tokens:
+        # Strip leading numbers or bullets e.g. '1. Dr. X' -> 'Dr. X'
+        t = re.sub(r'^\s*\d+[\.\)\-]\s*', '', t).strip()
+        norm = normalize_faculty_name(t)
+        if not norm or len(norm) < 3:
+            continue
+        up = norm.upper()
+        # Filter non-person tokens and headers
+        if any(up.startswith(k) for k in [
+            'TOTAL', 'HOUR', 'NIL', 'NONE', 'N/A', 'NA', '***', 'OUT SOURCE',
+            'LECTURE', 'TUTORIAL', 'PRACTICAL', 'LAB', 'DEPARTMENT ELECTIVE',
+            'MINOR', 'HONOR'
+        ]):
+            continue
+        # Preserve first casing seen
+        if norm.lower() not in seen:
+            seen.add(norm.lower())
+            result.append(norm)
+
+    return result
 
 
 def normalize_room_code(raw: Optional[str]) -> str:

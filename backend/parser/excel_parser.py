@@ -6,6 +6,7 @@ from typing import List, Dict, Tuple, Optional, Any, Set
 
 from backend.parser.normalizer import (
     normalize_faculty_name,
+    extract_individual_faculty_names,
     normalize_room_code,
     normalize_subject_code,
     normalize_section_name,
@@ -412,7 +413,7 @@ class ExcelTimetableParser:
             if "CLASS TEACHER" in first_val.upper() and len(non_empty) > 1:
                 class_teacher = str(non_empty[1]).strip()
             elif len(non_empty) >= 2 and ("22CS" in first_val or any(k in first_val for k in ["Privacy", "Big Data", "Cloud", "Machine", "Natural", "Agentic"])):
-                f_list = [normalize_faculty_name(f) for f in re.split(r"[,;/&]", str(non_empty[-1])) if f.strip()]
+                f_list = extract_individual_faculty_names(str(non_empty[-1]))
                 faculty_map[sec_title][first_val] = f_list
 
         # 3. Day row scanning
@@ -654,14 +655,8 @@ class ExcelTimetableParser:
         subj_part = parts[0].strip()
         fac_part  = parts[1].strip()
 
-        # CRITICAL-03 / HIGH-04: Normalise every faculty name — strip type prefixes & leading dots
-        raw_fac_names = re.split(r"[,;/&]", fac_part)
-        fac_names = [
-            normalize_faculty_name(f)
-            for f in raw_fac_names
-            if f.strip() and f.strip().lower() not in ("nil", "") and not f.strip()[0].isdigit()
-        ]
-        fac_names = [n for n in fac_names if n]  # remove empty strings after normalisation
+        # CRITICAL-03 / HIGH-04: Normalise every faculty name — split multiline/multi-instructor cells and strip artefacts
+        fac_names = extract_individual_faculty_names(fac_part)
         if not fac_names:
             return
 

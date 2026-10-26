@@ -28,7 +28,7 @@ from parser.excel_parser import ExcelTimetableParser, resolve_v5_path, resolve_v
 from backend.solver.conflict_checker import faculty_identity_key
 from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES, get_section_anchor_room
 from backend.solver.campus_spatial_matrix import _TRANSIT_COST
-from backend.parser.normalizer import SUBJECT_TITLE_TO_CODE
+from backend.parser.normalizer import SUBJECT_TITLE_TO_CODE, extract_individual_faculty_names
 from app.services.constraint_context_service import ConstraintContextService
 from app.core.seed_cache import get_seed_data
 
@@ -243,7 +243,7 @@ class SeedService:
         # SECTION names, not people. Seeding the keys put 45 sections ("II AIML-A",
         # "I MSC(DS)") into the faculty table, so the agent could offer a section as
         # a substitute instructor. The instructors are the nested values.
-        all_faculty_names = {
+        raw_faculty_names = {
             name
             for subject_map in parsed_result.faculty_mappings.values()
             for names in subject_map.values()
@@ -259,14 +259,20 @@ class SeedService:
                     with open(spath, "r", encoding="utf-8") as f:
                         f_data = json.load(f)
                         if isinstance(f_data, dict):
-                            all_faculty_names.update(f_data.keys())
+                            raw_faculty_names.update(f_data.keys())
                         elif isinstance(f_data, list):
                             for fitem in f_data:
                                 fn = fitem.get("name") if isinstance(fitem, dict) else str(fitem)
                                 if fn:
-                                    all_faculty_names.add(fn)
+                                    raw_faculty_names.add(fn)
                 except Exception as ex:
                     print(f"[Auto-Seed Warning] Could not load faculty seed {sname_json}: {ex}")
+
+        # CRITICAL: Always unpack multiline / composite strings into individual normalized faculty
+        all_faculty_names = set()
+        for raw_fn in raw_faculty_names:
+            for ind_fn in extract_individual_faculty_names(raw_fn):
+                all_faculty_names.add(ind_fn)
 
 
         faculty_map = {}
@@ -294,8 +300,8 @@ class SeedService:
             db.add(fac)
             await db.commit()
             await db.refresh(fac)
-            faculty_map[fname] = fac.id
-            faculty_by_identity[faculty_identity_key(fname)] = fac.id
+            faculty_map[fname] = int(fac.id)
+            faculty_by_identity[faculty_identity_key(fname)] = int(fac.id)
 
 
         # 7. Seed All 40 Rooms & Building Blocks
@@ -448,14 +454,14 @@ class SeedService:
             pass
 
         # 8. Seed Default Time Slots (MON-SAT, Periods 1-8 + Breaks)
-        slot_map = {}
+        slot_map: Dict[Tuple[str, int], int] = {}
         res_ts = await db.execute(select(TimeSlot))
         existing_slots = res_ts.scalars().all()
 
         if existing_slots:
             for ts in existing_slots:
                 if ts.period is not None:
-                    slot_map[(ts.day, ts.period)] = ts.id
+                    slot_map[(str(ts.day), int(ts.period))] = int(ts.id)
         else:
             days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
             times = [
@@ -484,7 +490,7 @@ class SeedService:
                     await db.commit()
                     await db.refresh(ts)
                     if p is not None:
-                        slot_map[(d, p)] = ts.id
+                        slot_map[(d, p)] = int(ts.id)
 
 
         # 9. Seed Subjects & Section Curriculum Mappings (from parsed V7)
@@ -512,7 +518,7 @@ class SeedService:
             db.add(sub)
             await db.commit()
             await db.refresh(sub)
-            subject_map[code] = sub.id
+            subject_map[code] = int(sub.id)
 
         # Seed SectionSubject mappings per section
         for sname, sec_slots in parsed_result.sections.items():
@@ -765,7 +771,7 @@ class SeedService:
             )
             db.add(sec)
             await db.flush()
-            section_map[sname] = sec.id
+            section_map[sname] = int(sec.id)
 
         # 2. Seed All 40 Rooms
         room_map: Dict[str, int] = {}
@@ -839,7 +845,7 @@ class SeedService:
             )
             db.add(room)
             await db.flush()
-            room_map[rcode] = room.id
+            room_map[rcode] = int(room.id)
 
         # Link Section.anchor_room_id
         for sname, sec_id in section_map.items():
@@ -879,10 +885,10 @@ class SeedService:
             )
             db.add(fac)
             await db.flush()
-            faculty_map[clean_fname] = fac.id
-            faculty_map[raw_fname] = fac.id
-            faculty_by_identity[faculty_identity_key(clean_fname)] = fac.id
-            faculty_by_identity[faculty_identity_key(raw_fname)] = fac.id
+            faculty_map[clean_fname] = int(fac.id)
+            faculty_map[raw_fname] = int(fac.id)
+            faculty_by_identity[faculty_identity_key(clean_fname)] = int(fac.id)
+            faculty_by_identity[faculty_identity_key(raw_fname)] = int(fac.id)
 
         # 4. Seed Subjects
         subject_map: Dict[str, int] = {}
@@ -903,7 +909,7 @@ class SeedService:
             )
             db.add(sub)
             await db.flush()
-            subject_map[code] = sub.id
+            subject_map[code] = int(sub.id)
 
         # 5. Combined Cohorts
         for d in OFFICIAL_COMBINED_COHORT_DIRECTIVES:
@@ -970,7 +976,7 @@ class SeedService:
         if existing_slots:
             for ts in existing_slots:
                 if ts.period is not None:
-                    slot_map[(ts.day, ts.period)] = ts.id
+                    slot_map[(str(ts.day), int(ts.period))] = int(ts.id)
         else:
             days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
             times = [
@@ -998,7 +1004,7 @@ class SeedService:
                     db.add(ts)
                     await db.flush()
                     if p is not None:
-                        slot_map[(d, p)] = ts.id
+                        slot_map[(d, p)] = int(ts.id)
 
         # 9. Timetable Version V5
         tv5 = TimetableVersion(

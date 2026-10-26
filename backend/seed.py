@@ -1,6 +1,7 @@
 import os
 import json
 from parser.excel_parser import ExcelTimetableParser, resolve_v5_path
+from parser.normalizer import extract_individual_faculty_names
 from solver.conflict_checker import ConflictChecker
 
 IGNORED_ROOM_CODES = {
@@ -58,8 +59,9 @@ def build_and_save_seed():
     for sec_map in parsed.faculty_mappings.values():
         for fac_list in sec_map.values():
             for f in fac_list:
-                if f.strip():
-                    fac_set.add(f.strip())
+                if f and f.strip():
+                    for ind_f in extract_individual_faculty_names(f):
+                        fac_set.add(ind_f)
 
     faculty_list = [
         {
