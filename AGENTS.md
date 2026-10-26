@@ -30,6 +30,7 @@ The agent environment possesses an extensive suite of specialized **Skills**. Wh
 | Skill Name | Primary Domain | When and How the Agent MUST Use It |
 |---|---|---|
 | **`ui-ux-pro-max`** | UI/UX Design & Styling | **MANDATORY before creating or editing ANY `.tsx`, `.css`, or component.** Run at least 3 queries: `style`, `ux`, and `chart` / `nextjs`. |
+| **`apple-design`** | Apple HIG UI/UX Design & Craft | Review, critique, and elevate UI/UX against Apple's Human Interface Guidelines (123 HIG pages). Use for craft review, Liquid Glass/glassmorphism, typography, spatial layout, and WCAG/HIG accessibility. |
 | **`awesome-design-md`** | Enterprise Design Systems | Use when designing modern web pages, components, dashboards, or modals in the visual style of world-class SaaS (Stripe, Linear, Supabase, Vercel). |
 | **`autoplan`** | Automated Comprehensive Plan Review | Run before executing major refactors or multi-file architectural changes. Sequentially triggers CEO, Design, Eng, and DX reviews with auto-decisions. |
 | **`plan-ceo-review`** | Strategic & Product Review | Invoke when making product decisions, prioritizing features, or aligning with executive stakeholder goals (HoD, Dean, Timetable Committee). |
@@ -56,7 +57,7 @@ The agent environment possesses an extensive suite of specialized **Skills**. Wh
 
 ### 1.2 Mandatory AI Skill Invocation Rules
 1. **Never guess an algorithm or library behavior**: If uncertain about OR-Tools, ModernBERT, PostgreSQL locking, or Celery configurations, invoke `deep-research-verification` or perform targeted web search.
-2. **Never write UI code in a vacuum**: Any frontend task modifying `.tsx` or `.css` must consult `ui-ux-pro-max` and `awesome-design-md` first.
+2. **Never write UI code in a vacuum**: Any frontend task modifying `.tsx` or `.css` must consult `ui-ux-pro-max`, `apple-design`, and `awesome-design-md` first.
 3. **Never push code without testing**: Run `pytest` and `npm run type-check` before declaring any task complete. Use `investigate` immediately if tests fail.
 4. **Never skip architectural validation**: Before altering database models or solver constraints, invoke `plan-eng-review` or document an Architecture Decision Record (ADR).
 

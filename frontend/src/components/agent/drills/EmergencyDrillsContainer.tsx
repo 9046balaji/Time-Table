@@ -247,141 +247,113 @@ export function EmergencyDrillsContainer({
         </div>
       </div>
 
-      {/* ── SUB-SECTION NAVIGATION BAR (Sleek Segmented Tabs) ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-1.5 bg-slate-100/90 dark:bg-slate-800/80 rounded-2xl border border-slate-200/90 dark:border-slate-800">
+      {/* ── Apple HIG Segmented Control Sub-Navigation ── */}
+      <nav
+        role="tablist"
+        aria-label="Emergency drill sub-sections"
+        className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 p-1.5 bg-slate-200/60 dark:bg-slate-800/60 backdrop-blur-md rounded-2xl border border-slate-300/40 dark:border-slate-700/50 shadow-2xs"
+      >
         <div className="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setSubTab('venues')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              subTab === 'venues'
-                ? 'bg-rose-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5" />
-            <span>1. Venues &amp; Infrastructure</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('faculty')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              subTab === 'faculty'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <UserX className="w-3.5 h-3.5" />
-            <span>2. Faculty Leave</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('policy')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              subTab === 'policy'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <Sunrise className="w-3.5 h-3.5" />
-            <span>3. Diurnal &amp; Policy</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('results')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer relative ${
-              subTab === 'results'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>4. Results &amp; Resolution Hub</span>
-            {hasActiveResults && (
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse ml-0.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('telemetry')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              subTab === 'telemetry'
-                ? 'bg-purple-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/60'
-            }`}
-          >
-            <Radio className="w-3.5 h-3.5" />
-            <span>5. Live Telemetry</span>
-          </button>
+          {[
+            { id: 'venues', label: '1. Venues & Infrastructure', Icon: Building2, color: 'text-rose-600 dark:text-rose-400' },
+            { id: 'faculty', label: '2. Faculty Leave', Icon: UserX, color: 'text-amber-600 dark:text-amber-400' },
+            { id: 'policy', label: '3. Diurnal & Policy', Icon: Sunrise, color: 'text-emerald-600 dark:text-emerald-400' },
+            { id: 'results', label: '4. Resolution Hub', Icon: BarChart3, color: 'text-indigo-600 dark:text-indigo-400' },
+            { id: 'telemetry', label: '5. Live Telemetry', Icon: Radio, color: 'text-purple-600 dark:text-purple-400' },
+          ].map(({ id, label, Icon, color }) => {
+            const isSelected = subTab === id;
+            return (
+              <button
+                key={id}
+                id={`drill-tab-${id}`}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                aria-controls={`drill-panel-${id}`}
+                tabIndex={isSelected ? 0 : -1}
+                onClick={() => setSubTab(id as any)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer relative ${
+                  isSelected
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold ring-1 ring-slate-900/5 dark:ring-white/10'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-slate-700/40'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 ${isSelected ? color : 'text-slate-500'}`} />
+                <span>{label}</span>
+                {id === 'results' && hasActiveResults && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-0.5" />
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {hasActiveResults && (
-          <div className="flex items-center gap-2 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Solution Ready ({repairedEntries.length} Slots Moved)</span>
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-emerald-50/90 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300 shadow-2xs">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>Repair Ready ({repairedEntries.length} Slots Relocated)</span>
           </div>
         )}
+      </nav>
+
+      {/* ── SUB-PANEL CONTAINER ── */}
+      <div id={`drill-panel-${subTab}`} role="tabpanel" aria-labelledby={`drill-tab-${subTab}`}>
+        {/* SUB-PANEL 1: Venues & Computing Infrastructure */}
+        {subTab === 'venues' && (
+          <VenueIncidentPanel
+            rooms={roomEntities}
+            selectedClassroom={selectedClassroom}
+            setSelectedClassroom={setSelectedClassroom}
+            selectedGpuLab={selectedGpuLab}
+            setSelectedGpuLab={setSelectedGpuLab}
+            onTriggerScenario={handleTrigger}
+            loading={loading}
+            activeScenarioId={activeScenarioId}
+          />
+        )}
+
+        {/* SUB-PANEL 2: Faculty Leave & Staff Contingency */}
+        {subTab === 'faculty' && (
+          <FacultyIncidentPanel
+            facultyList={facultyEntities}
+            selectedFacultyName={selectedFacultyName}
+            setSelectedFacultyName={setSelectedFacultyName}
+            onTriggerScenario={handleTrigger}
+            loading={loading}
+            activeScenarioId={activeScenarioId}
+            onNavigateToSubstituteTab={onNavigateToSubstituteTab}
+          />
+        )}
+
+        {/* SUB-PANEL 3: Pedagogical & Diurnal Policy Drills */}
+        {subTab === 'policy' && (
+          <PedagogicalIncidentPanel
+            sections={sectionEntities}
+            selectedCohort={selectedCohort}
+            setSelectedCohort={setSelectedCohort}
+            onTriggerScenario={handleTrigger}
+            loading={loading}
+            activeScenarioId={activeScenarioId}
+          />
+        )}
+
+        {/* SUB-PANEL 4: Results & Resolution Hub */}
+        {subTab === 'results' && (
+          <DrillResolutionHub
+            originalEntries={originalEntries}
+            repairedEntries={repairedEntries}
+            repairMetrics={repairMetrics}
+            onApproveRepair={onApproveRepair}
+            onRollback={onRollback}
+            loading={loading}
+          />
+        )}
+
+        {/* SUB-PANEL 5: Live Telemetry Stream & Engine Logs */}
+        {subTab === 'telemetry' && (
+          <DrillTelemetryFeed events={events} session={session} />
+        )}
       </div>
-
-      {/* ── SUB-PANEL 1: Venues & Computing Infrastructure ── */}
-      {subTab === 'venues' && (
-        <VenueIncidentPanel
-          rooms={roomEntities}
-          selectedClassroom={selectedClassroom}
-          setSelectedClassroom={setSelectedClassroom}
-          selectedGpuLab={selectedGpuLab}
-          setSelectedGpuLab={setSelectedGpuLab}
-          onTriggerScenario={handleTrigger}
-          loading={loading}
-          activeScenarioId={activeScenarioId}
-        />
-      )}
-
-      {/* ── SUB-PANEL 2: Faculty Leave & Staff Contingency ── */}
-      {subTab === 'faculty' && (
-        <FacultyIncidentPanel
-          facultyList={facultyEntities}
-          selectedFacultyName={selectedFacultyName}
-          setSelectedFacultyName={setSelectedFacultyName}
-          onTriggerScenario={handleTrigger}
-          loading={loading}
-          activeScenarioId={activeScenarioId}
-          onNavigateToSubstituteTab={onNavigateToSubstituteTab}
-        />
-      )}
-
-      {/* ── SUB-PANEL 3: Pedagogical & Diurnal Policy Drills ── */}
-      {subTab === 'policy' && (
-        <PedagogicalIncidentPanel
-          sections={sectionEntities}
-          selectedCohort={selectedCohort}
-          setSelectedCohort={setSelectedCohort}
-          onTriggerScenario={handleTrigger}
-          loading={loading}
-          activeScenarioId={activeScenarioId}
-        />
-      )}
-
-      {/* ── SUB-PANEL 4: Results & Resolution Hub ── */}
-      {subTab === 'results' && (
-        <DrillResolutionHub
-          originalEntries={originalEntries}
-          repairedEntries={repairedEntries}
-          repairMetrics={repairMetrics}
-          onApproveRepair={onApproveRepair}
-          onRollback={onRollback}
-          loading={loading}
-        />
-      )}
-
-      {/* ── SUB-PANEL 5: Live Telemetry Stream & Engine Logs ── */}
-      {subTab === 'telemetry' && (
-        <DrillTelemetryFeed events={events} session={session} />
-      )}
     </div>
   );
 }

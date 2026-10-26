@@ -284,15 +284,20 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
                 Live ACSE Academic Metadata
               </span>
             </div>
-            {/* Toggle inspect cards */}
-            <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Apple HIG Segmented Action Group for Metadata Inspection */}
+            <div
+              role="group"
+              aria-label="Academic metadata inspection drawers"
+              className="inline-flex p-1 rounded-xl bg-purple-100/70 dark:bg-slate-800 border border-purple-200/80 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
+            >
               <button
                 type="button"
+                aria-pressed={inspectTab === 'SECTIONS'}
                 onClick={() => setInspectTab(inspectTab === 'SECTIONS' ? 'NONE' : 'SECTIONS')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
                   inspectTab === 'SECTIONS'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                 }`}
               >
                 <Users className="w-3.5 h-3.5 text-purple-500" />
@@ -300,11 +305,12 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
               </button>
               <button
                 type="button"
+                aria-pressed={inspectTab === 'SUBJECTS'}
                 onClick={() => setInspectTab(inspectTab === 'SUBJECTS' ? 'NONE' : 'SUBJECTS')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
                   inspectTab === 'SUBJECTS'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                 }`}
               >
                 <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
@@ -312,11 +318,12 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
               </button>
               <button
                 type="button"
+                aria-pressed={inspectTab === 'FACULTY'}
                 onClick={() => setInspectTab(inspectTab === 'FACULTY' ? 'NONE' : 'FACULTY')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
                   inspectTab === 'FACULTY'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                 }`}
               >
                 <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
@@ -324,11 +331,12 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
               </button>
               <button
                 type="button"
+                aria-pressed={inspectTab === 'HALLS'}
                 onClick={() => setInspectTab(inspectTab === 'HALLS' ? 'NONE' : 'HALLS')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 ${
                   inspectTab === 'HALLS'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                 }`}
               >
                 <Building className="w-3.5 h-3.5 text-amber-500" />
@@ -431,15 +439,19 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
 
       {/* Control Form & Cohort Targeter */}
       <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 space-y-4">
-        {/* Cohort Preset Selector */}
+        {/* Apple HIG Segmented Control for Cohort Preset */}
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
             <span>Target Student Cohort</span>
-            <span className="text-[11px] text-purple-600 dark:text-purple-400 font-bold">
+            <span className="text-xs text-purple-600 dark:text-purple-400 font-bold">
               {selectedSections.length === 0 ? 'All 44 ACSE Sections' : `${selectedSections.length} Sections Selected`}
             </span>
           </label>
-          <div className="flex flex-wrap gap-2">
+          <div
+            role="radiogroup"
+            aria-label="Target student cohort preset"
+            className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
+          >
             {[
               { id: 'ALL', label: 'All Sections (44 Sections)' },
               { id: 'YEAR_2', label: '2nd Year Cohort' },
@@ -449,11 +461,13 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
               <button
                 key={p.id}
                 type="button"
+                role="radio"
+                aria-checked={selectedCohortPreset === p.id}
                 onClick={() => setSelectedCohortPreset(p.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
                   selectedCohortPreset === p.id
-                    ? 'bg-purple-600 text-white shadow-xs ring-2 ring-purple-400/30'
-                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-purple-300'
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {p.label}
@@ -572,38 +586,48 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
             </div>
           </div>
 
-          {/* VIEW MODE SWITCHER TABS */}
+          {/* Apple HIG Segmented Control for Result View Mode */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div
+              role="tablist"
+              aria-label="Exam timetable view options"
+              className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={resultViewMode === 'MASTER'}
                 onClick={() => setResultViewMode('MASTER')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
                   resultViewMode === 'MASTER'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Master Schedule Table
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={resultViewMode === 'BY_SECTION'}
                 onClick={() => setResultViewMode('BY_SECTION')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
                   resultViewMode === 'BY_SECTION'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Section Timetable View
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={resultViewMode === 'BY_FACULTY'}
                 onClick={() => setResultViewMode('BY_FACULTY')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
                   resultViewMode === 'BY_FACULTY'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Teacher Invigilation Roster
@@ -637,19 +661,26 @@ export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId
                   />
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800 text-[11px]">
+                  {/* Apple HIG Segmented Control for Session Filter */}
+                  <div
+                    role="radiogroup"
+                    aria-label="Filter by exam session"
+                    className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                  >
                     {(['ALL', 'MORNING', 'AFTERNOON'] as const).map((s) => (
                       <button
                         key={s}
                         type="button"
+                        role="radio"
+                        aria-checked={sessionFilter === s}
                         onClick={() => {
                           setSessionFilter(s);
                           setPage(1);
                         }}
-                        className={`px-2.5 py-1 rounded font-bold transition-all cursor-pointer ${
+                        className={`px-3 py-1 rounded-lg font-bold text-xs transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
                           sessionFilter === s
-                            ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-400 shadow-2xs'
-                            : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                            ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-400 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         {s}

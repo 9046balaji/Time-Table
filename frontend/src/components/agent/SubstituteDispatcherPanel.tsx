@@ -397,20 +397,22 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-3">
-        <div className="p-2.5 bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 rounded-lg">
-          <UserCheck className="w-6 h-6" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            Substitute Faculty Dispatcher
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-              Live Database Active
-            </span>
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Select an absent teacher to instantly view their scheduled teaching classes, inspect qualified replacement candidates, and dispatch WhatsApp substitution requests.
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 rounded-xl shadow-2xs">
+            <UserCheck className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              Substitute Faculty Dispatcher
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                Live Database Active
+              </span>
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+              Select an absent instructor to view scheduled teaching classes, inspect qualified replacement candidates, and dispatch WhatsApp substitution requests.
+            </p>
+          </div>
         </div>
       </div>
 
@@ -695,33 +697,47 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
 
               {/* Filters & Sort Controls */}
               <div className="flex items-center gap-2 flex-wrap">
-                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs">
+                {/* Apple HIG Segmented Control for Candidate Filter */}
+                <div
+                  role="radiogroup"
+                  aria-label="Filter substitute candidates"
+                  className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                >
                   <button
+                    type="button"
+                    role="radio"
+                    aria-checked={candidateFilter === 'ALL'}
                     onClick={() => { setCandidateFilter('ALL'); setCandidatePage(1); }}
-                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 ${
                       candidateFilter === 'ALL'
-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     All ({candidatesData.candidates?.length || 0})
                   </button>
                   <button
+                    type="button"
+                    role="radio"
+                    aria-checked={candidateFilter === 'RECOMMENDED'}
                     onClick={() => { setCandidateFilter('RECOMMENDED'); setCandidatePage(1); }}
-                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
                       candidateFilter === 'RECOMMENDED'
-                        ? 'bg-emerald-600 text-white shadow-2xs'
-                        : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-900'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300'
                     }`}
                   >
                     ★ Best Match
                   </button>
                   <button
+                    type="button"
+                    role="radio"
+                    aria-checked={candidateFilter === 'ELIGIBLE'}
                     onClick={() => { setCandidateFilter('ELIGIBLE'); setCandidatePage(1); }}
-                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 ${
                       candidateFilter === 'ELIGIBLE'
-                        ? 'bg-blue-600 text-white shadow-2xs'
-                        : 'text-blue-700 dark:text-blue-400 hover:text-blue-900'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-blue-700 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300'
                     }`}
                   >
                     Available
@@ -729,9 +745,10 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                 </div>
 
                 <select
+                  aria-label="Sort candidates"
                   value={candidateSortBy}
                   onChange={(e) => setCandidateSortBy(e.target.value as any)}
-                  className="px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg focus:outline-none cursor-pointer"
+                  className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer shadow-2xs"
                 >
                   <option value="MATCH">Sort: Recommended First</option>
                   <option value="NAME">Sort: Name A–Z</option>

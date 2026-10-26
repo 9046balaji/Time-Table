@@ -97,10 +97,15 @@ export function FacultyIncidentPanel({
       <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Left: Absence Scope */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5 shrink-0">
             <Clock className="w-3.5 h-3.5 text-amber-500" /> Absence Scope:
           </span>
-          <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+          {/* Apple HIG Segmented Control for Absence Scope */}
+          <div
+            role="radiogroup"
+            aria-label="Absence scope"
+            className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
+          >
             {(
               [
                 { id: 'IMMEDIATE', label: '1 Period (Next Class)' },
@@ -112,10 +117,12 @@ export function FacultyIncidentPanel({
               <button
                 key={id}
                 type="button"
+                role="radio"
+                aria-checked={scope === id}
                 onClick={() => setScope(id)}
-                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 ${
                   scope === id
-                    ? 'bg-amber-600 text-white shadow-2xs'
+                    ? 'bg-amber-600 text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -128,13 +135,14 @@ export function FacultyIncidentPanel({
         {/* Right: Strategy, Reason & WhatsApp Dispatch */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">
               Contingency Strategy:
             </span>
             <select
+              aria-label="Contingency strategy"
               value={strategy}
               onChange={(e) => setStrategy(e.target.value as any)}
-              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-3 py-1.5 outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer shadow-2xs"
             >
               <option value="AUTO_SUBSTITUTE">Autonomous Substitute (AICTE Workload Fit)</option>
               <option value="AMALGAMATE">Cohort Amalgamation (Merge Parallel Classes)</option>
@@ -156,10 +164,10 @@ export function FacultyIncidentPanel({
             <button
               type="button"
               onClick={onNavigateToSubstituteTab}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer ml-1"
+              className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer ml-1"
             >
               <span>Dedicated Dispatcher</span>
-              <ArrowRight className="w-3 h-3" />
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -181,17 +189,23 @@ export function FacultyIncidentPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
-              <span className="text-[10px] font-bold text-slate-400 px-1.5">Cadre:</span>
+            {/* Apple HIG Segmented Control for Cadre */}
+            <div
+              role="radiogroup"
+              aria-label="Filter faculty by cadre"
+              className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold gap-1"
+            >
               {(['ALL', 'PROF', 'ASSOC', 'ASST'] as const).map((c) => (
                 <button
                   key={c}
                   type="button"
+                  role="radio"
+                  aria-checked={cadreFilter === c}
                   onClick={() => setCadreFilter(c)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 ${
                     cadreFilter === c
-                      ? 'bg-amber-600 text-white'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {c === 'ALL' ? 'All Cadres' : c === 'PROF' ? 'Professors' : c === 'ASSOC' ? 'Associate' : 'Assistant'}

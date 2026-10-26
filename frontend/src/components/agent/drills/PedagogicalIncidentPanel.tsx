@@ -140,17 +140,23 @@ export function PedagogicalIncidentPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
-              <span className="text-[10px] font-bold text-slate-400 px-1.5">Year:</span>
+            {/* Apple HIG Segmented Control for Academic Year */}
+            <div
+              role="radiogroup"
+              aria-label="Filter sections by academic cohort year"
+              className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold gap-1"
+            >
               {(['ALL', 'II', 'III', 'IV'] as const).map((y) => (
                 <button
                   key={y}
                   type="button"
+                  role="radio"
+                  aria-checked={yearFilter === y}
                   onClick={() => setYearFilter(y)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
                     yearFilter === y
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {y === 'ALL' ? 'All (44)' : `Year ${y}`}

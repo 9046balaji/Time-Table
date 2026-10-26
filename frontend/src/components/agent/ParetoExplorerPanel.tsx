@@ -107,56 +107,56 @@ export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?
 
       {paretoData && (
         <div className="space-y-6">
-          {/* Sub-Objective Scores */}
+          {/* Apple HIG Sub-Objective Metric Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Teacher Workload Balance</span>
-              <div className="flex items-baseline justify-between mt-1">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Teacher Workload Balance</span>
+              <div className="flex items-baseline justify-between mt-1.5">
                 <span className="text-2xl font-black text-blue-600 dark:text-blue-400">
                   {paretoData.objectives.faculty_fatigue_score}
                 </span>
-                <span className="text-xs text-slate-400">/ 100</span>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 {paretoData.objectives.raw_metrics.heavy_faculty_days} days with 5+ classes
               </p>
             </div>
 
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Continuous Student Schedule</span>
-              <div className="flex items-baseline justify-between mt-1">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Continuous Student Schedule</span>
+              <div className="flex items-baseline justify-between mt-1.5">
                 <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
                   {paretoData.objectives.student_gap_score}
                 </span>
-                <span className="text-xs text-slate-400">/ 100</span>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 {paretoData.objectives.raw_metrics.isolated_student_gaps} isolated 1-hour empty gaps
               </p>
             </div>
 
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Campus Walking Distance</span>
-              <div className="flex items-baseline justify-between mt-1">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Campus Walking Distance</span>
+              <div className="flex items-baseline justify-between mt-1.5">
                 <span className="text-2xl font-black text-purple-600 dark:text-purple-400">
                   {paretoData.objectives.campus_transit_score}
                 </span>
-                <span className="text-xs text-slate-400">/ 100</span>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 {paretoData.objectives.raw_metrics.cross_block_sprints} building-to-building transitions
               </p>
             </div>
 
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span className="text-xs text-slate-500 font-semibold">Afternoon Class Distribution</span>
-              <div className="flex items-baseline justify-between mt-1">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Afternoon Class Distribution</span>
+              <div className="flex items-baseline justify-between mt-1.5">
                 <span className="text-2xl font-black text-amber-600 dark:text-amber-400">
                   {paretoData.objectives.afternoon_load_score}
                 </span>
-                <span className="text-xs text-slate-400">/ 100</span>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 {paretoData.objectives.raw_metrics.late_afternoon_pct}% of classes in late periods
               </p>
             </div>
@@ -172,42 +172,55 @@ export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?
                   placeholder="Filter profiles..."
                   value={profileSearch}
                   onChange={(e) => setProfileSearch(e.target.value)}
-                  className="px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-1 focus:ring-amber-500 w-36"
+                  className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500 w-40"
                 />
                 <select
                   aria-label="Sort optimization profiles"
                   value={profileSort}
                   onChange={(e) => setProfileSort(e.target.value as any)}
-                  className="px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-1 focus:ring-amber-500 cursor-pointer"
+                  className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer"
                 >
-                  <option value="SCORE_DESC">Score (High &rarr; Low)</option>
-                  <option value="SCORE_ASC">Score (Low &rarr; High)</option>
-                  <option value="NAME_ASC">Name (A &rarr; Z)</option>
+                  <option value="SCORE_DESC">Score: High &rarr; Low</option>
+                  <option value="SCORE_ASC">Score: Low &rarr; High</option>
+                  <option value="NAME_ASC">Name: A &rarr; Z</option>
                 </select>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div
+              role="radiogroup"
+              aria-label="Optimization priority profiles"
+              className="grid grid-cols-1 md:grid-cols-2 gap-4"
+            >
               {filteredAndSortedProfiles.map(([pKey, pVal]: any) => (
                 <div
                   key={pKey}
+                  role="radio"
+                  aria-checked={selectedProfile === pKey}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      setSelectedProfile(pKey);
+                    }
+                  }}
                   onClick={() => setSelectedProfile(pKey)}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                  className={`p-4 rounded-xl border cursor-pointer transition-all focus:outline-none focus:ring-2 focus:ring-amber-500 ${
                     selectedProfile === pKey
-                      ? 'border-amber-500 bg-amber-50/40 dark:bg-amber-950/20 shadow-sm ring-1 ring-amber-500'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20 hover:border-slate-300'
+                      ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/25 shadow-xs ring-1 ring-amber-500'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Award className="w-4 h-4 text-amber-600" />
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                      <Award className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                       {pVal.name}
                     </h4>
-                    <span className="text-xs font-black px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                    <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                       Score: {pVal.composite_score}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">{pVal.description}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mb-3">{pVal.description}</p>
                   <div className="w-full bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
                     <div
                       className="bg-amber-500 h-full rounded-full transition-all duration-500"
@@ -217,20 +230,20 @@ export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?
                 </div>
               ))}
               {filteredAndSortedProfiles.length === 0 && (
-                <div className="col-span-full py-6 text-center text-xs text-slate-400">
+                <div className="col-span-full py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                   No optimization profiles match &ldquo;{profileSearch}&rdquo;
                 </div>
               )}
             </div>
 
             {onApplyProfile && (
-              <div className="mt-5 p-4 rounded-xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="mt-5 p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 backdrop-blur-sm shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-amber-600" />
+                    <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                     Selected Priority: {paretoData.profile_scores[selectedProfile]?.name || selectedProfile}
                   </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                     {paretoData.profile_scores[selectedProfile]?.description}
                   </p>
                 </div>
@@ -240,7 +253,7 @@ export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?
                     const prof = paretoData.profile_scores[selectedProfile];
                     onApplyProfile(selectedProfile, prof?.name || selectedProfile);
                   }}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-amber-500"
                 >
                   <Zap className="w-3.5 h-3.5" />
                   Apply Priority to Timetable Generator &rarr;

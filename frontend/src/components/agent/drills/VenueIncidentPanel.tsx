@@ -103,10 +103,15 @@ export function VenueIncidentPanel({
       <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Left: Disruption Scope */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5 shrink-0">
             <Clock className="w-3.5 h-3.5 text-rose-500" /> Disruption Scope:
           </span>
-          <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+          {/* Apple HIG Segmented Control for Scope */}
+          <div
+            role="radiogroup"
+            aria-label="Disruption scope"
+            className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
+          >
             {(
               [
                 { id: 'IMMEDIATE', label: '1 Period (Next 50m)' },
@@ -118,10 +123,12 @@ export function VenueIncidentPanel({
               <button
                 key={id}
                 type="button"
+                role="radio"
+                aria-checked={scope === id}
                 onClick={() => setScope(id)}
-                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-500 ${
                   scope === id
-                    ? 'bg-rose-600 text-white shadow-2xs'
+                    ? 'bg-rose-600 text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -134,13 +141,14 @@ export function VenueIncidentPanel({
         {/* Right: Optimization Policy & IoT Notice Toggle */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">
               Relocation Policy:
             </span>
             <select
+              aria-label="Relocation policy"
               value={policy}
               onChange={(e) => setPolicy(e.target.value as any)}
-              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-3 py-1.5 outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer shadow-2xs"
             >
               <option value="BLOCK_LOCALITY">Block Locality First (Zero Inter-Building Transit)</option>
               <option value="CAPACITY_MATCH">Strict Seat Fit First (Capacity &ge; Enrollment)</option>
@@ -178,17 +186,23 @@ export function VenueIncidentPanel({
 
           {/* Filters: Block & Type */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
-              <span className="text-[10px] font-bold text-slate-400 px-1.5">Block:</span>
+            {/* Apple HIG Segmented Control for Block */}
+            <div
+              role="radiogroup"
+              aria-label="Filter by campus block"
+              className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold gap-1"
+            >
               {(['ALL', 'NB', 'AF'] as const).map((b) => (
                 <button
                   key={b}
                   type="button"
+                  role="radio"
+                  aria-checked={buildingFilter === b}
                   onClick={() => setBuildingFilter(b)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-500 ${
                     buildingFilter === b
-                      ? 'bg-rose-600 text-white'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {b === 'ALL' ? 'All (39)' : b === 'NB' ? 'New Block (24)' : 'Applied Fac (15)'}
@@ -196,17 +210,23 @@ export function VenueIncidentPanel({
               ))}
             </div>
 
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
-              <span className="text-[10px] font-bold text-slate-400 px-1.5">Type:</span>
+            {/* Apple HIG Segmented Control for Type */}
+            <div
+              role="radiogroup"
+              aria-label="Filter by venue type"
+              className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold gap-1"
+            >
               {(['ALL', 'CLASSROOM', 'LAB', 'GPU'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
+                  role="radio"
+                  aria-checked={typeFilter === t}
                   onClick={() => setTypeFilter(t)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
                     typeFilter === t
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {t === 'ALL' ? 'All Types' : t === 'CLASSROOM' ? 'Classrooms' : t === 'LAB' ? 'Labs' : 'GPU Clusters'}
