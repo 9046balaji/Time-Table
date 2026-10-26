@@ -1164,6 +1164,21 @@ async def send_test_whatsapp_message(payload: Dict[str, Any]):
         "Your mobile device is successfully paired and ready to receive emergency substitute requests!"
     )
     if isinstance(gw, WAHAWhatsAppAdapter):
+        # Check if WAHA session is connected before attempting outbound dispatch
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                status_res = await client.get(f"{gw.base_url}/api/sessions/{gw.session_name}")
+                if status_res.status_code == 200:
+                    sess_data = status_res.json()
+                    status = sess_data.get("status")
+                    if status != "WORKING":
+                        return {
+                            "status": "NOT_CONNECTED",
+                            "message": f"WhatsApp session is in '{status}' state. Please scan the QR code in Settings first.",
+                            "session_status": status
+                        }
+        except Exception:
+            pass
         res = await gw.send_message(to_phone=to_phone, text=test_text)
     else:
         res = await gw.send_substitute_request(

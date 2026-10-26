@@ -316,7 +316,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         await self._rate_limit_guard()
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=5.0) as client:
                 res = await client.post(f"{self.base_url}/api/sendText", json=payload)
                 if res.status_code in (200, 201):
                     data = res.json()
@@ -330,6 +330,9 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                 else:
                     logger.error(f"[WAHA] HTTP {res.status_code} Error: {res.text}. Falling back to simulation.")
                     return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
+        except httpx.TimeoutException:
+            logger.warning(f"[WAHA] Outbound message timed out (session may not be paired). Falling back to simulation.")
+            return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
         except Exception as ex:
             logger.warning(f"[WAHA] Connection failed to {self.base_url}: {ex}. Falling back to simulation.")
             return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
