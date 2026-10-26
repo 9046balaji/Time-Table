@@ -6,6 +6,8 @@ from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 import httpx
+import base64
+import mimetypes
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,17 @@ class NotificationGatewayPort(ABC):
         slot_info: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Sends an acknowledgement of request decline."""
+        pass
+
+    @abstractmethod
+    async def send_document(
+        self,
+        to_phone: str,
+        file_bytes: bytes,
+        filename: str,
+        caption: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Dispatches a document (PDF, XLSX) attachment to the recipient."""
         pass
 
 
@@ -145,6 +158,26 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
         }
         self.dispatched_messages.append(record)
         logger.info(f"[ConsoleNotificationAdapter] Rejection ack dispatched to {faculty_name} ({to_phone})")
+        return record
+
+    async def send_document(
+        self,
+        to_phone: str,
+        file_bytes: bytes,
+        filename: str,
+        caption: Optional[str] = None
+    ) -> Dict[str, Any]:
+        record = {
+            "type": "DOCUMENT",
+            "to_phone": to_phone,
+            "filename": filename,
+            "file_size": len(file_bytes),
+            "caption": caption,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "status": "DISPATCHED_SIMULATED"
+        }
+        self.dispatched_messages.append(record)
+        logger.info(f"[ConsoleNotificationAdapter] Document {filename} dispatched to {to_phone}")
         return record
 
 
@@ -262,6 +295,15 @@ class TwilioWhatsAppAdapter(NotificationGatewayPort):
             "status": "QUEUED"
         }
 
+    async def send_document(
+        self,
+        to_phone: str,
+        file_bytes: bytes,
+        filename: str,
+        caption: Optional[str] = None
+    ) -> Dict[str, Any]:
+        return await self._fallback_adapter.send_document(to_phone, file_bytes, filename, caption)
+
 
 class WAHAWhatsAppAdapter(NotificationGatewayPort):
     """
@@ -337,6 +379,67 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         except Exception as ex:
             logger.warning(f"[WAHA] Connection failed to {self.base_url}: {ex}. Falling back to simulation.")
             return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
+
+    async def send_document(
+        self,
+        to_phone: str,
+        file_bytes: bytes,
+        filename: str,
+        caption: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Dispatches a document (PDF, Excel, Images, CSV, etc.) attachment via WAHA REST API (/api/sendFile)."""
+        chat_id = self.format_chat_id(to_phone)
+        b64 = base64.b64encode(file_bytes).decode("utf-8")
+        
+        # MIME mapping with standard office and image formats
+        mime_overrides = {
+            ".pdf": "application/pdf",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ".xls": "application/vnd.ms-excel",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".csv": "text/csv",
+            ".txt": "text/plain",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".doc": "application/msword",
+        }
+        ext = os.path.splitext(filename)[1].lower()
+        mimetype = mime_overrides.get(ext) or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+
+        payload = {
+            "session": self.session_name,
+            "chatId": chat_id,
+            "file": {
+                "mimetype": mimetype,
+                "filename": filename,
+                "data": b64  # Clean Base64 string without data URI prefix (expected by WAHA/Baileys)
+            },
+            "caption": caption or ""
+        }
+        await self._rate_limit_guard()
+
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                res = await client.post(f"{self.base_url}/api/sendFile", json=payload)
+                if res.status_code in (200, 201):
+                    data = res.json()
+                    msg_id = data.get("id") or (data.get("key", {}) if isinstance(data.get("key"), dict) else {}).get("id")
+                    logger.info(f"[WAHA] Document {filename} dispatched to {chat_id} (msg_id: {msg_id})")
+                    return {
+                        "status": "DISPATCHED_WAHA",
+                        "message_id": msg_id,
+                        "chat_id": chat_id,
+                        "filename": filename,
+                        "raw": data
+                    }
+                else:
+                    logger.error(f"[WAHA] HTTP {res.status_code} Error sending document: {res.text}. Falling back to simulation.")
+                    return await self._fallback.send_document(to_phone, file_bytes, filename, caption)
+        except Exception as ex:
+            logger.warning(f"[WAHA] Failed to send document to {chat_id}: {ex}. Falling back to simulation.")
+            return await self._fallback.send_document(to_phone, file_bytes, filename, caption)
 
     async def send_substitute_request(
         self,

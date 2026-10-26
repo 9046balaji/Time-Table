@@ -144,6 +144,15 @@ export default function SettingsPage() {
   const [sendingTest, setSendingTest] = useState(false);
   const [restartingSession, setRestartingSession] = useState(false);
 
+  // Timetable Schedule Dispatch State
+  const [pdfDispatchMode, setPdfDispatchMode] = useState<'modified' | 'all'>('modified');
+  const [pdfDispatchFormat, setPdfDispatchFormat] = useState<'pdf' | 'xlsx' | 'both'>('pdf');
+  const [pdfTestOverride, setPdfTestOverride] = useState('8309636226');
+  const [pdfTestOnly, setPdfTestOnly] = useState(true);
+  const [dispatchingPdf, setDispatchingPdf] = useState(false);
+  const [pdfDispatchResult, setPdfDispatchResult] = useState<any>(null);
+  const [sendingTestFile, setSendingTestFile] = useState<string | null>(null);
+
   const fetchGatewayStatus = async () => {
     try {
       setLoadingGateway(true);
@@ -206,6 +215,52 @@ export default function SettingsPage() {
       setToastMessage(`Failed to dispatch test message: ${err.message}`);
     } finally {
       setSendingTest(false);
+    }
+  };
+
+  const handleSendTestFile = async (fileType: 'pdf' | 'xlsx' | 'image') => {
+    const target = (testPhone.trim() && testPhone.trim() !== '+91') ? testPhone.trim() : pdfTestOverride.trim();
+    if (!target) {
+      setToastMessage('Please enter a target mobile number.');
+      return;
+    }
+    setSendingTestFile(fileType);
+    try {
+      await timetableApi.sendWhatsAppTestFile(target, fileType);
+      setToastMessage(`Dispatched test ${fileType.toUpperCase()} file to ${target} via WhatsApp!`);
+    } catch (err: any) {
+      setToastMessage(`Failed to send test ${fileType}: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setSendingTestFile(null);
+    }
+  };
+
+  const handleDispatchPdf = async () => {
+    if (pdfTestOnly && !pdfTestOverride.trim()) {
+      setToastMessage('Please enter your mobile number for test dispatch.');
+      return;
+    }
+    setDispatchingPdf(true);
+    setPdfDispatchResult(null);
+    try {
+      const res = await timetableApi.dispatchFacultyTimetablePdf({
+        version_id: 5,
+        test_phone_override: pdfTestOnly ? pdfTestOverride.trim() : undefined,
+        max_faculty: pdfDispatchMode === 'all' ? 2 : 5,
+        mode: pdfDispatchMode,
+        format: pdfDispatchFormat,
+      });
+      const data = res.data || res;
+      setPdfDispatchResult(data);
+      setToastMessage(
+        data.mode === 'NEW_TIMETABLE_BROADCAST'
+          ? `Dispatched schedule files to ${data.dispatched_count} faculty via WhatsApp!`
+          : `Dispatched schedule files to ${data.dispatched_count} modified faculty via WhatsApp!`
+      );
+    } catch (err: any) {
+      setToastMessage(`Dispatch failed: ${err.message || 'Unknown error'}`);
+    } finally {
+      setDispatchingPdf(false);
     }
   };
 
@@ -803,27 +858,58 @@ export default function SettingsPage() {
                 )}
 
                 {/* Test Dispatch Sub-Bar */}
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2.5 w-full md:w-auto">
-                    <Smartphone className="w-4 h-4 text-slate-500" />
-                    <span className="font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">Test Gateway Dispatch:</span>
-                    <input
-                      type="text"
-                      placeholder="+919800000001"
-                      value={testPhone}
-                      onChange={e => setTestPhone(e.target.value)}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-white w-44"
-                    />
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 flex flex-col gap-3 text-xs">
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                      <Smartphone className="w-4 h-4 text-slate-500" />
+                      <span className="font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">Test Phone:</span>
+                      <input
+                        type="text"
+                        placeholder="8309636226"
+                        value={testPhone}
+                        onChange={e => setTestPhone(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-white w-44"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <button
+                        type="button"
+                        onClick={handleSendTestMessage}
+                        disabled={sendingTest}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-all shadow-xs text-xs"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {sendingTest ? 'Sending...' : 'Send Text'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendTestFile('pdf')}
+                        disabled={!!sendingTestFile}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold transition-all shadow-xs text-xs"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        {sendingTestFile === 'pdf' ? 'Sending...' : 'Test PDF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendTestFile('xlsx')}
+                        disabled={!!sendingTestFile}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all shadow-xs text-xs"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        {sendingTestFile === 'xlsx' ? 'Sending...' : 'Test Excel (.xlsx)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendTestFile('image')}
+                        disabled={!!sendingTestFile}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold transition-all shadow-xs text-xs"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        {sendingTestFile === 'image' ? 'Sending...' : 'Test Image (.png)'}
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSendTestMessage}
-                    disabled={sendingTest}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-all shadow-xs w-full md:w-auto justify-center"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    {sendingTest ? 'Sending Ping...' : 'Send Test WhatsApp'}
-                  </button>
                 </div>
               </div>
             )}
@@ -884,6 +970,150 @@ export default function SettingsPage() {
                   className="w-20 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-center"
                 />
                 <span className="font-bold text-slate-500">Mins</span>
+              </div>
+            </div>
+
+            {/* Targeted Faculty Timetable PDF Dispatch Card */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 rounded-xl text-indigo-600 dark:text-indigo-400">
+                    <FileText className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">Targeted Timetable PDF Dispatch</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">Agent 10 • PDF Engine</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400">Generate and dispatch personalized A4 schedule PDFs directly to faculty via WhatsApp.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
+                  <div className="flex items-center gap-4 text-xs font-semibold">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="dispatch_mode"
+                        checked={pdfDispatchMode === 'modified'}
+                        onChange={() => setPdfDispatchMode('modified')}
+                        className="text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>Modified Faculty Only (Differential)</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="dispatch_mode"
+                        checked={pdfDispatchMode === 'all'}
+                        onChange={() => setPdfDispatchMode('all')}
+                        className="text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>All Scheduled Faculty (New Release)</span>
+                    </label>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-bold text-amber-600 dark:text-amber-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pdfTestOnly}
+                      onChange={e => setPdfTestOnly(e.target.checked)}
+                      className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                    />
+                    <span>Test Mode (Route only to my phone)</span>
+                  </label>
+                </div>
+
+                {pdfTestOnly && (
+                  <div className="flex flex-col sm:flex-row items-center gap-2 pt-2">
+                    <span className="text-xs text-slate-500 font-semibold shrink-0">Test Phone:</span>
+                    <input
+                      type="text"
+                      value={pdfTestOverride}
+                      onChange={e => setPdfTestOverride(e.target.value)}
+                      placeholder="e.g. 8309636226"
+                      className="w-full sm:w-64 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono text-xs font-bold"
+                    />
+                    <span className="text-[11px] text-slate-400">All faculty schedules will be sent only to this number with faculty header tags.</span>
+                  </div>
+                )}
+
+                {/* Schedule Format Selection */}
+                <div className="flex flex-wrap items-center gap-4 text-xs font-semibold pt-2 border-t border-slate-200/50 dark:border-slate-700/50">
+                  <span className="text-slate-500 font-bold shrink-0">File Format:</span>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="dispatch_format"
+                      checked={pdfDispatchFormat === 'pdf'}
+                      onChange={() => setPdfDispatchFormat('pdf')}
+                      className="text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>📄 PDF (.pdf)</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="dispatch_format"
+                      checked={pdfDispatchFormat === 'xlsx'}
+                      onChange={() => setPdfDispatchFormat('xlsx')}
+                      className="text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>📊 Excel (.xlsx)</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="dispatch_format"
+                      checked={pdfDispatchFormat === 'both'}
+                      onChange={() => setPdfDispatchFormat('both')}
+                      className="text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>📦 Both (PDF & Excel)</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <p className="text-[11px] text-slate-500">
+                    {pdfDispatchMode === 'modified'
+                      ? 'Diff engine checks slot relocations and sends revised schedules only to affected instructors.'
+                      : 'Initial timetable publish: Generates and dispatches schedules for all teaching faculty.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleDispatchPdf}
+                    disabled={dispatchingPdf}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs flex items-center gap-2 shrink-0 disabled:opacity-50"
+                  >
+                    {dispatchingPdf ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Generating & Dispatching...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Dispatch Schedules ({pdfDispatchFormat.toUpperCase()})</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {pdfDispatchResult && (
+                  <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+                    <div className="flex items-center justify-between font-bold text-slate-800 dark:text-slate-200">
+                      <span>Status: {pdfDispatchResult.status} ({pdfDispatchResult.mode})</span>
+                      <span className="text-emerald-600 dark:text-emerald-400">{pdfDispatchResult.dispatched_count} PDF(s) Dispatched</span>
+                    </div>
+                    {pdfDispatchResult.dispatches?.map((d: any, idx: number) => (
+                      <div key={idx} className="text-[11px] text-slate-500 font-mono">
+                        ✓ {d.faculty} → {d.target_phone} (msg_id: {d.message_id || 'simulated'})
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 

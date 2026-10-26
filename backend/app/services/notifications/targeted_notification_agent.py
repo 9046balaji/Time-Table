@@ -241,3 +241,182 @@ class TargetedTimetableNotificationAgent:
         except RuntimeError:
             # No running loop (e.g., during tests) — run synchronously
             asyncio.run(_safe_run())
+
+    @classmethod
+    async def dispatch_faculty_schedule_pdfs(
+        cls,
+        db: Any,
+        version_id: int,
+        before_entries: Optional[List[Dict[str, Any]]] = None,
+        after_entries: Optional[List[Dict[str, Any]]] = None,
+        test_phone_override: Optional[str] = None,
+        max_faculty: Optional[int] = None,
+        export_format: str = "pdf",
+    ) -> Dict[str, Any]:
+        """
+        Dispatches personalized single-page schedule PDFs or Excel spreadsheets via WhatsApp.
+        - If before_entries is None or empty: Treated as NEW TIMETABLE -> sends schedule to ALL scheduled faculty.
+        - If before_entries is provided: Diff engine determines affected faculty -> sends schedule ONLY to modified faculty with exact change diff bullets.
+        - If test_phone_override is provided: Safely routes all messages and files exclusively to the override number (e.g. user's WhatsApp).
+        - export_format: "pdf", "xlsx", or "both".
+        """
+        from app.services.export_service import ExportService
+        from app.services.timetable_service import TimetableService
+        from app.services.notification_gateway import get_notification_gateway
+        from app.models.faculty import Faculty
+        from sqlalchemy import select
+
+        # 1. Fetch after_entries from DB if not passed
+        if after_entries is None:
+            v_data = await TimetableService.get_version_timetable(db, version_id=version_id)
+            after_entries = v_data.get("entries", []) if v_data else []
+
+        is_new_timetable = not before_entries
+
+        # 2. Map affected faculty -> list of change bullet points
+        faculty_changes_map: Dict[str, List[str]] = {}
+
+        if is_new_timetable:
+            for e in after_entries:
+                fac = e.get("faculty") or e.get("faculty_name") or ""
+                if isinstance(fac, list):
+                    for f in fac:
+                        if str(f).strip():
+                            faculty_changes_map.setdefault(str(f).strip(), []).append("Initial academic schedule published.")
+                elif str(fac).strip():
+                    for f in str(fac).split(","):
+                        if f.strip():
+                            faculty_changes_map.setdefault(f.strip(), []).append("Initial academic schedule published.")
+        else:
+            changes = TimetableStateDiffEngine.compute_diff(
+                before_entries=before_entries,
+                after_entries=after_entries
+            )
+            if not changes:
+                return {
+                    "status": "NO_CHANGES",
+                    "version_id": version_id,
+                    "message": "No slot changes detected between the provided timetable snapshots.",
+                    "dispatched_count": 0
+                }
+
+            for c in changes:
+                fac_names = set()
+                for f_raw in [c.old_faculty, c.new_faculty]:
+                    if f_raw:
+                        for fn in f_raw.split(","):
+                            if fn.strip():
+                                fac_names.add(fn.strip())
+                for fn in fac_names:
+                    faculty_changes_map.setdefault(fn, []).append(c.human_summary)
+
+        # 3. Load faculty registry from DB for ID and contact resolution
+        res = await db.execute(select(Faculty))
+        all_faculty_objs = res.scalars().all()
+        fac_db_map = {f.name.strip().lower(): f for f in all_faculty_objs}
+
+        # 4. Limit if max_faculty specified
+        targets = list(faculty_changes_map.items())
+        if max_faculty and max_faculty > 0:
+            targets = targets[:max_faculty]
+
+        gw = get_notification_gateway()
+        results: List[Dict[str, Any]] = []
+
+        fmt_lower = (export_format or "pdf").lower()
+
+        for fac_name, change_list in targets:
+            f_obj = fac_db_map.get(fac_name.lower())
+            if not f_obj:
+                # Substring matching fallback
+                for db_name, candidate in fac_db_map.items():
+                    if fac_name.lower() in db_name or db_name in fac_name.lower():
+                        f_obj = candidate
+                        break
+
+            fac_id = f_obj.id if f_obj else 1
+            official_name = f_obj.name if f_obj else fac_name
+
+            # Deduplicate bullet summaries
+            unique_changes = list(dict.fromkeys(change_list))
+            bullets = "\n".join(f"• {b}" for b in unique_changes[:5])
+            if len(unique_changes) > 5:
+                bullets += f"\n• ... and {len(unique_changes) - 5} additional schedule adjustments."
+
+            fmt_desc = "printable A4 PDF format" if fmt_lower == "pdf" else ("Excel spreadsheet (.xlsx) format" if fmt_lower == "xlsx" else "PDF and Excel formats")
+
+            if is_new_timetable:
+                body = (
+                    f"⚡ *VFSTR ACSE Timetable Notification*\n\n"
+                    f"Dear Prof. *{official_name}*,\n\n"
+                    f"The new semester academic timetable (Version {version_id}) has been officially released.\n\n"
+                    f"Please find your individual teaching schedule attached in the official {fmt_desc}."
+                )
+            else:
+                body = (
+                    f"⚡ *VFSTR ACSE Timetable Revision Notice*\n\n"
+                    f"Dear Prof. *{official_name}*,\n\n"
+                    f"Your weekly teaching assignments have been updated in Version {version_id}.\n\n"
+                    f"*Summary of Changes:*\n{bullets}\n\n"
+                    f"Please find your revised personal schedule attached in the official {fmt_desc}."
+                )
+
+            if test_phone_override:
+                caption = f"🧪 *[TEST DISPATCH — Intended for: Prof. {official_name}]*\n\n" + body
+                target_phone = test_phone_override
+            else:
+                caption = body
+                target_phone = getattr(f_obj, "phone", None) or "8309636226"
+
+            files_to_send: List[tuple[bytes, str]] = []
+
+            # Generate PDF if requested
+            if fmt_lower in ("pdf", "both"):
+                try:
+                    pdf_bytes = await ExportService.generate_single_faculty_pdf(
+                        db, faculty_id=fac_id, version_id=version_id
+                    )
+                    pdf_filename = f"Schedule_{official_name.replace(' ', '_')}_V{version_id}.pdf"
+                    files_to_send.append((pdf_bytes, pdf_filename))
+                except Exception as ex:
+                    logger.error("Failed to generate PDF for %s: %s", official_name, ex)
+                    results.append({"faculty": official_name, "status": "PDF_GEN_FAILED", "error": str(ex)})
+
+            # Generate Excel if requested
+            if fmt_lower in ("xlsx", "both"):
+                try:
+                    xlsx_bytes = await ExportService.generate_single_faculty_excel(
+                        db, faculty_id=fac_id, version_id=version_id
+                    )
+                    xlsx_filename = f"Schedule_{official_name.replace(' ', '_')}_V{version_id}.xlsx"
+                    files_to_send.append((xlsx_bytes, xlsx_filename))
+                except Exception as ex:
+                    logger.error("Failed to generate Excel for %s: %s", official_name, ex)
+                    results.append({"faculty": official_name, "status": "XLSX_GEN_FAILED", "error": str(ex)})
+
+            for file_bytes, filename in files_to_send:
+                dispatch_res = await gw.send_document(
+                    to_phone=target_phone,
+                    file_bytes=file_bytes,
+                    filename=filename,
+                    caption=caption
+                )
+                results.append({
+                    "faculty": official_name,
+                    "faculty_id": fac_id,
+                    "target_phone": target_phone,
+                    "filename": filename,
+                    "status": dispatch_res.get("status"),
+                    "message_id": dispatch_res.get("message_id"),
+                    "changes_count": len(unique_changes)
+                })
+
+        return {
+            "status": "COMPLETED",
+            "version_id": version_id,
+            "mode": "NEW_TIMETABLE_BROADCAST" if is_new_timetable else "TARGETED_MODIFIED_DISPATCH",
+            "test_mode": bool(test_phone_override),
+            "total_targeted": len(faculty_changes_map),
+            "dispatched_count": len(results),
+            "dispatches": results
+        }

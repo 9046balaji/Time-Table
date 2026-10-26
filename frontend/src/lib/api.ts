@@ -416,6 +416,17 @@ export const timetableApi = {
   restartWhatsAppSession: () => api.post('/api/v1/agent/whatsapp/restart'),
   setWhatsAppMode: (mode: string) => api.post('/api/v1/agent/whatsapp/mode', { mode }),
   sendTestWhatsApp: (phone: string) => api.post('/api/v1/agent/whatsapp/test-message', { phone }),
+  dispatchFacultyTimetablePdf: (payload: {
+    version_id?: number;
+    test_phone_override?: string;
+    before_entries?: any[];
+    after_entries?: any[];
+    max_faculty?: number;
+    format?: 'pdf' | 'xlsx' | 'both';
+    mode?: 'modified' | 'all';
+  }) => api.post('/api/v1/agent/whatsapp/dispatch-timetable-pdf', payload),
+  sendWhatsAppTestFile: (phone: string, fileType: 'pdf' | 'xlsx' | 'image') =>
+    api.post('/api/v1/agent/whatsapp/send-test-file', { to_phone: phone, file_type: fileType }),
 };
 
 

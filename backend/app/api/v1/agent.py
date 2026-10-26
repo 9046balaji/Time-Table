@@ -1190,3 +1190,89 @@ async def send_test_whatsapp_message(payload: Dict[str, Any]):
     return {"status": "SENT", "response": res}
 
 
+@router.post("/whatsapp/dispatch-timetable-pdf", response_model=Dict[str, Any])
+async def dispatch_timetable_pdfs(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Triggers TargetedTimetableNotificationAgent to dispatch individual timetable files (PDF, XLSX, or both) via WhatsApp:
+    - If mode is 'all' or before_entries is omitted: treats as NEW TIMETABLE -> sends schedule to scheduled faculty.
+    - If mode is 'modified' or before_entries is passed: computes diff -> sends schedule ONLY to affected/modified faculty.
+    - If test_phone_override is set (e.g. '8309636226'): routes all dispatches strictly to this test phone number.
+    - format: "pdf", "xlsx", or "both".
+    """
+    import copy
+    from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
+    from app.services.timetable_service import TimetableService
+
+    version_id = int(payload.get("version_id") or 5)
+    test_phone_override = payload.get("test_phone_override") or "8309636226"
+    max_faculty = int(payload.get("max_faculty") or 2)
+    export_format = str(payload.get("format") or payload.get("export_format") or "pdf").lower()
+    mode = str(payload.get("mode") or "").lower()
+    before_entries = payload.get("before_entries")
+    after_entries = payload.get("after_entries")
+
+    if after_entries is None:
+        v_data = await TimetableService.get_version_timetable(db, version_id=version_id)
+        after_entries = v_data.get("entries", []) if v_data else []
+
+    # If caller specifically requested modified mode without providing custom JSON diffs, simulate a realistic slot relocation
+    if mode == "modified" and before_entries is None and after_entries:
+        before_entries = copy.deepcopy(after_entries)
+        if before_entries:
+            orig_room = before_entries[0].get("room", "NB605")
+            before_entries[0]["room"] = "Room 216" if orig_room != "Room 216" else "NB605"
+
+    res = await TargetedTimetableNotificationAgent.dispatch_faculty_schedule_pdfs(
+        db=db,
+        version_id=version_id,
+        before_entries=before_entries,
+        after_entries=after_entries,
+        test_phone_override=test_phone_override,
+        max_faculty=max_faculty,
+        export_format=export_format
+    )
+    return res
+
+
+@router.post("/whatsapp/send-test-file", response_model=Dict[str, Any])
+async def send_whatsapp_test_file(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Directly dispatches a test file (PDF, XLSX, or PNG image) to verify WhatsApp file delivery.
+    """
+    from app.services.notification_gateway import get_notification_gateway
+    from app.services.export_service import ExportService
+
+    to_phone = str(payload.get("to_phone") or "8309636226").strip()
+    file_type = str(payload.get("file_type") or "pdf").lower()
+    gw = get_notification_gateway()
+
+    if file_type == "xlsx":
+        file_bytes = await ExportService.generate_single_faculty_excel(db, faculty_id=1, version_id=5)
+        filename = "VFSTR_Faculty_Schedule_Test.xlsx"
+        caption = "📊 *[VFSTR TEST]* Excel Timetable (.xlsx) dispatch verification."
+    elif file_type in ("image", "png"):
+        # 1x1 transparent PNG badge
+        file_bytes = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
+        filename = "VFSTR_Badge_Test.png"
+        caption = "🖼️ *[VFSTR TEST]* Image (.png) dispatch verification."
+    else:
+        file_bytes = await ExportService.generate_single_faculty_pdf(db, faculty_id=1, version_id=5)
+        filename = "VFSTR_Faculty_Schedule_Test.pdf"
+        caption = "📄 *[VFSTR TEST]* Printable A4 PDF dispatch verification."
+
+    res = await gw.send_document(
+        to_phone=to_phone,
+        file_bytes=file_bytes,
+        filename=filename,
+        caption=caption
+    )
+    return {"status": "SENT", "file_type": file_type, "response": res}
+
+
+
