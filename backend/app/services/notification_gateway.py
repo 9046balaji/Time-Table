@@ -316,14 +316,15 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         await self._rate_limit_guard()
 
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=20.0) as client:
                 res = await client.post(f"{self.base_url}/api/sendText", json=payload)
                 if res.status_code in (200, 201):
                     data = res.json()
-                    logger.info(f"[WAHA] Message dispatched to {chat_id} (msg_id: {data.get('id')})")
+                    msg_id = data.get("id") or (data.get("key", {}) if isinstance(data.get("key"), dict) else {}).get("id")
+                    logger.info(f"[WAHA] Message dispatched to {chat_id} (msg_id: {msg_id})")
                     return {
                         "status": "DISPATCHED_WAHA",
-                        "message_id": data.get("id"),
+                        "message_id": msg_id,
                         "chat_id": chat_id,
                         "raw": data
                     }
