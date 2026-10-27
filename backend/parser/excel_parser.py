@@ -49,7 +49,7 @@ def resolve_version_path(v_name: str = "V7") -> str:
 
     candidates = common_fallbacks
     for c in candidates:
-        if os.path.exists(c):
+        if os.path.isfile(c):
             return c
             
     # Try looking in known directory roots
@@ -58,7 +58,7 @@ def resolve_version_path(v_name: str = "V7") -> str:
             for fn in os.listdir(folder):
                 if fn.endswith(".xlsx"):
                     candidate_p = os.path.join(folder, fn)
-                    if os.path.exists(candidate_p):
+                    if os.path.isfile(candidate_p):
                         return candidate_p
 
     return candidates[0]

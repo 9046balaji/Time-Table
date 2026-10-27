@@ -24,7 +24,7 @@ class SectionService:
                     "label": s.get("label", "A"),
                     "branch": bcode,
                     "year": y_val,
-                    "year_level": f"{y_val}nd Year" if y_val == 2 else (f"{y_val}rd Year" if y_val == 3 else f"{y_val}th Year"),
+                    "year_level": f"{y_val}st Year" if y_val == 1 else (f"{y_val}nd Year" if y_val == 2 else (f"{y_val}rd Year" if y_val == 3 else f"{y_val}th Year")),
                     "strength": int(s.get("strength", 60)),
                     "is_active": s.get("is_active", True)
                 })
@@ -70,7 +70,7 @@ class SectionService:
                             "label": getattr(s, "label", "A"),
                             "branch": b_code,
                             "year": y_num,
-                            "year_level": f"{y_num}nd Year" if y_num == 2 else (f"{y_num}rd Year" if y_num == 3 else f"{y_num}th Year"),
+                            "year_level": f"{y_num}st Year" if y_num == 1 else (f"{y_num}nd Year" if y_num == 2 else (f"{y_num}rd Year" if y_num == 3 else f"{y_num}th Year")),
                             "strength": getattr(s, "strength", 60),
                             "is_active": getattr(s, "is_active", True)
                         })

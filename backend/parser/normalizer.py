@@ -112,10 +112,10 @@ def extract_lead_and_co_faculty(raw: Optional[str]) -> Tuple[str, List[str]]:
         if not norm or len(norm) < 3:
             continue
         up = norm.upper()
-        if any(up.startswith(k) for k in [
-            'TOTAL', 'HOUR', 'NIL', 'NONE', 'N/A', 'NA', '***',
+        if any(k in up for k in [
+            'TOTAL', 'HOUR', 'NIL', 'NONE', 'N/A', '***',
             'LECTURE', 'TUTORIAL', 'PRACTICAL', 'LAB', 'DEPARTMENT ELECTIVE',
-            'MINOR', 'HONOR'
+            'MINOR', 'HONOR', 'OUT SOURCE', 'OUTSOURCE', 'TRAINER'
         ]):
             continue
         key = canonical_faculty_key(norm)

@@ -61,6 +61,7 @@ async def list_timetable_versions(
             "created_at_ist": format_indian_12h(getattr(v, "created_at", None)),
             "updated_at_ist": format_indian_12h(getattr(v, "updated_at", None)),
             "is_active": v.is_current,
+            "is_current": bool(v.is_current),
             "hard_violations_count": getattr(v, "hard_violations_count", 51 if v.version_label == "V5" else 0),
             "notes": f"{v.notes or ''} ({cnt} slots)".strip(),
             "slots_count": cnt
@@ -115,6 +116,7 @@ async def delete_timetable_version(
 
     # Clear cache
     try:
+        await RedisCacheManager.invalidate_version_cache(version_id)
         await RedisCacheManager.clear_pattern("cache:timetable:*")
     except Exception:
         pass

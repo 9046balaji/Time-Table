@@ -68,7 +68,12 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   };
 
   const getScheduledSlot = (day: string, period: number) => {
-    return sectionSchedule.find((s) => s.day === day && Number(s.period) === period);
+    return sectionSchedule.find((s) => {
+      if (s.day !== day) return false;
+      const startP = Number(s.period);
+      const span = Number((s as any).span_periods || (s as any).duration_periods || (s as any).span || 1);
+      return period >= startP && period < startP + span;
+    });
   };
 
   return (

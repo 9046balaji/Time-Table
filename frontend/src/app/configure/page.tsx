@@ -82,8 +82,8 @@ export default function ConfigurePage() {
         }
         // Current version first, then active, then highest slots_count, then ID descending
         const sorted = [...vList].sort((a, b) => {
-          const aCur = Boolean(a.is_current);
-          const bCur = Boolean(b.is_current);
+          const aCur = Boolean(a.is_current ?? a.is_active);
+          const bCur = Boolean(b.is_current ?? b.is_active);
           if (aCur && !bCur) return -1;
           if (!aCur && bCur) return 1;
           const aAct = Boolean(a.is_active);
@@ -292,21 +292,25 @@ export default function ConfigurePage() {
             onAddFaculty={async (newFac) => {
               try {
                 const res = await timetableApi.createFaculty(newFac);
-                setFacultyList((prev) => [...prev, res.data || ({ ...newFac, id: Date.now() } as Faculty)]);
-                showToast("Faculty profile created successfully!");
-              } catch (e) {
-                setFacultyList((prev) => [...prev, { ...newFac, id: Date.now() } as Faculty]);
-                showToast("Faculty profile added!");
+                const created = res.data || ({ ...newFac, id: Date.now() } as Faculty);
+                setFacultyList((prev) => [...prev, created]);
+                showToast("Faculty profile created successfully!", "success");
+              } catch (e: any) {
+                const msg = e?.response?.data?.detail || e?.message || "Failed to create faculty profile";
+                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+                throw e;
               }
             }}
             onUpdateFaculty={async (id, updatedFac) => {
               try {
-                await timetableApi.updateFaculty(id, updatedFac);
-                setFacultyList((prev) => prev.map((f) => (f.id === id ? ({ ...f, ...updatedFac } as Faculty) : f)));
-                showToast("Faculty master profile updated!");
-              } catch (e) {
-                setFacultyList((prev) => prev.map((f) => (f.id === id ? ({ ...f, ...updatedFac } as Faculty) : f)));
-                showToast("Faculty master profile updated!");
+                const res = await timetableApi.updateFaculty(id, updatedFac);
+                const updated = res.data || updatedFac;
+                setFacultyList((prev) => prev.map((f) => (f.id === id ? ({ ...f, ...updated } as Faculty) : f)));
+                showToast("Faculty master profile updated!", "success");
+              } catch (e: any) {
+                const msg = e?.response?.data?.detail || e?.message || "Failed to update faculty profile";
+                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+                throw e;
               }
             }}
             onDeleteFaculty={async (id) => {
@@ -314,10 +318,11 @@ export default function ConfigurePage() {
               try {
                 await timetableApi.deleteFaculty(id);
                 setFacultyList((prev) => prev.filter((f) => f.id !== id));
-                showToast("Faculty record removed.");
-              } catch (e) {
-                setFacultyList((prev) => prev.filter((f) => f.id !== id));
-                showToast("Faculty record removed.");
+                showToast("Faculty record removed.", "info");
+              } catch (e: any) {
+                const msg = e?.response?.data?.detail || e?.message || "Failed to delete faculty record";
+                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+                throw e;
               }
             }}
           />
@@ -336,21 +341,25 @@ export default function ConfigurePage() {
             onAddRoom={async (newRoom) => {
               try {
                 const res = await timetableApi.createRoom(newRoom);
-                setRoomList((prev) => [...prev, res.data || ({ ...newRoom, id: Date.now() } as Room)]);
-                showToast("New venue created successfully!");
-              } catch (e) {
-                setRoomList((prev) => [...prev, { ...newRoom, id: Date.now() } as Room]);
-                showToast("Venue added!");
+                const created = res.data || ({ ...newRoom, id: Date.now() } as Room);
+                setRoomList((prev) => [...prev, created]);
+                showToast("New venue created successfully!", "success");
+              } catch (e: any) {
+                const msg = e?.response?.data?.detail || e?.message || "Failed to create venue";
+                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+                throw e;
               }
             }}
             onUpdateRoom={async (id, updatedRoom) => {
               try {
-                await timetableApi.updateRoom(id, updatedRoom);
-                setRoomList((prev) => prev.map((r) => (r.id === id ? ({ ...r, ...updatedRoom } as Room) : r)));
-                showToast("Venue specifications updated!");
-              } catch (e) {
-                setRoomList((prev) => prev.map((r) => (r.id === id ? ({ ...r, ...updatedRoom } as Room) : r)));
-                showToast("Venue updated!");
+                const res = await timetableApi.updateRoom(id, updatedRoom);
+                const updated = res.data || updatedRoom;
+                setRoomList((prev) => prev.map((r) => (r.id === id ? ({ ...r, ...updated } as Room) : r)));
+                showToast("Venue specifications updated!", "success");
+              } catch (e: any) {
+                const msg = e?.response?.data?.detail || e?.message || "Failed to update venue specifications";
+                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+                throw e;
               }
             }}
             onDeleteRoom={async (id) => {
@@ -358,10 +367,11 @@ export default function ConfigurePage() {
               try {
                 await timetableApi.deleteRoom(id);
                 setRoomList((prev) => prev.filter((r) => r.id !== id));
-                showToast("Venue removed.");
-              } catch (e) {
-                setRoomList((prev) => prev.filter((r) => r.id !== id));
-                showToast("Venue removed.");
+                showToast("Venue removed.", "info");
+              } catch (e: any) {
+                const msg = e?.response?.data?.detail || e?.message || "Failed to delete venue";
+                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+                throw e;
               }
             }}
           />
@@ -379,21 +389,25 @@ export default function ConfigurePage() {
           onAddSubject={async (newSub) => {
             try {
               const res = await timetableApi.createSubject(newSub);
-              setSubjectList((prev) => [...prev, res.data || ({ ...newSub, id: Date.now() } as Subject)]);
-              showToast("New subject curriculum created successfully!");
-            } catch (e) {
-              setSubjectList((prev) => [...prev, { ...newSub, id: Date.now() } as Subject]);
-              showToast("Subject course added!");
+              const created = res.data || ({ ...newSub, id: Date.now() } as Subject);
+              setSubjectList((prev) => [...prev, created]);
+              showToast("New subject curriculum created successfully!", "success");
+            } catch (e: any) {
+              const msg = e?.response?.data?.detail || e?.message || "Failed to create subject curriculum";
+              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              throw e;
             }
           }}
           onUpdateSubject={async (id, updatedSub) => {
             try {
-              await timetableApi.updateSubject(id, updatedSub);
-              setSubjectList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updatedSub } as Subject) : s)));
-              showToast("Subject curriculum updated!");
-            } catch (e) {
-              setSubjectList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updatedSub } as Subject) : s)));
-              showToast("Subject course updated!");
+              const res = await timetableApi.updateSubject(id, updatedSub);
+              const updated = res.data || updatedSub;
+              setSubjectList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updated } as Subject) : s)));
+              showToast("Subject curriculum updated!", "success");
+            } catch (e: any) {
+              const msg = e?.response?.data?.detail || e?.message || "Failed to update subject curriculum";
+              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              throw e;
             }
           }}
           onDeleteSubject={async (id) => {
@@ -401,10 +415,11 @@ export default function ConfigurePage() {
             try {
               await timetableApi.deleteSubject(id);
               setSubjectList((prev) => prev.filter((s) => s.id !== id));
-              showToast("Subject course removed.");
-            } catch (e) {
-              setSubjectList((prev) => prev.filter((s) => s.id !== id));
-              showToast("Subject course removed.");
+              showToast("Subject course removed.", "info");
+            } catch (e: any) {
+              const msg = e?.response?.data?.detail || e?.message || "Failed to delete subject curriculum";
+              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              throw e;
             }
           }}
         />
@@ -420,21 +435,25 @@ export default function ConfigurePage() {
           onAddSection={async (newSec) => {
             try {
               const res = await timetableApi.createSection(newSec);
-              setSectionList((prev) => [...prev, res.data || ({ ...newSec, id: Date.now() } as Section)]);
-              showToast("New section cohort registered successfully!");
-            } catch (e) {
-              setSectionList((prev) => [...prev, { ...newSec, id: Date.now() } as Section]);
-              showToast("Section cohort registered!");
+              const created = res.data || ({ ...newSec, id: Date.now() } as Section);
+              setSectionList((prev) => [...prev, created]);
+              showToast("New section cohort registered successfully!", "success");
+            } catch (e: any) {
+              const msg = e?.response?.data?.detail || e?.message || "Failed to register section cohort";
+              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              throw e;
             }
           }}
           onUpdateSection={async (id, updatedSec) => {
             try {
-              await timetableApi.updateSection(id, updatedSec);
-              setSectionList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updatedSec } as Section) : s)));
-              showToast("Section specifications updated!");
-            } catch (e) {
-              setSectionList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updatedSec } as Section) : s)));
-              showToast("Section specifications updated!");
+              const res = await timetableApi.updateSection(id, updatedSec);
+              const updated = res.data || updatedSec;
+              setSectionList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updated } as Section) : s)));
+              showToast("Section specifications updated!", "success");
+            } catch (e: any) {
+              const msg = e?.response?.data?.detail || e?.message || "Failed to update section specifications";
+              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              throw e;
             }
           }}
           onDeleteSection={async (id) => {
@@ -442,10 +461,11 @@ export default function ConfigurePage() {
             try {
               await timetableApi.deleteSection(id);
               setSectionList((prev) => prev.filter((s) => s.id !== id));
-              showToast("Section cohort removed.");
-            } catch (e) {
-              setSectionList((prev) => prev.filter((s) => s.id !== id));
-              showToast("Section cohort removed.");
+              showToast("Section cohort removed.", "info");
+            } catch (e: any) {
+              const msg = e?.response?.data?.detail || e?.message || "Failed to delete section cohort";
+              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              throw e;
             }
           }}
         />

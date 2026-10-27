@@ -83,16 +83,27 @@ class ConfigureService:
             if target_vid:
                 try:
                     agg_stmt = text("""
-                        SELECT tef.faculty_id,
+                        SELECT subq.f_id::int AS faculty_id,
                                COUNT(DISTINCT te.id) AS current_weekly_hours,
                                ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
                                ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
-                        FROM timetable_entry_faculty tef
-                        JOIN timetable_entries te ON te.id = tef.timetable_entry_id
+                        FROM (
+                            SELECT tef.timetable_entry_id, tef.faculty_id::text AS f_id
+                            FROM timetable_entry_faculty tef
+                            JOIN timetable_entries te ON te.id = tef.timetable_entry_id
+                            WHERE te.timetable_version_id = :vid
+                            UNION
+                            SELECT te.id AS timetable_entry_id, jsonb_array_elements_text(te.faculty_ids) AS f_id
+                            FROM timetable_entries te
+                            WHERE te.timetable_version_id = :vid
+                              AND te.faculty_ids IS NOT NULL
+                              AND jsonb_typeof(te.faculty_ids) = 'array'
+                        ) subq
+                        JOIN timetable_entries te ON te.id = subq.timetable_entry_id
                         LEFT JOIN subjects sub ON sub.id = te.subject_id
                         LEFT JOIN sections sec ON sec.id = te.section_id
-                        WHERE te.timetable_version_id = :vid
-                        GROUP BY tef.faculty_id
+                        WHERE subq.f_id ~ '^[0-9]+$'
+                        GROUP BY subq.f_id::int
                     """)
                     agg_data = await self.db.execute(agg_stmt, {"vid": target_vid})
                     for r in agg_data:
@@ -314,7 +325,29 @@ class ConfigureService:
         if existing:
             raise ConflictException(f"Section name '{payload.name}' already exists.")
 
-        created = await self.section_repo.create(payload.model_dump())
+        data = payload.model_dump()
+        name_upper = (payload.name or "").upper()
+        if "CSBS" in name_upper:
+            data["branch_id"] = 4
+        elif "IOT" in name_upper:
+            data["branch_id"] = 5
+        elif "DS" in name_upper or "DATA" in name_upper:
+            data["branch_id"] = 3
+        elif "AIML" in name_upper or "AI" in name_upper:
+            data["branch_id"] = 1
+        elif "CS" in name_upper:
+            data["branch_id"] = 2
+
+        if "IV " in name_upper or "4TH" in name_upper:
+            data["year_level"] = 4
+        elif "III " in name_upper or "3RD" in name_upper:
+            data["year_level"] = 3
+        elif "II " in name_upper or "2ND" in name_upper:
+            data["year_level"] = 2
+        elif "I " in name_upper or "1ST" in name_upper:
+            data["year_level"] = 1
+
+        created = await self.section_repo.create(data)
         return SectionResponse.model_validate(created)
 
     async def update_section(self, section_id: int, payload: SectionUpdate) -> SectionResponse:
@@ -341,8 +374,8 @@ class ConfigureService:
         existing_slots = sum(m.lecture_slots_needed + m.tutorial_slots_needed + m.lab_slots_needed for m in existing_maps)
         new_slots = payload.lecture_slots_needed + payload.tutorial_slots_needed + payload.lab_slots_needed
 
-        if (existing_slots + new_slots) > 40:
-            raise CapacityExceededException(f"Total weekly slots ({existing_slots + new_slots}) exceeds maximum safe section capacity of 40 slots/week.")
+        if (existing_slots + new_slots) > 48:
+            raise CapacityExceededException(f"Total weekly slots ({existing_slots + new_slots}) exceeds maximum weekly timetable capacity of 48 slots/week.")
 
         stmt = select(SectionSubject).where(
             SectionSubject.section_id == payload.section_id,

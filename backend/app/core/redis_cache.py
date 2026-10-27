@@ -235,6 +235,34 @@ class RedisCacheManager:
                 cls._redis_available = False
 
     @classmethod
+    async def clear_pattern(cls, pattern: str) -> None:
+        """Invalidates all keys matching the glob pattern from Redis and in-memory cache."""
+        import fnmatch
+        keys_to_del = [k for k in cls._in_memory_cache if fnmatch.fnmatch(k, pattern)]
+        for k in keys_to_del:
+            cls._in_memory_cache.pop(k, None)
+
+        client = cls.get_client()
+        if client is not None:
+            try:
+                keys = await client.keys(pattern)
+                if keys:
+                    await client.delete(*keys)
+            except Exception as e:
+                logger.debug(f"Redis clear_pattern failed for {pattern}: {e}")
+
+    @classmethod
+    async def clear_all(cls) -> None:
+        """Flushes in-memory cache and Redis db."""
+        cls._in_memory_cache.clear()
+        client = cls.get_client()
+        if client is not None:
+            try:
+                await client.flushdb()
+            except Exception as e:
+                logger.debug(f"Redis clear_all failed: {e}")
+
+    @classmethod
     async def get_redis_telemetry_metrics(cls) -> Dict[str, Any]:
         """Gathers Redis metrics asynchronously using the active aioredis client pool without blocking."""
         client = cls.get_client()

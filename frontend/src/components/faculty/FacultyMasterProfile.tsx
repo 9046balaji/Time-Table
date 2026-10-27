@@ -147,9 +147,10 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
         // Normalize designation for robust case-insensitive matching
         const normDesig = (fac.designation || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
-        if (quickFilter === "PROF" && normDesig !== 'professor') return false;
-        if (quickFilter === "ASSOC" && !normDesig.startsWith('associate')) return false;
-        if (quickFilter === "ASST" && !normDesig.startsWith('assistant')) return false;
+        const isProf = normDesig.includes('professor') && !normDesig.includes('associate') && !normDesig.includes('assistant');
+        if (quickFilter === "PROF" && !isProf) return false;
+        if (quickFilter === "ASSOC" && !normDesig.includes('associate')) return false;
+        if (quickFilter === "ASST" && !normDesig.includes('assistant')) return false;
         if (quickFilter === "CAP" && (loadPct < 75 || loadPct > 100)) return false;
         if (quickFilter === "OVERLOAD" && curHours <= maxHours) return false;
 
