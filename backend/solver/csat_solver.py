@@ -387,6 +387,8 @@ class CPSATSolver:
         vars_by_sec_base_sub_day: Dict[Tuple[Any, str, str], List[cp_model.IntVar]] = {}
         lab_starts_by_sec_day: Dict[Tuple[Any, str], List[Any]] = defaultdict(list)
         lab_starts_by_sec_base_day: Dict[Tuple[Any, str, str], List[Any]] = defaultdict(list)
+        lab_starts_by_sec_period: Dict[Tuple[Any, int], List[Any]] = defaultdict(list)
+        sec_lab_count: Dict[Any, int] = defaultdict(int)
         vars_by_sec_self_directed_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
         vars_by_sec_theory_day_period: Dict[Tuple[Any, str, int], List[cp_model.IntVar]] = {}
 
@@ -721,20 +723,16 @@ class CPSATSolver:
                             vars_by_sec_day_teaching.setdefault((s_id, t_day), []).append(var)
 
                         if not is_self_directed and not is_combined_secondary:
-                            sess_span = 2 if is_idp else (min(3, int(getattr(ss, "continuous_slots", 2) or 2)) if is_lab else 1)
                             for fname in ss_facs:
                                 vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
                                 vars_by_fac_day.setdefault((fname, t_day), []).append(var)
-                                vars_by_fac_week.setdefault(fname, []).extend([var] * sess_span)
+                                vars_by_fac_week.setdefault(fname, []).append(var)
                                 f_canon = re.sub(r'[^A-Z0-9]', '', fname.upper())
-                                for offset in range(sess_span):
-                                    covered_p = t_p + offset
-                                    vars_by_fac_day_period.setdefault((fname, t_day, covered_p), []).append(var)
-                                    if f_canon:
-                                        vars_by_fac_canon_day_period.setdefault((f_canon, t_day, covered_p), []).append(var)
-                                        if not is_lab and not is_idp:
-                                            vars_by_fac_canon_theory_day_period.setdefault((f_canon, t_day, covered_p), []).append(var)
+                                vars_by_fac_day_period.setdefault((fname, t_day, t_p), []).append(var)
                                 if f_canon:
+                                    vars_by_fac_canon_day_period.setdefault((f_canon, t_day, t_p), []).append(var)
+                                    if not is_lab and not is_idp:
+                                        vars_by_fac_canon_theory_day_period.setdefault((f_canon, t_day, t_p), []).append(var)
                                     vars_by_fac_canon_slot.setdefault((f_canon, t_id), []).append(var)
                                     vars_by_fac_canon_day.setdefault((f_canon, t_day), []).append(var)
 
@@ -980,7 +978,7 @@ class CPSATSolver:
                 daily_cap = 7
 
             sec_needed = sum(
-                ss.get("total_slots_needed") or ss.get("required_slots") or 3
+                (int(ss.get("total_slots_needed")) if ss.get("total_slots_needed") is not None else (int(ss.get("required_slots")) if ss.get("required_slots") is not None else 3))
                 for ss in sec_subjs_by_sec.get(s_id, [])
                 if not self.is_self_directed_subject(ss.get("subject_type", "L"), ss.get("subject_code", ""))
             )
@@ -1011,7 +1009,14 @@ class CPSATSolver:
             sec_subjs = sec_subjs_by_sec.get(s_id, [])
             for ss in sec_subjs:
                 sub_id = ss["subject_id"]
-                needed = ss.get("total_slots_needed") or ss.get("required_slots") or ss.get("slots_needed") or 3
+                raw_needed = ss.get("total_slots_needed")
+                if raw_needed is None:
+                    raw_needed = ss.get("required_slots")
+                if raw_needed is None:
+                    raw_needed = ss.get("slots_needed")
+                if raw_needed is None:
+                    raw_needed = 3
+                needed = int(raw_needed)
                 sub_type = str(ss.get("subject_type", "L")).strip().upper()
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
@@ -1040,9 +1045,10 @@ class CPSATSolver:
                 # 6.2 Lab and IDP start period frequency and consecutiveness (strictly 2 continuous periods)
                 if is_lab or is_idp:
                     c_slots = 2 if is_idp else (getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2)
-                    effective_c_slots = 2 if is_idp else min(int(c_slots), int(needed), 2)
+                    effective_c_slots = 2 if is_idp else min(int(c_slots), needed, 2)
                     if effective_c_slots >= 2:
                         num_sessions = max(1, needed // effective_c_slots)
+                        sec_lab_count[s_id] += num_sessions
 
                         valid_start_periods = [1, 3, 4, 6, 7]
 
@@ -1068,6 +1074,7 @@ class CPSATSolver:
                                         session_start_vars.append(start_var)
                                         lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
                                         lab_starts_by_sec_base_day[(s_id, b_code, lab_day)].append(start_var)
+                                        lab_starts_by_sec_period[(s_id, p1)].append(start_var)
 
                         if session_start_vars:
                             if len(session_start_vars) >= num_sessions:
@@ -1099,6 +1106,16 @@ class CPSATSolver:
                 same_day_slack = model.new_bool_var(f"same_day_{s_id}_{base_code}_{lab_day}")
                 model.add(has_lab_day + has_th_day <= 1 + same_day_slack)
                 obj_terms.append(same_day_slack * 40)
+
+        # 6.5 Intra-Section Lab Start Period Diversity (SC-08)
+        # Prevents a section from having all its lab sessions start at the exact same period (e.g., all at P1 or all at P3).
+        for (s_id, start_p), p_start_vars in lab_starts_by_sec_period.items():
+            sec_total_labs = sec_lab_count.get(s_id, 0)
+            max_allowed_at_p = 1 if sec_total_labs <= 2 else 2
+            if len(p_start_vars) > max_allowed_at_p:
+                p_div_slack = model.new_int_var(0, len(p_start_vars), f"lab_p_div_{s_id}_{start_p}")
+                model.add(sum(p_start_vars) <= max_allowed_at_p + p_div_slack)
+                obj_terms.append(p_div_slack * 180)
 
 
         # -----------------------------------------------------------------------
@@ -1179,12 +1196,14 @@ class CPSATSolver:
             # Section n: rotated so each section prefers a DIFFERENT period band
             # ----------------------------------------------------------------
             if sub_type in ("P", "LAB"):
-                # SC-08 Anti-Homogenization: Rotate lab start periods across sections ([1, 6, 3, 1, 6, 3, 4])
-                # Gives each section a distinct preferred lab window to prevent venue congestion and uniform schedules!
-                LAB_PERIOD_STAGGER = [1, 6, 3, 1, 6, 3, 4]
-                preferred_start = LAB_PERIOD_STAGGER[sec_idx % len(LAB_PERIOD_STAGGER)]
+                # SC-08 Anti-Homogenization: Rotate lab start periods dynamically across sections AND days
+                # Prevents uniform repetitive schedules where all weekdays have the same lab timing!
+                day_order = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+                day_idx = day_order.index(t_day) if t_day in day_order else 0
+                LAB_ROTATION_CYCLE = [1, 3, 6, 4, 1, 3, 6]
+                preferred_start = LAB_ROTATION_CYCLE[(sec_idx * 2 + day_idx) % len(LAB_ROTATION_CYCLE)]
                 if p_num in (preferred_start, preferred_start + 1):
-                    cost = -int(w_sc08 * 0.9)  # Strong bonus matching section's staggered rotation (-27)
+                    cost = -int(w_sc08 * 0.9)  # Strong bonus matching dynamic (section, day) rotation
                 elif p_num in (6, 7):
                     cost = 2
                 elif p_num in (3, 4, 5):

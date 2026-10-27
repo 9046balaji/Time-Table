@@ -343,9 +343,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 if sec_obj and sec_obj.year_level in (3, 4) and any(k in sub_code for k in ("LIB", "LIBRARY")):
                     continue
 
+                is_idp = (any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP")
+
                 # Check lecture
                 if (ss_row.lecture_slots_needed or 0) > 0:
-                    is_idp = (any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP")
                     l_needed = max(2, ss_row.lecture_slots_needed) if is_idp else ss_row.lecture_slots_needed
                     is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE")) or any(k in sub_code for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY"))
                     raw_l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
@@ -372,8 +373,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         "continuous_slots": 1,
                         "co_faculty": []
                     })
-                # Check lab
-                if (ss_row.lab_slots_needed or 0) > 0:
+                # Check lab (Rule G2: IDP is strictly 1 session of 2 continuous periods; do not duplicate)
+                if (ss_row.lab_slots_needed or 0) > 0 and not is_idp:
                     p_needed = ss_row.lab_slots_needed
                     raw_p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
                     p_fac = get_balanced_faculty(raw_p_fac, s_name, sub_code, "P", p_needed)
@@ -383,6 +384,18 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         "slots_needed": p_needed,
                         "faculty_name": p_fac,
                         "continuous_slots": min(2, ss_row.lab_consecutive_override or 2),
+                        "co_faculty": []
+                    })
+                elif (ss_row.lab_slots_needed or 0) > 0 and is_idp and (ss_row.lecture_slots_needed or 0) == 0:
+                    # IDP recorded as lab-only (e.g., III IOT) - add exactly one 2-hour IDP block
+                    raw_p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
+                    p_fac = get_balanced_faculty(raw_p_fac, s_name, sub_code, "P", 2)
+                    sec_db_subjects.setdefault(s_name, []).append({
+                        "subject_code": sub_code,
+                        "subject_type": "IDP",
+                        "slots_needed": 2,
+                        "faculty_name": p_fac,
+                        "continuous_slots": 2,
                         "co_faculty": []
                     })
 

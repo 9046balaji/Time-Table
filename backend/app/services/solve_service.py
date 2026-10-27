@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 try:
     from backend.solver.csat_solver import CPSATSolver, SolverConfig
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.csat_solver import CPSATSolver, SolverConfig
 
 from app.models.solver_run import SolverRun
@@ -131,45 +131,62 @@ class SolveService:
                             if not sec_name or not sub_code:
                                 continue
 
-                            if ss_item.lecture_slots_needed > 0:
-                                fac_name = ss_item.lecture_faculty.name if ss_item.lecture_faculty else ""
+                            is_idp = any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL"))
+
+                            if is_idp:
+                                fac_obj = ss_item.lecture_faculty or ss_item.lab_lead_faculty
+                                idp_fac = str(fac_obj.name) if fac_obj else ""
                                 section_subjects.append({
                                     "section_id": sec_name,
-                                    "subject_id": f"{sec_name}_{sub_code}_L",
+                                    "subject_id": f"{sec_name}_{sub_code}_IDP",
                                     "subject_code": sub_code,
-                                    "subject_type": "L",
-                                    "total_slots_needed": ss_item.lecture_slots_needed,
-                                    "faculty_name": fac_name
+                                    "subject_type": "IDP",
+                                    "total_slots_needed": 2,
+                                    "continuous_slots": 2,
+                                    "faculty_name": idp_fac
                                 })
-                                if fac_name:
-                                    faculty_map.setdefault(fac_name, []).append(sub_code)
+                                if idp_fac:
+                                    faculty_map.setdefault(idp_fac, []).append(sub_code)
+                            else:
+                                if ss_item.lecture_slots_needed > 0:
+                                    fac_name = str(ss_item.lecture_faculty.name) if ss_item.lecture_faculty else ""
+                                    section_subjects.append({
+                                        "section_id": sec_name,
+                                        "subject_id": f"{sec_name}_{sub_code}_L",
+                                        "subject_code": sub_code,
+                                        "subject_type": "L",
+                                        "total_slots_needed": ss_item.lecture_slots_needed,
+                                        "faculty_name": fac_name
+                                    })
+                                    if fac_name:
+                                        faculty_map.setdefault(fac_name, []).append(sub_code)
 
-                            if ss_item.tutorial_slots_needed > 0:
-                                fac_name = ss_item.tutorial_faculty.name if ss_item.tutorial_faculty else ""
-                                section_subjects.append({
-                                    "section_id": sec_name,
-                                    "subject_id": f"{sec_name}_{sub_code}_T",
-                                    "subject_code": f"{sub_code}(T)",
-                                    "subject_type": "T",
-                                    "total_slots_needed": ss_item.tutorial_slots_needed,
-                                    "faculty_name": fac_name
-                                })
-                                if fac_name:
-                                    faculty_map.setdefault(fac_name, []).append(sub_code)
+                                if ss_item.tutorial_slots_needed > 0:
+                                    fac_name = str(ss_item.tutorial_faculty.name) if ss_item.tutorial_faculty else ""
+                                    section_subjects.append({
+                                        "section_id": sec_name,
+                                        "subject_id": f"{sec_name}_{sub_code}_T",
+                                        "subject_code": f"{sub_code}(T)",
+                                        "subject_type": "T",
+                                        "total_slots_needed": ss_item.tutorial_slots_needed,
+                                        "faculty_name": fac_name
+                                    })
+                                    if fac_name:
+                                        faculty_map.setdefault(fac_name, []).append(sub_code)
 
-                            if ss_item.lab_slots_needed > 0:
-                                fac_name = ss_item.lab_lead_faculty.name if ss_item.lab_lead_faculty else ""
-                                section_subjects.append({
-                                    "section_id": sec_name,
-                                    "subject_id": f"{sec_name}_{sub_code}_P",
-                                    "subject_code": f"{sub_code}(P)",
-                                    "subject_type": "P",
-                                    "total_slots_needed": ss_item.lab_slots_needed,
-                                    "faculty_name": fac_name,
-                                    "continuous_slots": ss_item.lab_consecutive_override or 2
-                                })
-                                if fac_name:
-                                    faculty_map.setdefault(fac_name, []).append(sub_code)
+                                if ss_item.lab_slots_needed > 0:
+                                    fac_name = str(ss_item.lab_lead_faculty.name) if ss_item.lab_lead_faculty else ""
+                                    section_subjects.append({
+                                        "section_id": sec_name,
+                                        "subject_id": f"{sec_name}_{sub_code}_P",
+                                        "subject_code": f"{sub_code}(P)",
+                                        "subject_type": "P",
+                                        "total_slots_needed": ss_item.lab_slots_needed,
+                                        "faculty_name": fac_name,
+                                        "continuous_slots": ss_item.lab_consecutive_override or 2
+                                    })
+                                    if fac_name:
+                                        faculty_map.setdefault(fac_name, []).append(sub_code)
             except Exception as ex:
                 import logging
                 logging.getLogger(__name__).warning("[SolveService DB Load Warning] %s", ex)
