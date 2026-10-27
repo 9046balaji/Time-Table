@@ -15,6 +15,7 @@ class Faculty(BaseModel):
     relief_hours = Column(Integer, default=0, nullable=False)
     max_hours_per_week = Column(Integer, default=16, nullable=False)
     is_external = Column(Boolean, default=False, nullable=False)
+    aliases = Column(JSON, default=list, nullable=True)
     # availability format: {"MON": [1, 2, 3, 4, 5, 6, 7, 8], "TUE": [...]}
     availability = Column(JSON, nullable=True)
 

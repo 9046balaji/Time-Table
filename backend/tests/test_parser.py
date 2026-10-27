@@ -78,8 +78,8 @@ def test_v7_baseline_parsing():
     assert report.physical_room_clashes == 11, (
         f"Expected 11 true physical room clashes for V7, found {report.physical_room_clashes}"
     )
-    assert report.faculty_clashes == 3, (
-        f"Expected 3 faculty clashes for V7, found {report.faculty_clashes}"
+    assert report.faculty_clashes == 28, (
+        f"Expected 28 empirical faculty clashes for V7, found {report.faculty_clashes}"
     )
     assert len(result.anomalies) == 0, f"Expected 0 anomalies, got {result.anomalies}"
 

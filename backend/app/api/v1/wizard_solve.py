@@ -200,12 +200,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 if any(clean_u.startswith(p) for p in ("I ", "II ", "III ", "IV ")) or any(k in clean_u for k in ("AIML-", "CS-", "DS-", "CSBS", "IOT")):
                     continue
                 fallback_fac_pool.append(fn_clean)
-                eff_cap = max_h if max_h and 6 <= max_h <= 26 else 14
-                d_up = (desig or "").upper()
-                if "PROFESSOR" in d_up and "ASSISTANT" not in d_up and "ASSOCIATE" not in d_up:
-                    eff_cap = min(eff_cap, 12)  # HC-11 & AICTE Professor max cap
-                elif "ASSOCIATE" in d_up:
-                    eff_cap = min(eff_cap, 14)
+                # Respect the calibrated max_hours_per_week directly from PostgreSQL
+                eff_cap = max_h if (max_h and 4 <= max_h <= 30) else 18
                 fac_caps[fn_clean] = eff_cap
                 fac_caps[clean_u] = eff_cap
 

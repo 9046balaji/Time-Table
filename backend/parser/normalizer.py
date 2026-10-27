@@ -53,16 +53,28 @@ SUBJECT_TITLE_TO_CODE: Dict[str, str] = {
 }
 
 
+def canonical_faculty_key(raw: Optional[str]) -> str:
+    """
+    Produces a normalized alphanumeric string for unambiguous faculty identity resolution.
+    Strips honorifics (Dr, Prof, Mr, Ms, Mrs), removes punctuation, and collapses whitespace.
+    """
+    if not raw:
+        return ""
+    s = raw.strip()
+    s = re.sub(r'^(dr\.|dr|prof\.|prof|mr\.|mr|ms\.|ms|mrs\.|mrs)\s*', '', s, flags=re.IGNORECASE)
+    s = re.sub(r'[^a-zA-Z0-9]', '', s).lower()
+    return s
+
+
 def normalize_faculty_name(raw: Optional[str]) -> str:
     """
     Strips legend artefacts like '(P):' / '(L):' prefixes, leading dots,
     standardizes honorifics (e.g. 'Dr ' -> 'Dr. '), collapses whitespace,
-    and removes trailing punctuation from raw faculty name strings.
+    and removes trailing punctuation.
     """
     if not raw:
         return ""
     name = raw.strip()
-    # If a composite string with newlines is passed directly, take the first non-empty line
     if "\n" in name or "\r" in name:
         lines = [line.strip() for line in re.split(r"[\r\n]+", name) if line.strip()]
         name = lines[0] if lines else ""
@@ -80,6 +92,42 @@ def normalize_faculty_name(raw: Optional[str]) -> str:
     return name
 
 
+def extract_lead_and_co_faculty(raw: Optional[str]) -> Tuple[str, List[str]]:
+    """
+    Takes a multiline or combined lab/tutorial cell string (Lead Faculty + TAs)
+    and returns (lead_faculty_name, [co_faculty_and_ta_names]).
+    """
+    if not raw:
+        return "", []
+    raw_str = raw.strip()
+    if not raw_str or raw_str in ['***', 'None', '-']:
+        return "", []
+
+    tokens = re.split(r'[\r\n,;&/]+|\band\b|\bwith\b', raw_str, flags=re.IGNORECASE)
+    clean_names: List[str] = []
+    seen: Set[str] = set()
+    for t in tokens:
+        t = re.sub(r'^\s*\d+[\.\)\-]\s*', '', t).strip()
+        norm = normalize_faculty_name(t)
+        if not norm or len(norm) < 3:
+            continue
+        up = norm.upper()
+        if any(up.startswith(k) for k in [
+            'TOTAL', 'HOUR', 'NIL', 'NONE', 'N/A', 'NA', '***',
+            'LECTURE', 'TUTORIAL', 'PRACTICAL', 'LAB', 'DEPARTMENT ELECTIVE',
+            'MINOR', 'HONOR'
+        ]):
+            continue
+        key = canonical_faculty_key(norm)
+        if key not in seen:
+            seen.add(key)
+            clean_names.append(norm)
+
+    if not clean_names:
+        return "", []
+    return clean_names[0], clean_names[1:]
+
+
 def extract_individual_faculty_names(raw: Optional[str]) -> List[str]:
     """
     Splits multiline cells and multi-instructor strings (Lead Faculty + TAs)
@@ -87,36 +135,11 @@ def extract_individual_faculty_names(raw: Optional[str]) -> List[str]:
     Handles newlines, commas, semicolons, ampersands, slashes, and 'and'.
     Filters out noise tokens like 'TOTAL', 'HOURS', 'NIL', '***'.
     """
-    if not raw:
-        return []
-    raw_str = raw.strip()
-    if not raw_str:
-        return []
-
-    # Split on newlines, commas, semicolons, ampersands, slashes, or 'and'
-    tokens = re.split(r'[\r\n,;&/]+|\band\b|\bwith\b', raw_str, flags=re.IGNORECASE)
-    result: List[str] = []
-    seen: Set[str] = set()
-
-    for t in tokens:
-        # Strip leading numbers or bullets e.g. '1. Dr. X' -> 'Dr. X'
-        t = re.sub(r'^\s*\d+[\.\)\-]\s*', '', t).strip()
-        norm = normalize_faculty_name(t)
-        if not norm or len(norm) < 3:
-            continue
-        up = norm.upper()
-        # Filter non-person tokens and headers
-        if any(up.startswith(k) for k in [
-            'TOTAL', 'HOUR', 'NIL', 'NONE', 'N/A', 'NA', '***', 'OUT SOURCE',
-            'LECTURE', 'TUTORIAL', 'PRACTICAL', 'LAB', 'DEPARTMENT ELECTIVE',
-            'MINOR', 'HONOR'
-        ]):
-            continue
-        # Preserve first casing seen
-        if norm.lower() not in seen:
-            seen.add(norm.lower())
-            result.append(norm)
-
+    lead, co_fac = extract_lead_and_co_faculty(raw)
+    result = []
+    if lead:
+        result.append(lead)
+    result.extend(co_fac)
     return result
 
 
