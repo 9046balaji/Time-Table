@@ -1183,10 +1183,12 @@ class CPSATSolver:
                         else:
                             model.add(sum(all_sub_vars) == needed)
                     else:
-                        # Fallback: if available candidates are fewer than needed due to extreme blocking,
-                        # schedule all available candidates and add penalty for missing hours
-                        model.add(sum(all_sub_vars) == len(all_sub_vars))
-                        missing_slots = needed - len(all_sub_vars)
+                        # Fallback: if available candidates are fewer than needed due to blocking,
+                        # schedule as many as possible without forcing impossible slot-overlaps
+                        actual_count = model.new_int_var(0, len(all_sub_vars), f"cnt_{s_id}_{sub_id}")
+                        model.add(actual_count == sum(all_sub_vars))
+                        missing_slots = model.new_int_var(0, needed, f"miss_{s_id}_{sub_id}")
+                        model.add(missing_slots == needed - actual_count)
                         obj_terms.append(missing_slots * 500)
                 # 6.2 Lab and IDP start period frequency and consecutiveness (strictly 2 continuous periods)
                 if is_lab or is_idp:
@@ -2063,56 +2065,56 @@ class CPSATSolver:
                 if s_name and s_id and s_id in sec_subjs_map:
                     sec_subjs_map[s_name].update(sec_subjs_map[s_id])
 
-            # Cohort Hierarchy: Schedule Year 4 first!
+            # Cohort Hierarchy: Schedule Year 4 first, then Year 3, then Year 1, then Year 2!
             # Year 4 is the most constrained by HC-10 (P1-P2 MON-SAT blocked for Self-Learning)
             # and HC-09 (Wed/Thu P7-P8 blocked for Minors/Honors), giving it tight temporal windows (~28 open slots for 33 classes).
-            # Scheduling Year 4 first when all 39 rooms and all faculty are 100% available takes only ~30s total (8 sections * ~4s).
-            # Then schedule Year 2, Year 3, and Year 1, which have 45-48 open periods across P1-P8 and immense flexibility.
-            #
-            # Crucial: Every stage is decoupled into a SINGLE section (cohort_stages.append([s])).
-            # Multi-section pairing created 47k-variable models that timed out in CP-SAT.
-            # Combined cohorts are synchronized sequentially: primary section runs first and establishes room/slot,
-            # then secondary section runs in a later stage with locked slot assignments.
-            for yr in [4, 2, 3, 1]:
+            # Year 3 is the most constrained spatially/computationally by lab requirements (6 practical lab blocks per section,
+            # demanding 12 lab hours in specialized computer labs).
+            # Year 1 has only 1 normal section (I BS(DS)) requiring its anchor room NB602 cleanly.
+            # Year 2 has 19 sections: we prioritize non-AIML sections (BS, CS, CSBS, DS, IOT) before the massive AIML cohort.
+            for yr in [4, 3, 1, 2]:
                 yr_secs = cohorts[yr]
                 if not yr_secs:
                     continue
 
-                primary_secs: List[Dict[str, Any]] = []
-                secondary_secs: List[Dict[str, Any]] = []
-                other_secs: List[Dict[str, Any]] = []
+                # Sort yr_secs so that non-AIML sections (CS, DS, CSBS, IOT, BS)
+                # are prioritized before the massive 12-section AIML cohort
+                sorted_yr_secs = sorted(
+                    yr_secs,
+                    key=lambda s: (
+                        1 if "AIML" in str(s.get("name") or s.get("id") or "").upper() else 0,
+                        str(s.get("name") or s.get("id") or "")
+                    )
+                )
 
-                comb_primaries = set()
-                comb_secondaries = set()
-                for grp in (target_comb or []):
-                    if isinstance(grp, dict):
-                        p_s = grp.get("primary_section") or (grp.get("section_ids", [])[0] if grp.get("section_ids") else "")
-                        sec_s = grp.get("secondary_sections") or (grp.get("section_ids", [])[1:] if grp.get("section_ids") else [])
-                    else:
-                        p_s = getattr(grp, "primary_section", "")
-                        sec_s = getattr(grp, "secondary_sections", [])
-                    if p_s:
-                        comb_primaries.add(str(p_s).strip().upper())
-                    for s_item in sec_s:
-                        comb_secondaries.add(str(s_item).strip().upper())
+                # Group small sister section pairs (<= 2 sections, e.g. CS-A & CS-B, DS-A & DS-B)
+                # together into one stage so that shared faculty can be coordinated seamlessly by CP-SAT.
+                # Sections in large cohorts (e.g. AIML A-L) or solo branches remain 1-section stages.
+                visited_names = set()
+                yr_grouped: List[List[Dict[str, Any]]] = []
+                for s in sorted_yr_secs:
+                    s_name = str(s.get("name") or s.get("id") or "").strip().upper()
+                    if s_name in visited_names:
+                        continue
+                    m = re.match(r'^(I{1,3}|IV)\s+([A-Z]+)[-_]([A-Z])$', s_name)
+                    if m:
+                        yr_part, branch_part, letter = m.groups()
+                        sisters = []
+                        for s2 in yr_secs:
+                            s2_name = str(s2.get("name") or s2.get("id") or "").strip().upper()
+                            m2 = re.match(r'^(I{1,3}|IV)\s+([A-Z]+)[-_]([A-Z])$', s2_name)
+                            if m2 and m2.group(1) == yr_part and m2.group(2) == branch_part:
+                                sisters.append(s2)
+                        if len(sisters) <= 2:
+                            yr_grouped.append(sisters)
+                            for sis in sisters:
+                                visited_names.add(str(sis.get("name") or sis.get("id") or "").strip().upper())
+                            continue
+                    yr_grouped.append([s])
+                    visited_names.add(s_name)
 
-                for s in yr_secs:
-                    s_u = str(s.get("name") or s.get("id") or "").strip().upper()
-                    is_p = any(s_u == p or s_u.replace("-A", "") == p.replace("-A", "") for p in comb_primaries)
-                    is_sec = any(s_u == sec or s_u.replace("-A", "") == sec.replace("-A", "") for sec in comb_secondaries)
-                    if is_p:
-                        primary_secs.append(s)
-                    elif is_sec:
-                        secondary_secs.append(s)
-                    else:
-                        other_secs.append(s)
-
-                for s in primary_secs:
-                    cohort_stages.append([s])
-                for s in other_secs:
-                    cohort_stages.append([s])
-                for s in secondary_secs:
-                    cohort_stages.append([s])
+                for stg in yr_grouped:
+                    cohort_stages.append(stg)
 
         except Exception as ex_dsu:
             logger.warning("[Hierarchical Solver] Partitioning Warning: %s", ex_dsu)
@@ -2123,14 +2125,11 @@ class CPSATSolver:
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
         num_stages = max(1, len(cohort_stages))
-        # FIX: Respect the configured API timeout ceiling; give each stage a minimum of 30s
-        # Previously: max(cfg.timeout_seconds, num_stages*60) would let 39 stages grant 39*60=2340s
-        # ignoring the 1200s API cap. Now we cap total_time at configured timeout.
         _api_timeout = cfg.timeout_seconds or 1200
         _min_budget = min(num_stages * 30 + 120, _api_timeout)
         total_time = max(_min_budget, _api_timeout)
 
-        # FIX #3: Pre-compute subject counts per stage for proportional time allocation
+        # Pre-compute subject counts per stage for proportional time allocation
         stage_subject_counts: List[int] = []
         for stage_secs in cohort_stages:
             stage_sec_ids = {str(s.get("id") or s.get("name")) for s in stage_secs}
@@ -2163,7 +2162,6 @@ class CPSATSolver:
             remaining_time = max(15, int(total_time - elapsed_so_far))
             stages_left = num_stages - stage_idx + 1
 
-            # FIX #8 (P3): Early-exit if budget is critically low and many stages remain
             if remaining_time < 12 and stages_left > 2:
                 logger.warning(
                     "[Hierarchical Solver] Early-exit: remaining_time=%ds is insufficient for %d remaining stages. Stopping.",
@@ -2172,22 +2170,18 @@ class CPSATSolver:
                 failed_stages_count += stages_left
                 break
 
-            # FIX #3 (P1): Weight stage time proportionally by subject complexity, not just stage count.
-            # Sections with more subjects (e.g. II AIML: 10 subjects) need more solver time than
-            # sections with fewer subjects (e.g. IV AIML: 8 subjects).
             this_stage_subjects = stage_subject_counts[stage_idx - 1]
             subject_weight = this_stage_subjects / total_subjects_across_stages
-            # Time budget: give each stage a share proportional to its subject complexity
             is_multi = len(stage_secs) > 1
             _n_total_secs = len(sections)
-            if _n_total_secs >= 30:  # Large batch: 30-44 sections (streamlined ~8-15s per section, 22-35s for multi-section)
-                min_floor = 22 if is_multi else 8
-                max_ceiling = 35 if is_multi else 15
-            elif _n_total_secs >= 10:  # Medium run: 10-29 sections
-                min_floor = 25 if is_multi else 12
+            if _n_total_secs >= 30:  # Large batch: 30-44 sections
+                min_floor = 22 if is_multi else 12
                 max_ceiling = 45 if is_multi else 25
+            elif _n_total_secs >= 10:  # Medium run: 10-29 sections
+                min_floor = 25 if is_multi else 18
+                max_ceiling = 60 if is_multi else 35
             else:  # Small run: < 10 sections
-                min_floor = 30 if is_multi else 15
+                min_floor = 30 if is_multi else 20
                 max_ceiling = max(120, int(total_time * 0.50)) if is_multi else max(60, int(total_time * 0.25))
             weighted_share = int(remaining_time * subject_weight * num_stages / max(1, stages_left))
             fair_share = remaining_time // max(1, stages_left)
@@ -2302,7 +2296,15 @@ class CPSATSolver:
                     "[Hierarchical Solver] Stage %d/%d (%s) finished with non-feasible status: %s (entries=%d). Attempting fallback retry with relaxed daily faculty bounds...",
                     stage_idx, len(cohort_stages), stage_sec_names, st_status, len(entries)
                 )
-                stage_res_retry = solver.solve(
+                retry_time = min(remaining_time, max(stage_time + 15, 30))
+                retry_cfg = cfg.model_copy(update={
+                    "algorithm": "CP-SAT",
+                    "use_hierarchical": False,
+                    "timeout_seconds": retry_time,
+                    "total_sections": _n_total_secs
+                })
+                retry_solver = cls(retry_cfg)
+                stage_res_retry = retry_solver.solve(
                     sections=stage_secs,
                     section_subjects=stage_subjs,
                     rooms=rooms,

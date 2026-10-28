@@ -237,9 +237,11 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         def is_pure_sl(sub_code: str, stype: str = "") -> bool:
             sc_u = sub_code.strip().upper()
             st_u = stype.strip().upper()
-            if sc_u in ("MINORS", "HONORS", "MINORS/HONORS", "LIBRARY", "COUNSELLING", "LIB", "COUNSELL"):
+            if sc_u in ("MINORS", "HONORS", "MINORS/HONORS", "LIBRARY", "COUNSELLING", "LIB", "COUNSELL", "CRT-FSD", "CRT", "OE"):
                 return False
-            if st_u in ("MINORS", "HONORS", "LIBRARY", "COUNSELLING", "LIB"):
+            if st_u in ("MINORS", "HONORS", "LIBRARY", "COUNSELLING", "LIB", "CRT", "OE"):
+                return False
+            if any(k in sc_u for k in ("CRT", "OE")):
                 return False
             return (
                 sc_u in ("SL", "SL/EL", "SL_EL", "SELF LEARNING", "SELF-LEARNING")
@@ -363,7 +365,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE")) or any(k in sub_code for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY"))
                     raw_l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
                     l_fac = f"MENTOR ({s_name})" if is_self_d else get_balanced_faculty(raw_l_fac, s_name, sub_code, "L", l_needed)
-                    self_d_type = stype if stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB") else ("SL_EL" if any(k in sub_code for k in ("SL", "EL")) else ("LIBRARY" if "LIB" in sub_code else ("MINORS" if "MINOR" in sub_code or "HONOR" in sub_code else "SL_EL")))
+                    self_d_type = (
+                        stype if stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")
+                        else ("SL_EL" if (any(k in sub_code for k in ("SL", "EL")) and not any(k in sub_code for k in ("CRT", "OE")))
+                        else ("LIBRARY" if "LIB" in sub_code
+                        else ("MINORS" if "MINOR" in sub_code or "HONOR" in sub_code
+                        else ("COUNSELLING" if "COUNSELL" in sub_code
+                        else "L"))))
+                    )
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
                         "subject_type": "IDP" if is_idp else (self_d_type if is_self_d else "L"),
@@ -823,7 +832,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 it["total_slots_needed"] = cur_val - can_trim
                                 excess_core -= can_trim
         else:
-            if any(sec_str.startswith(p) for p in ("I ", "I-", "I_")) or sec_str.startswith("1"):
+            is_masters = any(k in sec_str for k in ("MSC", "MTECH", "M.SC", "M.TECH"))
+            if is_masters:
+                target_quota = sec_total  # Respect postgraduate curriculum hours without artificial padding
+            elif any(sec_str.startswith(p) for p in ("I ", "I-", "I_")) or sec_str.startswith("1"):
                 target_quota = min(36, sec_total) if sec_total > 0 else 35
             elif any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
                 target_quota = 36
@@ -844,7 +856,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         "id": f"{sec_name}_SL_PAD",
                         "section_id": sec_name,
                         "section_name": sec_name,
-                        "subject_id": "SL",
+                        "subject_id": f"{sec_name}_SL_PAD",
                         "subject_code": "SL",
                         "subject_name": "Self Learning",
                         "subject_type": "SL",
