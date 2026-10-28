@@ -434,7 +434,7 @@ class ConstraintRules:
             return True
 
         cfg = cls.get_minors_honors_config()
-        allowed_days = cfg.get("days", ["MON", "THU", "WED"])
+        allowed_days = cfg.get("days", ["WED", "THU"])
         allowed_periods = cfg.get("periods", [7, 8])
 
         day_norm = cls.normalize_string(day)

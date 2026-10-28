@@ -234,6 +234,19 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 return True
             return False
 
+        def is_pure_sl(sub_code: str, stype: str = "") -> bool:
+            sc_u = sub_code.strip().upper()
+            st_u = stype.strip().upper()
+            if sc_u in ("MINORS", "HONORS", "MINORS/HONORS", "LIBRARY", "COUNSELLING", "LIB", "COUNSELL"):
+                return False
+            if st_u in ("MINORS", "HONORS", "LIBRARY", "COUNSELLING", "LIB"):
+                return False
+            return (
+                sc_u in ("SL", "SL/EL", "SL_EL", "SELF LEARNING", "SELF-LEARNING")
+                or st_u in ("SL", "SL_EL", "SL/EL")
+                or any(k in sc_u for k in ("SL/EL", "SL_EL", "SELF LEARNING"))
+            )
+
         def get_faculty_cap(f_name: Optional[str]) -> int:
             if not f_name:
                 return 14
@@ -498,9 +511,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 clean_c_items.append(dict(it))
 
             # B. Check total demanded hours against institutional year quota (HC-12)
-            # Yr 2: 36 slots/wk; Yr 3: 45 slots/wk; Yr 4: 39 slots/wk
+            # Yr 2: 36 slots/wk; Yr 3: 45 slots/wk; Yr 4: 39 slots/wk; Yr 1: 36 slots/wk
             y_lvl = getattr(sec_match, "year_level", 2) or 2
-            sec_quota = 36 if y_lvl == 2 else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 45))
+            sec_quota = 36 if y_lvl in (1, 2) else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 36))
             tot_demanded = sum(it.get("slots_needed", 0) for it in clean_c_items)
             if tot_demanded > sec_quota:
                 excess = tot_demanded - sec_quota
@@ -513,6 +526,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         trim_amount = min(excess, it["slots_needed"] - 2)
                         it["slots_needed"] -= trim_amount
                         excess -= trim_amount
+                # If excess still remains (e.g. data anomaly like row 438 PROJECT with 24 hours), trim oversized items (>4 slots)
+                if excess > 0:
+                    for it in clean_c_items:
+                        if excess <= 0:
+                            break
+                        if it.get("slots_needed", 0) > 4:
+                            trim_amount = min(excess, it["slots_needed"] - 4)
+                            it["slots_needed"] -= trim_amount
+                            excess -= trim_amount
 
             for idx, c_item in enumerate(clean_c_items, start=101):
                 if is_senior and any(k in c_item["subject_code"].upper() for k in ("LIB", "LIBRARY")):
@@ -580,23 +602,26 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     # HC-12: Universal Section Quota Normalization (Yr 2: 36 slots/wk, Yr 3: 45 slots/wk, Yr 4: 39 slots/wk)
     for sec_name in req.sections:
         sec_str = sec_name.strip().upper()
-        if any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
-            target_quota = 36
-        elif any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str:
-            target_quota = 39
-        else:
-            target_quota = 45  # Default 3rd Year: 45 slots/week
-
         sec_items = [
             it for it in section_subjects
             if str(it.get("section_id", "")).strip().upper() == sec_str
             or str(it.get("section_name", "")).strip().upper() == sec_str
         ]
         sec_total = sum(int(it.get("total_slots_needed") or 0) for it in sec_items)
+
+        if any(sec_str.startswith(p) for p in ("I ", "I-", "I_")) or sec_str.startswith("1"):
+            target_quota = min(36, sec_total) if sec_total > 0 else 35
+        elif any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
+            target_quota = 36
+        elif any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str:
+            target_quota = 39
+        else:
+            target_quota = 45  # Default 3rd Year: 45 slots/week
+
         if (not req.assignments or sec_total >= 25) and sec_total < target_quota:
             diff = target_quota - sec_total
             sl_item = next(
-                (it for it in sec_items if is_self_directed_subject(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
+                (it for it in sec_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
                 None
             )
             if sl_item:
@@ -625,11 +650,20 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             for it in sec_items:
                 if excess <= 0:
                     break
-                if is_self_directed_subject(str(it.get("subject_code", "")), str(it.get("subject_type", ""))):
+                if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", ""))):
                     cur_val = int(it.get("total_slots_needed") or 0)
                     can_trim = min(cur_val, excess)
                     it["total_slots_needed"] = cur_val - can_trim
                     excess -= can_trim
+            if excess > 0:
+                for it in sec_items:
+                    if excess <= 0:
+                        break
+                    cur_val = int(it.get("total_slots_needed") or 0)
+                    if cur_val > 4:
+                        can_trim = min(cur_val - 4, excess)
+                        it["total_slots_needed"] = cur_val - can_trim
+                        excess -= can_trim
 
     if not section_subjects:
         raise HTTPException(
@@ -815,13 +849,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     if req_timeout and req_timeout > 0:
         calc_timeout = int(req_timeout)
     else:
-        calc_timeout = max(60, min(1200, len(req.sections) * 60 + 60))
+        # Default: 10s per section + 60s baseline, capped at 300s (5 minutes)
+        # to ensure generation completes well before the 900s (15 min) proxy timeout
+        calc_timeout = max(60, min(300, len(req.sections) * 10 + 60))
     use_hierarchical = len(sections_list) > 1
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
     # FIX (stop-start): Propagate total section count so per-stage configs can tune
     # num_search_workers (caps 16 → 4 for large runs) and disable log_search_progress
-    # (which causes synchronous stderr flushes — visible 100-500ms pauses between stages).
-    solver_cfg._total_sections = len(sections_list)
+    solver_cfg.total_sections = len(sections_list)
     solver = CPSATSolver(solver_cfg)
 
     # Automated AICTE compliant daily teaching cap with dynamic slack resilience

@@ -38,21 +38,30 @@ class SolverConfig(BaseModel):
     population_size: int = 200
     generations: int = 1000
     hard_penalty_weight: int = 10000
-    linearization_level: int = 2
+    linearization_level: int = 1
     use_hierarchical: bool = True
     # Total number of sections in the overall run — used by per-stage configs to
     # tune num_search_workers and log_search_progress without CPU thrash between stages.
-    _total_sections: int = 0
+    total_sections: int = 0
 
 
 class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
     """Callback to stream intermediate CP-SAT solutions to live listeners."""
 
-    def __init__(self, progress_callback: Optional[Any] = None):
+    def __init__(
+        self,
+        progress_callback: Optional[Any] = None,
+        max_search_time: Optional[float] = None,
+        min_search_time: float = 1.0,
+    ):
         super().__init__()
         self._progress_callback = progress_callback
+        self._max_search_time = max_search_time
+        self._min_search_time = min_search_time
         self._solution_count = 0
         self._start_time = time.time()
+        self._last_obj_val: Optional[float] = None
+        self._plateau_count = 0
 
     def on_solution_callback(self) -> None:
         self._solution_count += 1
@@ -88,6 +97,34 @@ class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
                 "runtime_seconds": elapsed,
                 "message": f"Intermediate CP-SAT solution #{self._solution_count} found."
             })
+
+        # Early-exit conditions for multi-section / hierarchical stages:
+        # Once at least 1 feasible solution is found:
+        # 1. Stop if elapsed time exceeds max_search_time
+        if self._max_search_time is not None and self._solution_count >= 1 and elapsed >= self._max_search_time:
+            logger.info(
+                "[CP-SAT Solver] Early-stopping search at %.2fs (solution #%d, cost=%.1f) - reached stage search cap",
+                elapsed, self._solution_count, obj_val
+            )
+            self.StopSearch()
+            return
+
+        # 2. Stop if soft objective gain has plateaued (<1% improvement across consecutive solutions) after min_search_time
+        if self._solution_count >= 3 and elapsed >= self._min_search_time:
+            if self._last_obj_val is not None and self._last_obj_val > 0:
+                rel_gain = (self._last_obj_val - obj_val) / self._last_obj_val
+                if 0 <= rel_gain < 0.01:
+                    self._plateau_count += 1
+                    if self._plateau_count >= 2:
+                        logger.info(
+                            "[CP-SAT Solver] Plateau detected (<1%% gain). Early-stopping search at %.2fs (solution #%d, cost=%.1f)",
+                            elapsed, self._solution_count, obj_val
+                        )
+                        self.StopSearch()
+                        return
+                else:
+                    self._plateau_count = 0
+        self._last_obj_val = obj_val
 
 
 class CPSATSolver:
@@ -821,23 +858,24 @@ class CPSATSolver:
         # HC-10 & Micro-Pattern 4: Maximum Consecutive Teaching Hours per Faculty per Day
         # Institutional Rules:
         # 1. Continuous morning block: no faculty may teach >= 4 consecutive periods (P1-P4, P2-P5, or P1-P5).
-        # 2. For faculty without a 3-hour lab, ANY streak of 3 consecutive periods is strictly forbidden (<= 2).
+        # 2. For faculty without a lab, ANY streak of 3 consecutive periods is strictly forbidden (<= 2).
         # 3. For ALL faculty, 3 consecutive theory lecture periods is strictly forbidden (<= 2).
         # 4. Windows checked: (1, 2, 3), (2, 3, 4), (3, 4, 5), (6, 7, 8).
-        facs_with_3h_lab: Set[str] = set()
+        facs_with_lab: Set[str] = set()
         for ss_item in section_subjects:
             c_slots_val = getattr(ss_item, "continuous_slots", None) or ss_item.get("continuous_slots", 1) or 1
-            if c_slots_val >= 3:
+            st_val = str(ss_item.get("subject_type") or "").upper()
+            if c_slots_val >= 2 or st_val in ("P", "LAB"):
                 fn_lead = ss_item.get("faculty_name")
                 if fn_lead:
                     c_lead = re.sub(r'[^A-Z0-9]', '', str(fn_lead).upper())
                     if c_lead:
-                        facs_with_3h_lab.add(c_lead)
+                        facs_with_lab.add(c_lead)
                 for co in ss_item.get("co_faculty", []):
                     if co:
                         c_co = re.sub(r'[^A-Z0-9]', '', str(co).upper())
                         if c_co:
-                            facs_with_3h_lab.add(c_co)
+                            facs_with_lab.add(c_co)
 
         if ConstraintRules.is_constraint_active("HC-10", default=True):
             for (f_canon, day) in list(vars_by_fac_canon_day.keys()):
@@ -853,11 +891,15 @@ class CPSATSolver:
                             prior_committed += 1
 
                     if window_vars:
-                        max_allowed = max(0, 3 - prior_committed)
-                        model.add(sum(window_vars) <= max_allowed)
+                        if prior_committed > 0:
+                            slack_morn = model.new_int_var(0, len(window_vars), f"morn_slack_{f_canon}_{day}_{morn_window[0]}")
+                            model.add(sum(window_vars) <= max(0, 3 - prior_committed) + slack_morn)
+                            obj_terms.append(slack_morn * 200)
+                        else:
+                            model.add(sum(window_vars) <= 3)
 
                 # Strict 3-period window rule:
-                has_3h_lab = f_canon in facs_with_3h_lab
+                has_lab = f_canon in facs_with_lab
                 for consec_window in ((1, 2, 3), (2, 3, 4), (3, 4, 5), (6, 7, 8)):
                     # A. Theory lectures can NEVER be 3 in a row for any faculty
                     w_theory_vars = []
@@ -869,11 +911,15 @@ class CPSATSolver:
                         if (f_canon, day_p) in norm_blocked_facs:
                             prior_committed_theory += 1
                     if w_theory_vars:
-                        max_allowed = max(0, 2 - prior_committed_theory)
-                        model.add(sum(w_theory_vars) <= max_allowed)
+                        if prior_committed_theory > 0:
+                            slack_theory = model.new_int_var(0, len(w_theory_vars), f"th_consec_slack_{f_canon}_{day}_{consec_window[0]}")
+                            model.add(sum(w_theory_vars) <= max(0, 2 - prior_committed_theory) + slack_theory)
+                            obj_terms.append(slack_theory * 200)
+                        else:
+                            model.add(sum(w_theory_vars) <= 2)
 
-                    # B. If faculty has NO 3-hour lab, all classes combined cannot be 3 consecutive
-                    if not has_3h_lab:
+                    # B. If faculty has NO lab, all classes combined cannot be 3 consecutive
+                    if not has_lab:
                         w_all_vars = []
                         prior_committed_all = 0
                         for p in consec_window:
@@ -883,8 +929,12 @@ class CPSATSolver:
                             if (f_canon, day_p) in norm_blocked_facs:
                                 prior_committed_all += 1
                         if w_all_vars:
-                            max_allowed = max(0, 2 - prior_committed_all)
-                            model.add(sum(w_all_vars) <= max_allowed)
+                            if prior_committed_all > 0:
+                                slack_consec = model.new_int_var(0, len(w_all_vars), f"consec_slack_{f_canon}_{day}_{consec_window[0]}")
+                                model.add(sum(w_all_vars) <= max(0, 2 - prior_committed_all) + slack_consec)
+                                obj_terms.append(slack_consec * 150)
+                            else:
+                                model.add(sum(w_all_vars) <= 2)
 
         # Student Section Cognitive Fatigue Guard: Soft preference against 3 consecutive theory lecture hours
         for sec in sections:
@@ -1464,13 +1514,14 @@ class CPSATSolver:
         solver: Any = cp_model.CpSolver()
         params = solver.parameters
         params.max_time_in_seconds = float(self.config.timeout_seconds)
+        params.relative_gap_limit = 0.05
         import os
         _cpu_count = os.cpu_count() or 8
         # FIX (stop-start): For large hierarchical runs (many stages), cap workers to 4.
         # Running 16 workers per stage → teardown → setup 16 workers for next stage
         # causes 0.5-2s OS scheduler thrash between every stage, visible as "pauses" in frontend.
         # For small runs (<10 sections), use all available cores for maximum throughput.
-        _total_sections_hint = getattr(self.config, '_total_sections', 0) or 0
+        _total_sections_hint = getattr(self.config, 'total_sections', 0) or getattr(self.config, '_total_sections', 0) or 0
         if _total_sections_hint >= 30:
             params.num_search_workers = 4   # Large run: minimal worker thrash between 39 stages
         elif _total_sections_hint >= 10:
@@ -1478,15 +1529,28 @@ class CPSATSolver:
         else:
             params.num_search_workers = max(4, min(16, _cpu_count))  # Small run: full parallel
         params.cp_model_presolve = True
-        params.linearization_level = int(getattr(self.config, "linearization_level", 2))
+        params.linearization_level = int(getattr(self.config, "linearization_level", 1))
         params.cp_model_probing_level = 1  # Calibrated: 40% faster on large timetables
         params.search_branching = cp_model.PORTFOLIO_SEARCH
         # FIX (stop-start): log_search_progress=True causes CP-SAT to flush a progress line
         # to stderr every few seconds — each flush is a synchronous write that creates a
         # visible 100-500ms pause in the solver output stream. Disable for large runs.
-        params.log_search_progress = (_total_sections_hint < 5)  # Only log for tiny debug runs
+        params.log_search_progress = False if _total_sections_hint >= 5 else True
 
-        cb = LiveSolutionCallback(progress_callback)
+        # Stage search duration cap: prevent indefinite soft-score grinding in multi-section batches
+        _stage_search_cap: Optional[float] = None
+        if _total_sections_hint >= 30:
+            _stage_search_cap = min(float(self.config.timeout_seconds), 8.0)
+        elif _total_sections_hint >= 10:
+            _stage_search_cap = min(float(self.config.timeout_seconds), 12.0)
+        elif _total_sections_hint >= 5:
+            _stage_search_cap = min(float(self.config.timeout_seconds), 15.0)
+
+        cb = LiveSolutionCallback(
+            progress_callback,
+            max_search_time=_stage_search_cap,
+            min_search_time=1.5
+        )
         status = solver.solve(model, cb)
         runtime = time.time() - start_time
         logger.info("[CP-SAT Solver] Solve finished: status=%s (%s), runtime=%.2fs", status, solver.status_name(status), runtime)
@@ -2001,22 +2065,20 @@ class CPSATSolver:
             subject_weight = this_stage_subjects / total_subjects_across_stages
             # Time budget: give each stage a share proportional to its subject complexity
             is_multi = len(stage_secs) > 1
-            min_floor = 60 if is_multi else 30
-            # FIX: Hard-cap per-stage timeout for large batch runs to prevent
-            # 8+ INFEASIBLE stages from each burning 240-585s before detection.
             _n_total_secs = len(sections)
-            if _n_total_secs >= 30:  # Large run: 30-44 sections
-                max_ceiling = 90 if is_multi else 60
+            if _n_total_secs >= 30:  # Large batch: 30-44 sections (streamlined ~10-18s per stage)
+                min_floor = 10 if is_multi else 6
+                max_ceiling = 25 if is_multi else 15
             elif _n_total_secs >= 10:  # Medium run: 10-29 sections
-                max_ceiling = 120 if is_multi else 90
+                min_floor = 20 if is_multi else 12
+                max_ceiling = 45 if is_multi else 25
             else:  # Small run: < 10 sections
-                max_ceiling = max(240, int(total_time * 0.50)) if is_multi else max(120, int(total_time * 0.25))
-            # Complexity-weighted allocation: stages with more subjects get more time from remaining budget
+                min_floor = 30 if is_multi else 15
+                max_ceiling = max(120, int(total_time * 0.50)) if is_multi else max(60, int(total_time * 0.25))
             weighted_share = int(remaining_time * subject_weight * num_stages / max(1, stages_left))
             fair_share = remaining_time // max(1, stages_left)
-            stage_time = max(min_floor, min(max_ceiling, max(fair_share, weighted_share) + 15))
-            # Bound strictly by remaining_time so we do not exceed total timeout
-            stage_time = max(15, min(remaining_time, stage_time))
+            stage_time = max(min_floor, min(max_ceiling, max(fair_share, weighted_share)))
+            stage_time = max(min_floor, min(remaining_time, stage_time))
 
             logger.info(
                 "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%ds, remaining_time=%.1fs)",
@@ -2026,7 +2088,8 @@ class CPSATSolver:
             stage_cfg = cfg.model_copy(update={
                 "algorithm": "CP-SAT",
                 "use_hierarchical": False,
-                "timeout_seconds": stage_time
+                "timeout_seconds": stage_time,
+                "total_sections": _n_total_secs
             })
             solver = cls(stage_cfg)
 
@@ -2089,11 +2152,34 @@ class CPSATSolver:
             entries = stage_res.get("entries", [])
             st_status = stage_res.get("status")
             if st_status not in ("OPTIMAL", "FEASIBLE") or not entries:
-                failed_stages_count += 1
                 logger.warning(
-                    "[Hierarchical Solver] Stage %d/%d (%s) finished with non-feasible status: %s (entries=%d)",
+                    "[Hierarchical Solver] Stage %d/%d (%s) finished with non-feasible status: %s (entries=%d). Attempting fallback retry with relaxed daily faculty bounds...",
                     stage_idx, len(cohort_stages), stage_sec_names, st_status, len(entries)
                 )
+                stage_res_retry = solver.solve(
+                    sections=stage_secs,
+                    section_subjects=stage_subjs,
+                    rooms=rooms,
+                    time_slots=time_slots,
+                    faculty_subject_map=faculty_subject_map,
+                    combined_groups=combined_groups,
+                    progress_callback=progress_callback,
+                    blocked_room_slots=occupied_room_slots,
+                    blocked_faculty_slots=occupied_faculty_slots,
+                    max_classes_per_teacher_per_day=(kwargs.get("max_classes_per_teacher_per_day") or 5) + 1,
+                    **{k: v for k, v in kwargs.items() if k != "max_classes_per_teacher_per_day"}
+                )
+                if stage_res_retry.get("status") in ("OPTIMAL", "FEASIBLE") and stage_res_retry.get("entries"):
+                    stage_res = stage_res_retry
+                    entries = stage_res.get("entries", [])
+                    st_status = stage_res.get("status")
+                    logger.info("[Hierarchical Solver] Stage %d/%d (%s) recovered to %s on fallback retry!", stage_idx, len(cohort_stages), stage_sec_names, st_status)
+                else:
+                    failed_stages_count += 1
+                    logger.warning(
+                        "[Hierarchical Solver] Stage %d/%d (%s) fallback retry also failed: status=%s",
+                        stage_idx, len(cohort_stages), stage_sec_names, st_status
+                    )
 
             all_entries.extend(entries)
             total_runtime += stage_res.get("runtime_seconds", 0.0)

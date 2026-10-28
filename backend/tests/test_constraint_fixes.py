@@ -33,11 +33,11 @@ except ImportError:
 
 
 # ---------------------------------------------------------------------------
-# G02 — Minors/Honors Day Fix (WED → MON)
+# G02 — Minors/Honors Slot Protection (HC-09: WED & THU P7-P8)
 # ---------------------------------------------------------------------------
 
 class TestG02MinorsDayFix:
-    """HC-09/G02: Minors/Honors slots are Mon+Thu P7-P8, NOT Wed+Thu."""
+    """HC-09: Minors/Honors slots are locked strictly to Wed+Thu P7-P8."""
 
     def test_thu_p7_is_minors_slot(self):
         assert ConstraintRules.check_minors_honors_slot_protection("THU", 7, "MINORS") is True
@@ -45,28 +45,31 @@ class TestG02MinorsDayFix:
     def test_thu_p8_is_minors_slot(self):
         assert ConstraintRules.check_minors_honors_slot_protection("THU", 8, "HONORS") is True
 
-    def test_mon_p7_is_minors_slot(self):
-        assert ConstraintRules.check_minors_honors_slot_protection("MON", 7, "MINORS") is True
+    def test_wed_p7_is_minors_slot(self):
+        """HC-09: WED P7 is a dedicated Minors slot."""
+        assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "MINORS") is True
 
-    def test_mon_p8_is_minors_slot(self):
-        assert ConstraintRules.check_minors_honors_slot_protection("MON", 8, "HONORS") is True
+    def test_wed_p8_is_minors_slot(self):
+        """HC-09: WED P8 is a dedicated Honors slot."""
+        assert ConstraintRules.check_minors_honors_slot_protection("WED", 8, "HONORS") is True
 
-    def test_wed_p7_is_NOT_minors_slot(self):
-        """G02 FIX: WED P7-P8 should NOT be treated as Minors slot."""
-        # WED P7 with a regular subject should pass (not blocked)
-        assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "DS") is True
+    def test_mon_p7_regular_subject_allowed(self):
+        """MON P7 is free for regular curriculum subjects (not a minors slot)."""
+        assert ConstraintRules.check_minors_honors_slot_protection("MON", 7, "DS") is True
 
-    def test_wed_p8_regular_subject_allowed(self):
-        """After fix: WED P8 is free for regular subjects."""
-        assert ConstraintRules.check_minors_honors_slot_protection("WED", 8, "DBMS") is True
+    def test_mon_p8_regular_subject_allowed(self):
+        """MON P8 is free for regular curriculum subjects (not a minors slot)."""
+        assert ConstraintRules.check_minors_honors_slot_protection("MON", 8, "DBMS") is True
 
-    def test_minors_subject_outside_mon_thu_blocked(self):
-        """A Minors-coded subject placed on TUE should be caught."""
+    def test_minors_subject_outside_wed_thu_blocked(self):
+        """A Minors-coded subject placed on TUE or MON must be rejected."""
         assert ConstraintRules.check_minors_honors_slot_protection("TUE", 7, "MINORS") is False
+        assert ConstraintRules.check_minors_honors_slot_protection("MON", 7, "MINORS") is False
 
-    def test_regular_subject_in_mon_p7_blocked(self):
-        """Regular subject in Mon P7-P8 should be blocked (Minors slot)."""
-        assert ConstraintRules.check_minors_honors_slot_protection("MON", 7, "DS") is False
+    def test_regular_subject_in_wed_thu_p7_blocked(self):
+        """Regular subjects placed in WED P7 or THU P7 must be rejected."""
+        assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "DS") is False
+        assert ConstraintRules.check_minors_honors_slot_protection("THU", 7, "DS") is False
 
 
 # ---------------------------------------------------------------------------

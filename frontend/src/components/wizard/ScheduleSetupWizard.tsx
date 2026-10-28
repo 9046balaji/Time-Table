@@ -112,6 +112,10 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   const [previewEntries, setPreviewEntries] = useState<any[]>([]);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
+  // Auto-recovery polling state for gateway timeout
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+
   // Load working version summary
   const fetchWorkingVersion = async () => {
     setLoadingWorkingVersion(true);
@@ -120,6 +124,33 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       setWorkingVersion(res.data);
     } catch (e) {
       console.error("Failed to load working version summary", e);
+    } finally {
+      setLoadingWorkingVersion(false);
+    }
+  };
+
+  const checkWorkingVersionManually = async () => {
+    setLoadingWorkingVersion(true);
+    try {
+      const res = await timetableApi.getWorkingVersionSummary();
+      setWorkingVersion(res.data);
+      if (res.data?.version_id && res.data.total_entries > 0) {
+        setError(null);
+        saveActiveVersion(
+          res.data.version_id,
+          "version_id",
+          res.data.version_label,
+          res.data.created_at_ist
+        );
+        const scheduledSecs = res.data.scheduled_sections?.map((s) => s.name) || [];
+        setLastGeneratedSections(scheduledSecs);
+        if (scheduledSecs.length > 0) {
+          loadPreview(scheduledSecs[0], res.data.version_id);
+        }
+        triggerExcelDownload(res.data.version_id);
+      }
+    } catch (e) {
+      console.error("Manual status check failed", e);
     } finally {
       setLoadingWorkingVersion(false);
     }
@@ -274,6 +305,10 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       branch_new_version: branchNewVersion,
     };
 
+    const initialVersionId = workingVersion?.version_id;
+    const initialEntries = workingVersion?.total_entries || 0;
+    const targetSectionsSnapshot = [...selectedSections];
+
     try {
       const res = await timetableApi.generateFromWizard(payload);
       if (res.data.status === "INFEASIBLE") {
@@ -311,7 +346,68 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       let errMsg = "Generation failed. Please check the backend solver is running.";
 
       if (err.code === 'ECONNABORTED' || status === 504) {
-        errMsg = "Generation timed out on the gateway. The CP-SAT solver may still be computing in the background — please check the Timetable Versions list in a few moments.";
+        // Automatic polling recovery: The solver may still be computing in the background
+        setIsRecovering(true);
+        setRecoveryMessage("Solver is computing in the background. Polling for completed timetable...");
+        setError(null);
+
+        let attempts = 0;
+        const maxAttempts = 20;
+        const pollTimer = setInterval(async () => {
+          attempts++;
+          try {
+            const sumRes = await timetableApi.getWorkingVersionSummary();
+            const sum = sumRes.data;
+            const hasNewVersion = sum.version_id != null && sum.version_id !== initialVersionId;
+            const hasMoreEntries = (sum.total_entries || 0) > initialEntries;
+            const hasTargetSections = targetSectionsSnapshot.some((sec) =>
+              sum.scheduled_sections?.some(
+                (s) => s.name.toUpperCase().replace(/[\s\-]/g, "") === sec.toUpperCase().replace(/[\s\-]/g, "")
+              )
+            );
+
+            if (hasNewVersion || (hasMoreEntries && hasTargetSections)) {
+              clearInterval(pollTimer);
+              setIsRecovering(false);
+              setLoading(false);
+              setError(null);
+              setWorkingVersion(sum);
+              if (sum.version_id) {
+                saveActiveVersion(
+                  sum.version_id,
+                  "version_id",
+                  sum.version_label,
+                  sum.created_at_ist
+                );
+                triggerExcelDownload(sum.version_id);
+                const scheduledSecs = targetSectionsSnapshot.length > 0
+                  ? targetSectionsSnapshot
+                  : (sum.scheduled_sections?.map((s) => s.name) || []);
+                setLastGeneratedSections(scheduledSecs);
+                if (scheduledSecs.length > 0) {
+                  loadPreview(scheduledSecs[0], sum.version_id);
+                }
+              }
+              setSelectedSections([]);
+              return;
+            }
+          } catch {
+            // continue polling
+          }
+
+          if (attempts >= maxAttempts) {
+            clearInterval(pollTimer);
+            setIsRecovering(false);
+            setLoading(false);
+            setError(
+              "Generation timed out on the gateway. The CP-SAT solver may still be computing in the background — click 'Check Status Now' below or check the Timetable Versions list."
+            );
+          } else {
+            setRecoveryMessage(`Finalizing timetable in background... checking status (attempt ${attempts}/${maxAttempts})`);
+          }
+        }, 3000);
+
+        return;
       } else if (typeof rawDetail === "string") {
         errMsg = rawDetail;
       } else if (Array.isArray(rawDetail)) {
@@ -323,7 +419,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       }
       setError(errMsg);
     } finally {
-      setLoading(false);
+      if (!isRecovering) {
+        setLoading(false);
+      }
     }
   };
 
@@ -1012,11 +1110,46 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             </div>
           </div>
 
+          {/* Recovery in progress banner */}
+          {isRecovering && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 p-3 text-xs text-blue-800 dark:text-blue-300">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0 mt-0.5" />
+              <div className="flex-1 space-y-1">
+                <div className="font-bold">{recoveryMessage}</div>
+                <div className="text-[10px] text-blue-600 dark:text-blue-400">
+                  Please wait — the timetable is being finalized and will load automatically once ready.
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Error Message if any */}
-          {error && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-              <span>{error}</span>
+          {error && !isRecovering && (
+            <div className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span className="flex-1 leading-relaxed">{error}</span>
+              </div>
+              {(error.includes("timed out") || error.includes("gateway") || error.includes("computing")) && (
+                <div className="flex items-center gap-2 pt-1 border-t border-red-200/60 dark:border-red-800/60">
+                  <button
+                    type="button"
+                    onClick={checkWorkingVersionManually}
+                    disabled={loadingWorkingVersion}
+                    className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg text-[11px] font-bold shadow-xs cursor-pointer flex items-center gap-1.5 transition-colors"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingWorkingVersion ? "animate-spin" : ""}`} />
+                    <span>Check Timetable Status Now</span>
+                  </button>
+                  <Link
+                    href="/schedule"
+                    className="text-[11px] font-bold text-red-700 dark:text-red-300 hover:underline inline-flex items-center gap-0.5"
+                  >
+                    <span>Go to Versions</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+              )}
             </div>
           )}
 
@@ -1024,10 +1157,15 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           <button
             type="button"
             onClick={result ? () => { setResult(null); setError(null); handleGenerate(); } : handleGenerate}
-            disabled={loading || selectedSections.length === 0}
+            disabled={loading || isRecovering || selectedSections.length === 0}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 px-4 py-3 text-xs font-black text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all uppercase tracking-wider"
           >
-            {loading ? (
+            {isRecovering ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Finalizing in Background...</span>
+              </>
+            ) : loading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>Running CP-SAT Solver...</span>
