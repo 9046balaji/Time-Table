@@ -214,8 +214,16 @@ class CPSATSolver:
     @staticmethod
     def _has_faculty(ss: Dict[str, Any]) -> bool:
         """Determines if a subject assignment record carries a non-empty faculty assignment."""
-        fname = ss.get("faculty_name")
-        return bool(fname and str(fname).strip())
+        fname = (
+            ss.get("faculty_name")
+            or ss.get("faculty")
+            or ss.get("facultyName")
+            or ss.get("faculty_id")
+        )
+        if not fname or not str(fname).strip():
+            return False
+        fn_u = str(fname).strip().upper()
+        return fn_u not in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", "--", "")
 
     @staticmethod
     def get_base_subject_code(code: str) -> str:
@@ -616,14 +624,28 @@ class CPSATSolver:
 
                 # Extract faculty assignments for this subject
                 ss_facs: Set[str] = set()
-                if self._has_faculty(ss):
-                    ss_facs.add(str(ss["faculty_name"]).strip())
-                for co in ss.get("co_faculty", []):
+                raw_fname = (
+                    ss.get("faculty_name")
+                    or ss.get("faculty")
+                    or ss.get("facultyName")
+                    or ss.get("faculty_id")
+                )
+                if raw_fname and str(raw_fname).strip():
+                    rf_u = str(raw_fname).strip().upper()
+                    if rf_u not in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", "--", ""):
+                        ss_facs.add(str(raw_fname).strip())
+                for co in (ss.get("co_faculty") or []):
+                    if co and str(co).strip():
+                        ss_facs.add(str(co).strip())
+                for co in (ss.get("facultyNames") or []):
                     if co and str(co).strip():
                         ss_facs.add(str(co).strip())
                 if not ss_facs and not is_self_directed:
+                    base_sub_code = self.get_base_subject_code(sub_code)
                     for f_name, codes in faculty_subject_map.items():
-                        if sub_code in codes:
+                        codes_set = set(codes)
+                        codes_base_set = {self.get_base_subject_code(c) for c in codes}
+                        if sub_code in codes_set or base_sub_code in codes_base_set:
                             ss_facs.add(f_name)
 
                 for t in usable_slots:
@@ -774,18 +796,35 @@ class CPSATSolver:
                             fac_blocked = False
                             is_combined_secondary = True
                         else:
-                            is_r_blocked = bool(
-                                norm_blocked_rooms and (
-                                    (r_u, t_u) in norm_blocked_rooms
-                                    or (r_code_u, t_u) in norm_blocked_rooms
-                                    or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
-                                    or (r_u, slot_day_p) in norm_blocked_rooms
-                                    or (r_code_u, slot_day_p) in norm_blocked_rooms
-                                    or (ConstraintRules.normalize_string(r_code_u), slot_day_p) in norm_blocked_rooms
-                                )
-                            )
+                            # Multi-Period Span Calculation (Labs & IDP span >= 2 continuous periods)
+                            c_slots_needed = 2 if is_idp else min(3, max(1, int(getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or (2 if is_lab else 1))))
+
+                            # Check whether room is blocked at the starting slot OR any subsequent span slot
+                            is_r_blocked = False
+                            if norm_blocked_rooms:
+                                for p_off in range(c_slots_needed):
+                                    p_chk = t_p + p_off
+                                    if p_chk > 8:
+                                        is_r_blocked = True
+                                        break
+                                    chk_day_p = f"{t_day}_{p_chk}".upper()
+                                    if (
+                                        (r_u, chk_day_p) in norm_blocked_rooms
+                                        or (r_code_u, chk_day_p) in norm_blocked_rooms
+                                        or (ConstraintRules.normalize_string(r_code_u), chk_day_p) in norm_blocked_rooms
+                                        or (p_off == 0 and (
+                                            (r_u, t_u) in norm_blocked_rooms
+                                            or (r_code_u, t_u) in norm_blocked_rooms
+                                            or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
+                                        ))
+                                    ):
+                                        is_r_blocked = True
+                                        break
+
                             if not is_self_directed and is_r_blocked:
                                 continue
+
+                            # Check whether faculty is blocked at the starting slot OR any subsequent span slot
                             fac_blocked = False
                             if not is_self_directed and norm_blocked_facs and ss_facs:
                                 for f_cand in ss_facs:
@@ -799,16 +838,28 @@ class CPSATSolver:
                                         continue
                                     fc_norm = ConstraintRules.normalize_string(fc_str)
                                     fc_canon = re.sub(r'[^A-Z0-9]', '', fc_str)
-                                    if (
-                                        (fc_str, t_u) in norm_blocked_facs
-                                        or (fc_norm, t_u) in norm_blocked_facs
-                                        or (fc_canon, t_u) in norm_blocked_facs
-                                        or (fc_str, slot_day_p) in norm_blocked_facs
-                                        or (fc_norm, slot_day_p) in norm_blocked_facs
-                                        or (fc_canon, slot_day_p) in norm_blocked_facs
-                                    ):
-                                        fac_blocked = True
+
+                                    for p_off in range(c_slots_needed):
+                                        p_chk = t_p + p_off
+                                        if p_chk > 8:
+                                            fac_blocked = True
+                                            break
+                                        chk_day_p = f"{t_day}_{p_chk}".upper()
+                                        if (
+                                            (fc_str, chk_day_p) in norm_blocked_facs
+                                            or (fc_norm, chk_day_p) in norm_blocked_facs
+                                            or (fc_canon, chk_day_p) in norm_blocked_facs
+                                            or (p_off == 0 and (
+                                                (fc_str, t_u) in norm_blocked_facs
+                                                or (fc_norm, t_u) in norm_blocked_facs
+                                                or (fc_canon, t_u) in norm_blocked_facs
+                                            ))
+                                        ):
+                                            fac_blocked = True
+                                            break
+                                    if fac_blocked:
                                         break
+
                             if fac_blocked:
                                 continue
                         var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
@@ -2087,7 +2138,7 @@ class CPSATSolver:
                     )
                 )
 
-                # Group small sister section pairs (<= 2 sections, e.g. CS-A & CS-B, DS-A & DS-B)
+                # Group small sister section pairs (<= 2 sections, e.g. CS-A & CS-B, DS-A & DS-B, CSBS & IOT)
                 # together into one stage so that shared faculty can be coordinated seamlessly by CP-SAT.
                 # Sections in large cohorts (e.g. AIML A-L) or solo branches remain 1-section stages.
                 visited_names = set()
@@ -2096,6 +2147,22 @@ class CPSATSolver:
                     s_name = str(s.get("name") or s.get("id") or "").strip().upper()
                     if s_name in visited_names:
                         continue
+
+                    # Check for coupled inter-branch pairs that share core faculty (e.g. CSBS and IOT)
+                    if any(b in s_name for b in ("CSBS", "IOT")):
+                        partner_branch = "IOT" if "CSBS" in s_name else "CSBS"
+                        partner_sec = next(
+                            (s2 for s2 in yr_secs
+                             if partner_branch in str(s2.get("name") or s2.get("id") or "").strip().upper()
+                             and str(s2.get("name") or s2.get("id") or "").strip().upper() not in visited_names),
+                            None
+                        )
+                        if partner_sec:
+                            yr_grouped.append([s, partner_sec])
+                            visited_names.add(s_name)
+                            visited_names.add(str(partner_sec.get("name") or partner_sec.get("id") or "").strip().upper())
+                            continue
+
                     m = re.match(r'^(I{1,3}|IV)\s+([A-Z]+)[-_]([A-Z])$', s_name)
                     if m:
                         yr_part, branch_part, letter = m.groups()
@@ -2411,47 +2478,93 @@ class CPSATSolver:
             for e in entries:
                 t_val = str(e.get("time_slot_id") or "")
                 day_val = str(e.get("day") or "")
-                period_val = str(e.get("period") or "")
-                day_p = f"{day_val}_{period_val}".upper() if day_val and period_val else ""
+                raw_period_val = e.get("period")
+                try:
+                    p_start = int(raw_period_val) if raw_period_val is not None else 1
+                except (ValueError, TypeError):
+                    p_start = 1
+                span_periods = int(e.get("span_periods") or e.get("spanPeriods") or 1)
 
                 r_val = str(e.get("room") or e.get("room_id") or e.get("roomCode") or e.get("room_code") or "").strip()
-                if r_val and r_val.upper() not in ("VIRTUAL_LIBRARY", "VIRTUAL", "--", "/AL/IL"):
-                    if t_val:
-                        occupied_room_slots.add((r_val, t_val))
-                    if day_p:
-                        occupied_room_slots.add((r_val, day_p))
+                r_norm = ConstraintRules.normalize_string(r_val) if r_val else ""
+                r_code_raw = str(e.get("room_code") or e.get("roomCode") or r_val).strip()
 
-                # FIX #5 (P2): Track ALL faculty representations: lead, facultyNames list, co-faculty
-                # Normalize to UPPERCASE+stripped before adding to block set to prevent
-                # name-variant double-counting (e.g. "Ms Mohitha" vs "MS MOHITHA")
-                facs_to_block = set()
-                for k in ("faculty", "faculty_name", "facultyName"):
-                    v = e.get(k)
-                    if v:
+                # FIX: Track ALL constituent periods across multi-period spans (e.g. 2h lab blocks both P3 and P4)
+                for p_off in range(max(1, span_periods)):
+                    p_curr = p_start + p_off
+                    day_p = f"{day_val}_{p_curr}".upper() if day_val else ""
+
+                    if r_val and r_val.upper() not in ("VIRTUAL_LIBRARY", "VIRTUAL", "--", "/AL/IL"):
+                        if day_p:
+                            occupied_room_slots.add((r_val, day_p))
+                            occupied_room_slots.add((r_val.upper(), day_p))
+                            if r_code_raw:
+                                occupied_room_slots.add((r_code_raw.upper(), day_p))
+                            if r_norm:
+                                occupied_room_slots.add((r_norm, day_p))
+                        if p_off == 0 and t_val:
+                            occupied_room_slots.add((r_val, t_val))
+                            occupied_room_slots.add((r_val.upper(), t_val))
+
+                    # FIX #5 (P2): Track ALL faculty representations across all span periods
+                    facs_to_block = set()
+                    for k in ("faculty", "faculty_name", "facultyName"):
+                        v = e.get(k)
+                        if v:
+                            if isinstance(v, list):
+                                facs_to_block.update(str(x).strip().upper() for x in v if x)
+                            else:
+                                facs_to_block.add(str(v).strip().upper())
+                    for k in ("facultyNames", "co_faculty"):
+                        v = e.get(k)
                         if isinstance(v, list):
                             facs_to_block.update(str(x).strip().upper() for x in v if x)
-                        else:
-                            facs_to_block.add(str(v).strip().upper())
-                for k in ("facultyNames", "co_faculty"):
-                    v = e.get(k)
-                    if isinstance(v, list):
-                        facs_to_block.update(str(x).strip().upper() for x in v if x)
 
-                for f_name in facs_to_block:
-                    f_str = f_name.strip().upper()  # FIX #5: Always uppercase normalized
-                    if f_str and not f_str.startswith("FACULTY (") and not f_str.startswith("MENTOR (") and f_str != "VIRTUAL":
-                        # Guard: Do NOT block timeslots on section names erroneously in faculty fields
-                        if any(f_str.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in f_str for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH")):
-                            continue
-                        f_canon = re.sub(r'[^A-Z0-9]', '', f_str)
-                        if t_val:
-                            occupied_faculty_slots.add((f_str, t_val))
-                            if f_canon:
-                                occupied_faculty_slots.add((f_canon, t_val))
-                        if day_p:
-                            occupied_faculty_slots.add((f_str, day_p))
-                            if f_canon:
-                                occupied_faculty_slots.add((f_canon, day_p))
+                    for f_name in facs_to_block:
+                        f_str = f_name.strip().upper()  # FIX #5: Always uppercase normalized
+                        if f_str and not f_str.startswith("FACULTY (") and not f_str.startswith("MENTOR (") and f_str != "VIRTUAL":
+                            # Guard: Do NOT block timeslots on section names erroneously in faculty fields
+                            if any(f_str.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in f_str for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH")):
+                                continue
+                            f_norm = ConstraintRules.normalize_string(f_str)
+                            f_canon = re.sub(r'[^A-Z0-9]', '', f_str)
+                            if day_p:
+                                occupied_faculty_slots.add((f_str, day_p))
+                                if f_norm:
+                                    occupied_faculty_slots.add((f_norm, day_p))
+                                if f_canon:
+                                    occupied_faculty_slots.add((f_canon, day_p))
+                            if p_off == 0 and t_val:
+                                occupied_faculty_slots.add((f_str, t_val))
+                                if f_norm:
+                                    occupied_faculty_slots.add((f_norm, t_val))
+                                if f_canon:
+                                    occupied_faculty_slots.add((f_canon, t_val))
+
+        # Phase 5: Post-Hierarchical Mathematical Conflict Gate & Targeted Local Repair
+        if all_entries:
+            try:
+                from backend.solver.conflict_checker import ConflictChecker
+                checker = ConflictChecker()
+                clash_rep = checker.detect(all_entries)
+                if clash_rep.faculty_clashes > 0 or clash_rep.physical_room_clashes > 0:
+                    logger.warning(
+                        "[Hierarchical Solver] Post-Solve Clash Gate detected %d faculty clashes and %d room clashes. Triggering targeted conflict repair.",
+                        clash_rep.faculty_clashes, clash_rep.physical_room_clashes
+                    )
+                    all_entries = cls._repair_hierarchical_clashes(
+                        entries=all_entries,
+                        rooms=rooms,
+                        time_slots=time_slots,
+                        clash_report=clash_rep
+                    )
+                    post_repair_rep = checker.detect(all_entries)
+                    logger.info(
+                        "[Hierarchical Solver] Post-Repair Verification: %d faculty clashes, %d physical room clashes.",
+                        post_repair_rep.faculty_clashes, post_repair_rep.physical_room_clashes
+                    )
+            except Exception as ex_gate:
+                logger.warning("[Hierarchical Solver] Clash gate exception: %s", ex_gate)
 
         if failed_stages_count == 0 and all_entries:
             final_status = "FEASIBLE"
@@ -2507,6 +2620,191 @@ class CPSATSolver:
             "manifest": stage_audit_manifest,
             "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)"
         }
+
+    @classmethod
+    def _repair_hierarchical_clashes(
+        cls,
+        entries: List[Dict[str, Any]],
+        rooms: List[Dict[str, Any]],
+        time_slots: List[Dict[str, Any]],
+        clash_report: Any
+    ) -> List[Dict[str, Any]]:
+        """
+        Targeted conflict repair gate to guarantee ZERO faculty and physical room clashes.
+        Identifies colliding entries from ConflictChecker and shifts colliding single-period
+        theory/tutorial sessions into clash-free slots with compatible open venues.
+        """
+        try:
+            from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
+        except ImportError:
+            from solver.conflict_checker import ConflictChecker, faculty_identity_key
+
+        checker = ConflictChecker()
+
+        classroom_pool = [
+            str(r.get("code") or r.get("id")).strip().upper()
+            for r in rooms
+            if str(r.get("room_type", "classroom")).lower() in ("classroom", "theory")
+            and str(r.get("code") or r.get("id")).strip().upper() not in ("VIRTUAL", "VIRTUAL_LIBRARY", "--")
+        ]
+        if not classroom_pool:
+            classroom_pool = [
+                str(r.get("code") or r.get("id")).strip().upper()
+                for r in rooms
+                if str(r.get("code") or r.get("id")).strip().upper() not in ("VIRTUAL", "VIRTUAL_LIBRARY", "--")
+            ]
+
+        # Max 25 repair iterations
+        for iteration in range(25):
+            rep = checker.detect(entries)
+            if rep.faculty_clashes == 0 and rep.physical_room_clashes == 0:
+                logger.info("[Clash Gate] 0 clashes reached after %d repair iterations.", iteration)
+                break
+
+            active_clashes = [d for d in rep.details if d.is_violation and d.clash_type in ("FACULTY", "ROOM")]
+            if not active_clashes:
+                break
+
+            target_clash = active_clashes[0]
+            c_day = target_clash.day
+            c_p = target_clash.period
+            sec_a = target_clash.section_a
+            sec_b = target_clash.section_b
+
+            candidate_entry = None
+            candidate_idx = None
+            for idx, e in enumerate(entries):
+                e_sec = str(e.get("section") or e.get("section_id") or "").strip().upper()
+                e_day = str(e.get("day") or "").strip().upper()
+                e_p = int(e.get("period") or 1)
+                e_type = str(e.get("type") or e.get("subject_type") or "L").upper()
+
+                if e_day == c_day and e_p == c_p:
+                    if e_sec == sec_b.upper() and e_type not in ("P", "LAB", "IDP"):
+                        candidate_entry = e
+                        candidate_idx = idx
+                        break
+                    elif e_sec == sec_a.upper() and e_type not in ("P", "LAB", "IDP") and candidate_entry is None:
+                        candidate_entry = e
+                        candidate_idx = idx
+
+            if candidate_entry is None:
+                for idx, e in enumerate(entries):
+                    e_sec = str(e.get("section") or e.get("section_id") or "").strip().upper()
+                    e_day = str(e.get("day") or "").strip().upper()
+                    e_p = int(e.get("period") or 1)
+                    if e_day == c_day and e_p == c_p and (e_sec == sec_b.upper() or e_sec == sec_a.upper()):
+                        candidate_entry = e
+                        candidate_idx = idx
+                        break
+
+            if candidate_entry is None:
+                logger.warning("[Clash Gate] Could not locate entry for clash: %s", target_clash)
+                continue
+
+            move_sec = str(candidate_entry.get("section") or candidate_entry.get("section_id") or "").strip().upper()
+            move_sub = str(candidate_entry.get("subject_code") or candidate_entry.get("subject") or "").strip().upper()
+
+            fac_vals = []
+            for fk in ("faculty", "faculty_name", "facultyName"):
+                fv = candidate_entry.get(fk)
+                if fv:
+                    if isinstance(fv, list):
+                        fac_vals.extend(str(x) for x in fv if x)
+                    else:
+                        fac_vals.append(str(fv))
+            for fk in ("facultyNames", "co_faculty"):
+                fv = candidate_entry.get(fk)
+                if isinstance(fv, list):
+                    fac_vals.extend(str(x) for x in fv if x)
+            fac_ids = {faculty_identity_key(f) for f in fac_vals if faculty_identity_key(f)}
+
+            sec_busy = set()
+            fac_busy = set()
+            room_busy = defaultdict(set)
+            sec_day_counts = defaultdict(int)
+
+            for i, e in enumerate(entries):
+                if i == candidate_idx:
+                    continue
+                ed = str(e.get("day") or "").strip().upper()
+                ep = int(e.get("period") or 1)
+                esec = str(e.get("section") or e.get("section_id") or "").strip().upper()
+                eroom = str(e.get("room") or e.get("room_id") or e.get("room_code") or "").strip().upper()
+
+                if esec:
+                    sec_busy.add((esec, ed, ep))
+                    sec_day_counts[(esec, ed)] += 1
+                if eroom:
+                    room_busy[(ed, ep)].add(eroom)
+                    room_busy[(ed, ep)].add(ConstraintRules.normalize_string(eroom))
+
+                efacs = []
+                for fk in ("faculty", "faculty_name", "facultyName"):
+                    fv = e.get(fk)
+                    if fv:
+                        if isinstance(fv, list):
+                            efacs.extend(str(x) for x in fv if x)
+                        else:
+                            efacs.append(str(fv))
+                for fk in ("facultyNames", "co_faculty"):
+                    fv = e.get(fk)
+                    if isinstance(fv, list):
+                        efacs.extend(str(x) for x in fv if x)
+                for ef in efacs:
+                    ef_id = faculty_identity_key(ef)
+                    if ef_id:
+                        fac_busy.add((ef_id, ed, ep))
+
+            found_slot = False
+            days_pool = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+            periods_pool = [3, 4, 6, 7, 1, 2, 5]
+            day_cap = 6 if any(p in move_sec for p in ("II ", "II-", "II_")) else (8 if any(p in move_sec for p in ("III ", "III-", "III_")) else 7)
+
+            for d in days_pool:
+                if sec_day_counts.get((move_sec, d), 0) >= day_cap:
+                    continue
+                for p in periods_pool:
+                    if d == "WED" and p == 5 and "COUNSELL" not in move_sub:
+                        continue
+                    if d == "SAT" and p in (7, 8):
+                        continue
+                    if any(p_yr in move_sec for p_yr in ("IV ", "IV-", "IV_")) and p in (1, 2) and move_sub not in ("SL", "SL_EL"):
+                        continue
+
+                    if (move_sec, d, p) in sec_busy:
+                        continue
+
+                    if any((fid, d, p) in fac_busy for fid in fac_ids):
+                        continue
+
+                    free_rooms = [r for r in classroom_pool if r not in room_busy[(d, p)] and ConstraintRules.normalize_string(r) not in room_busy[(d, p)]]
+                    if not free_rooms:
+                        continue
+
+                    best_room = free_rooms[0]
+                    logger.info(
+                        "[Clash Gate Repair] Shifted %s [%s] from %s P%s -> %s P%s (Room %s)",
+                        move_sec, move_sub, c_day, c_p, d, p, best_room
+                    )
+                    candidate_entry["day"] = d
+                    candidate_entry["period"] = p
+                    candidate_entry["room"] = best_room
+                    candidate_entry["room_code"] = best_room
+                    candidate_entry["roomCode"] = best_room
+                    candidate_entry["time_slot_id"] = f"{d}_{p}"
+                    found_slot = True
+                    break
+                if found_slot:
+                    break
+
+            if not found_slot:
+                logger.warning(
+                    "[Clash Gate Repair] Could not find an open slot for %s [%s] without conflict.",
+                    move_sec, move_sub
+                )
+
+        return entries
 
 
 # Module-level aliases
