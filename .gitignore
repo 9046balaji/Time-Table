@@ -79,3 +79,4 @@ benchmarks/
 # WAHA WhatsApp Session Storage
 waha_sessions/
 
+backend/models
