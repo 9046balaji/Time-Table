@@ -41,6 +41,8 @@ export interface Room {
   block?: string;
   gpu_capable?: boolean;
   is_available?: boolean;
+  occupied_slots?: number;
+  utilization_pct?: number;
 }
 
 export interface Subject {

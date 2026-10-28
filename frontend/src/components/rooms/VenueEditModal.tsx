@@ -216,8 +216,9 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
               <span className="text-[10px] text-slate-400 font-bold">Quick Block:</span>
               {[
                 "Aryabhatta Bhavan / U-Block",
-                "NTR Vignan Bhavan",
-                "Main Academic Block"
+                "Divisional Bhavan / H-Block",
+                "Applied Facilities Block",
+                "Central Library"
               ].map((blk) => (
                 <button
                   key={blk}

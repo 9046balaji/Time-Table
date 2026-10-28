@@ -38,7 +38,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
-  const [quickFilter, setQuickFilter] = useState<"ALL" | "CLASS" | "LAB" | "GPU">("ALL");
+  const [quickFilter, setQuickFilter] = useState<"ALL" | "CLASS" | "LAB" | "GPU" | "SPECIAL">("ALL");
   const [sortBy, setSortBy] = useState<"CODE_ASC" | "CAPACITY_DESC" | "CAPACITY_ASC" | "BLOCK_ASC">("CODE_ASC");
 
   useEffect(() => {
@@ -94,10 +94,13 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           return normType.includes("class") && !rm.gpu_capable;
         }
         if (quickFilter === "LAB") {
-          return normType.includes("lab") || normType.includes("computer");
+          return (normType.includes("lab") || normType.includes("computer")) && !rm.gpu_capable && !normType.includes("gpu");
         }
         if (quickFilter === "GPU") {
           return Boolean(rm.gpu_capable) || (rm.code || "").toUpperCase().includes("AFTF") || normType.includes("gpu");
+        }
+        if (quickFilter === "SPECIAL") {
+          return normType.includes("virtual") || normType.includes("project") || normType.includes("activity") || normType.includes("seminar");
         }
 
         return true;
@@ -222,7 +225,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
             }`}
           >
-            Classrooms
+            Classrooms ({roomList.filter((r) => (r.room_type || "").toLowerCase().includes("class") && !r.gpu_capable).length})
           </button>
           <button
             onClick={() => { setQuickFilter("LAB"); setCurrentPage(1); }}
@@ -232,7 +235,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
             }`}
           >
-            Computer Labs
+            Computer Labs ({roomList.filter((r) => ((r.room_type || "").toLowerCase().includes("lab") || (r.room_type || "").toLowerCase().includes("computer")) && !r.gpu_capable && !(r.room_type || "").toLowerCase().includes("gpu")).length})
           </button>
           <button
             onClick={() => { setQuickFilter("GPU"); setCurrentPage(1); }}
@@ -242,7 +245,17 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
             }`}
           >
-            <Cpu className="w-3 h-3 inline mr-1" /> GPU Labs
+            <Cpu className="w-3 h-3 inline mr-1" /> GPU Labs ({roomList.filter((r) => r.gpu_capable || (r.code || "").includes("AFTF") || (r.room_type || "").toLowerCase().includes("gpu")).length})
+          </button>
+          <button
+            onClick={() => { setQuickFilter("SPECIAL"); setCurrentPage(1); }}
+            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              quickFilter === "SPECIAL"
+                ? "bg-purple-600 text-white shadow-xs"
+                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+            }`}
+          >
+            Special / Virtual ({roomList.filter((r) => ["virtual", "project", "activity", "seminar"].some((k) => (r.room_type || "").toLowerCase().includes(k))).length})
           </button>
         </div>
 
@@ -297,15 +310,24 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
       {viewMode === "grid" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedRooms.map((rm) => {
-            const isLab = rm.room_type === "computer_lab" || rm.room_type === "gpu_lab" || (rm as any).type === "computer_lab";
             const isGpu = rm.gpu_capable || rm.code.includes("AFTF");
             const cap = rm.capacity || 66;
+
+            const venueTypeLabel = (() => {
+              const t = (rm.room_type || (rm as any).type || "").toLowerCase();
+              if (t === "gpu_lab" || isGpu) return "GPU Compute Rig";
+              if (t === "computer_lab") return "Computer Lab";
+              if (t === "virtual_room") return "Virtual Study Venue";
+              if (t === "project_room") return "Project Innovation Lab";
+              if (t === "activity_room") return "Activity / Seminar Hall";
+              return "Standard Classroom";
+            })();
 
             return (
               <div
                 key={rm.id || rm.code}
                 onClick={() => setSelectedRoom(rm)}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[200px]"
               >
                 <div>
                   {/* Header Tag */}
@@ -320,7 +342,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       </span>
                     ) : (
                       <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        {isLab ? "Computer Lab" : "Standard Classroom"}
+                        {venueTypeLabel}
                       </span>
                     )}
                   </div>
@@ -332,22 +354,50 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                     Floor {rm.floor || "6"} • ACSE Core Facility
                   </p>
 
-                  {/* Seat Specs Pill */}
-                  <div className="mt-4 flex items-center gap-3 text-xs font-bold">
-                    <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                      <Users className="w-3.5 h-3.5 text-slate-500" />
-                      <span>{cap} Seats</span>
+                  {/* Seat Specs Pill & Live Occupancy Load */}
+                  <div className="mt-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                        <Users className="w-3.5 h-3.5 text-slate-500" />
+                        <span>{cap} Seats</span>
+                      </div>
+
+                      {rm.occupied_slots !== undefined && (
+                        <div className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                          rm.occupied_slots === 0
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
+                            : rm.occupied_slots > 48
+                            ? 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                            : 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                        }`}>
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          <span>{rm.occupied_slots}/48 Slots ({rm.utilization_pct ?? 0}%)</span>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Online</span>
-                    </div>
+                    {/* Progress Bar */}
+                    {rm.occupied_slots !== undefined && (
+                      <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            rm.occupied_slots > 48
+                              ? 'bg-amber-500'
+                              : rm.occupied_slots >= 40
+                              ? 'bg-blue-600'
+                              : rm.occupied_slots > 0
+                              ? 'bg-emerald-500'
+                              : 'bg-slate-300 dark:bg-slate-700'
+                          }`}
+                          style={{ width: `${Math.min(100, rm.utilization_pct ?? 0)}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {/* Action Hint */}
-                <div className="mt-5 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-emerald-600 dark:text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
+                <div className="mt-4 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-emerald-600 dark:text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
                   <span>Inspect Occupancy & Specs</span>
                   <span>→</span>
                 </div>
@@ -365,6 +415,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                   <th className="py-3.5 px-4">Venue Type</th>
                   <th className="py-3.5 px-4">Block & Floor</th>
                   <th className="py-3.5 px-4">Capacity</th>
+                  <th className="py-3.5 px-4">Weekly Occupancy</th>
                   <th className="py-3.5 px-4">Hardware Capability</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
@@ -372,7 +423,16 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
                 {paginatedRooms.map((rm) => {
                   const isGpu = rm.gpu_capable || rm.code.includes("AFTF");
-                  const isLab = rm.room_type === "computer_lab" || rm.room_type === "gpu_lab" || (rm as any).type === "computer_lab";
+                  const venueTypeLabel = (() => {
+                    const t = (rm.room_type || (rm as any).type || "").toLowerCase();
+                    if (t === "gpu_lab" || isGpu) return "GPU Compute Cluster";
+                    if (t === "computer_lab") return "Computer Lab";
+                    if (t === "virtual_room") return "Virtual Study Venue";
+                    if (t === "project_room") return "Project Innovation Lab";
+                    if (t === "activity_room") return "Activity / Seminar Hall";
+                    return "Lecture Classroom";
+                  })();
+
                   return (
                     <tr
                       key={rm.id || rm.code}
@@ -386,7 +446,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          {isLab ? "Computer Lab" : "Lecture Classroom"}
+                          {venueTypeLabel}
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
@@ -396,6 +456,20 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                         <div className="flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-slate-400" />
                           <span>{rm.capacity || 66} seats</span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-bold">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-xs text-slate-900 dark:text-white font-extrabold">
+                            {rm.occupied_slots !== undefined ? `${rm.occupied_slots} / 48 slots` : '—'}
+                          </span>
+                          {rm.utilization_pct !== undefined && (
+                            <span className={`text-[10px] font-bold ${
+                              rm.occupied_slots && rm.occupied_slots > 48 ? 'text-amber-600' : 'text-slate-500'
+                            }`}>
+                              {rm.utilization_pct}% utilization
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3.5 px-4">
