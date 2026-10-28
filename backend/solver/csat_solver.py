@@ -258,6 +258,8 @@ class CPSATSolver:
         faculty_cadres: Optional[Dict[str, str]] = None,
         blocked_room_slots: Optional[Set[Tuple[Any, Any]]] = None,
         blocked_faculty_slots: Optional[Set[Tuple[Any, Any]]] = None,
+        locked_slot_assignments: Optional[List[Dict[str, Any]]] = None,
+        allow_soft_quota_slack: bool = False,
     ) -> Dict[str, Any]:
         """
         Executes CP-SAT constraint optimization across section timetable demands.
@@ -309,6 +311,7 @@ class CPSATSolver:
                 blocked_faculty_slots=blocked_faculty_slots,
                 max_classes_per_teacher_per_day=max_classes_per_teacher_per_day,
                 warm_start_hints=warm_start_hints,
+                locked_slot_assignments=locked_slot_assignments,
             )
 
         model: Any = cp_model.CpModel()
@@ -375,15 +378,16 @@ class CPSATSolver:
             for ss in section_subjects
         )
 
-        # Rule R-07: Saturday Period 8 strictly blocked across all venues
+        # Rule R-07: Saturday Period 8 strictly blocked across all venues; filter invalid/break slots without period
         usable_slots = [
             t for t in time_slots
             if not t.get("is_blocked", False)
-            and not ConstraintRules.is_break_slot(t.get("period", 0), t.get("slot_name", ""))
-            and not ConstraintRules.is_saturday_period_8_blocked(t.get("day", ""), t.get("period", 0))
+            and (t.get("period") is not None and int(t.get("period") or 0) > 0)
+            and not ConstraintRules.is_break_slot(int(t.get("period") or 0), t.get("slot_name", ""))
+            and not ConstraintRules.is_saturday_period_8_blocked(t.get("day", ""), int(t.get("period") or 0))
         ]
         slot_by_day_p: Dict[Tuple[str, int], Any] = {
-            (str(t.get("day", "MON")).upper(), int(t.get("period", 1))): t["id"]
+            (str(t.get("day", "MON")).upper(), int(t.get("period") or 1)): t["id"]
             for t in usable_slots
         }
 
@@ -490,6 +494,45 @@ class CPSATSolver:
                             for sub_id in sub_ids:
                                 combined_group_rooms[(sid, sub_id)] = str(g_room)
 
+        # Index predetermined locked slot assignments (e.g., from partner combined cohorts in earlier stages)
+        locked_by_sec_sub: Dict[Tuple[Any, Any], List[Dict[str, Any]]] = defaultdict(list)
+        if locked_slot_assignments:
+            for item in locked_slot_assignments:
+                s_target = item.get("section_id")
+                sub_code = str(item.get("subject_code") or "").strip().upper()
+                sub_name = str(item.get("subject_name") or "").strip().upper()
+                sub_id_raw = str(item.get("subject_id") or "").strip()
+
+                resolved_sids = set()
+                if s_target in sec_by_id:
+                    resolved_sids.add(s_target)
+                s_norm = str(s_target).strip().upper()
+                if s_norm in sec_name_to_id:
+                    resolved_sids.add(sec_name_to_id[s_norm])
+                for sec in sections:
+                    sec_n = str(sec.get("name") or sec.get("id") or "").strip().upper()
+                    if sec_n == s_norm or sec_n.replace("-A", "") == s_norm.replace("-A", ""):
+                        resolved_sids.add(sec["id"])
+
+                resolved_subids = set()
+                for key in (sub_code, sub_name, sub_id_raw):
+                    if key and key in sub_alias_to_id:
+                        resolved_subids.update(sub_alias_to_id[key])
+                base_target_code = self.get_base_subject_code(sub_code)
+                for ss_list in sec_subjs_by_sec.values():
+                    for ss in ss_list:
+                        ss_c = str(ss.get("subject_code", "")).strip().upper()
+                        ss_n = str(ss.get("subject_name", "")).strip().upper()
+                        ss_id = str(ss.get("subject_id") or ss.get("id") or "")
+                        ss_base = self.get_base_subject_code(ss_c)
+                        if (sub_code and sub_code == ss_c) or (sub_name and sub_name == ss_n) or (sub_id_raw and sub_id_raw == ss_id):
+                            resolved_subids.add(ss.get("subject_id") or ss.get("id"))
+                        elif base_target_code and ss_base and base_target_code == ss_base:
+                            resolved_subids.add(ss.get("subject_id") or ss.get("id"))
+
+                for rsid in resolved_sids:
+                    for rsubid in resolved_subids:
+                        locked_by_sec_sub[(rsid, rsubid)].append(item)
 
         for sec in sections:
             s_id = sec["id"]
@@ -586,7 +629,7 @@ class CPSATSolver:
                 for t in usable_slots:
                     t_id = t["id"]
                     t_day = str(t.get("day", "MON")).upper()
-                    t_p = int(t.get("period", 1))
+                    t_p = int(t.get("period") or 1)
 
                     # Domain Pruning 1: Lab domain constraints (Saturday ban & 3h lunch guard domain pruning)
                     if is_lab:
@@ -693,51 +736,86 @@ class CPSATSolver:
                             continue
 
                     is_combined_secondary = (s_id, sub_id) in combined_secondary_map
+                    sub_locks = locked_by_sec_sub.get((s_id, sub_id), [])
                     for r in room_pool:
                         r_id = r["id"]
                         r_u = str(r_id).strip().upper()
                         t_u = str(t_id).strip().upper()
                         r_code_u = str(r.get("code") or r_id).strip().upper()
                         slot_day_p = f"{t_day}_{t_p}".upper()
-                        is_r_blocked = bool(
-                            norm_blocked_rooms and (
-                                (r_u, t_u) in norm_blocked_rooms
-                                or (r_code_u, t_u) in norm_blocked_rooms
-                                or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
-                                or (r_u, slot_day_p) in norm_blocked_rooms
-                                or (r_code_u, slot_day_p) in norm_blocked_rooms
-                                or (ConstraintRules.normalize_string(r_code_u), slot_day_p) in norm_blocked_rooms
-                            )
-                        )
-                        if not is_self_directed and is_r_blocked:
-                            continue
-                        fac_blocked = False
-                        if not is_self_directed and norm_blocked_facs and ss_facs:
-                            for f_cand in ss_facs:
-                                if not f_cand:
-                                    continue
-                                fc_str = f_cand.strip().upper()
-                                if fc_str.startswith("FACULTY (") or fc_str.startswith("MENTOR (") or fc_str == "VIRTUAL":
-                                    continue
-                                # Guard: Do NOT block timeslots on section names erroneously in faculty fields
-                                if any(fc_str.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in fc_str for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH")):
-                                    continue
-                                fc_norm = ConstraintRules.normalize_string(fc_str)
-                                fc_canon = re.sub(r'[^A-Z0-9]', '', fc_str)
-                                if (
-                                    (fc_str, t_u) in norm_blocked_facs
-                                    or (fc_norm, t_u) in norm_blocked_facs
-                                    or (fc_canon, t_u) in norm_blocked_facs
-                                    or (fc_str, slot_day_p) in norm_blocked_facs
-                                    or (fc_norm, slot_day_p) in norm_blocked_facs
-                                    or (fc_canon, slot_day_p) in norm_blocked_facs
-                                ):
-                                    fac_blocked = True
+
+                        is_locked_match = False
+                        if sub_locks:
+                            for lock in sub_locks:
+                                l_room = str(lock.get("room_id") or "").strip().upper()
+                                l_slot = str(lock.get("slot_id") or "").strip().upper()
+                                l_day = str(lock.get("day") or "").strip().upper()
+                                l_p = lock.get("period")
+                                try:
+                                    l_p_int = int(l_p) if l_p is not None else -1
+                                except Exception:
+                                    l_p_int = -1
+                                r_match = (
+                                    l_room == r_u
+                                    or l_room == r_code_u
+                                    or l_room == ConstraintRules.normalize_string(r_code_u)
+                                    or l_room.replace("-", "") == r_code_u.replace("-", "")
+                                )
+                                t_match = (
+                                    (l_slot and l_slot == t_u)
+                                    or (l_day and l_p_int > 0 and l_day == t_day and l_p_int == t_p)
+                                    or (l_slot and l_slot == slot_day_p)
+                                )
+                                if r_match and t_match:
+                                    is_locked_match = True
                                     break
-                        if fac_blocked:
-                            continue
+                            if not is_locked_match:
+                                continue
+                            is_r_blocked = False
+                            fac_blocked = False
+                            is_combined_secondary = True
+                        else:
+                            is_r_blocked = bool(
+                                norm_blocked_rooms and (
+                                    (r_u, t_u) in norm_blocked_rooms
+                                    or (r_code_u, t_u) in norm_blocked_rooms
+                                    or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
+                                    or (r_u, slot_day_p) in norm_blocked_rooms
+                                    or (r_code_u, slot_day_p) in norm_blocked_rooms
+                                    or (ConstraintRules.normalize_string(r_code_u), slot_day_p) in norm_blocked_rooms
+                                )
+                            )
+                            if not is_self_directed and is_r_blocked:
+                                continue
+                            fac_blocked = False
+                            if not is_self_directed and norm_blocked_facs and ss_facs:
+                                for f_cand in ss_facs:
+                                    if not f_cand:
+                                        continue
+                                    fc_str = f_cand.strip().upper()
+                                    if fc_str.startswith("FACULTY (") or fc_str.startswith("MENTOR (") or fc_str == "VIRTUAL":
+                                        continue
+                                    # Guard: Do NOT block timeslots on section names erroneously in faculty fields
+                                    if any(fc_str.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")) and any(k in fc_str for k in ("AIML", "CSBS", "IOT", "DS", "CS", "BS", "MSC", "MTECH")):
+                                        continue
+                                    fc_norm = ConstraintRules.normalize_string(fc_str)
+                                    fc_canon = re.sub(r'[^A-Z0-9]', '', fc_str)
+                                    if (
+                                        (fc_str, t_u) in norm_blocked_facs
+                                        or (fc_norm, t_u) in norm_blocked_facs
+                                        or (fc_canon, t_u) in norm_blocked_facs
+                                        or (fc_str, slot_day_p) in norm_blocked_facs
+                                        or (fc_norm, slot_day_p) in norm_blocked_facs
+                                        or (fc_canon, slot_day_p) in norm_blocked_facs
+                                    ):
+                                        fac_blocked = True
+                                        break
+                            if fac_blocked:
+                                continue
                         var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
+                        if is_locked_match:
+                            model.add(var == 1)
 
                         # Index into fast-lookup buckets
                         # Secondary sections in a combined cohort share the physical room & faculty with primary,
@@ -989,6 +1067,8 @@ class CPSATSolver:
             for ss in section_subjects
         }
         for (s_id, sub_id, day), day_sub_vars in vars_by_sec_sub_day.items():
+            if (s_id, sub_id) in locked_by_sec_sub:
+                continue
             needed = sec_sub_needed.get((s_id, sub_id), 1)
             if len(day_sub_vars) > 1:
                 max_daily_slots = 2 if needed > num_distinct_days else 1
@@ -1080,6 +1160,7 @@ class CPSATSolver:
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
                 is_lab = (sub_type in ("P", "LAB")) and not is_self_directed
+                is_idp = self.is_idp_subject(sub_code, sub_type)
 
                 # HC-14: 3rd and 4th years receive exactly 0 library slots
                 is_lib = any(k in sub_code for k in ("LIB", "LIBRARY")) or sub_type in ("LIB", "LIBRARY")
@@ -1091,16 +1172,23 @@ class CPSATSolver:
                 if len(all_sub_vars) < needed:
                     logger.warning("[CP-SAT Solver Alert] Insufficient candidate variables for subject %s (%s): has %d, needs %d!", sub_id, sub_code, len(all_sub_vars), needed)
                 if all_sub_vars:
-                    if len(all_sub_vars) >= needed:
-                        model.add(sum(all_sub_vars) == needed)
+                    if (s_id, sub_id) in locked_by_sec_sub:
+                        model.add(sum(all_sub_vars) == len(all_sub_vars))
+                    elif len(all_sub_vars) >= needed:
+                        if allow_soft_quota_slack and not is_lab and not is_idp:
+                            actual_count = model.new_int_var(0, needed, f"cnt_{s_id}_{sub_id}")
+                            model.add(actual_count == sum(all_sub_vars))
+                            slack = model.new_int_var(0, needed, f"slack_{s_id}_{sub_id}")
+                            model.add(slack == needed - actual_count)
+                            obj_terms.append(slack * 500)
+                        else:
+                            model.add(sum(all_sub_vars) == needed)
                     else:
                         # Fallback: if available candidates are fewer than needed due to extreme blocking,
                         # schedule all available candidates and add penalty for missing hours
                         model.add(sum(all_sub_vars) == len(all_sub_vars))
                         missing_slots = needed - len(all_sub_vars)
                         obj_terms.append(missing_slots * 500)
-
-                is_idp = self.is_idp_subject(sub_code, sub_type)
                 # 6.2 Lab and IDP start period frequency and consecutiveness (strictly 2 continuous periods)
                 if is_lab or is_idp:
                     c_slots = 2 if is_idp else (getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2)
@@ -1955,6 +2043,7 @@ class CPSATSolver:
         # New order: Yr2 -> Yr3 -> Yr4 -> Yr1 (most constrained first)
         active_years = [yr for yr in [2, 3, 4, 1] if cohorts[yr]]
         cohort_stages: List[List[Dict[str, Any]]] = []
+        target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
 
         try:
             # Map section name / ID to uppercase subject codes & names present in this run
@@ -1975,54 +2064,56 @@ class CPSATSolver:
                 if s_name and s_id and s_id in sec_subjs_map:
                     sec_subjs_map[s_name].update(sec_subjs_map[s_id])
 
-            target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
-
-            # FIX #1: Process Yr2 first (most constrained), then Yr3, Yr4, Yr1.
-            # Only pair sections if they DIRECTLY share an active combined subject in section_subjects.
-            # Disallow blind transitive DSU merging (which grouped unrelated sections sharing 50 faculty hours).
-            for yr in [2, 3, 4, 1]:
+            # Cohort Hierarchy: Schedule Year 4 first!
+            # Year 4 is the most constrained by HC-10 (P1-P2 MON-SAT blocked for Self-Learning)
+            # and HC-09 (Wed/Thu P7-P8 blocked for Minors/Honors), giving it tight temporal windows (~28 open slots for 33 classes).
+            # Scheduling Year 4 first when all 39 rooms and all faculty are 100% available takes only ~30s total (8 sections * ~4s).
+            # Then schedule Year 2, Year 3, and Year 1, which have 45-48 open periods across P1-P8 and immense flexibility.
+            #
+            # Crucial: Every stage is decoupled into a SINGLE section (cohort_stages.append([s])).
+            # Multi-section pairing created 47k-variable models that timed out in CP-SAT.
+            # Combined cohorts are synchronized sequentially: primary section runs first and establishes room/slot,
+            # then secondary section runs in a later stage with locked slot assignments.
+            for yr in [4, 2, 3, 1]:
                 yr_secs = cohorts[yr]
                 if not yr_secs:
                     continue
 
-                direct_pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+                primary_secs: List[Dict[str, Any]] = []
+                secondary_secs: List[Dict[str, Any]] = []
+                other_secs: List[Dict[str, Any]] = []
+
+                comb_primaries = set()
+                comb_secondaries = set()
                 for grp in (target_comb or []):
                     if isinstance(grp, dict):
-                        s_raw = grp.get("section_ids", [])
-                        grp_sub_keys = [str(k).strip().upper() for k in grp.get("subject_ids", []) if k]
-                        if not grp_sub_keys:
-                            grp_sub_keys = [str(k).strip().upper() for k in (grp.get("subject_code"), grp.get("subject_name")) if k]
+                        p_s = grp.get("primary_section") or (grp.get("section_ids", [])[0] if grp.get("section_ids") else "")
+                        sec_s = grp.get("secondary_sections") or (grp.get("section_ids", [])[1:] if grp.get("section_ids") else [])
                     else:
-                        s_raw = [getattr(grp, "primary_section", "")] + getattr(grp, "secondary_sections", [])
-                        grp_sub_keys = [str(k).strip().upper() for k in (getattr(grp, "subject_code", None), getattr(grp, "subject_name", None)) if k]
-
-                    matching_secs = []
-                    for raw_s in s_raw:
-                        raw_u = str(raw_s).strip().upper()
-                        for s in yr_secs:
-                            s_u = str(s.get("name") or s.get("id") or "").strip().upper()
-                            if raw_u == s_u or raw_u.replace("-A", "") == s_u or s_u.replace("-A", "") == raw_u:
-                                sec_active = sec_subjs_map.get(s_u, set()) | sec_subjs_map.get(str(s.get("id")).upper(), set())
-                                if any(gk in sec_active for gk in grp_sub_keys):
-                                    if s not in matching_secs:
-                                        matching_secs.append(s)
-                                break
-                    if len(matching_secs) == 2:
-                        direct_pairs.append((matching_secs[0], matching_secs[1]))
-
-                paired_sec_names = set()
-                for s1, s2 in direct_pairs:
-                    n1 = str(s1.get("name") or s1.get("id"))
-                    n2 = str(s2.get("name") or s2.get("id"))
-                    if n1 not in paired_sec_names and n2 not in paired_sec_names:
-                        paired_sec_names.add(n1)
-                        paired_sec_names.add(n2)
-                        cohort_stages.append([s1, s2])
+                        p_s = getattr(grp, "primary_section", "")
+                        sec_s = getattr(grp, "secondary_sections", [])
+                    if p_s:
+                        comb_primaries.add(str(p_s).strip().upper())
+                    for s_item in sec_s:
+                        comb_secondaries.add(str(s_item).strip().upper())
 
                 for s in yr_secs:
-                    n = str(s.get("name") or s.get("id"))
-                    if n not in paired_sec_names:
-                        cohort_stages.append([s])
+                    s_u = str(s.get("name") or s.get("id") or "").strip().upper()
+                    is_p = any(s_u == p or s_u.replace("-A", "") == p.replace("-A", "") for p in comb_primaries)
+                    is_sec = any(s_u == sec or s_u.replace("-A", "") == sec.replace("-A", "") for sec in comb_secondaries)
+                    if is_p:
+                        primary_secs.append(s)
+                    elif is_sec:
+                        secondary_secs.append(s)
+                    else:
+                        other_secs.append(s)
+
+                for s in primary_secs:
+                    cohort_stages.append([s])
+                for s in other_secs:
+                    cohort_stages.append([s])
+                for s in secondary_secs:
+                    cohort_stages.append([s])
 
         except Exception as ex_dsu:
             logger.warning("[Hierarchical Solver] Partitioning Warning: %s", ex_dsu)
@@ -2064,6 +2155,8 @@ class CPSATSolver:
         all_entries: List[Dict[str, Any]] = []
         total_runtime = 0.0
         failed_stages_count = 0
+        combined_locked_by_sec: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        stage_audit_manifest: List[Dict[str, Any]] = []
 
         for stage_idx, stage_secs in enumerate(cohort_stages, 1):
             stage_sec_names = [str(s.get("name") or s.get("id")) for s in stage_secs]
@@ -2156,7 +2249,37 @@ class CPSATSolver:
                     "stage_entries=0, cumulative_entries=%d, stage_runtime=0.00s",
                     stage_idx, len(cohort_stages), len(all_entries)
                 )
+                stage_audit_manifest.append({
+                    "stage": stage_idx,
+                    "sections": stage_sec_names,
+                    "status": "PREFLIGHT_FAIL",
+                    "entries": 0,
+                    "runtime_seconds": 0.0,
+                })
                 continue  # Skip CP-SAT model build entirely — saves 0.2-2s per infeasible stage
+
+            # Pass locked slot assignments if any were recorded for sections in this stage
+            this_stage_locks: List[Dict[str, Any]] = []
+            seen_lock_keys = set()
+            for s in stage_secs:
+                s_u = str(s.get("name") or s.get("id") or "").strip().upper()
+                s_id_u = str(s.get("id") or "").strip().upper()
+                for k in (s_u, s_id_u, s_u.replace("-A", "") if "-A" in s_u else f"{s_u}-A"):
+                    if k in combined_locked_by_sec:
+                        for lock in combined_locked_by_sec[k]:
+                            l_day = str(lock.get("day") or "").upper()
+                            l_p = str(lock.get("period") or "")
+                            l_room = str(lock.get("room_id") or "").upper()
+                            l_sub = str(lock.get("subject_code") or "").upper()
+                            l_key = (l_day, l_p, l_room, l_sub)
+                            if l_key not in seen_lock_keys:
+                                seen_lock_keys.add(l_key)
+                                this_stage_locks.append(lock)
+
+            stage_kwargs = {
+                k: v for k, v in kwargs.items()
+                if k not in ("locked_slot_assignments", "allow_soft_quota_slack", "max_classes_per_teacher_per_day")
+            }
 
             stage_res = solver.solve(
                 sections=stage_secs,
@@ -2168,7 +2291,9 @@ class CPSATSolver:
                 progress_callback=progress_callback,
                 blocked_room_slots=occupied_room_slots,
                 blocked_faculty_slots=occupied_faculty_slots,
-                **kwargs
+                locked_slot_assignments=this_stage_locks if this_stage_locks else None,
+                max_classes_per_teacher_per_day=kwargs.get("max_classes_per_teacher_per_day"),
+                **stage_kwargs
             )
 
             entries = stage_res.get("entries", [])
@@ -2188,8 +2313,10 @@ class CPSATSolver:
                     progress_callback=progress_callback,
                     blocked_room_slots=occupied_room_slots,
                     blocked_faculty_slots=occupied_faculty_slots,
+                    locked_slot_assignments=this_stage_locks if this_stage_locks else None,
+                    allow_soft_quota_slack=True,
                     max_classes_per_teacher_per_day=(kwargs.get("max_classes_per_teacher_per_day") or 5) + 1,
-                    **{k: v for k, v in kwargs.items() if k != "max_classes_per_teacher_per_day"}
+                    **stage_kwargs
                 )
                 if stage_res_retry.get("status") in ("OPTIMAL", "FEASIBLE") and stage_res_retry.get("entries"):
                     stage_res = stage_res_retry
@@ -2210,6 +2337,74 @@ class CPSATSolver:
                 "[Hierarchical Solver] Stage %d/%d completed: status=%s, stage_entries=%d, cumulative_entries=%d, stage_runtime=%.2fs",
                 stage_idx, len(cohort_stages), st_status, len(entries), len(all_entries), stage_res.get("runtime_seconds", 0.0)
             )
+
+            stage_audit_manifest.append({
+                "stage": stage_idx,
+                "sections": stage_sec_names,
+                "status": st_status,
+                "entries": len(entries),
+                "runtime_seconds": round(stage_res.get("runtime_seconds", 0.0), 2),
+            })
+
+            # If this stage scheduled a primary section for a combined group,
+            # record the locked slot assignments for partner secondary sections
+            for s in stage_secs:
+                s_u = str(s.get("name") or s.get("id") or "").strip().upper()
+                for grp in (target_comb or []):
+                    if isinstance(grp, dict):
+                        p_raw = grp.get("primary_section") or (grp.get("section_ids", [])[0] if grp.get("section_ids") else "")
+                        sec_raw = grp.get("secondary_sections") or (grp.get("section_ids", [])[1:] if grp.get("section_ids") else [])
+                        grp_sub_keys = [str(k).strip().upper() for k in grp.get("subject_ids", []) if k]
+                        if not grp_sub_keys:
+                            grp_sub_keys = [str(k).strip().upper() for k in (grp.get("subject_code"), grp.get("subject_name")) if k]
+                    else:
+                        p_raw = getattr(grp, "primary_section", "")
+                        sec_raw = getattr(grp, "secondary_sections", [])
+                        grp_sub_keys = [str(k).strip().upper() for k in (getattr(grp, "subject_code", None), getattr(grp, "subject_name", None)) if k]
+
+                    p_u = str(p_raw).strip().upper()
+                    if s_u == p_u or s_u.replace("-A", "") == p_u.replace("-A", ""):
+                        for e in entries:
+                            e_code = str(e.get("subject_code") or "").strip().upper()
+                            e_name = str(e.get("subject_name") or e.get("subject") or "").strip().upper()
+                            e_sub_id = str(e.get("subject_id") or "").strip().upper()
+                            e_base = cls.get_base_subject_code(e_code)
+                            e_room = str(e.get("room") or e.get("room_id") or e.get("room_code") or "").strip().upper()
+                            grp_room = str(grp.get("room_id") or "").strip().upper()
+
+                            # If the combined group designates a specific room, e must match that room
+                            if grp_room and e_room and grp_room != e_room and grp_room.replace("-", "") != e_room.replace("-", ""):
+                                continue
+
+                            # Exact base subject code matching (NEVER use 'k in e_code' which falsely matches 'DS' in 'SFCDS')
+                            matches_grp_sub = False
+                            for k in grp_sub_keys:
+                                if not k:
+                                    continue
+                                k_base = cls.get_base_subject_code(k)
+                                if e_code == k or e_name == k or e_sub_id == k or e_base == k or e_base == k_base or e_name == k_base:
+                                    matches_grp_sub = True
+                                    break
+
+                            if matches_grp_sub:
+                                for sec_partner in sec_raw:
+                                    partner_u = str(sec_partner).strip().upper()
+                                    lock_entry = {
+                                        "section_id": partner_u,
+                                        "subject_code": e.get("subject_code"),
+                                        "subject_name": e.get("subject_name") or e.get("subject"),
+                                        "subject_id": e.get("subject_id"),
+                                        "room_id": e.get("room") or e.get("room_id") or e.get("room_code"),
+                                        "slot_id": e.get("time_slot_id") or e.get("slot_id"),
+                                        "day": e.get("day"),
+                                        "period": e.get("period"),
+                                        "faculty_ids": e.get("faculty_ids") or e.get("faculty") or [],
+                                    }
+                                    combined_locked_by_sec[partner_u].append(lock_entry)
+                                    logger.info(
+                                        "[Hierarchical Solver] Synchronized combined slot: %s -> %s for %s at %s (%s P%s)",
+                                        s_u, partner_u, e.get("subject_code"), lock_entry["room_id"], lock_entry["day"], lock_entry["period"]
+                                    )
 
             # Accumulate assigned room and faculty slots to guarantee inter-cohort exclusivity
             for e in entries:
@@ -2277,6 +2472,25 @@ class CPSATSolver:
             final_status, successful_stages, len(cohort_stages), failed_stages_count, len(all_entries), round(total_runtime, 2)
         )
 
+        manifest_lines = [
+            "\n" + "=" * 80,
+            "                   HIERARCHICAL SOLVER AUDIT MANIFEST",
+            "=" * 80,
+            f"{'Stage':<8}{'Section(s)':<25}{'Status':<14}{'Entries':<10}{'Runtime':<10}",
+            "-" * 80,
+        ]
+        for item in stage_audit_manifest:
+            sec_str = ", ".join(item["sections"])[:24]
+            manifest_lines.append(
+                f"{item['stage']:<8}{sec_str:<25}{item['status']:<14}{item['entries']:<10}{item['runtime_seconds']:<10.2f}s"
+            )
+        manifest_lines.append("=" * 80)
+        manifest_lines.append(
+            f"TOTAL: {len(stage_audit_manifest)} stages, {len(all_entries)} entries, {failed_stages_count} failed stages, {total_runtime:.2f}s solver runtime"
+        )
+        manifest_lines.append("=" * 80 + "\n")
+        logger.info("\n".join(manifest_lines))
+
         return {
             "status": final_status,
             "entries": all_entries,
@@ -2289,6 +2503,7 @@ class CPSATSolver:
             "fitness_score": 0,
             "decomposition_stages": len(cohort_stages),
             "failed_stages": failed_stages_count,
+            "manifest": stage_audit_manifest,
             "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)"
         }
 

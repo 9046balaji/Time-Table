@@ -517,7 +517,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             tot_demanded = sum(it.get("slots_needed", 0) for it in clean_c_items)
             if tot_demanded > sec_quota:
                 excess = tot_demanded - sec_quota
-                # Trim excess from self-learning / SL slots first
+                # 1. Trim excess from self-learning / SL slots first
                 for it in clean_c_items:
                     if excess <= 0:
                         break
@@ -526,13 +526,34 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         trim_amount = min(excess, it["slots_needed"] - 2)
                         it["slots_needed"] -= trim_amount
                         excess -= trim_amount
-                # If excess still remains (e.g. data anomaly like row 438 PROJECT with 24 hours), trim oversized items (>4 slots)
+                # 2. Trim from non-lab courses with >3 slots down to 3
                 if excess > 0:
                     for it in clean_c_items:
                         if excess <= 0:
                             break
-                        if it.get("slots_needed", 0) > 4:
-                            trim_amount = min(excess, it["slots_needed"] - 4)
+                        st = str(it.get("subject_type", "")).upper()
+                        if st not in ("P", "LAB") and it.get("slots_needed", 0) > 3:
+                            trim_amount = min(excess, it["slots_needed"] - 3)
+                            it["slots_needed"] -= trim_amount
+                            excess -= trim_amount
+                # 3. Trim from non-lab courses with >2 slots down to 2
+                if excess > 0:
+                    for it in clean_c_items:
+                        if excess <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st not in ("P", "LAB") and it.get("slots_needed", 0) > 2:
+                            trim_amount = min(excess, it["slots_needed"] - 2)
+                            it["slots_needed"] -= trim_amount
+                            excess -= trim_amount
+                # 4. If excess still remains, trim tutorials with >1 slot down to 1
+                if excess > 0:
+                    for it in clean_c_items:
+                        if excess <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st == "T" and it.get("slots_needed", 0) > 1:
+                            trim_amount = min(excess, it["slots_needed"] - 1)
                             it["slots_needed"] -= trim_amount
                             excess -= trim_amount
 
@@ -650,6 +671,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     faculty_map[mentor_name] = ["SL"]
         elif sec_total > target_quota:
             excess = sec_total - target_quota
+            # 1. Trim pure SL/self-directed first
             for it in sec_items:
                 if excess <= 0:
                     break
@@ -658,15 +680,42 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     can_trim = min(cur_val, excess)
                     it["total_slots_needed"] = cur_val - can_trim
                     excess -= can_trim
+            # 2. Trim non-lab courses with >3 slots down to 3
             if excess > 0:
                 for it in sec_items:
                     if excess <= 0:
                         break
-                    cur_val = int(it.get("total_slots_needed") or 0)
-                    if cur_val > 4:
-                        can_trim = min(cur_val - 4, excess)
-                        it["total_slots_needed"] = cur_val - can_trim
-                        excess -= can_trim
+                    st = str(it.get("subject_type", "")).upper()
+                    if st not in ("P", "LAB"):
+                        cur_val = int(it.get("total_slots_needed") or 0)
+                        if cur_val > 3:
+                            can_trim = min(cur_val - 3, excess)
+                            it["total_slots_needed"] = cur_val - can_trim
+                            excess -= can_trim
+            # 3. Trim non-lab courses with >2 slots down to 2
+            if excess > 0:
+                for it in sec_items:
+                    if excess <= 0:
+                        break
+                    st = str(it.get("subject_type", "")).upper()
+                    if st not in ("P", "LAB"):
+                        cur_val = int(it.get("total_slots_needed") or 0)
+                        if cur_val > 2:
+                            can_trim = min(cur_val - 2, excess)
+                            it["total_slots_needed"] = cur_val - can_trim
+                            excess -= can_trim
+            # 4. Trim tutorials with >1 slot down to 1
+            if excess > 0:
+                for it in sec_items:
+                    if excess <= 0:
+                        break
+                    st = str(it.get("subject_type", "")).upper()
+                    if st == "T":
+                        cur_val = int(it.get("total_slots_needed") or 0)
+                        if cur_val > 1:
+                            can_trim = min(cur_val - 1, excess)
+                            it["total_slots_needed"] = cur_val - can_trim
+                            excess -= can_trim
 
     if not section_subjects:
         raise HTTPException(
