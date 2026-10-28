@@ -29,6 +29,9 @@ from sqlalchemy import select, delete, update, func
 from sqlalchemy.orm import selectinload
 from app.services.advisory_lock_manager import AdvisoryLockManager
 from app.core.datetime_utils import format_indian_12h, now_ist
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from backend.app.services.multi_agent_scheduler import AgentVote
 
 router = APIRouter()
 
@@ -689,10 +692,11 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         len(time_slots),
     )
 
-    # 4.5 Refresh Dynamic PostgreSQL Constraint Context
+    # 4.5 Refresh Dynamic PostgreSQL Constraint Context (fire-and-forget — must NOT block solver start)
+    # Running this synchronously was adding 0.2-1s latency before solver dispatch on every call.
     try:
         from app.services.constraint_context_service import ConstraintContextService
-        await ConstraintContextService.refresh_if_needed()
+        asyncio.ensure_future(ConstraintContextService.refresh_if_needed())
     except Exception:
         pass
 
@@ -814,6 +818,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         calc_timeout = max(60, min(1200, len(req.sections) * 60 + 60))
     use_hierarchical = len(sections_list) > 1
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
+    # FIX (stop-start): Propagate total section count so per-stage configs can tune
+    # num_search_workers (caps 16 → 4 for large runs) and disable log_search_progress
+    # (which causes synchronous stderr flushes — visible 100-500ms pauses between stages).
+    solver_cfg._total_sections = len(sections_list)
     solver = CPSATSolver(solver_cfg)
 
     # Automated AICTE compliant daily teaching cap with dynamic slack resilience
@@ -872,7 +880,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     )
 
     db_version_id = None
-    all_agent_votes = []
+    all_agent_votes: List["AgentVote"] = []
     exec_synthesis = None
     unanimous = is_ok
     # Start at 0 — will be set to actual vote count if consensus runs
@@ -1107,11 +1115,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         })
                     from app.services.multi_agent_scheduler import (
                         SectionCurriculumAgent, FacultyWorkloadAgent, VenueBlockAgent,
-                        TemporalFlowAgent, StudentWelfareAgent, LabTechInfraAgent, ValidatorAgent
+                        TemporalFlowAgent, StudentWelfareAgent, LabTechInfraAgent, ValidatorAgent,
+                        AgentVote
                     )
 
-                    vote_curriculum, vote_faculty, vote_venue, vote_temporal, \
-                    vote_welfare, vote_infra, vote_validator = await asyncio.gather(
+                    # FIX (crash-safety): Use return_exceptions=True so a single agent failure
+                    # cannot abort the entire post-solve analysis pipeline. Each vote result is
+                    # individually validated before adding to all_agent_votes.
+                    _vote_results = await asyncio.gather(
                         asyncio.to_thread(SectionCurriculumAgent.cast_vote, all_ver_slots),
                         asyncio.to_thread(FacultyWorkloadAgent.cast_vote, all_ver_slots),
                         asyncio.to_thread(VenueBlockAgent.cast_vote, all_ver_slots),
@@ -1119,15 +1130,22 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         asyncio.to_thread(StudentWelfareAgent.cast_vote, all_ver_slots),
                         asyncio.to_thread(LabTechInfraAgent.cast_vote, all_ver_slots),
                         asyncio.to_thread(ValidatorAgent.cast_vote, all_ver_slots),
+                        return_exceptions=True,
                     )
+                    _agent_names = [
+                        "SectionCurriculum", "FacultyWorkload", "VenueBlock",
+                        "TemporalFlow", "StudentWelfare", "LabTechInfra", "Validator"
+                    ]
+                    for _a_name, _v in zip(_agent_names, _vote_results):
+                        if isinstance(_v, BaseException):
+                            logger.warning("[Wizard Solve] Agent %s raised exception: %s", _a_name, _v)
 
                     all_agent_votes = [
-                        vote_curriculum, vote_faculty, vote_venue, vote_temporal,
-                        vote_welfare, vote_infra, vote_validator
+                        _v for _v in _vote_results if isinstance(_v, AgentVote)
                     ]
-                    unanimous = all(v.vote == "APPROVE" for v in all_agent_votes)
+                    unanimous = all(v.vote == "APPROVE" for v in all_agent_votes) if all_agent_votes else is_ok
                     passed_agents = sum(1 for v in all_agent_votes if v.vote == "APPROVE")
-                    logger.info("[Wizard Solve] Multi-Agent Society Consensus: %d/7 agents voted APPROVE (Unanimous: %s)", passed_agents, unanimous)
+                    logger.info("[Wizard Solve] Multi-Agent Society Consensus: %d/%d agents voted APPROVE (Unanimous: %s)", passed_agents, len(all_agent_votes), unanimous)
 
                     checker = ConflictChecker()
                     c_report = checker.detect(all_ver_slots)

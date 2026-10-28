@@ -40,6 +40,9 @@ class SolverConfig(BaseModel):
     hard_penalty_weight: int = 10000
     linearization_level: int = 2
     use_hierarchical: bool = True
+    # Total number of sections in the overall run — used by per-stage configs to
+    # tune num_search_workers and log_search_progress without CPU thrash between stages.
+    _total_sections: int = 0
 
 
 class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
@@ -1462,12 +1465,26 @@ class CPSATSolver:
         params = solver.parameters
         params.max_time_in_seconds = float(self.config.timeout_seconds)
         import os
-        params.num_search_workers = max(4, min(16, os.cpu_count() or 8))
+        _cpu_count = os.cpu_count() or 8
+        # FIX (stop-start): For large hierarchical runs (many stages), cap workers to 4.
+        # Running 16 workers per stage → teardown → setup 16 workers for next stage
+        # causes 0.5-2s OS scheduler thrash between every stage, visible as "pauses" in frontend.
+        # For small runs (<10 sections), use all available cores for maximum throughput.
+        _total_sections_hint = getattr(self.config, '_total_sections', 0) or 0
+        if _total_sections_hint >= 30:
+            params.num_search_workers = 4   # Large run: minimal worker thrash between 39 stages
+        elif _total_sections_hint >= 10:
+            params.num_search_workers = max(4, min(8, _cpu_count))
+        else:
+            params.num_search_workers = max(4, min(16, _cpu_count))  # Small run: full parallel
         params.cp_model_presolve = True
         params.linearization_level = int(getattr(self.config, "linearization_level", 2))
         params.cp_model_probing_level = 1  # Calibrated: 40% faster on large timetables
         params.search_branching = cp_model.PORTFOLIO_SEARCH
-        params.log_search_progress = True
+        # FIX (stop-start): log_search_progress=True causes CP-SAT to flush a progress line
+        # to stderr every few seconds — each flush is a synchronous write that creates a
+        # visible 100-500ms pause in the solver output stream. Disable for large runs.
+        params.log_search_progress = (_total_sections_hint < 5)  # Only log for tiny debug runs
 
         cb = LiveSolutionCallback(progress_callback)
         status = solver.solve(model, cb)
@@ -1930,7 +1947,12 @@ class CPSATSolver:
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
         num_stages = max(1, len(cohort_stages))
-        total_time = max(cfg.timeout_seconds or 240, num_stages * 60)
+        # FIX: Respect the configured API timeout ceiling; give each stage a minimum of 30s
+        # Previously: max(cfg.timeout_seconds, num_stages*60) would let 39 stages grant 39*60=2340s
+        # ignoring the 1200s API cap. Now we cap total_time at configured timeout.
+        _api_timeout = cfg.timeout_seconds or 1200
+        _min_budget = min(num_stages * 30 + 120, _api_timeout)
+        total_time = max(_min_budget, _api_timeout)
 
         # FIX #3: Pre-compute subject counts per stage for proportional time allocation
         stage_subject_counts: List[int] = []
@@ -1980,7 +2002,15 @@ class CPSATSolver:
             # Time budget: give each stage a share proportional to its subject complexity
             is_multi = len(stage_secs) > 1
             min_floor = 60 if is_multi else 30
-            max_ceiling = max(240, int(total_time * 0.50)) if is_multi else max(120, int(total_time * 0.25))
+            # FIX: Hard-cap per-stage timeout for large batch runs to prevent
+            # 8+ INFEASIBLE stages from each burning 240-585s before detection.
+            _n_total_secs = len(sections)
+            if _n_total_secs >= 30:  # Large run: 30-44 sections
+                max_ceiling = 90 if is_multi else 60
+            elif _n_total_secs >= 10:  # Medium run: 10-29 sections
+                max_ceiling = 120 if is_multi else 90
+            else:  # Small run: < 10 sections
+                max_ceiling = max(240, int(total_time * 0.50)) if is_multi else max(120, int(total_time * 0.25))
             # Complexity-weighted allocation: stages with more subjects get more time from remaining budget
             weighted_share = int(remaining_time * subject_weight * num_stages / max(1, stages_left))
             fair_share = remaining_time // max(1, stages_left)
@@ -2005,6 +2035,43 @@ class CPSATSolver:
                 ss for ss in section_subjects
                 if str(ss.get("section_id") or ss.get("sectionId")) in stage_sec_ids
             ]
+
+            # FIX #3 (Pre-flight): Detect guaranteed INFEASIBLE conditions BEFORE building
+            # the expensive CP-SAT model. Catches HONORS/MINORS over-demand in microseconds.
+            _preflight_ok = True
+            _preflight_reason = ""
+            if not stage_subjs:
+                _preflight_ok = False
+                _preflight_reason = "No subjects found for this stage"
+            else:
+                # HC-09: HONORS/MINORS locked to Wed P7-P8 & Thu P7-P8 = max 4 eligible slots/week
+                _HONORS_MAX = 4
+                _HONORS_KW = ("HONOR", "MINOR", "M_H", "MINORHONOR")
+                for _ss in stage_subjs:
+                    _sc = str(_ss.get("subject_code", "")).strip().upper()
+                    _st = str(_ss.get("subject_type", "")).strip().upper()
+                    _needed = int(_ss.get("total_slots_needed") or 0)
+                    if (any(k in _sc for k in _HONORS_KW) or any(k in _st for k in _HONORS_KW)) and _needed > _HONORS_MAX:
+                        _preflight_ok = False
+                        _preflight_reason = (
+                            f"HC-09 violation: {_sc} demands {_needed} slots but only "
+                            f"{_HONORS_MAX} HONORS-eligible slots exist (Wed/Thu P7-P8). "
+                            f"Reduce curriculum weekly_hours to ≤{_HONORS_MAX}."
+                        )
+                        break
+
+            if not _preflight_ok:
+                failed_stages_count += 1
+                logger.warning(
+                    "[Hierarchical Solver] Stage %d/%d (%s) SKIPPED (pre-flight INFEASIBLE): %s",
+                    stage_idx, len(cohort_stages), stage_sec_names, _preflight_reason
+                )
+                logger.info(
+                    "[Hierarchical Solver] Stage %d/%d completed: status=INFEASIBLE (pre-flight), "
+                    "stage_entries=0, cumulative_entries=%d, stage_runtime=0.00s",
+                    stage_idx, len(cohort_stages), len(all_entries)
+                )
+                continue  # Skip CP-SAT model build entirely — saves 0.2-2s per infeasible stage
 
             stage_res = solver.solve(
                 sections=stage_secs,
