@@ -448,24 +448,65 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             # B. Check total demanded hours against institutional year quota (HC-12)
             y_lvl = getattr(sec_match, "year_level", 2) or 2
             sec_quota = 36 if y_lvl == 2 else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 45))
+            is_fourth_sec = (y_lvl == 4) or any(sec.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.upper()
             assign_needed_map = {}
             for idx_a, assign in enumerate(clean_assigns):
                 is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
                 needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
                 assign_needed_map[idx_a] = needed_slots
 
-            tot_demanded = sum(assign_needed_map.values())
-            if tot_demanded > sec_quota:
-                excess = tot_demanded - sec_quota
-                for idx_a, assign in enumerate(clean_assigns):
-                    if excess <= 0:
-                        break
-                    sc_up = str(assign.subject_code).strip().upper()
-                    cur_needed = assign_needed_map[idx_a]
-                    if sc_up in ("SL", "SL/EL", "SL_EL", "SELF LEARNING") and cur_needed > 2:
-                        trim_amount = min(excess, cur_needed - 2)
-                        assign_needed_map[idx_a] -= trim_amount
-                        excess -= trim_amount
+            if is_fourth_sec:
+                # 4th Year Architecture (HC-10 & HC-12):
+                # Core non-SL courses must sum to <= 27 slots to allow 12 morning SL_EL slots
+                core_indices = [
+                    idx_a for idx_a, assign in enumerate(clean_assigns)
+                    if not is_pure_sl(str(getattr(assign, "subject_code", "")), str(getattr(assign, "subject_type", "")))
+                ]
+                tot_core = sum(assign_needed_map[i] for i in core_indices)
+                if tot_core > 27:
+                    excess_core = tot_core - 27
+                    for i in core_indices:
+                        if excess_core <= 0:
+                            break
+                        assign = clean_assigns[i]
+                        st = str(getattr(assign, "subject_type", "")).upper()
+                        if st not in ("P", "LAB") and assign_needed_map[i] > 3:
+                            trim_amt = min(excess_core, assign_needed_map[i] - 3)
+                            assign_needed_map[i] -= trim_amt
+                            excess_core -= trim_amt
+                    if excess_core > 0:
+                        for i in core_indices:
+                            if excess_core <= 0:
+                                break
+                            assign = clean_assigns[i]
+                            st = str(getattr(assign, "subject_type", "")).upper()
+                            if st not in ("P", "LAB") and assign_needed_map[i] > 2:
+                                trim_amt = min(excess_core, assign_needed_map[i] - 2)
+                                assign_needed_map[i] -= trim_amt
+                                excess_core -= trim_amt
+                    if excess_core > 0:
+                        for i in core_indices:
+                            if excess_core <= 0:
+                                break
+                            assign = clean_assigns[i]
+                            st = str(getattr(assign, "subject_type", "")).upper()
+                            if st == "T" and assign_needed_map[i] > 1:
+                                trim_amt = min(excess_core, assign_needed_map[i] - 1)
+                                assign_needed_map[i] -= trim_amt
+                                excess_core -= trim_amt
+            else:
+                tot_demanded = sum(assign_needed_map.values())
+                if tot_demanded > sec_quota:
+                    excess = tot_demanded - sec_quota
+                    for idx_a, assign in enumerate(clean_assigns):
+                        if excess <= 0:
+                            break
+                        sc_up = str(assign.subject_code).strip().upper()
+                        cur_needed = assign_needed_map[idx_a]
+                        if sc_up in ("SL", "SL/EL", "SL_EL", "SELF LEARNING") and cur_needed > 2:
+                            trim_amount = min(excess, cur_needed - 2)
+                            assign_needed_map[idx_a] -= trim_amount
+                            excess -= trim_amount
 
             for idx, assign in enumerate(clean_assigns, start=101):
                 if is_senior and any(k in assign.subject_code.upper() for k in ("LIB", "LIBRARY")):
@@ -514,48 +555,113 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             # Yr 2: 36 slots/wk; Yr 3: 45 slots/wk; Yr 4: 39 slots/wk; Yr 1: 36 slots/wk
             y_lvl = getattr(sec_match, "year_level", 2) or 2
             sec_quota = 36 if y_lvl in (1, 2) else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 36))
-            tot_demanded = sum(it.get("slots_needed", 0) for it in clean_c_items)
-            if tot_demanded > sec_quota:
-                excess = tot_demanded - sec_quota
-                # 1. Trim excess from self-learning / SL slots first
-                for it in clean_c_items:
-                    if excess <= 0:
-                        break
-                    sc_up = str(it.get("subject_code", "")).strip().upper()
-                    if sc_up in ("SL", "SL/EL", "SL_EL", "SELF LEARNING") and it.get("slots_needed", 0) > 2:
-                        trim_amount = min(excess, it["slots_needed"] - 2)
-                        it["slots_needed"] -= trim_amount
-                        excess -= trim_amount
-                # 2. Trim from non-lab courses with >3 slots down to 3
-                if excess > 0:
-                    for it in clean_c_items:
-                        if excess <= 0:
+            is_fourth_sec = (y_lvl == 4) or any(sec.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.upper()
+
+            if is_fourth_sec:
+                # 4th Year Architecture (HC-10 & HC-12):
+                # 1. SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, 2 continuous slots per day).
+                # 2. Core academic subjects must sum to <= 27 slots/week.
+                sl_c = next((it for it in clean_c_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))), None)
+                if sl_c:
+                    sl_c["slots_needed"] = 12
+                    sl_c["continuous_slots"] = 2
+                    sl_c["subject_code"] = "SL_EL"
+                    sl_c["subject_type"] = "SL_EL"
+                else:
+                    clean_c_items.append({
+                        "subject_code": "SL_EL",
+                        "subject_type": "SL_EL",
+                        "slots_needed": 12,
+                        "continuous_slots": 2,
+                        "faculty_name": f"MENTOR ({sec})",
+                        "co_faculty": []
+                    })
+                core_c = [it for it in clean_c_items if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))]
+                tot_core = sum(it.get("slots_needed", 0) for it in core_c)
+                if tot_core > 27:
+                    excess_core = tot_core - 27
+                    # 1. Trim from non-lab courses with >3 slots down to 3
+                    for it in core_c:
+                        if excess_core <= 0:
                             break
                         st = str(it.get("subject_type", "")).upper()
                         if st not in ("P", "LAB") and it.get("slots_needed", 0) > 3:
-                            trim_amount = min(excess, it["slots_needed"] - 3)
-                            it["slots_needed"] -= trim_amount
-                            excess -= trim_amount
-                # 3. Trim from non-lab courses with >2 slots down to 2
-                if excess > 0:
+                            trim_amt = min(excess_core, it["slots_needed"] - 3)
+                            it["slots_needed"] -= trim_amt
+                            excess_core -= trim_amt
+                    # 2. Trim from non-lab courses with >2 slots down to 2
+                    if excess_core > 0:
+                        for it in core_c:
+                            if excess_core <= 0:
+                                break
+                            st = str(it.get("subject_type", "")).upper()
+                            if st not in ("P", "LAB") and it.get("slots_needed", 0) > 2:
+                                trim_amt = min(excess_core, it["slots_needed"] - 2)
+                                it["slots_needed"] -= trim_amt
+                                excess_core -= trim_amt
+                    # 3. Trim tutorials with >1 slot down to 1
+                    if excess_core > 0:
+                        for it in core_c:
+                            if excess_core <= 0:
+                                break
+                            st = str(it.get("subject_type", "")).upper()
+                            if st == "T" and it.get("slots_needed", 0) > 1:
+                                trim_amt = min(excess_core, it["slots_needed"] - 1)
+                                it["slots_needed"] -= trim_amt
+                                excess_core -= trim_amt
+                    # 4. If still excess, trim non-lab with >1 slot down to 1
+                    if excess_core > 0:
+                        for it in core_c:
+                            if excess_core <= 0:
+                                break
+                            st = str(it.get("subject_type", "")).upper()
+                            if st not in ("P", "LAB") and it.get("slots_needed", 0) > 1:
+                                trim_amt = min(excess_core, it["slots_needed"] - 1)
+                                it["slots_needed"] -= trim_amt
+                                excess_core -= trim_amt
+            else:
+                tot_demanded = sum(it.get("slots_needed", 0) for it in clean_c_items)
+                if tot_demanded > sec_quota:
+                    excess = tot_demanded - sec_quota
+                    # 1. Trim excess from self-learning / SL slots first
                     for it in clean_c_items:
                         if excess <= 0:
                             break
-                        st = str(it.get("subject_type", "")).upper()
-                        if st not in ("P", "LAB") and it.get("slots_needed", 0) > 2:
+                        sc_up = str(it.get("subject_code", "")).strip().upper()
+                        if sc_up in ("SL", "SL/EL", "SL_EL", "SELF LEARNING") and it.get("slots_needed", 0) > 2:
                             trim_amount = min(excess, it["slots_needed"] - 2)
                             it["slots_needed"] -= trim_amount
                             excess -= trim_amount
-                # 4. If excess still remains, trim tutorials with >1 slot down to 1
-                if excess > 0:
-                    for it in clean_c_items:
-                        if excess <= 0:
-                            break
-                        st = str(it.get("subject_type", "")).upper()
-                        if st == "T" and it.get("slots_needed", 0) > 1:
-                            trim_amount = min(excess, it["slots_needed"] - 1)
-                            it["slots_needed"] -= trim_amount
-                            excess -= trim_amount
+                    # 2. Trim from non-lab courses with >3 slots down to 3
+                    if excess > 0:
+                        for it in clean_c_items:
+                            if excess <= 0:
+                                break
+                            st = str(it.get("subject_type", "")).upper()
+                            if st not in ("P", "LAB") and it.get("slots_needed", 0) > 3:
+                                trim_amount = min(excess, it["slots_needed"] - 3)
+                                it["slots_needed"] -= trim_amount
+                                excess -= trim_amount
+                    # 3. Trim from non-lab courses with >2 slots down to 2
+                    if excess > 0:
+                        for it in clean_c_items:
+                            if excess <= 0:
+                                break
+                            st = str(it.get("subject_type", "")).upper()
+                            if st not in ("P", "LAB") and it.get("slots_needed", 0) > 2:
+                                trim_amount = min(excess, it["slots_needed"] - 2)
+                                it["slots_needed"] -= trim_amount
+                                excess -= trim_amount
+                    # 4. If excess still remains, trim tutorials with >1 slot down to 1
+                    if excess > 0:
+                        for it in clean_c_items:
+                            if excess <= 0:
+                                break
+                            st = str(it.get("subject_type", "")).upper()
+                            if st == "T" and it.get("slots_needed", 0) > 1:
+                                trim_amount = min(excess, it["slots_needed"] - 1)
+                                it["slots_needed"] -= trim_amount
+                                excess -= trim_amount
 
             for idx, c_item in enumerate(clean_c_items, start=101):
                 if is_senior and any(k in c_item["subject_code"].upper() for k in ("LIB", "LIBRARY")):
@@ -563,7 +669,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 sub_id = f"{sec}_{c_item['subject_code']}_{sec_idx:02d}_{idx}"
                 fac_name = c_item["faculty_name"]
                 is_idp = any(k in c_item["subject_code"].upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or c_item.get("subject_type") == "IDP"
-                c_slots = 2 if is_idp else c_item["continuous_slots"]
+                is_sl = is_pure_sl(c_item["subject_code"], c_item.get("subject_type", ""))
+                c_slots = 2 if (is_idp or (is_fourth_sec and is_sl)) else c_item["continuous_slots"]
                 needed_slots = max(2, c_item["slots_needed"]) if is_idp else c_item["slots_needed"]
                 section_subjects.append({
                     "section_id": sec,
@@ -629,93 +736,174 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             or str(it.get("section_name", "")).strip().upper() == sec_str
         ]
         sec_total = sum(int(it.get("total_slots_needed") or 0) for it in sec_items)
+        is_fourth = any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str
 
-        if any(sec_str.startswith(p) for p in ("I ", "I-", "I_")) or sec_str.startswith("1"):
-            target_quota = min(36, sec_total) if sec_total > 0 else 35
-        elif any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
-            target_quota = 36
-        elif any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str:
-            # 4th year sections have 32-38 hours of core curriculum without dedicated morning SL.
-            # Align target quota with real demanded hours when sec_total >= 30 to prevent artificial inflation
-            target_quota = min(39, sec_total) if sec_total >= 30 else 39
-        else:
-            target_quota = 45  # Default 3rd Year: 45 slots/week
-
-        if (not req.assignments or sec_total >= 25) and sec_total < target_quota:
-            diff = target_quota - sec_total
+        if is_fourth:
+            target_quota = 39
+            # In 4th Year, SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, HC-10)
             sl_item = next(
                 (it for it in sec_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
                 None
             )
             if sl_item:
-                sl_item["total_slots_needed"] = int(sl_item.get("total_slots_needed") or 0) + diff
-            elif not (any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str):
-                # Do NOT synthesize fake SL for 4th year sections (triggers senior P1-P2 morning ban and makes 37h infeasible)
+                sl_item["total_slots_needed"] = 12
+                sl_item["continuous_slots"] = 2
+                sl_item["is_self_directed"] = True
+            else:
                 mentor_name = f"MENTOR ({sec_name})"
                 new_sl = {
                     "id": f"{sec_name}_SL_PAD",
                     "section_id": sec_name,
                     "section_name": sec_name,
-                    "subject_id": "SL",
-                    "subject_code": "SL",
-                    "subject_name": "Self Learning",
-                    "subject_type": "SL",
+                    "subject_id": f"{sec_name}_SL_EL",
+                    "subject_code": "SL_EL",
+                    "subject_name": "Self Learning / Experiential Learning",
+                    "subject_type": "SL_EL",
                     "faculty_name": mentor_name,
                     "co_faculty": [],
-                    "total_slots_needed": diff,
-                    "continuous_slots": 1,
+                    "total_slots_needed": 12,
+                    "continuous_slots": 2,
                     "is_self_directed": True
                 }
                 section_subjects.append(new_sl)
+                sec_items.append(new_sl)
                 if mentor_name not in faculty_map:
-                    faculty_map[mentor_name] = ["SL"]
-        elif sec_total > target_quota:
-            excess = sec_total - target_quota
-            # 1. Trim pure SL/self-directed first
-            for it in sec_items:
-                if excess <= 0:
-                    break
-                if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", ""))):
-                    cur_val = int(it.get("total_slots_needed") or 0)
-                    can_trim = min(cur_val, excess)
-                    it["total_slots_needed"] = cur_val - can_trim
-                    excess -= can_trim
-            # 2. Trim non-lab courses with >3 slots down to 3
-            if excess > 0:
-                for it in sec_items:
-                    if excess <= 0:
+                    faculty_map[mentor_name] = ["SL_EL"]
+
+            # Check core non-SL subjects: must sum to <= 27 slots
+            core_items = [it for it in sec_items if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))]
+            core_total = sum(int(it.get("total_slots_needed") or 0) for it in core_items)
+            if core_total > 27:
+                excess_core = core_total - 27
+                # 1. Trim non-lab courses with >3 slots down to 3
+                for it in core_items:
+                    if excess_core <= 0:
                         break
                     st = str(it.get("subject_type", "")).upper()
                     if st not in ("P", "LAB"):
                         cur_val = int(it.get("total_slots_needed") or 0)
                         if cur_val > 3:
-                            can_trim = min(cur_val - 3, excess)
+                            can_trim = min(cur_val - 3, excess_core)
                             it["total_slots_needed"] = cur_val - can_trim
-                            excess -= can_trim
-            # 3. Trim non-lab courses with >2 slots down to 2
-            if excess > 0:
+                            excess_core -= can_trim
+                # 2. Trim non-lab courses with >2 slots down to 2
+                if excess_core > 0:
+                    for it in core_items:
+                        if excess_core <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st not in ("P", "LAB"):
+                            cur_val = int(it.get("total_slots_needed") or 0)
+                            if cur_val > 2:
+                                can_trim = min(cur_val - 2, excess_core)
+                                it["total_slots_needed"] = cur_val - can_trim
+                                excess_core -= can_trim
+                # 3. Trim tutorials with >1 slot down to 1
+                if excess_core > 0:
+                    for it in core_items:
+                        if excess_core <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st == "T":
+                            cur_val = int(it.get("total_slots_needed") or 0)
+                            if cur_val > 1:
+                                can_trim = min(cur_val - 1, excess_core)
+                                it["total_slots_needed"] = cur_val - can_trim
+                                excess_core -= can_trim
+                # 4. If still excess, trim non-lab with >1 slot down to 1
+                if excess_core > 0:
+                    for it in core_items:
+                        if excess_core <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st not in ("P", "LAB"):
+                            cur_val = int(it.get("total_slots_needed") or 0)
+                            if cur_val > 1:
+                                can_trim = min(cur_val - 1, excess_core)
+                                it["total_slots_needed"] = cur_val - can_trim
+                                excess_core -= can_trim
+        else:
+            if any(sec_str.startswith(p) for p in ("I ", "I-", "I_")) or sec_str.startswith("1"):
+                target_quota = min(36, sec_total) if sec_total > 0 else 35
+            elif any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
+                target_quota = 36
+            else:
+                target_quota = 45  # Default 3rd Year: 45 slots/week
+
+            if (not req.assignments or sec_total >= 25) and sec_total < target_quota:
+                diff = target_quota - sec_total
+                sl_item = next(
+                    (it for it in sec_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
+                    None
+                )
+                if sl_item:
+                    sl_item["total_slots_needed"] = int(sl_item.get("total_slots_needed") or 0) + diff
+                else:
+                    mentor_name = f"MENTOR ({sec_name})"
+                    new_sl = {
+                        "id": f"{sec_name}_SL_PAD",
+                        "section_id": sec_name,
+                        "section_name": sec_name,
+                        "subject_id": "SL",
+                        "subject_code": "SL",
+                        "subject_name": "Self Learning",
+                        "subject_type": "SL",
+                        "faculty_name": mentor_name,
+                        "co_faculty": [],
+                        "total_slots_needed": diff,
+                        "continuous_slots": 1,
+                        "is_self_directed": True
+                    }
+                    section_subjects.append(new_sl)
+                    if mentor_name not in faculty_map:
+                        faculty_map[mentor_name] = ["SL"]
+            elif sec_total > target_quota:
+                excess = sec_total - target_quota
+                # 1. Trim pure SL/self-directed first
                 for it in sec_items:
                     if excess <= 0:
                         break
-                    st = str(it.get("subject_type", "")).upper()
-                    if st not in ("P", "LAB"):
+                    if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", ""))):
                         cur_val = int(it.get("total_slots_needed") or 0)
-                        if cur_val > 2:
-                            can_trim = min(cur_val - 2, excess)
-                            it["total_slots_needed"] = cur_val - can_trim
-                            excess -= can_trim
-            # 4. Trim tutorials with >1 slot down to 1
-            if excess > 0:
-                for it in sec_items:
-                    if excess <= 0:
-                        break
-                    st = str(it.get("subject_type", "")).upper()
-                    if st == "T":
-                        cur_val = int(it.get("total_slots_needed") or 0)
-                        if cur_val > 1:
-                            can_trim = min(cur_val - 1, excess)
-                            it["total_slots_needed"] = cur_val - can_trim
-                            excess -= can_trim
+                        can_trim = min(cur_val, excess)
+                        it["total_slots_needed"] = cur_val - can_trim
+                        excess -= can_trim
+                # 2. Trim non-lab courses with >3 slots down to 3
+                if excess > 0:
+                    for it in sec_items:
+                        if excess <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st not in ("P", "LAB"):
+                            cur_val = int(it.get("total_slots_needed") or 0)
+                            if cur_val > 3:
+                                can_trim = min(cur_val - 3, excess)
+                                it["total_slots_needed"] = cur_val - can_trim
+                                excess -= can_trim
+                # 3. Trim non-lab courses with >2 slots down to 2
+                if excess > 0:
+                    for it in sec_items:
+                        if excess <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st not in ("P", "LAB"):
+                            cur_val = int(it.get("total_slots_needed") or 0)
+                            if cur_val > 2:
+                                can_trim = min(cur_val - 2, excess)
+                                it["total_slots_needed"] = cur_val - can_trim
+                                excess -= can_trim
+                # 4. Trim tutorials with >1 slot down to 1
+                if excess > 0:
+                    for it in sec_items:
+                        if excess <= 0:
+                            break
+                        st = str(it.get("subject_type", "")).upper()
+                        if st == "T":
+                            cur_val = int(it.get("total_slots_needed") or 0)
+                            if cur_val > 1:
+                                can_trim = min(cur_val - 1, excess)
+                                it["total_slots_needed"] = cur_val - can_trim
+                                excess -= can_trim
 
     if not section_subjects:
         raise HTTPException(

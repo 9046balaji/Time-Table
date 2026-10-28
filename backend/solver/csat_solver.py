@@ -667,10 +667,9 @@ class CPSATSolver:
                             if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
                                 continue
                         else:
-                            # If section has extensive SL/EL assigned (>=8h, full morning program), regular subjects yield P1-P2 to SL/EL.
-                            # If section has NO SL/EL or only minor/incidental SL (<8h), regular subjects CAN and MUST teach in P1-P2
-                            # so morning hours are not empty and afternoon capacity (28 slots) is not exceeded!
-                            if sec_has_slel and sec_slel_hours >= 8 and t_p in (1, 2):
+                            # HC-10: Senior Morning Blank / SL Protection
+                            # Regular subjects are strictly banned from P1-P2 for 4th year
+                            if t_p in (1, 2):
                                 continue
                     elif is_slel:
                         # For 2nd and 3rd year: SL is strictly an afternoon block (P5-P8)

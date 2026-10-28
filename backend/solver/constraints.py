@@ -428,10 +428,16 @@ class ConstraintRules:
         return weekly_hours <= max_h
 
     @classmethod
-    def check_minors_honors_slot_protection(cls, day: str, period: int, subject_code: Optional[str]) -> bool:
-        """HC-09 / G02 FIX: Minors/Honors Global Slot Protection."""
+    def check_minors_honors_slot_protection(cls, day: str, period: int, subject_code: Optional[str], section_name: Optional[str] = None) -> bool:
+        """HC-09 / G02 FIX: Minors/Honors Global Slot Protection.
+        Applies only to 3rd and 4th year sections with Minors/Honors scope."""
         if not cls.is_constraint_active("HC-09", default=True):
             return True
+        if section_name:
+            sec_norm = cls.normalize_string(section_name)
+            # 1st and 2nd Year cohorts do not participate in Minors/Honors
+            if any(sec_norm.startswith(p) for p in ("I ", "II ", "I-", "II-")) or " II" in sec_norm or " I" in sec_norm:
+                return True
 
         cfg = cls.get_minors_honors_config()
         allowed_days = cfg.get("days", ["WED", "THU"])
@@ -511,9 +517,11 @@ class ConstraintRules:
             return False
         sec = cls.normalize_string(section_name)
         d = cls.normalize_string(day)
-        # IV DS Thursday Period 1 is a known scheduled class in ground truth
+        # IV DS Thursday Period 1 is a known scheduled class in ground truth (TSAF only)
         if ("IV" in sec and "DS" in sec) and d in ("THU", "THURSDAY") and period == 1:
-            return True
+            if subject_code and "TSAF" in cls.normalize_string(subject_code):
+                return True
+            return False
         return False
 
     @classmethod

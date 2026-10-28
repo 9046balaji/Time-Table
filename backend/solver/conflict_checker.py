@@ -215,7 +215,7 @@ class ConflictChecker:
 
                 # HC-09 Special slots (Minors/Honors)
                 if ConstraintRules.is_constraint_active("HC-09"):
-                    if not ConstraintRules.check_minors_honors_slot_protection(day_norm, period, subject_code):
+                    if not ConstraintRules.check_minors_honors_slot_protection(day_norm, period, subject_code, section_name=section):
                         report.special_slot_clashes += 1
 
                 # HC-10 4th Year & Senior SL/EL block (Rule G9 & G8)
