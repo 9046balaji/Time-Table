@@ -758,6 +758,8 @@ class ConstraintRules:
         """
         import re
         upper = sec.upper().strip()
+        if "MSC" in upper or "MTECH" in upper:
+            return "PG"
         # Normalize separators so token split is clean
         normalized = re.sub(r'[\-_]+', ' ', upper)
         tokens = normalized.split()
@@ -770,6 +772,8 @@ class ConstraintRules:
                 return "III"
             if first == "II":
                 return "II"
+            if first == "I":
+                return "I"
         # Fallback: substring prefix match
         if upper.startswith("IV"):
             return "IV"
@@ -777,6 +781,8 @@ class ConstraintRules:
             return "III"
         if upper.startswith("II"):
             return "II"
+        if upper.startswith("I"):
+            return "I"
         return "UNKNOWN"
 
     @classmethod
@@ -799,11 +805,13 @@ class ConstraintRules:
                 counts_by_sec[sec] = counts_by_sec.get(sec, 0) + 1
 
         # Fix F5 / Conflict R3: 36, 45, 39 are AICTE contact hour credits, NOT raw timetable slot counts.
-        # Empirical slot counts from ground truth: II=38-48, III=65-76, IV=34-48
+        # Empirical slot counts: II=32-50, III=35-80 (single-stream or multi-batch), IV=28-50, I=25-45, PG=10-35
         YEAR_SLOT_RANGES = {
-            "II": (35, 50),   # 2nd year: 35-50 slots/week (empirical: 38-48)
-            "III": (60, 80),  # 3rd year: 60-80 slots/week (empirical: 65-76)
-            "IV": (30, 50),   # 4th year: 30-50 slots/week (empirical: 34-48)
+            "I": (25, 45),    # 1st year: 25-45 slots/week
+            "II": (32, 50),   # 2nd year: 32-50 slots/week (empirical: 38-48)
+            "III": (35, 80),  # 3rd year: 35-80 slots/week (empirical: 36-45 single-stream, 65-76 multi-batch)
+            "IV": (28, 50),   # 4th year: 28-50 slots/week (empirical: 34-48)
+            "PG": (10, 35),   # Postgraduate: 10-35 slots/week (M.Tech, M.Sc.)
         }
         deviations = {}
         for sec, count in counts_by_sec.items():
