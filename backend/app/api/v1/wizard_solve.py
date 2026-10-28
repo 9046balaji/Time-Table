@@ -614,7 +614,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         elif any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
             target_quota = 36
         elif any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str:
-            target_quota = 39
+            # 4th year sections have 32-38 hours of core curriculum without dedicated morning SL.
+            # Align target quota with real demanded hours when sec_total >= 30 to prevent artificial inflation
+            target_quota = min(39, sec_total) if sec_total >= 30 else 39
         else:
             target_quota = 45  # Default 3rd Year: 45 slots/week
 
@@ -626,7 +628,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             )
             if sl_item:
                 sl_item["total_slots_needed"] = int(sl_item.get("total_slots_needed") or 0) + diff
-            else:
+            elif not (any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str):
+                # Do NOT synthesize fake SL for 4th year sections (triggers senior P1-P2 morning ban and makes 37h infeasible)
                 mentor_name = f"MENTOR ({sec_name})"
                 new_sl = {
                     "id": f"{sec_name}_SL_PAD",
@@ -849,9 +852,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     if req_timeout and req_timeout > 0:
         calc_timeout = int(req_timeout)
     else:
-        # Default: 10s per section + 60s baseline, capped at 300s (5 minutes)
+        # Default: 10s per section + 60s baseline, capped at 420s (7 minutes)
         # to ensure generation completes well before the 900s (15 min) proxy timeout
-        calc_timeout = max(60, min(300, len(req.sections) * 10 + 60))
+        calc_timeout = max(90, min(420, len(req.sections) * 10 + 60))
     use_hierarchical = len(sections_list) > 1
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
     # FIX (stop-start): Propagate total section count so per-stage configs can tune

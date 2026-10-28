@@ -508,6 +508,11 @@ class CPSATSolver:
                 self.is_sl_subject(str(item.get("subject_code", "")), str(item.get("subject_type", "L")), str(item.get("name", "")))
                 for item in sec_subjs
             )
+            sec_slel_hours = sum(
+                int(item.get("total_slots_needed") or item.get("required_slots") or item.get("slots_needed") or 0)
+                for item in sec_subjs
+                if self.is_sl_subject(str(item.get("subject_code", "")), str(item.get("subject_type", "L")), str(item.get("name", "")))
+            )
 
             for ss in sec_subjs:
                 sub_id = ss["subject_id"]
@@ -619,9 +624,10 @@ class CPSATSolver:
                             if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
                                 continue
                         else:
-                            # If section has SL/EL assigned, regular subjects yield morning P1-P2 to SL/EL.
-                            # If section has NO SL/EL, regular subjects CAN and MUST teach in P1-P2 so morning hours are not empty!
-                            if sec_has_slel and t_p in (1, 2):
+                            # If section has extensive SL/EL assigned (>=8h, full morning program), regular subjects yield P1-P2 to SL/EL.
+                            # If section has NO SL/EL or only minor/incidental SL (<8h), regular subjects CAN and MUST teach in P1-P2
+                            # so morning hours are not empty and afternoon capacity (28 slots) is not exceeded!
+                            if sec_has_slel and sec_slel_hours >= 8 and t_p in (1, 2):
                                 continue
                     elif is_slel:
                         # For 2nd and 3rd year: SL is strictly an afternoon block (P5-P8)
@@ -1540,11 +1546,11 @@ class CPSATSolver:
         # Stage search duration cap: prevent indefinite soft-score grinding in multi-section batches
         _stage_search_cap: Optional[float] = None
         if _total_sections_hint >= 30:
-            _stage_search_cap = min(float(self.config.timeout_seconds), 8.0)
+            _stage_search_cap = min(float(self.config.timeout_seconds), 15.0 if len(sections) > 1 else 8.0)
         elif _total_sections_hint >= 10:
-            _stage_search_cap = min(float(self.config.timeout_seconds), 12.0)
+            _stage_search_cap = min(float(self.config.timeout_seconds), 18.0 if len(sections) > 1 else 12.0)
         elif _total_sections_hint >= 5:
-            _stage_search_cap = min(float(self.config.timeout_seconds), 15.0)
+            _stage_search_cap = min(float(self.config.timeout_seconds), 20.0 if len(sections) > 1 else 15.0)
 
         cb = LiveSolutionCallback(
             progress_callback,
@@ -1951,59 +1957,75 @@ class CPSATSolver:
         cohort_stages: List[List[Dict[str, Any]]] = []
 
         try:
-            from backend.solver.dsu_cohorts import DSUCohorts
+            # Map section name / ID to uppercase subject codes & names present in this run
+            sec_subjs_map = defaultdict(set)
+            for ss in section_subjects:
+                s_id_key = str(ss.get("section_id") or ss.get("sectionId") or "").strip().upper()
+                sub_c = str(ss.get("subject_code") or "").strip().upper()
+                sub_n = str(ss.get("subject_name") or ss.get("name") or "").strip().upper()
+                if s_id_key:
+                    if sub_c:
+                        sec_subjs_map[s_id_key].add(sub_c)
+                    if sub_n:
+                        sec_subjs_map[s_id_key].add(sub_n)
+
+            for s in sections:
+                s_name = str(s.get("name") or "").strip().upper()
+                s_id = str(s.get("id") or "").strip().upper()
+                if s_name and s_id and s_id in sec_subjs_map:
+                    sec_subjs_map[s_name].update(sec_subjs_map[s_id])
+
             target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
 
-            # FIX #1: Process Yr2 first (most constrained), then Yr3, Yr4, Yr1
-            # DSU partition strictly PER YEAR to prevent inter-year mega-clusters
+            # FIX #1: Process Yr2 first (most constrained), then Yr3, Yr4, Yr1.
+            # Only pair sections if they DIRECTLY share an active combined subject in section_subjects.
+            # Disallow blind transitive DSU merging (which grouped unrelated sections sharing 50 faculty hours).
             for yr in [2, 3, 4, 1]:
                 yr_secs = cohorts[yr]
                 if not yr_secs:
                     continue
 
-                dsu = DSUCohorts()
-                for s in yr_secs:
-                    s_key = str(s.get("name") or s.get("id") or "").strip().upper()
-                    dsu.make_set(s_key)
-
-                # Connect only combined groups where both sections belong to this year
+                direct_pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
                 for grp in (target_comb or []):
                     if isinstance(grp, dict):
                         s_raw = grp.get("section_ids", [])
+                        grp_sub_keys = [str(k).strip().upper() for k in grp.get("subject_ids", []) if k]
+                        if not grp_sub_keys:
+                            grp_sub_keys = [str(k).strip().upper() for k in (grp.get("subject_code"), grp.get("subject_name")) if k]
                     else:
                         s_raw = [getattr(grp, "primary_section", "")] + getattr(grp, "secondary_sections", [])
+                        grp_sub_keys = [str(k).strip().upper() for k in (getattr(grp, "subject_code", None), getattr(grp, "subject_name", None)) if k]
 
-                    # Match sections in this year
                     matching_secs = []
                     for raw_s in s_raw:
                         raw_u = str(raw_s).strip().upper()
                         for s in yr_secs:
                             s_u = str(s.get("name") or s.get("id") or "").strip().upper()
-                            if raw_u == s_u:
-                                matching_secs.append(s_u)
+                            if raw_u == s_u or raw_u.replace("-A", "") == s_u or s_u.replace("-A", "") == raw_u:
+                                sec_active = sec_subjs_map.get(s_u, set()) | sec_subjs_map.get(str(s.get("id")).upper(), set())
+                                if any(gk in sec_active for gk in grp_sub_keys):
+                                    if s not in matching_secs:
+                                        matching_secs.append(s)
                                 break
-                    if len(matching_secs) >= 2:
-                        p_sec = matching_secs[0]
-                        for sec_sec in matching_secs[1:]:
-                            dsu.union(p_sec, sec_sec)
+                    if len(matching_secs) == 2:
+                        direct_pairs.append((matching_secs[0], matching_secs[1]))
 
-                from collections import defaultdict
-                grouped_by_root = defaultdict(list)
+                paired_sec_names = set()
+                for s1, s2 in direct_pairs:
+                    n1 = str(s1.get("name") or s1.get("id"))
+                    n2 = str(s2.get("name") or s2.get("id"))
+                    if n1 not in paired_sec_names and n2 not in paired_sec_names:
+                        paired_sec_names.add(n1)
+                        paired_sec_names.add(n2)
+                        cohort_stages.append([s1, s2])
+
                 for s in yr_secs:
-                    s_key = str(s.get("name") or s.get("id") or "").strip().upper()
-                    root = dsu.find(s_key)
-                    grouped_by_root[root].append(s)
-
-                # Cap stage size to at most 2 sections to avoid combinatorial explosion
-                for root_group in grouped_by_root.values():
-                    if len(root_group) <= 2:
-                        cohort_stages.append(root_group)
-                    else:
-                        for i in range(0, len(root_group), 2):
-                            cohort_stages.append(root_group[i:i+2])
+                    n = str(s.get("name") or s.get("id"))
+                    if n not in paired_sec_names:
+                        cohort_stages.append([s])
 
         except Exception as ex_dsu:
-            logger.warning("[Hierarchical Solver] DSU Partitioning Warning: %s", ex_dsu)
+            logger.warning("[Hierarchical Solver] Partitioning Warning: %s", ex_dsu)
             cohort_stages = [[s] for s in sections]
 
         if not cohort_stages:
@@ -2066,11 +2088,11 @@ class CPSATSolver:
             # Time budget: give each stage a share proportional to its subject complexity
             is_multi = len(stage_secs) > 1
             _n_total_secs = len(sections)
-            if _n_total_secs >= 30:  # Large batch: 30-44 sections (streamlined ~10-18s per stage)
-                min_floor = 10 if is_multi else 6
-                max_ceiling = 25 if is_multi else 15
+            if _n_total_secs >= 30:  # Large batch: 30-44 sections (streamlined ~8-15s per section, 22-35s for multi-section)
+                min_floor = 22 if is_multi else 8
+                max_ceiling = 35 if is_multi else 15
             elif _n_total_secs >= 10:  # Medium run: 10-29 sections
-                min_floor = 20 if is_multi else 12
+                min_floor = 25 if is_multi else 12
                 max_ceiling = 45 if is_multi else 25
             else:  # Small run: < 10 sections
                 min_floor = 30 if is_multi else 15
