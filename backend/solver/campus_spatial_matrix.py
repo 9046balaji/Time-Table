@@ -49,13 +49,16 @@ _DEFAULT_ROOM_TO_FLOOR: Dict[str, int] = {}
 
 for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
     _code = str(_vdata.get("code") or _vk).strip().upper()
-    _blk_raw = str(_vdata.get("block") or _vdata.get("building") or "NB").upper()
+    _bldg = str(_vdata.get("building") or "").upper()
+    _blk_raw = str(_vdata.get("block") or "").upper()
     if "APPLIED" in _blk_raw or "AF" in _blk_raw or "AFTF" in _code or "AFF" in _code:
         _b = "AF"
-    elif "DIVISIONAL" in _blk_raw or "H-BLOCK" in _blk_raw or "HB" in _blk_raw:
-        _b = "HB"
     elif "LIBRARY" in _blk_raw or "VIRTUAL" in _blk_raw or "CENTRAL" in _blk_raw:
         _b = "VIRTUAL" if "VIRTUAL" in _code else "CL"
+    elif _code.startswith("NB") or _bldg == "NB":
+        _b = "NB"
+    elif "DIVISIONAL" in _blk_raw or "H-BLOCK" in _blk_raw or "HB" in _blk_raw:
+        _b = "HB"
     else:
         _b = "NB"
 

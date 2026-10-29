@@ -1224,7 +1224,9 @@
       "NB219",
       "HB219"
     ],
-    "description": "Theory Classroom 219"
+    "description": "Theory Classroom 219",
+    "is_available": false,
+    "is_reserved": true
   },
   "219": {
     "code": "NB219",
@@ -1247,7 +1249,9 @@
       "NB219",
       "HB219"
     ],
-    "description": "Theory Classroom 219"
+    "description": "Theory Classroom 219",
+    "is_available": false,
+    "is_reserved": true
   },
   "NB601": {
     "code": "NB601",
@@ -1855,5 +1859,45 @@
       "A-BLOCK FF"
     ],
     "description": "Activity Hall First Floor"
+  },
+  "LIB-LAB-1": {
+    "code": "LIB-LAB-1",
+    "canonical_code": "LIB-LAB-1",
+    "building": "LIB",
+    "block": "Central Library",
+    "floor": 1,
+    "capacity": 70,
+    "venue_type": "Computer Lab",
+    "room_type": "lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P"
+    ],
+    "aliases": [
+      "LIB-LAB-1",
+      "LIB LAB 1",
+      "LIBLAB1"
+    ],
+    "description": "Central Library Computer Lab 1"
+  },
+  "LIB-LAB-2": {
+    "code": "LIB-LAB-2",
+    "canonical_code": "LIB-LAB-2",
+    "building": "LIB",
+    "block": "Central Library",
+    "floor": 1,
+    "capacity": 70,
+    "venue_type": "Computer Lab",
+    "room_type": "lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P"
+    ],
+    "aliases": [
+      "LIB-LAB-2",
+      "LIB LAB 2",
+      "LIBLAB2"
+    ],
+    "description": "Central Library Computer Lab 2"
   }
 }

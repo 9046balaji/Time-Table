@@ -30,6 +30,7 @@ _DYNAMIC_ROOM_ALIASES: Dict[str, str] = {}
 _DEFAULT_CLASSROOM_SET: Set[str] = set()
 _DEFAULT_LAB_SET: Set[str] = set()
 _DEFAULT_DEDICATED_LAB_SET: Set[str] = set()
+_DYNAMIC_RESERVED_ROOMS: Set[str] = set()
 
 _DYNAMIC_U_BLOCK_ROOMS: Set[str] = set()
 _DYNAMIC_H_BLOCK_ROOMS: Set[str] = set()
@@ -46,6 +47,12 @@ for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
         _DEFAULT_LAB_SET.add(_code)
     if ("P" in _mods and "L" not in _mods) or "virtual" in _rtype:
         _DEFAULT_DEDICATED_LAB_SET.add(_code)
+    if _vdata.get("is_reserved") or _vdata.get("is_available") is False:
+        _DYNAMIC_RESERVED_ROOMS.add(_code)
+        _DYNAMIC_RESERVED_ROOMS.add(_code.upper())
+        for _a in _vdata.get("aliases", []):
+            _DYNAMIC_RESERVED_ROOMS.add(_a.strip())
+            _DYNAMIC_RESERVED_ROOMS.add(_a.strip().upper())
 
     _DYNAMIC_ROOM_ALIASES[_code.upper()] = _code
     for _a in _vdata.get("aliases", []):
@@ -129,7 +136,7 @@ class ConstraintRules:
 
     DEDICATED_LAB_ONLY_ROOMS: Set[str] = _DEFAULT_DEDICATED_LAB_SET
 
-    RESERVED_ROOM_CODES: Set[str] = set()
+    RESERVED_ROOM_CODES: Set[str] = _DYNAMIC_RESERVED_ROOMS | {"219", "NB219", "NB-219"}
 
     @classmethod
     @lru_cache(maxsize=1024)
@@ -161,8 +168,17 @@ class ConstraintRules:
         """Check if room is available for scheduling."""
         if not room_code:
             return True
+        norm = cls.normalize_string(room_code)
         canon = cls.canonical_room_code(room_code)
-        return canon not in cls.RESERVED_ROOM_CODES
+        raw = room_code.strip().upper()
+        if (
+            canon in cls.RESERVED_ROOM_CODES
+            or norm in cls.RESERVED_ROOM_CODES
+            or raw in cls.RESERVED_ROOM_CODES
+            or room_code in cls.RESERVED_ROOM_CODES
+        ):
+            return False
+        return True
 
     @classmethod
     def is_practical_eligible_room(cls, room_code: Optional[str]) -> bool:
@@ -1799,7 +1815,11 @@ class ConstraintRules:
             if not anchor:
                 continue
             sec_total = len(rooms_list)
-            sec_anchored = sum(1 for r in rooms_list if cls.normalize_string(r) == cls.normalize_string(anchor))
+            sec_anchored = sum(
+                1 for r in rooms_list
+                if cls.normalize_string(r) == cls.normalize_string(anchor)
+                or (cls.canonical_room_code(r) and cls.canonical_room_code(r) == cls.canonical_room_code(anchor))
+            )
             total_theory += sec_total
             total_anchored += sec_anchored
             pct = round((sec_anchored / max(1, sec_total)) * 100.0, 1)

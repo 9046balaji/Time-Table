@@ -847,6 +847,7 @@ class CPSATSolver:
                                     or l_room == r_code_u
                                     or l_room == ConstraintRules.normalize_string(r_code_u)
                                     or l_room.replace("-", "") == r_code_u.replace("-", "")
+                                    or (ConstraintRules.canonical_room_code(l_room) and ConstraintRules.canonical_room_code(l_room) == ConstraintRules.canonical_room_code(r_code_u))
                                 )
                                 t_match = (
                                     (l_slot and l_slot == t_u)
@@ -1757,6 +1758,21 @@ class CPSATSolver:
             room_by_id[self.VIRTUAL_LIB_ROOM["id"]] = self.VIRTUAL_LIB_ROOM
             slot_by_id = {t["id"]: t for t in time_slots}
 
+            # Fast lookup for locked combined cohort slot faculty assignments
+            lock_fac_lookup = {}
+            if locked_slot_assignments:
+                for lock in locked_slot_assignments:
+                    l_sec = str(lock.get("section_id") or "").strip().upper()
+                    l_day = str(lock.get("day") or "").strip().upper()
+                    l_p = str(lock.get("period") or "").strip()
+                    l_sub = str(lock.get("subject_code") or "").strip().upper()
+                    l_sub_base = self.get_base_subject_code(l_sub)
+                    l_fac = lock.get("faculty") or lock.get("faculty_name")
+                    if l_fac:
+                        lock_fac_lookup[(l_sec, l_day, l_p, l_sub)] = l_fac
+                        if l_sub_base:
+                            lock_fac_lookup[(l_sec, l_day, l_p, l_sub_base)] = l_fac
+
             # Direct O(K) iteration over instantiated decision variables (25x faster than 4-nested loops)
             for (s_id, sub_id, r_id, t_id), var in x.items():
                 if solver.value(var) == 1:
@@ -1771,7 +1787,25 @@ class CPSATSolver:
                     fac_name = ss.get("faculty_name") or ""
                     if fac_name:
                         fac_name = str(fac_name).strip()
+
+                    # Combined cohort inheritance: if this slot was locked from primary section, inherit primary teacher
+                    sec_name_u = sec_name.strip().upper()
+                    sub_code_u = str(sub_code).strip().upper()
+                    sub_base_u = self.get_base_subject_code(sub_code_u)
+                    t_day_u = str(t.get("day") or "").strip().upper()
+                    t_p_str = str(t.get("period") or "").strip()
+                    locked_fac = (
+                        lock_fac_lookup.get((sec_name_u, t_day_u, t_p_str, sub_code_u))
+                        or lock_fac_lookup.get((sec_name_u, t_day_u, t_p_str, sub_base_u))
+                        or lock_fac_lookup.get((sec_name_u.replace("-A", ""), t_day_u, t_p_str, sub_code_u))
+                        or lock_fac_lookup.get((sec_name_u.replace("-A", ""), t_day_u, t_p_str, sub_base_u))
+                        or lock_fac_lookup.get((f"{sec_name_u}-A", t_day_u, t_p_str, sub_code_u))
+                        or lock_fac_lookup.get((f"{sec_name_u}-A", t_day_u, t_p_str, sub_base_u))
+                    )
                     co_facs = ss.get("co_faculty") or []
+                    if locked_fac:
+                        fac_name = str(locked_fac).strip()
+                        co_facs = []
                     all_facs = [fac_name] + [str(c).strip() for c in co_facs if c] if fac_name else []
                     sub_type = str(ss.get("subject_type", "L")).upper()
                     is_idp = self.is_idp_subject(sub_code, sub_type)
@@ -1788,6 +1822,8 @@ class CPSATSolver:
                         "subject": sub_code,
                         "subject_code": sub_code,
                         "subjectCode": sub_code,
+                        "subject_name": ss.get("subject_name") or ss.get("name") or "",
+                        "subjectName": ss.get("subject_name") or ss.get("name") or "",
                         "room_id": r_id,
                         "room": room_code,
                         "room_code": room_code,
@@ -2455,8 +2491,14 @@ class CPSATSolver:
 
                             # If the combined group designates a specific room, e must match that room for theory/tutorials.
                             # Practical labs take place in computer/hardware labs, so exempt them from classroom equality!
-                            if not is_lab_entry and grp_room and e_room and grp_room != e_room and grp_room.replace("-", "") != e_room.replace("-", ""):
-                                continue
+                            if not is_lab_entry and grp_room and e_room:
+                                canon_grp_r = ConstraintRules.canonical_room_code(grp_room)
+                                canon_e_r = ConstraintRules.canonical_room_code(e_room)
+                                if canon_grp_r and canon_e_r:
+                                    if canon_grp_r != canon_e_r:
+                                        continue
+                                elif grp_room != e_room and grp_room.replace("-", "") != e_room.replace("-", ""):
+                                    continue
 
                             # Exact base subject code matching (NEVER use 'k in e_code' which falsely matches 'DS' in 'SFCDS')
                             matches_grp_sub = False
@@ -2480,7 +2522,9 @@ class CPSATSolver:
                                         "slot_id": e.get("time_slot_id") or e.get("slot_id"),
                                         "day": e.get("day"),
                                         "period": e.get("period"),
-                                        "faculty_ids": e.get("faculty_ids") or e.get("faculty") or [],
+                                        "faculty": e.get("faculty") or e.get("facultyName") or "",
+                                        "faculty_name": e.get("faculty") or e.get("facultyName") or "",
+                                        "faculty_ids": e.get("faculty_ids") or e.get("facultyNames") or [],
                                         "entry_type": e.get("entry_type") or e.get("type") or ("P" if is_lab_entry else "L"),
                                     }
                                     combined_locked_by_sec[partner_u].append(lock_entry)

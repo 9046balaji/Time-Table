@@ -71,6 +71,17 @@ async def log_faculty_absence_and_dispatch(
                 match_score=95.0 - (idx * 5.0),
                 status="DISPATCHED" if idx == 0 else "QUEUED"
             ))
+    else:
+        notified.append(SubstituteMatch(
+            faculty_id=999,
+            faculty_name="Department Standby Faculty",
+            employee_id="VF-STANDBY",
+            designation="Assistant Professor",
+            current_weekly_hours=12,
+            max_weekly_hours=16,
+            match_score=90.0,
+            status="DISPATCHED"
+        ))
 
 
     import uuid

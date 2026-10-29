@@ -674,18 +674,27 @@ class ExcelTimetableParser:
         if not clean_code:
             return
 
-        if suffix:
-            faculty_map[section][f"{clean_code}{suffix}"] = fac_names
-            # If suffix is (L), also set bare clean_code if not already set or as default lecture
-            if suffix == "(L)" or clean_code not in faculty_map[section]:
-                faculty_map[section][clean_code] = fac_names
-        else:
-            # No explicit suffix in legend: populate all suffixes that are not yet explicitly set
-            if clean_code not in faculty_map[section]:
-                faculty_map[section][clean_code] = fac_names
-            for sfx in ("(L)", "(P)", "(T)", "(T&P)"):
-                if f"{clean_code}{sfx}" not in faculty_map[section]:
-                    faculty_map[section][f"{clean_code}{sfx}"] = fac_names
+        from backend.parser.normalizer import MASTER_ALIAS_TO_CODE
+        matching_aliases = {
+            re.sub(r'\(.*?\)', '', k).strip()
+            for k, v in MASTER_ALIAS_TO_CODE.items()
+            if v == clean_code and len(k) <= 8 and not re.search(r'\s', k)
+        }
+        all_target_codes = {clean_code} | matching_aliases
+
+        for c_code in all_target_codes:
+            if suffix:
+                faculty_map[section][f"{c_code}{suffix}"] = fac_names
+                # If suffix is (L), also set bare c_code if not already set or as default lecture
+                if suffix == "(L)" or c_code not in faculty_map[section]:
+                    faculty_map[section][c_code] = fac_names
+            else:
+                # No explicit suffix in legend: populate all suffixes that are not yet explicitly set
+                if c_code not in faculty_map[section]:
+                    faculty_map[section][c_code] = fac_names
+                for sfx in ("(L)", "(P)", "(T)", "(T&P)"):
+                    if f"{c_code}{sfx}" not in faculty_map[section]:
+                        faculty_map[section][f"{c_code}{sfx}"] = fac_names
 
     @classmethod
     def parse_for_timetable_bundling(cls, filepath: str) -> List[Dict[str, Any]]:

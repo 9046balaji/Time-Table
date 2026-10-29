@@ -435,7 +435,7 @@ class SolveService:
             for p in range(1, 9):
                 time_slots.append({"id": f"{day}_{p}", "day": day, "period": p, "is_blocked": False})
 
-        config = SolverConfig(algorithm="CP-SAT", timeout_seconds=10)
+        config = SolverConfig(algorithm="CP-SAT", timeout_seconds=10, use_hierarchical=False)
         solver = CPSATSolver(config)
         res = await asyncio.to_thread(
             solver.solve,

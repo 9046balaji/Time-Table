@@ -63,13 +63,20 @@ def match_faculty(v7_name: str, db_faculty: list):
                 
     return (best_match, best_score, best_reason) if best_match else (None, 0.0, "no-match")
 
-async def test():
+async def test_v7_faculty_resolution():
     with open('data/v7_all_raw_faculty_names.json', 'r', encoding='utf-8') as f:
         v7_names = json.load(f)
         
-    async with AsyncSessionLocal() as session:
-        res = await session.execute(select(Faculty))
-        db_facs = res.scalars().all()
+    db_facs = []
+    try:
+        async with AsyncSessionLocal() as session:
+            res = await session.execute(select(Faculty))
+            db_facs = res.scalars().all()
+    except Exception:
+        pass
+    if not db_facs:
+        from app.core.seed_cache import get_seed_data
+        db_facs = [type('Fac', (), f) for f in get_seed_data()['faculty']]
         
     print(f"Testing resolution of {len(v7_names)} V7 faculty names against {len(db_facs)} DB faculty records...")
     
@@ -94,4 +101,7 @@ async def test():
     for u in unmatched[:15]:
         print(f"  - Unmatched TA / Trainer: '{u}'")
 
-asyncio.run(test())
+    assert matched >= 70, f"Expected at least 70 matched faculty, got {matched}"
+
+if __name__ == "__main__":
+    asyncio.run(test_v7_faculty_resolution())

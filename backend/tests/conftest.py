@@ -98,7 +98,7 @@ async def setup_test_db_overrides(async_test_engine):
     db_mod.ensure_database = orig_ensure
 
 
-def pytest_sessionfinish(session, exitstatus):
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
     """
     Ensures that after all tests, teardowns, and report summaries have completed,
     the process exits cleanly without hanging on lingering background worker threads

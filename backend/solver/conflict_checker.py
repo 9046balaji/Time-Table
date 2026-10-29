@@ -387,9 +387,18 @@ class ConflictChecker:
                 for i in range(len(conflicting_slots)):
                     for j in range(i + 1, len(conflicting_slots)):
                         sa, sb = conflicting_slots[i], conflicting_slots[j]
-                        report.faculty_clashes += 1
                         sub_a_code = self._get_attr(sa, "subject_code", "") or self._get_attr(sa, "subject", "") or ""
                         sub_b_code = self._get_attr(sb, "subject_code", "") or self._get_attr(sb, "subject", "") or ""
+                        room_a = ConstraintRules.canonical_room_code(self._get_attr(sa, "room", ""))
+                        room_b = ConstraintRules.canonical_room_code(self._get_attr(sb, "room", ""))
+                        sub_a_norm = ConstraintRules.normalize_string(sub_a_code).replace("(P)", "").replace("(T)", "").replace("(L)", "").strip()
+                        sub_b_norm = ConstraintRules.normalize_string(sub_b_code).replace("(P)", "").replace("(T)", "").replace("(L)", "").strip()
+                        is_joint = bool(room_a and room_b and room_a == room_b and sub_a_norm and sub_b_norm and sub_a_norm == sub_b_norm)
+                        if is_joint:
+                            # HC-02 / HC-13: Faculty teaching joint cohort in same room is a declared joint class, not a clash
+                            continue
+
+                        report.faculty_clashes += 1
                         report.details.append(
                             ClashDetail(
                                 clash_type="FACULTY",
