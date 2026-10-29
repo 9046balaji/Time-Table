@@ -6,6 +6,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle  # type: ig
 from reportlab.lib import colors  # type: ignore
 
 from parser.excel_parser import ExcelTimetableParser, resolve_version_path
+from parser.normalizer import get_subject_full_name
 
 
 class ExportService:
@@ -289,30 +290,6 @@ class ExportService:
             elements.append(Spacer(1, 8))
 
             # Build 2-Column Faculty Allocation Table for PDF
-            SUBJECT_FULL_NAMES = {
-                "DS": "Data Structures",
-                "DBMS": "Data Base Management Systems",
-                "AI": "Artificial Intelligence Search Methods for Problem Solving",
-                "OOPS": "Object Oriented Programming",
-                "SFCDS": "Statistical Foundation for Computing and Data Science",
-                "DMS": "Discrete Mathematical Structures",
-                "DEF": "Data Engineering Foundations",
-                "DL": "Deep Learning & Neural Networks",
-                "WT": "Web Technologies",
-                "CV": "Computer Vision & Image Processing",
-                "ADS": "Advanced Data Structures & Algorithms",
-                "MLOP": "MLOps & AI Model Deployment",
-                "IDP": "Interdisciplinary Project",
-                "CNS": "Cryptography & Network Security",
-                "TM": "Technical Modules",
-                "GENAI": "Generative AI & LLMs",
-                "IOT": "Internet of Things & Sensor Networks",
-                "QALR": "Quantitative Aptitude & Logical Reasoning",
-                "KRR": "Knowledge Representation & Reasoning",
-                "Ethics-AI": "Ethics in Artificial Intelligence",
-                "OE": "Open Elective Course",
-            }
-
             sec_slots = [s for s in slots_list if s.get("section") == sname]
             lec_fac_map = {}
             lab_fac_map = {}
@@ -323,7 +300,7 @@ class ExportService:
                     clean = subj.replace("(P)", "").replace("(T&P)", "").replace("(T)", "").strip()
                     SKIP = {"BREAK", "LUNCH", "LIBRARY", "SL/EL", "IDP", "MINORS_HONORS", "CRT"}
                     if clean and clean not in SKIP:
-                        fname = SUBJECT_FULL_NAMES.get(clean, clean)
+                        fname = get_subject_full_name(clean)
                         if "(P)" in subj or "(T&P)" in subj or "(T)" in subj or "Lab" in subj:
                             sfx = "(T&P)" if "(T&P)" in subj else ("(T)" if "(T)" in subj else "(P)")
                             key = f"{fname}{sfx}"

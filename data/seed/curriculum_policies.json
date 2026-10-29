@@ -1,0 +1,10 @@
+{
+  "third_year_library_whitelist": [
+    "III AIML-B", "III-AIML-B",
+    "III AIML-D", "III-AIML-D",
+    "III AIML-G", "III-AIML-G"
+  ],
+  "heavy_theory_courses": [
+    "ML", "DL", "DMS", "QALR", "CNS", "TOC", "FLAT", "CD", "AI"
+  ]
+}

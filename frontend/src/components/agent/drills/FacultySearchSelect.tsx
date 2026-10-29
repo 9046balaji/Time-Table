@@ -63,14 +63,14 @@ export function FacultySearchSelect({
   }, [facultyList, cadreFilter, searchQuery, sortBy]);
 
   const selectedFaculty = useMemo(() => {
-    return facultyList.find((f) => f.name === selectedFacultyName) || {
-      name: selectedFacultyName || 'Dr. S.Srikantha Reddy',
-      cadre: 'Professor',
-      department: 'ACSE Core',
-      weekly_hours: 12,
-      max_hours: 14,
-      headroom: 2,
-    };
+    return facultyList.find((f) => f.name === selectedFacultyName) || (facultyList.length > 0 ? facultyList[0] : {
+      name: selectedFacultyName || 'Select Faculty...',
+      cadre: 'Faculty Member',
+      department: 'ACSE Department',
+      weekly_hours: 0,
+      max_hours: 16,
+      headroom: 16,
+    });
   }, [facultyList, selectedFacultyName]);
 
   return (

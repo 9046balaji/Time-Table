@@ -71,18 +71,6 @@ async def log_faculty_absence_and_dispatch(
                 match_score=95.0 - (idx * 5.0),
                 status="DISPATCHED" if idx == 0 else "QUEUED"
             ))
-    else:
-        # Fallback candidates if DB is unseeded
-        notified.append(SubstituteMatch(
-            faculty_id=99,
-            faculty_name="Dr. K. Praveen Kumar",
-            employee_id="VF-ACSE-042",
-            designation="Associate Professor",
-            current_weekly_hours=12,
-            max_weekly_hours=14,
-            match_score=96.5,
-            status="DISPATCHED"
-        ))
 
 
     import uuid
@@ -164,15 +152,20 @@ async def twilio_whatsapp_webhook(request: Request):
 @router.get("/dispatches")
 async def list_active_substitute_dispatches(db: AsyncSession = Depends(get_db)):
     """Returns active substitute dispatch logs and status."""
-    return [
-        {
-            "dispatch_id": "disp-8f2a1b",
-            "absent_faculty_name": "Dr. E. Sreenivasa Reddy",
-            "absence_date": "2026-10-05",
-            "impacted_periods": [3, 4],
-            "assigned_substitute_name": "Dr. K. Praveen Kumar",
-            "status": "CONFIRMED",
-            "channel": "WHATSAPP",
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        }
-    ]
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    reqs = SubstituteDispatcher.get_pending_requests()
+    if reqs:
+        return [
+            {
+                "dispatch_id": r.get("request_id"),
+                "absent_faculty_name": r.get("absent_faculty"),
+                "absence_date": r.get("date"),
+                "impacted_periods": [s.get("period") for s in r.get("impacted_slots", [])],
+                "assigned_substitute_name": r.get("candidate", {}).get("name", "Pending"),
+                "status": r.get("status", "QUEUED"),
+                "channel": "WHATSAPP",
+                "timestamp": r.get("created_at", datetime.now(timezone.utc).isoformat())
+            }
+            for r in reqs
+        ]
+    return []

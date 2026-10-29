@@ -803,82 +803,56 @@ class SeedService:
             await db.flush()
             section_map[sname] = int(sec.id)
 
-        # 2. Seed All 40 Rooms
+        # 2. Seed All Rooms from Canonical Physical Venues Seed
         room_map: Dict[str, int] = {}
-        all_rooms_list = [
-            ("601", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("602", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("604", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("605", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("606", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("607", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("608", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("611", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("612", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("613", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("614", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("615", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("616", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("617", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("618", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("619", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("619-A", "classroom", 60, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("215", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
-            ("216", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
-            ("217", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
-            ("218", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
-            ("219", "classroom", 66, "2", "Divisional Bhavan / H-Block", False),
-            ("402", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
-            ("418", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
-            ("501", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("501-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("502", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("514", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("514-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("514-B", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("518", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("519-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("AFTF-12", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
-            ("AFTF-13", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
-            ("AFTF-14", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
-            ("AFTF-7E", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
-            ("AFF-09", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
-            ("AFF-10", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
-            ("LAB 1", "computer_lab", 60, "2", "Central Library", False),
-            ("LAB 2", "computer_lab", 60, "2", "Central Library", False),
-            ("/AL/IL", "activity_room", 50, "1", "A-Block", False),
-            ("A-Block First Floor", "activity_room", 60, "1", "A-Block", False),
-            ("VIRTUAL_LIBRARY", "virtual_room", 100, "1", "Central Library", False),
+        seed_paths = [
+            "data/seed/physical_venues.json",
+            "/app/data/seed/physical_venues.json",
+            os.path.join(os.path.dirname(__file__), "../../../data/seed/physical_venues.json"),
         ]
+        venues_seed = {}
+        for sp in seed_paths:
+            if os.path.isfile(sp):
+                try:
+                    with open(sp, "r", encoding="utf-8") as f:
+                        venues_seed = json.load(f)
+                    break
+                except Exception:
+                    pass
 
-        for rcode, rtype, rcap, rfloor, rblock, rgpu in all_rooms_list:
-            r_aliases = set()
-            if rcode.isdigit():
-                r_aliases.add(f"NB{rcode}")
-                r_aliases.add(f"NB-{rcode}")
-            elif rcode.startswith("NB") and rcode[2:].isdigit():
-                r_aliases.add(rcode[2:])
-                r_aliases.add(f"NB-{rcode[2:]}")
-            elif "-" in rcode:
-                r_aliases.add(rcode.replace("-", ""))
+        seen_codes = set()
+        for vkey, vdata in venues_seed.items():
+            rcode = str(vdata.get("code") or vkey).strip()
+            if not rcode or rcode in seen_codes:
+                continue
+            seen_codes.add(rcode)
 
-            if rcode in SeedService.CUSTOM_SEED_ALIASES:
-                r_aliases.update(SeedService.CUSTOM_SEED_ALIASES[rcode])
+            rtype = vdata.get("room_type", "classroom")
+            rcap = int(vdata.get("capacity", 60))
+            rfloor = str(vdata.get("floor", "6"))
+            rblock = vdata.get("block", "Aryabhatta Bhavan / U-Block")
+            rgpu = bool(vdata.get("gpu_capable", False))
+            r_aliases = list(set(vdata.get("aliases", [rcode])))
 
-            room = Room(
-                dept_id=dept.id,
-                code=rcode,
-                room_type=rtype,
-                capacity=rcap,
-                floor=rfloor,
-                block=rblock,
-                gpu_capable=rgpu,
-                aliases=sorted(list(r_aliases)),
-                is_available=True
-            )
-            db.add(room)
-            await db.flush()
-            room_map[rcode] = int(room.id)
+            res_existing = await db.execute(select(Room).where(Room.code == rcode))
+            existing_room = res_existing.scalar_one_or_none()
+            if not existing_room:
+                room = Room(
+                    dept_id=dept.id,
+                    code=rcode,
+                    room_type=rtype,
+                    capacity=rcap,
+                    floor=rfloor,
+                    block=rblock,
+                    gpu_capable=rgpu,
+                    aliases=sorted(r_aliases),
+                    is_available=True
+                )
+                db.add(room)
+                await db.flush()
+                room_map[rcode] = int(room.id)
+            else:
+                room_map[rcode] = int(existing_room.id)
 
         # Link Section.anchor_room_id
         for sname, sec_id in section_map.items():

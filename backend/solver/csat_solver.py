@@ -2007,7 +2007,8 @@ class CPSATSolver:
                             occupied_cells.add(candidate_key)
                             break
                     if not assigned_room:
-                        assigned_room = "605" if sub_type not in ("P", "LAB") else "611"
+                        first_avail = [r for r in available_rooms if str(r.get("code") or r.get("id")).strip().upper() != disrupted_room_norm]
+                        assigned_room = str(first_avail[0].get("code") or first_avail[0].get("id")).strip().upper() if first_avail else "EXTERNAL"
 
                 entry_copy["room"] = assigned_room
                 entry_copy["roomCode"] = assigned_room
@@ -2015,8 +2016,9 @@ class CPSATSolver:
                 entry_copy["period"] = assigned_period
                 entry_copy["repair_stage"] = repair_stage
                 if clean_fac_target and clean_fac_target in re.sub(r'[^A-Z0-9]', '', fac_str):
-                    entry_copy["faculty"] = ["Dr. Eva Patel [Sub]"]
-                    entry_copy["faculty_candidates"] = ["Dr. Eva Patel [Sub]"]
+                    sub_tag = f"{fac_str} [Substitute]"
+                    entry_copy["faculty"] = [sub_tag]
+                    entry_copy["faculty_candidates"] = [sub_tag]
                 moved_entries.append(entry_copy)
                 displaced_sections.add(sec)
 

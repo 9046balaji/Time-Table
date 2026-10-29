@@ -149,11 +149,7 @@ export function EmergencyDrillsContainer({
 
   const facultyEntities: FacultyEntity[] = useMemo(() => {
     if (rawFaculty.length === 0) {
-      return [
-        { name: 'Dr. S.Srikantha Reddy', cadre: 'Professor', department: 'ACSE Core', weekly_hours: 12, max_hours: 14, headroom: 2 },
-        { name: 'Dr. P. Kalpana', cadre: 'Associate Professor', department: 'Data Science', weekly_hours: 13, max_hours: 14, headroom: 1 },
-        { name: 'Dr. Fayaz Ahmad Naikoo', cadre: 'Assistant Professor', department: 'AI & ML', weekly_hours: 14, max_hours: 16, headroom: 2 },
-      ];
+      return [];
     }
     return rawFaculty
       .map((f, i) => {

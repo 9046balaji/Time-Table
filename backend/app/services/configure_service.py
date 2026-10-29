@@ -1,3 +1,4 @@
+import os
 import io
 import csv
 import logging
@@ -528,7 +529,7 @@ class ConfigureService:
     # ---------------------------------------------------------
     _SETTINGS_CACHE: Dict[str, Any] = {
         "profile": {
-            "name": "Dr. Konda Balaji Rao",
+            "name": os.getenv("COORDINATOR_NAME", "Timetable Coordinator"),
             "employee_id": "VF-ACSE-001",
             "designation": "Lead Timetable Coordinator",
             "department": "Department of ACSE",

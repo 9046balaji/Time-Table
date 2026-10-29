@@ -13,10 +13,11 @@ _CATALOG_PATHS = [
     os.path.join(os.path.dirname(__file__), "../../data/seed/master_subject_catalog.json"),
 ]
 
-def _load_master_subject_catalog() -> Tuple[Dict[str, str], Dict[str, str]]:
-    """Loads master subject catalog and builds alias-to-code and title-to-code mappings."""
+def _load_master_subject_catalog() -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
+    """Loads master subject catalog and builds alias-to-code, title-to-code, and code-to-full-title mappings."""
     alias_map: Dict[str, str] = {}
     title_map: Dict[str, str] = {}
+    full_title_map: Dict[str, str] = {}
     found_path = None
     for p in _CATALOG_PATHS:
         if os.path.isfile(p):
@@ -29,8 +30,12 @@ def _load_master_subject_catalog() -> Tuple[Dict[str, str], Dict[str, str]]:
                 catalog = json.load(f)
             for item in catalog:
                 official_code = item["code"].strip().upper()
-                full_title = item.get("full_name", "").strip().upper()
+                raw_full = item.get("full_name", "").strip()
+                full_title = raw_full.upper()
                 alias_map[official_code] = official_code
+                if raw_full:
+                    full_title_map[official_code] = raw_full
+                    full_title_map[full_title] = raw_full
                 if full_title:
                     alias_map[full_title] = official_code
                     title_map[full_title] = official_code
@@ -38,14 +43,28 @@ def _load_master_subject_catalog() -> Tuple[Dict[str, str], Dict[str, str]]:
                     a_u = alias.strip().upper()
                     if a_u:
                         alias_map[a_u] = official_code
+                        if raw_full:
+                            full_title_map[a_u] = raw_full
                         if len(a_u) > 4:
                             title_map[a_u] = official_code
         except Exception:
             pass
 
-    return alias_map, title_map
+    return alias_map, title_map, full_title_map
 
-MASTER_ALIAS_TO_CODE, SUBJECT_TITLE_TO_CODE = _load_master_subject_catalog()
+MASTER_ALIAS_TO_CODE, SUBJECT_TITLE_TO_CODE, SUBJECT_CODE_TO_FULL_TITLE = _load_master_subject_catalog()
+
+
+def get_subject_full_name(code_or_alias: Optional[str]) -> str:
+    """
+    Dynamically resolves a subject code, abbreviation, or alias to its official curriculum full title.
+    Falls back to the provided raw string if not cataloged.
+    """
+    if not code_or_alias:
+        return ""
+    raw = str(code_or_alias).strip()
+    clean = re.sub(r'\(.*?\)', '', raw).strip().upper()
+    return SUBJECT_CODE_TO_FULL_TITLE.get(clean) or SUBJECT_CODE_TO_FULL_TITLE.get(raw.upper()) or raw
 
 
 def tokenize_name(name: Optional[str]) -> List[str]:

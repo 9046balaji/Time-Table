@@ -1,0 +1,32 @@
+[
+  {
+    "name": "Dr. D. Venkatesulu",
+    "designation": "Head of Department",
+    "aliases": ["DR. D. VENKATESULU", "VENKATESULU", "D. VENKATESULU"],
+    "morning_exclusion": true
+  },
+  {
+    "name": "Dr. M. Nirupama Bhat",
+    "designation": "Associate Dean",
+    "aliases": ["DR. M. NIRUPAMA BHAT", "NIRUPAMA BHAT", "NIRUPAMA", "M. NIRUPAMA BHAT"],
+    "morning_exclusion": true
+  },
+  {
+    "name": "Dr. B. Jyostna Devi",
+    "designation": "Academic Lead",
+    "aliases": ["DR. B. JYOSTNA DEVI", "JYOSTNA DEVI", "JYOSTNA", "B. JYOSTNA DEVI"],
+    "morning_exclusion": true
+  },
+  {
+    "name": "Dr. Eva Patel",
+    "designation": "Senior Professor",
+    "aliases": ["DR. EVA PATEL", "EVA PATEL"],
+    "morning_exclusion": true
+  },
+  {
+    "name": "Prof. P. L. N. Varma",
+    "designation": "Dean R&D",
+    "aliases": ["PROF. P. L. N. VARMA", "P. L. N. VARMA", "P L N VARMA", "VARMA", "PLN VARMA"],
+    "morning_exclusion": true
+  }
+]

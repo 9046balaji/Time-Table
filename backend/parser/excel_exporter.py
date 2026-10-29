@@ -6,6 +6,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: 
 from typing import List, Dict, Any, Optional
 
 from .excel_parser import ExcelTimetableParser, resolve_v5_path
+from .normalizer import get_subject_full_name
 
 
 COHORT_GROUPS = {
@@ -110,32 +111,6 @@ class ExcelTimetableExporter:
         lunch_cell.alignment = center_align
         for r in range(grid_start_row, grid_end_row + 1):
             ws.cell(row=r, column=8).border = thin_border
-
-        # Full Subject Names Mapping
-        SUBJECT_FULL_NAMES = {
-            "DS": "Data Structures",
-            "DBMS": "Data Base Management Systems",
-            "AI": "Artificial Intelligence Search Methods for Problem Solving",
-            "OOPS": "Object Oriented Programming",
-            "SFCDS": "Statistical Foundation for Computing and Data Science",
-            "DMS": "Discrete Mathematical Structures",
-            "DEF": "Data Engineering Foundations",
-            "DL": "Deep Learning & Neural Networks",
-            "WT": "Web Technologies",
-            "CV": "Computer Vision & Image Processing",
-            "ADS": "Advanced Data Structures & Algorithms",
-            "MLOP": "MLOps & AI Model Deployment",
-            "IDP": "Interdisciplinary Project",
-            "CNS": "Cryptography & Network Security",
-            "TM": "Technical Modules",
-            "GENAI": "Generative AI & LLMs",
-            "IOT": "Internet of Things & Sensor Networks",
-            "QALR": "Quantitative Aptitude & Logical Reasoning",
-            "KRR": "Knowledge Representation & Reasoning",
-            "Ethics-AI": "Ethics in Artificial Intelligence",
-            "OE": "Open Elective Course",
-            "CRT": "Campus Recruitment Training",
-        }
 
         faculty_lecture_map: Dict[str, str] = {}
         faculty_lab_map: Dict[str, str] = {}
@@ -247,7 +222,7 @@ class ExcelTimetableExporter:
                         clean_code = subj.replace("(P)", "").replace("(T&P)", "").replace("(T)", "").strip()
                         SKIP = {"BREAK", "LUNCH", "LIBRARY", "SL/EL", "IDP", "MINORS_HONORS", "CRT"}
                         if clean_code and clean_code not in SKIP:
-                            full_subj_name = SUBJECT_FULL_NAMES.get(clean_code, clean_code)
+                            full_subj_name = get_subject_full_name(clean_code)
                             if "(P)" in subj or "(T&P)" in subj or "Lab" in subj or "(T)" in subj or m.get("entry_type") == "P" or m.get("subject_type") == "P":
                                 type_suffix = "(T&P)" if "(T&P)" in subj else ("(T)" if "(T)" in subj else "(P)")
                                 key = f"{full_subj_name}{type_suffix}"

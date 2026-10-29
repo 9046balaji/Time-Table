@@ -106,7 +106,7 @@ export default function SettingsPage() {
 
   // Profile Form State
   const [profile, setProfile] = useState({
-    name: 'Dr. Konda Balaji Rao',
+    name: 'Timetable Coordinator',
     employee_id: 'VF-ACSE-001',
     designation: 'Lead Timetable Coordinator',
     department: 'Department of ACSE',

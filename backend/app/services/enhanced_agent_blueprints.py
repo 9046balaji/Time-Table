@@ -289,7 +289,28 @@ class EnhancedVenueBlockAgent:
 # Agent 4: EnhancedTemporalFlowAgent (Post-Lunch Slump & Spaced Repetition)
 # ============================================================================
 
-HEAVY_THEORY_COURSES = {"ML", "DL", "DMS", "QALR", "CNS", "TOC", "FLAT", "CD", "AI"}
+import os
+
+_CURR_POLICY_PATHS = [
+    "data/seed/curriculum_policies.json",
+    "/app/data/seed/curriculum_policies.json",
+    os.path.join(os.path.dirname(__file__), "../../../data/seed/curriculum_policies.json"),
+]
+
+def _load_heavy_theory_courses() -> Set[str]:
+    for p in _CURR_POLICY_PATHS:
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                courses = data.get("heavy_theory_courses", [])
+                if courses:
+                    return set(courses)
+            except Exception:
+                pass
+    return {"ML", "DL", "DMS", "QALR", "CNS", "TOC", "FLAT", "CD", "AI"}
+
+HEAVY_THEORY_COURSES = _load_heavy_theory_courses()
 
 
 class EnhancedTemporalFlowAgent:

@@ -172,12 +172,11 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
             {/* Quick Section Name Suggestions */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               <span className="text-[10px] text-slate-400 font-bold">Quick Presets:</span>
-              {(formData.year_level === 2
-                ? ["II AIML-A", "II AIML-B", "II AIML-C", "II CSE-A", "II CSE-B"]
-                : formData.year_level === 3
-                ? ["III AIML-A", "III AIML-B", "III CSE-A", "III CSE-B"]
-                : ["IV AIML-A", "IV AIML-B", "IV CSE-A"]
-              ).map((presetName) => (
+              {(() => {
+                const yr = formData.year_level === 2 ? "II" : formData.year_level === 3 ? "III" : formData.year_level === 4 ? "IV" : "I";
+                const lbl = formData.label || "A";
+                return ["AIML", "CSE", "CSBS", "DS", "IOT"].map((branch) => `${yr} ${branch}-${lbl}`);
+              })().map((presetName) => (
                 <button
                   key={presetName}
                   type="button"

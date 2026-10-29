@@ -31,6 +31,10 @@ _DEFAULT_CLASSROOM_SET: Set[str] = set()
 _DEFAULT_LAB_SET: Set[str] = set()
 _DEFAULT_DEDICATED_LAB_SET: Set[str] = set()
 
+_DYNAMIC_U_BLOCK_ROOMS: Set[str] = set()
+_DYNAMIC_H_BLOCK_ROOMS: Set[str] = set()
+_DYNAMIC_A_BLOCK_ROOMS: Set[str] = set()
+
 for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
     _code = str(_vdata.get("code") or _vk).strip()
     _mods = set(_vdata.get("allowed_modalities", []))
@@ -47,6 +51,60 @@ for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
     for _a in _vdata.get("aliases", []):
         _DYNAMIC_ROOM_ALIASES[_a.upper().strip()] = _code
 
+    _blk_raw = str(_vdata.get("block") or _vdata.get("building") or "NB").upper()
+    if "H-BLOCK" in _blk_raw or "DIVISIONAL" in _blk_raw or _code.startswith("21"):
+        _DYNAMIC_H_BLOCK_ROOMS.add(_code)
+        for _a in _vdata.get("aliases", []):
+            _DYNAMIC_H_BLOCK_ROOMS.add(_a.strip())
+    elif "A-BLOCK" in _blk_raw or "/AL/IL" in _code:
+        _DYNAMIC_A_BLOCK_ROOMS.add(_code)
+        for _a in _vdata.get("aliases", []):
+            _DYNAMIC_A_BLOCK_ROOMS.add(_a.strip())
+    else:
+        _DYNAMIC_U_BLOCK_ROOMS.add(_code)
+        for _a in _vdata.get("aliases", []):
+            _DYNAMIC_U_BLOCK_ROOMS.add(_a.strip())
+
+_LEADERSHIP_SEED = _load_json_seed("leadership_faculty.json") or []
+_DYNAMIC_LEADERSHIP_NAMES: Set[str] = set()
+for _lead in _LEADERSHIP_SEED:
+    _lead_name = _lead.get("name", "").strip().upper()
+    if _lead_name:
+        _DYNAMIC_LEADERSHIP_NAMES.add(_lead_name)
+    for _a in _lead.get("aliases", []):
+        _DYNAMIC_LEADERSHIP_NAMES.add(_a.strip().upper())
+
+_LAB_ONLY_SEED = _load_json_seed("lab_only_faculty.json") or []
+_DYNAMIC_LAB_ONLY_NAMES: Set[str] = set()
+for _fac in _LAB_ONLY_SEED:
+    _fn = _fac.get("name", "").strip().upper()
+    if _fn:
+        _DYNAMIC_LAB_ONLY_NAMES.add(_fn)
+    for _a in _fac.get("aliases", []):
+        _DYNAMIC_LAB_ONLY_NAMES.add(_a.strip().upper())
+
+_POLICIES_SEED = _load_json_seed("curriculum_policies.json") or {}
+_DYNAMIC_3RD_YEAR_LIB_EXCEPTIONS = set(_POLICIES_SEED.get("third_year_library_whitelist", []))
+
+_SUBJECT_CATALOG_SEED = _load_json_seed("master_subject_catalog.json") or []
+_DYNAMIC_GPU_PRIORITY_SUBJECTS: Set[str] = set()
+_DYNAMIC_LAB_SUBJECTS: Set[str] = {
+    "LAB", "PRACTICAL", "WORKSHOP", "PROJECT", "SEMINAR", "INTERNSHIP",
+    "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
+    "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
+}
+
+for _s in _SUBJECT_CATALOG_SEED:
+    _code = _s.get("code", "").strip().upper()
+    if _s.get("gpu_required"):
+        _DYNAMIC_GPU_PRIORITY_SUBJECTS.add(_code)
+        for _a in _s.get("title_aliases", []):
+            _DYNAMIC_GPU_PRIORITY_SUBJECTS.add(_a.strip().upper())
+    if _s.get("is_lab") or _s.get("practical_hours", 0) > 0 or _s.get("has_lab"):
+        _DYNAMIC_LAB_SUBJECTS.add(_code)
+        for _a in _s.get("title_aliases", []):
+            _DYNAMIC_LAB_SUBJECTS.add(_a.strip().upper())
+
 
 class ConstraintRules:
     """
@@ -58,11 +116,7 @@ class ConstraintRules:
     CLASSROOM_TYPES: Set[str] = {"classroom", "seminar_hall", "lecture_hall"}
     GPU_LAB_TYPES: Set[str] = {"gpu_lab"}
 
-    LAB_SUBJECTS: Set[str] = {
-        "LAB", "PRACTICAL", "WORKSHOP", "PROJECT", "SEMINAR", "INTERNSHIP",
-        "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
-        "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
-    }
+    LAB_SUBJECTS: Set[str] = _DYNAMIC_LAB_SUBJECTS
 
     # Dynamic classroom and laboratory venue registries
     _DEFAULT_CLASSROOM_ROOMS: Set[str] = _DEFAULT_CLASSROOM_SET
@@ -704,16 +758,11 @@ class ConstraintRules:
 
 
     # Campus Building Block Partitioning (SC-09 Locality & Transit Minimization)
-    U_BLOCK_ROOMS: Set[str] = {
-        "601", "602", "603", "604", "605", "606", "607", "608", "609", "610",
-        "611", "612", "613", "614", "615", "616", "617", "618", "619", "619A",
-        "401", "402", "418", "501", "501A", "502", "514", "514-A", "514-B",
-        "514A", "514B", "518", "AFTF-12", "AFTF-13", "AFTF-14", "AFF-09", "AFF-10", "AFF-9"
-    }
-    H_BLOCK_ROOMS: Set[str] = {"215", "216", "217", "218"}
-    A_BLOCK_ROOMS: Set[str] = {"/AL/IL", "A-Block First Floor"}
+    U_BLOCK_ROOMS: Set[str] = _DYNAMIC_U_BLOCK_ROOMS
+    H_BLOCK_ROOMS: Set[str] = _DYNAMIC_H_BLOCK_ROOMS
+    A_BLOCK_ROOMS: Set[str] = _DYNAMIC_A_BLOCK_ROOMS
 
-    GPU_PRIORITY_SUBJECTS: Set[str] = {"DL", "CV", "MLOP", "GENAI"}
+    GPU_PRIORITY_SUBJECTS: Set[str] = _DYNAMIC_GPU_PRIORITY_SUBJECTS
 
     @classmethod
     def get_room_block(cls, room_obj: Any) -> str:
@@ -949,7 +998,7 @@ class ConstraintRules:
                 lib_slots_by_sec.setdefault(sec, []).append(int(s.get("period") or 1))
 
         # Whitelisted known 3rd-year sections with legitimate empirical library slots (Conflict R6)
-        KNOWN_3RD_YEAR_LIB_EXCEPTIONS = {"III AIML-B", "III-AIML-B", "III AIML-D", "III-AIML-D", "III AIML-G", "III-AIML-G"}
+        KNOWN_3RD_YEAR_LIB_EXCEPTIONS = _DYNAMIC_3RD_YEAR_LIB_EXCEPTIONS
         violations = []
         for sec, p_list in lib_slots_by_sec.items():
             year = cls._get_year_from_section(sec)
@@ -1013,18 +1062,7 @@ class ConstraintRules:
         cadre = cls.normalize_faculty_rank(faculty_cadre or "")
         if cadre in ("Teaching Assistant", "Programmer / TA"):
             return True
-        KNOWN_L0_FACULTY = {
-            "ANIRUDH KHADE",
-            "M SRAVIKA",
-            "K PHANINDRA",
-            "S. UDAY KIRAN",
-            "S UDAY KIRAN",
-            "MANASA",
-            "VEMURI LAKSHMI RAVALI",
-            "N. MURALI KRISHNA",
-            "N MURALI KRISHNA",
-        }
-        return any(k in fn for k in KNOWN_L0_FACULTY)
+        return any(k in fn for k in _DYNAMIC_LAB_ONLY_NAMES)
 
     @classmethod
     def get_3rd_year_curriculum_requirements(cls, branch: str) -> Dict[str, int]:
@@ -1134,15 +1172,8 @@ class ConstraintRules:
         "CHANCELLOR", "VICE CHANCELLOR"
     )
 
-    # Concrete Verified Leadership Faculty Names (Section 1.2 & Ground Truth)
-    LEADERSHIP_FACULTY_NAMES: Set[str] = {
-        "DR. D. VENKATESULU", "VENKATESULU", "D. VENKATESULU",
-        "DR. M. NIRUPAMA BHAT", "NIRUPAMA BHAT", "NIRUPAMA", "M. NIRUPAMA BHAT",
-        "DR. B. JYOSTNA DEVI", "JYOSTNA DEVI", "JYOSTNA", "B. JYOSTNA DEVI",
-        "DR. EVA PATEL", "EVA PATEL",
-        "PROF. P. L. N. VARMA", "P. L. N. VARMA", "P L N VARMA", "VARMA", "PLN VARMA"
-    }
-
+    # Dynamic Leadership Faculty Names from leadership_faculty.json and DB
+    LEADERSHIP_FACULTY_NAMES: Set[str] = _DYNAMIC_LEADERSHIP_NAMES
     _DEFAULT_LEADERSHIP_FACULTY_NAMES: Set[str] = LEADERSHIP_FACULTY_NAMES
 
     @classmethod
