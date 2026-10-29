@@ -355,11 +355,21 @@ class CPSATSolver:
                 if ss.get("continuous_slots", 1) == 1 and (ss.get("total_slots_needed", 0) >= 2 or ss.get("prefer_2_period_tutorial", True)):
                     ss["continuous_slots"] = 2
 
-        # Rule R-11: Filter out closed/reserved venues (e.g. NB-219)
-        rooms = [
-            r for r in rooms
-            if ConstraintRules.is_room_available(r.get("code") or r.get("id"))
-        ]
+        # Deduplicate rooms so 'NB601' and '601' are never treated as separate rooms
+        dedup_rooms = []
+        seen_room_canons = set()
+        for r in rooms:
+            if not ConstraintRules.is_room_available(r.get("code") or r.get("id")):
+                continue
+            rcode = r.get("code") or r.get("id")
+            canon = ConstraintRules.canonical_room_code(str(rcode))
+            if not canon or canon in seen_room_canons:
+                continue
+            seen_room_canons.add(canon)
+            r_copy = dict(r)
+            r_copy["code"] = canon
+            dedup_rooms.append(r_copy)
+        rooms = dedup_rooms
 
         sec_subjs_by_sec: Dict[Any, List[Dict[str, Any]]] = {}
         for ss in section_subjects:
@@ -403,7 +413,12 @@ class CPSATSolver:
         norm_blocked_rooms: Set[Tuple[str, str]] = set()
         if blocked_room_slots:
             for r_k, t_k in blocked_room_slots:
-                norm_blocked_rooms.add((str(r_k).strip().upper(), str(t_k).strip().upper()))
+                r_str = str(r_k).strip().upper()
+                t_str = str(t_k).strip().upper()
+                norm_blocked_rooms.add((r_str, t_str))
+                canon_r = ConstraintRules.canonical_room_code(r_str)
+                if canon_r:
+                    norm_blocked_rooms.add((canon_r, t_str))
 
         norm_blocked_facs: Set[Tuple[str, str]] = set()
         if blocked_faculty_slots:
@@ -583,9 +598,16 @@ class CPSATSolver:
                     # IDP (Inter-Departmental Project) can use project labs or standard academic rooms
                     room_pool = rooms
                 elif is_lab:
-                    room_pool = [r for r in rooms if r.get("room_type") in ("lab", "computer_lab", "gpu_lab")] or rooms
+                    room_pool = [
+                        r for r in rooms
+                        if r.get("room_type") in ("lab", "computer_lab", "gpu_lab", "project_lab", "project_room")
+                        or ConstraintRules.is_practical_eligible_room(r.get("code") or str(r.get("id")))
+                    ] or rooms
                 elif sub_type == "L":
-                    room_pool = [r for r in rooms if r.get("room_type") not in ("lab", "computer_lab", "gpu_lab")] or rooms
+                    room_pool = [
+                        r for r in rooms
+                        if not ConstraintRules.is_dedicated_lab_only_room(r.get("code") or str(r.get("id")), r.get("room_type"))
+                    ] or rooms
                 elif sub_type == "T":
                     # G06: Tutorial Dual-Venue — programming tutorials can use computer labs
                     # Heuristic: subject code contains prog keywords → allow labs
@@ -597,9 +619,15 @@ class CPSATSolver:
                     tokens = set(re.findall(r"[A-Za-z0-9]+", sub_code.upper()))
                     is_prog_tutorial = bool(tokens & PROG_TUTORIAL_KEYWORDS)
                     if is_prog_tutorial:
-                        room_pool = rooms  # Both classrooms and computer labs
+                        room_pool = [
+                            r for r in rooms
+                            if not ConstraintRules.is_dedicated_lab_only_room(r.get("code") or str(r.get("id")), r.get("room_type"))
+                        ] or rooms
                     else:
-                        room_pool = [r for r in rooms if r.get("room_type") not in ("lab", "computer_lab", "gpu_lab")] or rooms
+                        room_pool = [
+                            r for r in rooms
+                            if not ConstraintRules.is_dedicated_lab_only_room(r.get("code") or str(r.get("id")), r.get("room_type"))
+                        ] or rooms
                 else:
                     room_pool = rooms
 
@@ -609,7 +637,11 @@ class CPSATSolver:
                     compat_pool = [
                         r for r in room_pool
                         if (r.get("capacity", 60) >= sec_capacity)
-                        and ConstraintRules.is_room_compatible(sub_type, r.get("room_type", "classroom"))
+                        and ConstraintRules.is_room_compatible(
+                            sub_type,
+                            r.get("room_type", "classroom"),
+                            r.get("code") or str(r.get("id"))
+                        )
                     ]
                     if compat_pool:
                         room_pool = compat_pool
@@ -617,9 +649,10 @@ class CPSATSolver:
                 # Designated room for combined groups (HC-13) - applies to theory/tutorials, not computer labs
                 designated_grp_room = combined_group_rooms.get((s_id, sub_id))
                 if designated_grp_room and not is_lab:
+                    canon_desig = ConstraintRules.canonical_room_code(designated_grp_room)
                     designated_pool = [
                         r for r in room_pool
-                        if str(r.get("code", "")).upper() == designated_grp_room.upper()
+                        if ConstraintRules.canonical_room_code(str(r.get("code", ""))) == canon_desig
                         or str(r.get("id", "")).upper() == designated_grp_room.upper()
                     ]
                     if designated_pool:
@@ -825,13 +858,14 @@ class CPSATSolver:
                             is_r_blocked = False
                             chk_day_p = f"{t_day}_{t_p}".upper()
                             if norm_blocked_rooms:
+                                canon_r = ConstraintRules.canonical_room_code(r_code_u)
                                 if (
                                     (r_u, chk_day_p) in norm_blocked_rooms
                                     or (r_code_u, chk_day_p) in norm_blocked_rooms
-                                    or (ConstraintRules.normalize_string(r_code_u), chk_day_p) in norm_blocked_rooms
+                                    or (canon_r, chk_day_p) in norm_blocked_rooms
                                     or (r_u, t_u) in norm_blocked_rooms
                                     or (r_code_u, t_u) in norm_blocked_rooms
-                                    or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
+                                    or (canon_r, t_u) in norm_blocked_rooms
                                 ):
                                     is_r_blocked = True
 
@@ -2169,7 +2203,13 @@ class CPSATSolver:
 
         init_blocked_rooms = blocked_room_slots or kwargs.pop("blocked_room_slots", None)
         init_blocked_facs = blocked_faculty_slots or kwargs.pop("blocked_faculty_slots", None)
-        occupied_room_slots: Set[Tuple[Any, Any]] = set(init_blocked_rooms or [])
+        occupied_room_slots: Set[Tuple[Any, Any]] = set()
+        if init_blocked_rooms:
+            for r_k, t_k in init_blocked_rooms:
+                occupied_room_slots.add((r_k, t_k))
+                canon_r = ConstraintRules.canonical_room_code(str(r_k))
+                if canon_r:
+                    occupied_room_slots.add((canon_r, t_k))
         occupied_faculty_slots: Set[Tuple[Any, Any]] = set(init_blocked_facs or [])
 
         all_entries: List[Dict[str, Any]] = []
@@ -2457,16 +2497,22 @@ class CPSATSolver:
                     day_p = f"{day_val}_{p_curr}".upper() if day_val else ""
 
                     if r_val and r_val.upper() not in ("VIRTUAL_LIBRARY", "VIRTUAL", "--", "/AL/IL"):
+                        canon_r = ConstraintRules.canonical_room_code(r_val)
                         if day_p:
                             occupied_room_slots.add((r_val, day_p))
                             occupied_room_slots.add((r_val.upper(), day_p))
+                            if canon_r:
+                                occupied_room_slots.add((canon_r, day_p))
                             if r_code_raw:
                                 occupied_room_slots.add((r_code_raw.upper(), day_p))
+                                occupied_room_slots.add((ConstraintRules.canonical_room_code(r_code_raw), day_p))
                             if r_norm:
                                 occupied_room_slots.add((r_norm, day_p))
                         if p_off == 0 and t_val:
                             occupied_room_slots.add((r_val, t_val))
                             occupied_room_slots.add((r_val.upper(), t_val))
+                            if canon_r:
+                                occupied_room_slots.add((canon_r, t_val))
 
                     # FIX #5 (P2): Track ALL faculty representations across all span periods
                     facs_to_block = set()

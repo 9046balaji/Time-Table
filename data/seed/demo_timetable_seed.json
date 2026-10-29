@@ -484,7 +484,7 @@
     },
     {
       "id": 8,
-      "code": "501A",
+      "code": "501-A",
       "room_type": "classroom",
       "capacity": 66,
       "floor": "5",
@@ -534,26 +534,6 @@
     },
     {
       "id": 13,
-      "code": "514A",
-      "room_type": "classroom",
-      "capacity": 66,
-      "floor": "5",
-      "block": "Aryabhatta Bhavan / U-Block",
-      "gpu_capable": false,
-      "is_available": true
-    },
-    {
-      "id": 14,
-      "code": "514B",
-      "room_type": "classroom",
-      "capacity": 66,
-      "floor": "5",
-      "block": "Aryabhatta Bhavan / U-Block",
-      "gpu_capable": false,
-      "is_available": true
-    },
-    {
-      "id": 15,
       "code": "518",
       "room_type": "classroom",
       "capacity": 66,
@@ -563,7 +543,7 @@
       "is_available": true
     },
     {
-      "id": 16,
+      "id": 14,
       "code": "601",
       "room_type": "classroom",
       "capacity": 66,
@@ -573,7 +553,7 @@
       "is_available": true
     },
     {
-      "id": 17,
+      "id": 15,
       "code": "602",
       "room_type": "classroom",
       "capacity": 66,
@@ -583,7 +563,7 @@
       "is_available": true
     },
     {
-      "id": 18,
+      "id": 16,
       "code": "604",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -593,7 +573,7 @@
       "is_available": true
     },
     {
-      "id": 19,
+      "id": 17,
       "code": "605",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -603,7 +583,7 @@
       "is_available": true
     },
     {
-      "id": 20,
+      "id": 18,
       "code": "606",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -613,7 +593,7 @@
       "is_available": true
     },
     {
-      "id": 21,
+      "id": 19,
       "code": "607",
       "room_type": "classroom",
       "capacity": 66,
@@ -623,7 +603,7 @@
       "is_available": true
     },
     {
-      "id": 22,
+      "id": 20,
       "code": "608",
       "room_type": "classroom",
       "capacity": 66,
@@ -633,7 +613,7 @@
       "is_available": true
     },
     {
-      "id": 23,
+      "id": 21,
       "code": "611",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -643,7 +623,7 @@
       "is_available": true
     },
     {
-      "id": 24,
+      "id": 22,
       "code": "612",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -653,7 +633,7 @@
       "is_available": true
     },
     {
-      "id": 25,
+      "id": 23,
       "code": "613",
       "room_type": "classroom",
       "capacity": 66,
@@ -663,7 +643,7 @@
       "is_available": true
     },
     {
-      "id": 26,
+      "id": 24,
       "code": "614",
       "room_type": "classroom",
       "capacity": 66,
@@ -673,7 +653,7 @@
       "is_available": true
     },
     {
-      "id": 27,
+      "id": 25,
       "code": "615",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -683,7 +663,7 @@
       "is_available": true
     },
     {
-      "id": 28,
+      "id": 26,
       "code": "616",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -693,7 +673,7 @@
       "is_available": true
     },
     {
-      "id": 29,
+      "id": 27,
       "code": "617",
       "room_type": "computer_lab",
       "capacity": 60,
@@ -703,7 +683,7 @@
       "is_available": true
     },
     {
-      "id": 30,
+      "id": 28,
       "code": "618",
       "room_type": "classroom",
       "capacity": 66,
@@ -713,7 +693,7 @@
       "is_available": true
     },
     {
-      "id": 31,
+      "id": 29,
       "code": "619",
       "room_type": "classroom",
       "capacity": 66,
@@ -723,8 +703,8 @@
       "is_available": true
     },
     {
-      "id": 32,
-      "code": "619A",
+      "id": 30,
+      "code": "619-A",
       "room_type": "classroom",
       "capacity": 66,
       "floor": "6",
@@ -733,7 +713,7 @@
       "is_available": true
     },
     {
-      "id": 33,
+      "id": 31,
       "code": "A-BLOCK FIRST FLOOR",
       "room_type": "classroom",
       "capacity": 66,
@@ -743,7 +723,7 @@
       "is_available": true
     },
     {
-      "id": 34,
+      "id": 32,
       "code": "AFF-09",
       "room_type": "classroom",
       "capacity": 66,
@@ -753,7 +733,7 @@
       "is_available": true
     },
     {
-      "id": 35,
+      "id": 33,
       "code": "AFF-10",
       "room_type": "classroom",
       "capacity": 66,
@@ -763,17 +743,7 @@
       "is_available": true
     },
     {
-      "id": 36,
-      "code": "AFF-9",
-      "room_type": "classroom",
-      "capacity": 66,
-      "floor": "AFF",
-      "block": "Aryabhatta Bhavan / U-Block",
-      "gpu_capable": false,
-      "is_available": true
-    },
-    {
-      "id": 37,
+      "id": 34,
       "code": "AFTF-12",
       "room_type": "gpu_lab",
       "capacity": 72,
@@ -783,7 +753,7 @@
       "is_available": true
     },
     {
-      "id": 38,
+      "id": 35,
       "code": "AFTF-13",
       "room_type": "gpu_lab",
       "capacity": 72,
@@ -793,7 +763,7 @@
       "is_available": true
     },
     {
-      "id": 39,
+      "id": 36,
       "code": "AFTF-14",
       "room_type": "gpu_lab",
       "capacity": 72,

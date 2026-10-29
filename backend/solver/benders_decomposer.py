@@ -96,7 +96,7 @@ class LBBDTimetableSolver:
                     compat_rooms = [
                         rcode for rcode, rmeta in room_by_id.items()
                         if rmeta.get("capacity", 60) >= sec_size
-                        and ConstraintRules.is_room_compatible(stype, rmeta.get("room_type", "classroom"))
+                        and ConstraintRules.is_room_compatible(stype, rmeta.get("room_type", "classroom"), rmeta.get("code") or rcode)
                     ]
                     compat_graph[key] = compat_rooms
 
@@ -180,7 +180,7 @@ class LBBDTimetableSolver:
                     if t_p in (1, 2) and fac_name and ConstraintRules.is_leadership_faculty(fac_name):
                         continue
 
-                    var = model.NewBoolVar(f"y_{s_id}_{sub_id}_{t_id}")
+                    var = model.new_bool_var(f"y_{s_id}_{sub_id}_{t_id}")
                     y[(s_id, sub_id, t_id)] = var
 
                     vars_by_sec_slot.setdefault((s_id, t_id), []).append(var)
@@ -193,12 +193,12 @@ class LBBDTimetableSolver:
         # HC-03: Section conflict free (at most one per slot)
         for s_vars in vars_by_sec_slot.values():
             if len(s_vars) > 1:
-                model.AddAtMostOne(s_vars)
+                model.add_at_most_one(s_vars)
 
         # HC-02: Faculty exclusivity
         for f_vars in vars_by_fac_slot.values():
             if len(f_vars) > 1:
-                model.AddAtMostOne(f_vars)
+                model.add_at_most_one(f_vars)
 
         # HC-04: Subject frequency equality
         for sec in sections:
@@ -209,20 +209,20 @@ class LBBDTimetableSolver:
                 needed = int(ss.get("total_slots_needed") or ss.get("required_slots") or 3)
                 sub_vars = vars_by_sec_sub.get((s_id, sub_id), [])
                 if sub_vars:
-                    model.Add(sum(sub_vars) == needed)
+                    model.add(sum(sub_vars) == needed)
 
         # Inject Benders Combinatorial Infeasibility Cuts
         for cut in benders_cuts:
             t_id = cut["slot_id"]
             slot_vars = vars_by_slot.get(t_id, [])
             if slot_vars:
-                model.Add(sum(slot_vars) <= cut["max_allowed"])
+                model.add(sum(slot_vars) <= cut["max_allowed"])
 
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = self.timeout_seconds
-        status = solver.Solve(model)
+        status = solver.solve(model)
 
-        status_str = solver.StatusName(status)
+        status_str = solver.status_name(status)
         schedule = []
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             for sec in sections:
@@ -233,7 +233,7 @@ class LBBDTimetableSolver:
                     for slot in usable_slots:
                         t_id = slot["id"]
                         var = y.get((s_id, sub_id, t_id))
-                        if var is not None and solver.Value(var) == 1:
+                        if var is not None and solver.value(var) == 1:
                             schedule.append({
                                 "section_id": s_id,
                                 "section": sec.get("name", str(s_id)),

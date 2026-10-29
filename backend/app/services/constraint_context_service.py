@@ -78,6 +78,8 @@ class ConstraintContextService:
             room_blocks = {}
             room_floors = {}
 
+            from solver.constraints import ConstraintRules
+
             for r in rooms:
                 code_norm = str(r.code).strip().upper()
                 rtype = str(r.room_type or "").lower()
@@ -87,13 +89,15 @@ class ConstraintContextService:
                     or "AFF" in code_norm
                     or code_norm in {"AFF-09", "AFF09", "AFF-10", "AFF10", "AFTF-7E", "AFTF7E", "AFTF-07E"}
                 )
+                is_practical = ConstraintRules.is_practical_eligible_room(code_norm)
 
                 if is_gpu:
                     gpu_labs.add(code_norm)
                     labs.add(code_norm)
-                elif "lab" in rtype or "practical" in rtype or "project" in rtype:
+                elif "lab" in rtype or "practical" in rtype or "project" in rtype or is_practical:
                     labs.add(code_norm)
-                else:
+
+                if not ConstraintRules.is_dedicated_lab_only_room(code_norm, rtype):
                     classrooms.add(code_norm)
 
                 # Track aliases if present
@@ -102,9 +106,9 @@ class ConstraintContextService:
                     if is_gpu:
                         gpu_labs.add(a_norm)
                         labs.add(a_norm)
-                    elif "lab" in rtype or "practical" in rtype:
+                    elif "lab" in rtype or "practical" in rtype or ConstraintRules.is_practical_eligible_room(a_norm):
                         labs.add(a_norm)
-                    else:
+                    if not ConstraintRules.is_dedicated_lab_only_room(a_norm, rtype):
                         classrooms.add(a_norm)
 
                 # Blocks & Floors

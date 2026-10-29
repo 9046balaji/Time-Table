@@ -624,6 +624,9 @@ class ExcelTimetableParser:
         # 3. External venue strings
         if ":" in room or "SEMINAR" in room.upper() or "P-BLOCK" in room.upper():
             room = "EXTERNAL"
+        elif room:
+            from solver.constraints import ConstraintRules
+            room = ConstraintRules.canonical_room_code(room)
 
         stype = "L"
         subj_upper = subj.upper()

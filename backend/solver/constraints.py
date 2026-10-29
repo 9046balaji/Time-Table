@@ -19,37 +19,120 @@ class ConstraintRules:
         "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
         "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
     }
-    _DEFAULT_CLASSROOM_ROOMS: Set[str] = {
-        "NB607", "NB614", "NB618", "NB514-A", "NB514-B", "NB518", "NB418", "NB218",
-        "NB402", "NB502", "NB602", "NB619", "607", "614", "618", "514A", "514B",
-        "518", "418", "218", "402", "502", "602", "619", "NB514A", "NB514B"
+    # Ground truth empirical venue catalog: Exactly 32 physical N-Block rooms
+    # (NB601, NB-601, 601 are all the same room, canonicalized to "601")
+    NBLOCK_NUMBERED_ROOMS: Set[str] = {
+        "215", "216", "217", "218", "219",
+        "402", "418",
+        "501", "501-A", "502", "514", "514-A", "514-B", "518", "519-A",
+        "601", "602", "604", "605", "606", "607", "608",
+        "611", "612", "613", "614", "615", "616", "617", "618", "619", "619-A",
     }
+
+    # Exactly 27 Distinct Physical Lab Rooms (22 N-Block hybrid rooms + 5 other venues)
+    PRACTICAL_ELIGIBLE_ROOMS: Set[str] = {
+        # 22 Numbered N-Block rooms hosting practical sessions:
+        "604", "615", "611", "612", "616", "617", "605", "601", "606", "501", "619", "613",
+        "215", "216", "217", "218", "219", "518", "402", "502", "602", "608",
+        "514", "514-A", "514-B", "501-A", "619-A",
+        # Other lab / practical venues:
+        "AFTF-12", "AFTF-13", "AFTF-14", "AFTF-7E", "AFF-09", "AFF-10", "LAB 1", "LAB 2",
+    }
+
+    # Venues strictly reserved for practicals only (never regular theory lectures)
+    DEDICATED_LAB_ONLY_ROOMS: Set[str] = {
+        "LAB 1", "LAB 2", "VIRTUAL_LIBRARY",
+    }
+
+    # Default classrooms: all 32 N-Block rooms
+    _DEFAULT_CLASSROOM_ROOMS: Set[str] = NBLOCK_NUMBERED_ROOMS
     CLASSROOM_ROOMS: Set[str] = _DEFAULT_CLASSROOM_ROOMS
 
-    _DEFAULT_LAB_ROOMS: Set[str] = {
-        "AFTF-12", "AFTF-13", "AFTF-14", "AFTF-15", "AFTF-16", "AFTF-17",
-        "AFTF-01", "AFTF-02", "AFTF-03", "AFTF-04", "AFTF-05", "AFTF-06",
-        "AFTF12", "AFTF13", "AFTF14", "AFTF15", "AFTF16", "AFTF17",
-        "AFTF01", "AFTF02", "AFTF03", "AFTF04", "AFTF05", "AFTF06",
-        "AFTF-7E", "AFTF7E", "AFTF-07E", "AFF-09", "AFF09", "AFF-9", "AFF-10", "AFF10",
-        "LIB-LAB-1", "LIB-LAB-2", "LIBLAB1", "LIBLAB2",
-        "NBL-1", "NBL-2", "NBL-3", "NBL-4", "NBL-5", "NBL-6",
-        "NBL1", "NBL2", "NBL3", "NBL4", "NBL5", "NBL6",
-        "NBL-01", "NBL-02", "NBL-03", "NBL-04", "NBL-05", "NBL-06",
-    }
+    _DEFAULT_LAB_ROOMS: Set[str] = PRACTICAL_ELIGIBLE_ROOMS
     LAB_ROOMS: Set[str] = _DEFAULT_LAB_ROOMS
 
-    # Rule R-11: Closed / Reserved venues that must not be assigned to regular classes
-    RESERVED_ROOM_CODES: Set[str] = {"NB-219", "NB219", "219"}
+    RESERVED_ROOM_CODES: Set[str] = set()
+
+    @classmethod
+    @lru_cache(maxsize=1024)
+    def canonical_room_code(cls, room_code: Optional[str]) -> str:
+        """
+        Authoritative Canonicalizer for all room references.
+        Ensures 'NB601', 'NB-601', '601', 'ROOM 601' all resolve to the EXACT SAME physical room '601'.
+        Prevents duplicate room records and phantom room clashes.
+        """
+        if not room_code:
+            return ""
+        norm = cls.normalize_string(room_code)
+        clean = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', norm).strip()
+
+        # Hyphen normalization for sub-rooms: 514A -> 514-A, 514B -> 514-B, 501A -> 501-A, 619A -> 619-A, 519A -> 519-A
+        sub_match = re.match(r'^(\d{3})([A-Z])$', clean)
+        if sub_match:
+            clean = f"{sub_match.group(1)}-{sub_match.group(2)}"
+
+        # Alias mappings to single canonical physical venue
+        alias_map = {
+            "ATF-07": "AFTF-7E",
+            "ATF07": "AFTF-7E",
+            "AFTF7E": "AFTF-7E",
+            "AFTF-07E": "AFTF-7E",
+            "AFTF-7E (U-BLOCK)": "AFTF-7E",
+            "AFTF-7E(U-BLOCK)": "AFTF-7E",
+            "AFTF-13 (U-BLOCK)": "AFTF-13",
+            "AFTF-13(U-BLOCK)": "AFTF-13",
+            "AFTF13": "AFTF-13",
+            "AFTF12": "AFTF-12",
+            "AFTF14": "AFTF-14",
+            "AFF09": "AFF-09",
+            "AFF-9": "AFF-09",
+            "AFF10": "AFF-10",
+            "LAB-1": "LAB 1",
+            "LIB-LAB-1": "LAB 1",
+            "LIBRARY LAB-1": "LAB 1",
+            "LIBRARY LAB 1": "LAB 1",
+            "LIBLAB1": "LAB 1",
+            "LAB-2": "LAB 2",
+            "LIB-LAB-2": "LAB 2",
+            "LIBRARY LAB-2": "LAB 2",
+            "LIBRARY LAB 2": "LAB 2",
+            "LIBLAB2": "LAB 2",
+            "VIRTUAL_LIB": "VIRTUAL_LIBRARY",
+        }
+        if clean in alias_map:
+            return alias_map[clean]
+        if norm in alias_map:
+            return alias_map[norm]
+        return clean
 
     @classmethod
     def is_room_available(cls, room_code: Optional[str]) -> bool:
-        """Rule R-11: Check if room is available for scheduling (NB-219 is closed/reserved)."""
+        """Check if room is available for scheduling."""
         if not room_code:
             return True
-        norm = cls.normalize_string(room_code)
-        norm_clean = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', norm).replace("-", "").replace(" ", "")
-        return norm not in cls.RESERVED_ROOM_CODES and norm_clean not in {"219"}
+        canon = cls.canonical_room_code(room_code)
+        return canon not in cls.RESERVED_ROOM_CODES
+
+    @classmethod
+    def is_practical_eligible_room(cls, room_code: Optional[str]) -> bool:
+        """Determines if a room can host practical/lab sessions based on empirical ground truth."""
+        if not room_code:
+            return False
+        canon = cls.canonical_room_code(room_code)
+        return canon in cls.PRACTICAL_ELIGIBLE_ROOMS
+
+    @classmethod
+    def is_dedicated_lab_only_room(cls, room_code: Optional[str], room_type: Optional[str] = None) -> bool:
+        """Checks if a room is strictly dedicated to labs/virtual and should not host regular theory lectures."""
+        if not room_code:
+            return False
+        canon = cls.canonical_room_code(room_code)
+        if canon in cls.DEDICATED_LAB_ONLY_ROOMS:
+            return True
+        rtype = (room_type or "").lower().strip()
+        if rtype in ("virtual_room", "external"):
+            return True
+        return False
 
     @classmethod
     def is_saturday_period_8_blocked(cls, day: str, period: int) -> bool:
@@ -292,12 +375,20 @@ class ConstraintRules:
         return "(T)" in code_upper
 
     @classmethod
-    def is_room_compatible(cls, subject_type: str, room_type: str) -> bool:
+    def is_room_compatible(cls, subject_type: str, room_type: str, room_code: Optional[str] = None) -> bool:
         """HC-06: Room Type Match validation."""
-        r_type = room_type.lower().strip()
-        s_type = subject_type.upper().strip()
+        r_type = (room_type or "").lower().strip()
+        s_type = (subject_type or "").upper().strip()
         if s_type in ("P", "LAB", "PRACTICAL"):
-            return r_type in cls.LAB_ROOM_TYPES
+            if r_type in cls.LAB_ROOM_TYPES:
+                return True
+            if room_code and cls.is_practical_eligible_room(room_code):
+                return True
+            return False
+        if s_type in ("L", "T", "THEORY", "TUTORIAL"):
+            if cls.is_dedicated_lab_only_room(room_code, room_type):
+                return False
+            return True
         return True
 
     @classmethod

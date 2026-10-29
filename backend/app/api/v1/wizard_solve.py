@@ -957,18 +957,24 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 )
                 db_rooms = r_q.scalars().all()
                 if db_rooms:
-                    rooms_list = [
-                        {
-                            "id": str(r.code),
-                            "code": str(r.code),
+                    seen_canons = set()
+                    rooms_list = []
+                    for r in db_rooms:
+                        raw_c = str(r.code).strip()
+                        if raw_c in ("--", "/AL/IL", "VIRTUAL_LIBRARY"):
+                            continue
+                        canon_c = ConstraintRules.canonical_room_code(raw_c)
+                        if not canon_c or canon_c in seen_canons:
+                            continue
+                        seen_canons.add(canon_c)
+                        rooms_list.append({
+                            "id": canon_c,
+                            "code": canon_c,
                             "capacity": r.capacity or 66,
                             "room_type": r.room_type or "classroom",
                             "block": getattr(r, "block", "Aryabhatta Bhavan / U-Block"),
-                            "gpu_capable": getattr(r, "gpu_capable", False) or "AFTF" in str(r.code)
-                        }
-                        for r in db_rooms
-                        if str(r.code) not in ("--", "/AL/IL", "VIRTUAL_LIBRARY")
-                    ]
+                            "gpu_capable": getattr(r, "gpu_capable", False) or "AFTF" in canon_c
+                        })
         except Exception as ex:
             logger.warning("[Wizard Room DB Warning] %s", ex)
 

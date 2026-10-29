@@ -48,6 +48,21 @@ def _resolve_faculty_ids(names, faculty_map, faculty_by_identity):
     return resolved
 
 class SeedService:
+    CUSTOM_SEED_ALIASES: Dict[str, List[str]] = {
+        "AFTF-7E": ["ATF-07", "AFTF-7E (U-BLOCK)", "AFTF-07E", "AFTF7E", "ATF07"],
+        "AFTF-13": ["AFTF-13 (U-BLOCK)", "AFTF13"],
+        "AFTF-14": ["AFTF14"],
+        "AFTF-12": ["AFTF12"],
+        "AFF-09": ["AFF09", "AFF-9"],
+        "AFF-10": ["AFF10"],
+        "LAB 1": ["LAB-1", "LIB-LAB-1", "Library Lab-1", "LIBRARY LAB-1", "LIBLAB1"],
+        "LAB 2": ["LAB-2", "LIB-LAB-2", "Library Lab-2", "LIBRARY LAB-2", "LIBLAB2"],
+        "514-A": ["514A", "NB514-A", "NB514A"],
+        "514-B": ["514B", "NB514-B", "NB514B"],
+        "501-A": ["501A", "NB501-A", "NB501A"],
+        "619-A": ["619A", "NB619-A", "NB619A"],
+    }
+
     @staticmethod
     async def auto_seed_if_empty(db: AsyncSession, force: bool = False) -> bool:
         if not force:
@@ -309,14 +324,11 @@ class SeedService:
         all_rooms = [
             ("601", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("602", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("603", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("604", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("605", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("606", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("607", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("608", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("609", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("610", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("611", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("612", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("613", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
@@ -326,42 +338,50 @@ class SeedService:
             ("617", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("618", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("619", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("619A", "classroom", 60, "6", "Aryabhatta Bhavan / U-Block", False),
+            ("619-A", "classroom", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("215", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
             ("216", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
             ("217", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
             ("218", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
-            ("401", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
+            ("219", "classroom", 66, "2", "Divisional Bhavan / H-Block", False),
             ("402", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
             ("418", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
             ("501", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("501A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
+            ("501-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("502", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("514", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("514-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("514-B", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("514A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("514B", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("518", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
+            ("519-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("AFTF-12", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
             ("AFTF-13", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
             ("AFTF-14", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
+            ("AFTF-7E", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
             ("AFF-09", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
             ("AFF-10", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
-            ("AFF-9", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
+            ("LAB 1", "computer_lab", 60, "2", "Central Library", False),
+            ("LAB 2", "computer_lab", 60, "2", "Central Library", False),
             ("/AL/IL", "activity_room", 50, "1", "A-Block", False),
             ("A-Block First Floor", "activity_room", 60, "1", "A-Block", False),
             ("VIRTUAL_LIBRARY", "virtual_room", 100, "1", "Central Library", False),
         ]
 
+        custom_seed_aliases = SeedService.CUSTOM_SEED_ALIASES
+
         for rcode, rtype, rcap, rfloor, rblock, rgpu in all_rooms:
-            r_aliases = []
+            r_aliases = set()
             if rcode.isdigit():
-                r_aliases.append(f"NB{rcode}")
+                r_aliases.add(f"NB{rcode}")
+                r_aliases.add(f"NB-{rcode}")
             elif rcode.startswith("NB") and rcode[2:].isdigit():
-                r_aliases.append(rcode[2:])
+                r_aliases.add(rcode[2:])
+                r_aliases.add(f"NB-{rcode[2:]}")
             elif "-" in rcode:
-                r_aliases.append(rcode.replace("-", ""))
+                r_aliases.add(rcode.replace("-", ""))
+
+            if rcode in custom_seed_aliases:
+                r_aliases.update(custom_seed_aliases[rcode])
 
             room = Room(
                 dept_id=dept.id,
@@ -371,7 +391,7 @@ class SeedService:
                 floor=rfloor,
                 block=rblock,
                 gpu_capable=rgpu,
-                aliases=r_aliases,
+                aliases=sorted(list(r_aliases)),
                 is_available=True
             )
             db.add(room)
@@ -778,14 +798,11 @@ class SeedService:
         all_rooms_list = [
             ("601", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("602", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("603", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("604", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("605", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("606", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("607", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("608", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("609", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("610", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("611", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("612", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("613", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
@@ -795,42 +812,48 @@ class SeedService:
             ("617", "computer_lab", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("618", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
             ("619", "classroom", 66, "6", "Aryabhatta Bhavan / U-Block", False),
-            ("619A", "classroom", 60, "6", "Aryabhatta Bhavan / U-Block", False),
+            ("619-A", "classroom", 60, "6", "Aryabhatta Bhavan / U-Block", False),
             ("215", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
             ("216", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
             ("217", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
             ("218", "classroom", 60, "2", "Divisional Bhavan / H-Block", False),
-            ("401", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
+            ("219", "classroom", 66, "2", "Divisional Bhavan / H-Block", False),
             ("402", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
             ("418", "classroom", 60, "4", "Aryabhatta Bhavan / U-Block", False),
             ("501", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("501A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
+            ("501-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("502", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("514", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("514-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("514-B", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("514A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
-            ("514B", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("518", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
+            ("519-A", "classroom", 60, "5", "Aryabhatta Bhavan / U-Block", False),
             ("AFTF-12", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
             ("AFTF-13", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
             ("AFTF-14", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
+            ("AFTF-7E", "gpu_lab", 72, "AFTF", "Aryabhatta Bhavan / U-Block", True),
             ("AFF-09", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
             ("AFF-10", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
-            ("AFF-9", "project_room", 35, "AFF", "Aryabhatta Bhavan / U-Block", False),
+            ("LAB 1", "computer_lab", 60, "2", "Central Library", False),
+            ("LAB 2", "computer_lab", 60, "2", "Central Library", False),
             ("/AL/IL", "activity_room", 50, "1", "A-Block", False),
             ("A-Block First Floor", "activity_room", 60, "1", "A-Block", False),
             ("VIRTUAL_LIBRARY", "virtual_room", 100, "1", "Central Library", False),
         ]
 
         for rcode, rtype, rcap, rfloor, rblock, rgpu in all_rooms_list:
-            r_aliases = []
+            r_aliases = set()
             if rcode.isdigit():
-                r_aliases.append(f"NB{rcode}")
+                r_aliases.add(f"NB{rcode}")
+                r_aliases.add(f"NB-{rcode}")
             elif rcode.startswith("NB") and rcode[2:].isdigit():
-                r_aliases.append(rcode[2:])
+                r_aliases.add(rcode[2:])
+                r_aliases.add(f"NB-{rcode[2:]}")
             elif "-" in rcode:
-                r_aliases.append(rcode.replace("-", ""))
+                r_aliases.add(rcode.replace("-", ""))
+
+            if rcode in SeedService.CUSTOM_SEED_ALIASES:
+                r_aliases.update(SeedService.CUSTOM_SEED_ALIASES[rcode])
 
             room = Room(
                 dept_id=dept.id,
@@ -840,7 +863,7 @@ class SeedService:
                 floor=rfloor,
                 block=rblock,
                 gpu_capable=rgpu,
-                aliases=r_aliases,
+                aliases=sorted(list(r_aliases)),
                 is_available=True
             )
             db.add(room)
