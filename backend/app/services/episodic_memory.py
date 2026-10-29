@@ -11,7 +11,7 @@ import json
 import logging
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Set
 from pydantic import BaseModel, Field
 
@@ -24,7 +24,7 @@ class EpisodicMemoryRecord(BaseModel):
     the attempted action, outcome, and verbal self-critique.
     """
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    timestamp: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     conflict_type: str  # e.g., "HC-01_ROOM", "HC-02_FACULTY", "HC-08_LAB_LUNCH", etc.
     signature: str  # Compact hash or normalized string of conflict attributes
     disrupted_slot: Dict[str, Any] = Field(default_factory=dict)
@@ -201,7 +201,7 @@ class EpisodicMemoryBuffer:
             return
         try:
             os.makedirs(os.path.dirname(os.path.abspath(self.persistence_path)), exist_ok=True)
-            data = [r.dict() for r in self._records]
+            data = [r.model_dump() for r in self._records]
             with open(self.persistence_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
         except Exception as e:

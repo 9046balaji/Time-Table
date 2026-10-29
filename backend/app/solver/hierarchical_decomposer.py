@@ -8,7 +8,7 @@ try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.conflict_checker import ConflictChecker
     from backend.solver.csat_solver import CPSATSolver
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
     from solver.conflict_checker import ConflictChecker
     from solver.csat_solver import CPSATSolver

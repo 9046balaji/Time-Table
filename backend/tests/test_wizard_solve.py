@@ -254,7 +254,7 @@ async def test_wizard_fresh_generation_database_integrity():
             .join(TimetableEntry, TimetableEntryFaculty.timetable_entry_id == TimetableEntry.id)
             .where(TimetableEntry.timetable_version_id == version_id)
         )
-        assert fac_links_count > 0, "No faculty links found in timetable_entry_faculty for fresh version!"
+        assert (fac_links_count or 0) > 0, "No faculty links found in timetable_entry_faculty for fresh version!"
 
 
 @pytest.mark.asyncio
@@ -347,7 +347,7 @@ async def test_wizard_branch_version_faculty_cloning():
             .join(TimetableEntry, TimetableEntryFaculty.timetable_entry_id == TimetableEntry.id)
             .where(TimetableEntry.timetable_version_id == branched_version_id)
         )
-        assert cloned_fac_links_count > 0, "Branched version failed to clone faculty associations in join table!"
+        assert (cloned_fac_links_count or 0) > 0, "Branched version failed to clone faculty associations in join table!"
 
 
 

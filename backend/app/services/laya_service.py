@@ -82,7 +82,7 @@ class VonDecisionRouter:
         else:
             self.device = device.strip().lower()
 
-        if str(self.device).startswith("cuda") and torch.cuda.is_available():
+        if self.device.startswith("cuda") and torch.cuda.is_available():
             self.gpu_name = torch.cuda.get_device_name(0)
         else:
             self.gpu_name = "CPU"
@@ -116,19 +116,20 @@ class VonDecisionRouter:
                 if isinstance(attention_mask, dict):
                     full_mask = attention_mask.get("full_attention")
                     sliding_mask = attention_mask.get("sliding_attention")
-                    dtype = self.dtype
-                    min_val = torch.finfo(dtype).min
-                    global_mask = torch.where(
-                        full_mask,
-                        torch.tensor(0.0, dtype=dtype, device=full_mask.device),
-                        torch.tensor(min_val, dtype=dtype, device=full_mask.device),
-                    )
-                    slide_mask = torch.where(
-                        sliding_mask,
-                        torch.tensor(0.0, dtype=dtype, device=sliding_mask.device),
-                        torch.tensor(min_val, dtype=dtype, device=sliding_mask.device),
-                    )
-                    return global_mask, slide_mask
+                    if full_mask is not None and sliding_mask is not None:
+                        dtype = self.dtype
+                        min_val = torch.finfo(dtype).min
+                        global_mask = torch.where(
+                            full_mask,
+                            torch.tensor(0.0, dtype=dtype, device=full_mask.device),
+                            torch.tensor(min_val, dtype=dtype, device=full_mask.device),
+                        )
+                        slide_mask = torch.where(
+                            sliding_mask,
+                            torch.tensor(0.0, dtype=dtype, device=sliding_mask.device),
+                            torch.tensor(min_val, dtype=dtype, device=sliding_mask.device),
+                        )
+                        return global_mask, slide_mask
                 return orig_update(self, attention_mask, output_attentions)
 
             ModernBertModel._update_attention_mask = patched_update
@@ -152,39 +153,44 @@ class VonDecisionRouter:
         for q_id, ans in res.answers.items():
             q_def = questions.get(q_id, {})
             q_type = q_def.get("type", "choice")
+            ans_probs = getattr(ans, "probabilities", {}) or {}
+            ans_conf = getattr(ans, "confidence", 1.0)
             if q_type == "choice":
+                choice_val = getattr(ans, "choice", None)
                 p = (
-                    ans.probabilities.get(ans.choice, ans.confidence)
-                    if getattr(ans, "probabilities", None)
-                    else ans.confidence
+                    ans_probs.get(choice_val, ans_conf)
+                    if ans_probs
+                    else ans_conf
                 )
                 out_answers[q_id] = {
                     "type": "choice",
-                    "choice": ans.choice,
+                    "choice": choice_val,
                     "probability": p,
-                    "confidence": ans.confidence,
-                    "probabilities": getattr(ans, "probabilities", {}),
+                    "confidence": ans_conf,
+                    "probabilities": ans_probs,
                 }
             elif q_type == "noul":
+                noul_val = getattr(ans, "noul", 0.0)
                 out_answers[q_id] = {
                     "type": "noul",
-                    "noul": ans.noul,
-                    "probability": ans.noul,
-                    "confidence": ans.noul,
-                    "noul_raw": getattr(ans, "noul_raw", ans.noul),
+                    "noul": noul_val,
+                    "probability": noul_val,
+                    "confidence": noul_val,
+                    "noul_raw": getattr(ans, "noul_raw", noul_val),
                 }
             elif q_type == "score":
                 crit = q_def.get("criteria", [])
-                score_label = ans.score
-                if isinstance(crit, list) and crit and isinstance(ans.score, (int, float)):
-                    idx = max(0, min(round(ans.score), len(crit) - 1))
+                score_val = getattr(ans, "score", 0.0)
+                score_label = score_val
+                if isinstance(crit, list) and crit and isinstance(score_val, (int, float)):
+                    idx = max(0, min(round(score_val), len(crit) - 1))
                     score_label = crit[idx]
                 out_answers[q_id] = {
                     "type": "score",
                     "score": score_label,
-                    "score_raw": ans.score,
-                    "confidence": ans.confidence,
-                    "probabilities": getattr(ans, "probabilities", {}),
+                    "score_raw": score_val,
+                    "confidence": ans_conf,
+                    "probabilities": ans_probs,
                 }
 
         return {"answers": out_answers, "model": res.model}

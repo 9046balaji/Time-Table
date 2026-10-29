@@ -65,29 +65,32 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
                         break
         await pubsub.unsubscribe(f"solver_progress:{run_id}")
         await r_client.close()
-    except Exception:
-        # Real memory status polling fallback when Redis Pub/Sub is unavailable
-        prev_gen = -1
-        for _ in range(120):  # Poll up to 60 seconds
-            status = SolveService.get_run_status(run_id)
-            if status:
-                gen = status.get("generation", 0)
-                st = status.get("status", "RUNNING")
-                if gen != prev_gen or st in ("COMPLETED", "FAILED", "ABORTED"):
-                    prev_gen = gen
-                    msg = {
-                        "type": "complete" if st == "COMPLETED" else ("error" if st in ("FAILED", "ABORTED") else "progress"),
-                        "status": st,
-                        "generation": gen,
-                        "fitness": status.get("fitness_score", 0),
-                        "hard_violations": status.get("hard_violations", 0),
-                        "soft_violations": status.get("soft_violations", 0),
-                        "runtime_seconds": status.get("runtime_seconds", 0.0),
-                        "message": f"Status: {st} (Gen {gen}, Hard Violations: {status.get('hard_violations', 0)})"
-                    }
-                    await websocket.send_text(json.dumps(msg))
-                    if st in ("COMPLETED", "FAILED", "ABORTED"):
-                        break
-            await asyncio.sleep(0.5)
     except WebSocketDisconnect:
         pass
+    except Exception:
+        # Real memory status polling fallback when Redis Pub/Sub is unavailable
+        try:
+            prev_gen = -1
+            for _ in range(120):  # Poll up to 60 seconds
+                status = SolveService.get_run_status(run_id)
+                if status:
+                    gen = status.get("generation", 0)
+                    st = status.get("status", "RUNNING")
+                    if gen != prev_gen or st in ("COMPLETED", "FAILED", "ABORTED"):
+                        prev_gen = gen
+                        msg = {
+                            "type": "complete" if st == "COMPLETED" else ("error" if st in ("FAILED", "ABORTED") else "progress"),
+                            "status": st,
+                            "generation": gen,
+                            "fitness": status.get("fitness_score", 0),
+                            "hard_violations": status.get("hard_violations", 0),
+                            "soft_violations": status.get("soft_violations", 0),
+                            "runtime_seconds": status.get("runtime_seconds", 0.0),
+                            "message": f"Status: {st} (Gen {gen}, Hard Violations: {status.get('hard_violations', 0)})"
+                        }
+                        await websocket.send_text(json.dumps(msg))
+                        if st in ("COMPLETED", "FAILED", "ABORTED"):
+                            break
+                await asyncio.sleep(0.5)
+        except WebSocketDisconnect:
+            pass

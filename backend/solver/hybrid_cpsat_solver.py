@@ -165,23 +165,23 @@ class HybridCPSATSolver:
                 for task_idx in range(num_tasks):
                     task_prefix = f"tsk_{s_id}_{sub_id}_{task_idx}"
 
-                    start_var = model.NewIntVar(0, self.SLOT_COUNT - duration, f"{task_prefix}_start")
-                    end_var = model.NewIntVar(duration, self.SLOT_COUNT, f"{task_prefix}_end")
-                    model.Add(end_var == start_var + duration)
+                    start_var = model.new_int_var(0, self.SLOT_COUNT - duration, f"{task_prefix}_start")
+                    end_var = model.new_int_var(duration, self.SLOT_COUNT, f"{task_prefix}_end")
+                    model.add(end_var == start_var + duration)
 
                     # Allowed assignment domain for start periods
                     if valid_global_starts:
-                        model.AddAllowedAssignments([start_var], [[s] for s in valid_global_starts])
+                        model.add_allowed_assignments([start_var], [[s] for s in valid_global_starts])
 
                     # Cohort interval (Section Exclusivity HC-03)
-                    sec_interval = model.NewIntervalVar(
+                    sec_interval = model.new_interval_var(
                         start_var, duration, end_var, f"{task_prefix}_sec_interval"
                     )
                     sec_intervals[s_id].append(sec_interval)
 
                     # Faculty intervals (Faculty Exclusivity HC-02)
                     for f in all_facs:
-                        fac_interval = model.NewIntervalVar(
+                        fac_interval = model.new_interval_var(
                             start_var, duration, end_var, f"{task_prefix}_fac_{f}"
                         )
                         fac_intervals[f].append(fac_interval)
@@ -192,18 +192,18 @@ class HybridCPSATSolver:
 
                     for r in compat_rooms:
                         r_id = r["id"]
-                        is_in_room = model.NewBoolVar(f"{task_prefix}_in_rm_{r_id}")
+                        is_in_room = model.new_bool_var(f"{task_prefix}_in_rm_{r_id}")
                         room_presence_vars.append(is_in_room)
                         room_var_map[r_id] = is_in_room
 
-                        interval = model.NewOptionalIntervalVar(
+                        interval = model.new_optional_interval_var(
                             start_var, duration, end_var, is_in_room, f"{task_prefix}_interval_rm_{r_id}"
                         )
                         room_intervals[r_id].append(interval)
 
                     # Exactly one room must be selected for this task
                     if room_presence_vars:
-                        model.AddExactlyOne(room_presence_vars)
+                        model.add_exactly_one(room_presence_vars)
 
                     task_meta_list.append({
                         "task_prefix": task_prefix,
@@ -226,17 +226,17 @@ class HybridCPSATSolver:
         # HC-01: Room non-overlap
         for r_id, intervals in room_intervals.items():
             if len(intervals) > 1:
-                model.AddNoOverlap(intervals)
+                model.add_no_overlap(intervals)
 
         # HC-03: Section cohort non-overlap
         for s_id, intervals in sec_intervals.items():
             if len(intervals) > 1:
-                model.AddNoOverlap(intervals)
+                model.add_no_overlap(intervals)
 
         # HC-02: Faculty non-overlap
         for fname, intervals in fac_intervals.items():
             if len(intervals) > 1:
-                model.AddNoOverlap(intervals)
+                model.add_no_overlap(intervals)
 
         # -------------------------------------------------------------------
         # 3. Upgrade 2: Lexicographical Symmetry Breaking
@@ -263,7 +263,7 @@ class HybridCPSATSolver:
 
                     if r1_usages and r2_usages:
                         # Room r1 is utilized at least as many times as r2
-                        model.Add(sum(r1_usages) >= sum(r2_usages))
+                        model.add(sum(r1_usages) >= sum(r2_usages))
 
         # -------------------------------------------------------------------
         # 4. Multi-Objective Function Terms
@@ -295,22 +295,22 @@ class HybridCPSATSolver:
         params.search_branching = cp_model.PORTFOLIO_SEARCH
         params.log_search_progress = False
 
-        status = solver.Solve(model)
+        status = solver.solve(model)
         runtime = round(time.time() - start_time, 3)
-        status_name = solver.StatusName(status)
+        status_name = solver.status_name(status)
         is_feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
         entries = []
         if is_feasible:
             for tsk in task_meta_list:
-                start_val = solver.Value(tsk["start_var"])
+                start_val = solver.value(tsk["start_var"])
                 duration = tsk["duration"]
 
                 # Find selected room
                 assigned_room_id = None
                 assigned_room_code = "601"
                 for r_id, b_var in tsk["room_var_map"].items():
-                    if solver.Value(b_var) == 1:
+                    if solver.value(b_var) == 1:
                         assigned_room_id = r_id
                         rm = room_by_id.get(r_id, {})
                         assigned_room_code = str(rm.get("code") or rm.get("id") or r_id)

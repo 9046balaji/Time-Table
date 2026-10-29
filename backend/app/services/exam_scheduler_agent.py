@@ -123,8 +123,8 @@ class ExamSchedulerAgent:
 
         sec_to_subjs_query = select(Subject.code).where(Subject.is_lab == False).order_by(Subject.id)
         all_db_theory = [
-            str(c).strip() for c in (await db.execute(sec_to_subjs_query)).scalars().all()
-            if str(c).strip() and str(c).upper() not in ["COUNSELLING", "LIBRARY", "SPORTS", "SL/EL", "SL"]
+            c.strip() for c in (await db.execute(sec_to_subjs_query)).scalars().all()
+            if c and c.strip() and c.upper() not in ["COUNSELLING", "LIBRARY", "SPORTS", "SL/EL", "SL"]
         ]
         if not all_db_theory:
             from app.core.seed_cache import get_seed_data
@@ -210,7 +210,7 @@ class ExamSchedulerAgent:
 
             # Find a day and session with sufficient free room capacity
             for d_idx in range(num_days):
-                d_str = exam_dates[(task["day_index"] + d_idx) % num_days]
+                d_str = exam_dates[(int(task["day_index"]) + d_idx) % num_days]
                 if (d_str, sec_name) in day_section_assigned:
                     continue
 

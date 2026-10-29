@@ -12,7 +12,7 @@ Zero static/dummy data fallbacks.
 """
 
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, distinct, text
 from sqlalchemy.orm import selectinload
@@ -62,15 +62,15 @@ class AnalyticsService:
 
         # 2. Total Faculty Pool
         fac_res = await db.execute(select(func.count(Faculty.id)))
-        total_faculty = int(fac_res.scalar() or 0)
+        total_faculty = fac_res.scalar() or 0
 
         # 3. Total Physical Venues
         room_res = await db.execute(select(func.count(Room.id)))
-        total_rooms = int(room_res.scalar() or 0)
+        total_rooms = room_res.scalar() or 0
 
         # 4. Total Curriculum Subjects
         sub_res = await db.execute(select(func.count(Subject.id)))
-        total_subjects = int(sub_res.scalar() or 0)
+        total_subjects = sub_res.scalar() or 0
 
         # 5. Version Info & Clash Gate
         version_label = f"Version {vid}" if vid else "Active Timetable"
@@ -99,7 +99,7 @@ class AnalyticsService:
             slots_res = await db.execute(
                 select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid)
             )
-            scheduled_slots = int(slots_res.scalar() or 0)
+            scheduled_slots = slots_res.scalar() or 0
 
         # 6. Overall Room Utilization Rate (48 discrete periods per week)
         max_possible_slots = total_rooms * 48
@@ -116,7 +116,7 @@ class AnalyticsService:
                 TimeSlot.period.in_([1, 2]),
             )
         )
-        sl_el_hours = int(slel_res.scalar() or 0)
+        sl_el_hours = slel_res.scalar() or 0
         if sl_el_hours == 0:
             sec4_res = await db.execute(
                 select(func.count(Section.id)).filter(Section.year_level == 4, Section.is_active == True)
@@ -183,15 +183,15 @@ class AnalyticsService:
 
         # Scatter Fit: Section Strength vs Room Capacity
         scatter_data = []
-        occupancy_counts = {}
-        room_type_hours = {}
-        block_hours = {}
-        gpu_hours = {}
+        occupancy_counts: Dict[Tuple[str, int], int] = {}
+        room_type_hours: Dict[str, int] = {}
+        block_hours: Dict[str, int] = {}
+        gpu_hours: Dict[str, int] = {}
 
         # Initialize GPU rooms dynamically from database
         for r in rooms:
             if r.gpu_capable or (r.code and "AFTF" in r.code) or (r.room_type == "gpu_lab"):
-                gpu_hours[r.code] = 0
+                gpu_hours[str(r.code)] = 0
 
         for e in entries:
             # Scatter Fit point
@@ -219,22 +219,23 @@ class AnalyticsService:
 
             # Period Occupancy
             if e.time_slot and e.time_slot.day and e.time_slot.period:
-                key = (e.time_slot.day, e.time_slot.period)
+                key = (str(e.time_slot.day), int(e.time_slot.period))
                 occupancy_counts[key] = occupancy_counts.get(key, 0) + 1
 
             # Room Type and Block hours
             if e.room:
-                rt = e.room.room_type or "classroom"
-                span = e.span_periods or 1
+                rt = str(e.room.room_type or "classroom")
+                span = int(e.span_periods or 1)
                 room_type_hours[rt] = room_type_hours.get(rt, 0) + span
 
-                b_name = e.room.block or "Aryabhatta Bhavan / U-Block"
+                b_name = str(e.room.block or "Aryabhatta Bhavan / U-Block")
                 block_hours[b_name] = block_hours.get(b_name, 0) + span
 
-                if e.room.code in gpu_hours:
-                    gpu_hours[e.room.code] += span
+                r_code = str(e.room.code)
+                if r_code in gpu_hours:
+                    gpu_hours[r_code] += span
                 elif e.room.gpu_capable:
-                    gpu_hours[e.room.code] = gpu_hours.get(e.room.code, 0) + span
+                    gpu_hours[r_code] = gpu_hours.get(r_code, 0) + span
 
         # Format 6x8 Matrix Heatmap
         days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
@@ -341,7 +342,7 @@ class AnalyticsService:
         entries_res = await db.execute(entries_stmt)
         entries = entries_res.scalars().all()
 
-        faculty_hours = {}
+        faculty_hours: Dict[int, int] = {}
         faculty_daily_hours = {}  # fac_id -> {day: hours}
         period_cadre_counts = {}  # period -> {Senior: X, Junior: Y}
 
@@ -350,13 +351,14 @@ class AnalyticsService:
             if not f_ids and e.subject and hasattr(e.subject, 'lecture_faculty_id'):
                 f_ids = [e.subject.lecture_faculty_id]
 
-            span = e.span_periods or 1
+            span = int(e.span_periods or 1)
             day = e.time_slot.day if e.time_slot else "MON"
             period = e.time_slot.period if e.time_slot else 1
 
             for fid in f_ids:
                 if fid in fac_map:
-                    faculty_hours[fid] = faculty_hours.get(fid, 0) + span
+                    f_id_int = int(fid)
+                    faculty_hours[f_id_int] = faculty_hours.get(f_id_int, 0) + span
 
                     if fid not in faculty_daily_hours:
                         faculty_daily_hours[fid] = {}
@@ -481,7 +483,7 @@ class AnalyticsService:
         ]
 
         # Radar 6-Axis Balance Score (Ground truth compliance)
-        aicte_compliant = not any(item["assigned_hours"] > item["aicte_cap"] for item in aicte_chart_data)
+        aicte_compliant = not any(float(item["assigned_hours"]) > float(item["aicte_cap"]) for item in aicte_chart_data)
         fatigue_overloads = sum(d["Overload (>5h)"] for d in fatigue_by_day)
         radar_scores = [
             {"subject": "AICTE Cap Adherence", "score": 100 if aicte_compliant else 92, "benchmark": 95},
@@ -528,7 +530,7 @@ class AnalyticsService:
                 ),
             )
         )
-        slel_hrs = int(slel_cnt_res.scalar() or 0)
+        slel_hrs = slel_cnt_res.scalar() or 0
         if slel_hrs == 0:
             sec4_cnt_res = await db.execute(select(func.count(Section.id)).filter(Section.year_level == 4, Section.is_active == True))
             slel_hrs = (sec4_cnt_res.scalar() or 8) * 12
@@ -543,7 +545,7 @@ class AnalyticsService:
                 ),
             )
         )
-        minors_hrs = int(minors_cnt_res.scalar() or 32)
+        minors_hrs = minors_cnt_res.scalar() or 32
 
         lib_cnt_res = await db.execute(
             select(func.count(TimetableEntry.id))
@@ -555,7 +557,7 @@ class AnalyticsService:
                 ),
             )
         )
-        lib_hrs = int(lib_cnt_res.scalar() or 20)
+        lib_hrs = lib_cnt_res.scalar() or 20
 
         ltp_treemap = [
             {"name": "Lecture Theory (L)", "size": total_lecture_hrs, "color": "#1E40AF"},

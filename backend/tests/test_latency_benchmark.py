@@ -22,7 +22,7 @@ sys.path.insert(0, "/app/backend")
 
 async def benchmark_redis_latency() -> Dict[str, Any]:
     print("\n--- 1. BENCHMARKING REDIS 7 CACHE TIER ---")
-    results = {}
+    results: Dict[str, Any] = {}
     try:
         import redis.asyncio as aioredis
         from app.core.config import settings
@@ -81,7 +81,7 @@ async def benchmark_redis_latency() -> Dict[str, Any]:
 
 async def benchmark_pgbouncer_latency() -> Dict[str, Any]:
     print("\n--- 2. BENCHMARKING PGBOUNCER & POSTGRESQL POOL ---")
-    results = {}
+    results: Dict[str, Any] = {}
     try:
         from app.core.database import AsyncSessionLocal
         from sqlalchemy import text
@@ -137,7 +137,7 @@ async def benchmark_pgbouncer_latency() -> Dict[str, Any]:
 
 async def benchmark_laya_gpu_latency() -> Dict[str, Any]:
     print("\n--- 3. BENCHMARKING LAYA SYSTEM 1 GPU INFERENCE ---")
-    results = {}
+    results: Dict[str, Any] = {}
     try:
         from app.services.laya_service import laya_engine
         
@@ -208,7 +208,7 @@ async def benchmark_laya_gpu_latency() -> Dict[str, Any]:
 
 async def benchmark_api_endpoints_latency() -> Dict[str, Any]:
     print("\n--- 4. BENCHMARKING FASTAPI ENDPOINTS ---")
-    results = {}
+    results: Dict[str, Any] = {}
     try:
         from httpx import AsyncClient, ASGITransport
         from main import app

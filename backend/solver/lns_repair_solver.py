@@ -157,7 +157,7 @@ class LearnedLNSRepairSolver:
                         if (d, p, r_code) in blocked_room_slots:
                             continue
 
-                        var = model.NewBoolVar(f"rep_{e_id}_{d}_{p}_{r_code}")
+                        var = model.new_bool_var(f"rep_{e_id}_{d}_{p}_{r_code}")
                         candidate_vars.append(var)
                         assignment_vars[(e_id, d, p, r_code)] = var
 
@@ -178,22 +178,22 @@ class LearnedLNSRepairSolver:
                         displacement_penalties.append(var * disp_cost)
 
             if candidate_vars:
-                model.AddExactlyOne(candidate_vars)
+                model.add_exactly_one(candidate_vars)
 
         # 4. Enforce exclusivity between active entries
         for r_vars in active_room_vars.values():
             if len(r_vars) > 1:
-                model.AddAtMostOne(r_vars)
+                model.add_at_most_one(r_vars)
         for s_vars in active_sec_vars.values():
             if len(s_vars) > 1:
-                model.AddAtMostOne(s_vars)
+                model.add_at_most_one(s_vars)
         for f_vars in active_fac_vars.values():
             if len(f_vars) > 1:
-                model.AddAtMostOne(f_vars)
+                model.add_at_most_one(f_vars)
 
         # 5. Objective: minimize displacement
         if displacement_penalties:
-            model.Minimize(sum(displacement_penalties))
+            model.minimize(sum(displacement_penalties))
 
         # 6. Solve with calibrated LNS parameters
         solver = cp_model.CpSolver()
@@ -202,7 +202,7 @@ class LearnedLNSRepairSolver:
         solver.parameters.cp_model_presolve = True
         solver.parameters.log_search_progress = False
 
-        status = solver.Solve(model)
+        status = solver.solve(model)
         runtime = round(time.time() - start_time, 3)
 
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -210,7 +210,7 @@ class LearnedLNSRepairSolver:
             moved_count = 0
 
             for (e_id, d, p, r_code), var in assignment_vars.items():
-                if solver.Value(var) == 1:
+                if solver.value(var) == 1:
                     orig_e = next((e for e in active_entries if str(e.get("id")).strip() == e_id), None)
                     if orig_e:
                         updated_e = dict(orig_e)

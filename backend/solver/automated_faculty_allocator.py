@@ -31,10 +31,10 @@ for p in (_parent_dir, _root_dir):
 
 try:
     from backend.solver.constraints import ConstraintRules
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     try:
         from solver.constraints import ConstraintRules
-    except (ImportError, ModuleNotFoundError):
+    except ImportError:
         from constraints import ConstraintRules
 
 
@@ -174,30 +174,30 @@ class AutomatedFacultyAllocator:
                 # Exactly 1 primary faculty per (section, requirement)
                 prim_vars = []
                 for fname in eligible_facs:
-                    v = model.NewBoolVar(f"y_{sec_id}_{r_idx}_{fname}")
+                    v = model.new_bool_var(f"y_{sec_id}_{r_idx}_{fname}")
                     y[(sec_id, r_idx, fname)] = v
                     prim_vars.append(v)
                     fac_hour_terms[fname].append(v * hours)
 
-                model.Add(sum(prim_vars) == 1)
+                model.add(sum(prim_vars) == 1)
 
                 # Co-faculty for practical labs (only if explicitly required)
                 if stype in ("P", "LAB"):
                     co_vars = []
                     co_eligible = qualified_fac_by_code.get(scode, []) or fac_names
                     for fname in co_eligible:
-                        v_co = model.NewBoolVar(f"yco_{sec_id}_{r_idx}_{fname}")
+                        v_co = model.new_bool_var(f"yco_{sec_id}_{r_idx}_{fname}")
                         y_co[(sec_id, r_idx, fname)] = v_co
                         co_vars.append(v_co)
                         fac_hour_terms[fname].append(v_co * hours)
                         # Primary and co-faculty cannot be the same person
                         if (sec_id, r_idx, fname) in y:
-                            model.Add(y[(sec_id, r_idx, fname)] + v_co <= 1)
+                            model.add(y[(sec_id, r_idx, fname)] + v_co <= 1)
 
                     if req.get("requires_co_faculty", False):
-                        model.Add(sum(co_vars) == 1)
+                        model.add(sum(co_vars) == 1)
                     else:
-                        model.Add(sum(co_vars) == 0)
+                        model.add(sum(co_vars) == 0)
 
             # Enforce full L-T-P Course Bundling: Same primary teacher takes ALL components (L, T, P) for the section
             if enforce_ltp_bundling:
@@ -209,7 +209,7 @@ class AutomatedFacultyAllocator:
                                 v_base = y.get((sec_id, base_idx, fname))
                                 v_comp = y.get((sec_id, comp_idx, fname))
                                 if v_base is not None and v_comp is not None:
-                                    model.Add(v_base == v_comp)
+                                    model.add(v_base == v_comp)
 
         # 3. Faculty Workload Cap Constraints (HC-11 / SC-01)
         for f in faculty_pool:
@@ -220,7 +220,7 @@ class AutomatedFacultyAllocator:
 
             terms = fac_hour_terms.get(fname, [])
             if terms:
-                model.Add(sum(terms) <= avail_h)
+                model.add(sum(terms) <= avail_h)
 
         # 4. Objective: Maximize Section Continuity & Balance Workload
         obj_terms = []
@@ -239,17 +239,17 @@ class AutomatedFacultyAllocator:
                                 v_lec = y.get((sec_id, r_idx1, fname))
                                 v_tut = y.get((sec_id, r_idx2, fname))
                                 if v_lec is not None and v_tut is not None:
-                                    match_var = model.NewBoolVar(f"cont_{sec_id}_{base1}_{fname}")
-                                    model.Add(match_var == 1).OnlyEnforceIf([v_lec, v_tut])
-                                    model.Add(match_var == 0).OnlyEnforceIf(v_lec.Not())
+                                    match_var = model.new_bool_var(f"cont_{sec_id}_{base1}_{fname}")
+                                    model.add(match_var == 1).OnlyEnforceIf([v_lec, v_tut])
+                                    model.add(match_var == 0).OnlyEnforceIf(v_lec.Not())
                                     obj_terms.append(match_var * -100)  # Strong reward for continuity
 
         # 4.2 Workload equity: minimize maximum workload across faculty
-        max_workload = model.NewIntVar(0, 24, "max_workload")
+        max_workload = model.new_int_var(0, 24, "max_workload")
         for fname in fac_names:
             terms = fac_hour_terms.get(fname, [])
             if terms:
-                model.Add(sum(terms) <= max_workload)
+                model.add(sum(terms) <= max_workload)
         obj_terms.append(max_workload * 20)
 
         # 4.3 Leadership alignment: HoD/Leads preferred for theory lectures
@@ -280,8 +280,8 @@ class AutomatedFacultyAllocator:
                         if (sec["id"], r_idx, fname) in y
                     ]
                     if len(sec_vars) >= 2:
-                        cluster_sum = model.NewIntVar(0, len(sec_vars), f"cluster_{fname}_{scode}")
-                        model.Add(cluster_sum == sum(sec_vars))
+                        cluster_sum = model.new_int_var(0, len(sec_vars), f"cluster_{fname}_{scode}")
+                        model.add(cluster_sum == sum(sec_vars))
                         obj_terms.append(cluster_sum * -25)
 
         # 4.5 Reward co-faculty assignment when capacity allows
@@ -289,13 +289,13 @@ class AutomatedFacultyAllocator:
             obj_terms.append(v_co * -10)
 
         if obj_terms:
-            model.Minimize(sum(obj_terms))
+            model.minimize(sum(obj_terms))
 
         # Solve
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = float(self.timeout_seconds)
         solver.parameters.num_search_workers = 4
-        status = solver.Solve(model)
+        status = solver.solve(model)
 
         is_success = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
         if not is_success:
@@ -329,7 +329,7 @@ class AutomatedFacultyAllocator:
                 if not is_self_directed:
                     for fname in fac_names:
                         v = y.get((sec_id, r_idx, fname))
-                        if v is not None and solver.Value(v) == 1:
+                        if v is not None and solver.value(v) == 1:
                             prim_fac = fname
                             faculty_workloads[fname] += hours
                             allocation_matrix[(sec_id, scode)] = fname
@@ -338,7 +338,7 @@ class AutomatedFacultyAllocator:
                     if stype in ("P", "LAB"):
                         for fname in fac_names:
                             v_co = y_co.get((sec_id, r_idx, fname))
-                            if v_co is not None and solver.Value(v_co) == 1:
+                            if v_co is not None and solver.value(v_co) == 1:
                                 co_facs.append(fname)
                                 faculty_workloads[fname] += min(hours, 2)
                                 break

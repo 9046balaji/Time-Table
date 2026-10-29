@@ -10,11 +10,11 @@ from app.services.multi_agent_scheduler import (
     FacultyWorkloadAgent,
     VenueBlockAgent,
     TemporalFlowAgent,
-    MasterArbiterAgent,
+    MasterArbiterAgent, 
 )
 try:
     from backend.solver.constraints import ConstraintRules
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
 
 
@@ -64,9 +64,9 @@ async def test_faculty_workload_agent_fatigue():
 
 @pytest.mark.asyncio
 async def test_venue_block_agent_and_gpu_priority():
-    # Test Lab placed in non-lab classroom 601
+    # Test Lab placed in non-lab classroom 607
     bad_room_slots = [
-        {"section": "II AIML A", "day": "MON", "period": 1, "subject": "SFCDS(P)", "type": "P", "room": "601"}
+        {"section": "II AIML A", "day": "MON", "period": 1, "subject": "SFCDS(P)", "type": "P", "room": "607"}
     ]
     critiques = VenueBlockAgent.audit(bad_room_slots)
     room_type_veto = [c for c in critiques if c.rule_id == "HC-06_ROOM_TYPE"]

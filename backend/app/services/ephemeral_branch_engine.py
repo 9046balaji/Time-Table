@@ -11,7 +11,7 @@ from app.models.timetable import TimetableVersion, TimetableEntry
 from app.services.timetable_service import TimetableService
 try:
     from backend.solver.conflict_checker import ConflictChecker
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.conflict_checker import ConflictChecker
 
 

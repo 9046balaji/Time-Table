@@ -89,7 +89,7 @@ class ConcurrentWriteEngine:
             .with_for_update()
         )
         locked_rows = (await db.execute(lock_stmt)).scalars().all()
-        locked_row_map = {row.id: row for row in locked_rows}
+        locked_row_map: Dict[int, TimetableEntry] = {int(row.id): row for row in locked_rows}
 
         if len(locked_row_map) != len(target_ids):
             missing = set(target_ids) - set(locked_row_map.keys())

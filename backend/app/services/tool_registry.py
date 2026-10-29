@@ -171,7 +171,7 @@ class ToolRegistry:
                             TimetableEntry.timetable_version_id == resolved_vid
                         )
                     )
-                    occupied_rooms = {str(code).strip().upper() for code in occ_q.scalars().all()}
+                    occupied_rooms = {code.strip().upper() for code in occ_q.scalars().all() if code}
             except Exception:
                 pass
 
@@ -220,7 +220,7 @@ class ToolRegistry:
                             TimetableEntry.timetable_version_id == resolved_vid
                         )
                     )
-                    occupied_fac = {str(name).strip().upper() for name in occ_q.scalars().all()}
+                    occupied_fac = {name.strip().upper() for name in occ_q.scalars().all() if name}
             except Exception:
                 pass
 

@@ -6,7 +6,7 @@ from app.services.timetable_service import TimetableService
 try:
     from backend.solver.constraints import ConstraintRules
     from backend.solver.conflict_checker import ConflictChecker
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     from solver.constraints import ConstraintRules
     from solver.conflict_checker import ConflictChecker
 

@@ -115,7 +115,7 @@ class FacultyService:
         if is_external is not None:
             items = [f for f in items if f.get("is_external") == is_external]
         if search:
-            items = [f for f in items if search.lower() in f["name"].lower()]
+            items = [f for f in items if search.lower() in str(f.get("name") or "").lower()]
 
         result = {"total": len(items), "count": len(items), "items": items}
         try:

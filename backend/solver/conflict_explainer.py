@@ -46,26 +46,26 @@ class SolverConflictExplainer:
             return ["No assumption literals provided for conflict diagnosis."]
 
         # Register assumption literals with the model (must happen before Solve)
-        model.AddAssumptions(assumption_literals)
+        model.add_assumptions(assumption_literals)
 
         solver = cp_model.CpSolver()
         solver.parameters.log_search_progress = False
         solver.parameters.num_search_workers = 1  # Required for deterministic SufficientAssumptionsForInfeasibility
-        status = solver.Solve(model)
+        status = solver.solve(model)
 
         if status != cp_model.INFEASIBLE:
             return ["Model is feasible or optimal — no conflict core to extract."]
 
         # Retrieve the sufficient subset of assumption literals causing the conflict.
-        core_literal_indices = solver.SufficientAssumptionsForInfeasibility()
+        core_literal_indices = solver.sufficient_assumptions_for_infeasibility()
 
         # Edge-Case Guard: Aggressive presolve can occasionally collapse assumption clauses
         # before the conflict detector reports. If empty, re-run with cp_model_presolve=False.
         if not core_literal_indices:
             solver.parameters.cp_model_presolve = False
-            status = solver.Solve(model)
+            status = solver.solve(model)
             if status == cp_model.INFEASIBLE:
-                core_literal_indices = solver.SufficientAssumptionsForInfeasibility()
+                core_literal_indices = solver.sufficient_assumptions_for_infeasibility()
 
         if not core_literal_indices:
             return ["Infeasible, but specific conflict core could not be isolated from assumptions."]

@@ -24,17 +24,17 @@ def test_conflict_explainer_extracts_infeasibility_core():
     model = cp_model.CpModel()
     
     # Create variables
-    x = model.NewIntVar(0, 10, "x")
+    x = model.new_int_var(0, 10, "x")
     
     # Create contradicting constraints
-    lit1 = model.NewBoolVar("lit_x_ge_8")
-    model.Add(x >= 8).OnlyEnforceIf(lit1)
+    lit1 = model.new_bool_var("lit_x_ge_8")
+    model.add(x >= 8).OnlyEnforceIf(lit1)
     
-    lit2 = model.NewBoolVar("lit_x_le_3")
-    model.Add(x <= 3).OnlyEnforceIf(lit2)
+    lit2 = model.new_bool_var("lit_x_le_3")
+    model.add(x <= 3).OnlyEnforceIf(lit2)
     
-    lit3 = model.NewBoolVar("lit_x_ge_0")
-    model.Add(x >= 0).OnlyEnforceIf(lit3)
+    lit3 = model.new_bool_var("lit_x_ge_0")
+    model.add(x >= 0).OnlyEnforceIf(lit3)
     
     descriptions = {
         lit1.Index(): "Constraint: x must be >= 8",
@@ -61,9 +61,9 @@ def test_conflict_explainer_extracts_infeasibility_core():
 def test_conflict_explainer_feasible_model():
     """Verify SolverConflictExplainer gracefully reports feasible or non-infeasible models."""
     model = cp_model.CpModel()
-    x = model.NewIntVar(0, 10, "x")
-    lit = model.NewBoolVar("lit_feasible")
-    model.Add(x == 5).OnlyEnforceIf(lit)
+    x = model.new_int_var(0, 10, "x")
+    lit = model.new_bool_var("lit_feasible")
+    model.add(x == 5).OnlyEnforceIf(lit)
     
     explanations = SolverConflictExplainer.diagnose_infeasibility(
         model=model,

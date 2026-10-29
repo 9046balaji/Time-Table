@@ -83,7 +83,7 @@ class ReifiedRelaxationManager:
             return None, False
 
         # Create reification boolean literal: True = Constraint Enforced, False = Relaxed
-        b_var = self.model.NewBoolVar(f"b_reify_{rule_id}_{name}")
+        b_var = self.model.new_bool_var(f"b_reify_{rule_id}_{name}")
         penalty = self.get_penalty_weight(rule_id)
 
         # Objective penalty when relaxed: penalty * (1 - b_var)
