@@ -302,6 +302,7 @@ class CPSATSolver:
                 section_subjects=section_subjects,
                 rooms=rooms,
                 time_slots=time_slots,
+                warm_start_hints=warm_start_hints,
                 faculty_subject_map=faculty_subject_map,
                 progress_callback=progress_callback
             )
@@ -1740,6 +1741,21 @@ class CPSATSolver:
             max_search_time=_stage_search_cap,
             min_search_time=1.5
         )
+
+        # Warm-Start Variable Hints injection (ML4CO §3.1)
+        if warm_start_hints:
+            applied_hints = 0
+            for h in warm_start_hints:
+                s_id = h.get("section_id")
+                c_id = h.get("subject_id")
+                r_id = h.get("room_id")
+                t_id = h.get("time_slot_id")
+                key = (s_id, c_id, r_id, t_id)
+                if key in x:
+                    model.add_hint(x[key], 1)
+                    applied_hints += 1
+            logger.info("[CP-SAT Solver] Injected %d warm-start variable hints into CpModel", applied_hints)
+
         status = solver.solve(model, cb)
         runtime = time.time() - start_time
         logger.info("[CP-SAT Solver] Solve finished: status=%s (%s), runtime=%.2fs", status, solver.status_name(status), runtime)

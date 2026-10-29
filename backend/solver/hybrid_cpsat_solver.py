@@ -13,10 +13,14 @@ Synthesized from Upgrade 1 & Upgrade 2 of OR_Tools_CPSAT_Enterprise_Optimization
 5. Employs calibrated production solver parameters (PORTFOLIO_SEARCH, probing_level=1, linearization=1).
 """
 
+import re
 import time
+import logging
 from collections import defaultdict
 from typing import List, Dict, Any, Tuple, Optional, Set
 from ortools.sat.python import cp_model
+
+logger = logging.getLogger(__name__)
 
 try:
     from backend.solver.constraints import ConstraintRules
@@ -280,6 +284,62 @@ class HybridCPSATSolver:
             if not is_lab:
                 # Prefer middle of morning (periods 2..4: slot % 8 in [2, 3, 4])
                 pass
+
+        # -------------------------------------------------------------------
+        # 4.5. Warm-Start Variable Hints (ML4CO §3.1)
+        # -------------------------------------------------------------------
+        if warm_start_hints:
+            applied_hints = 0
+            tasks_by_sec_sub = defaultdict(list)
+            for tsk in task_meta_list:
+                sec_k = str(tsk["section_id"]).strip().upper()
+                sub_k = str(tsk["subject_id"]).strip().upper()
+                code_k = str(tsk["subject_code"]).strip().upper()
+                tasks_by_sec_sub[(sec_k, sub_k)].append(tsk)
+                if code_k != sub_k:
+                    tasks_by_sec_sub[(sec_k, code_k)].append(tsk)
+
+            assigned_tasks = set()
+            for h in warm_start_hints:
+                sec_k = str(h.get("section_id") or h.get("section") or "").strip().upper()
+                sub_k = str(h.get("subject_id") or h.get("subject") or h.get("subject_code") or "").strip().upper()
+                cands = tasks_by_sec_sub.get((sec_k, sub_k), [])
+                target_tsk = None
+                for c in cands:
+                    if id(c) not in assigned_tasks:
+                        target_tsk = c
+                        assigned_tasks.add(id(c))
+                        break
+                if not target_tsk:
+                    continue
+
+                slot_idx = None
+                if "slot_index" in h and h["slot_index"] is not None:
+                    slot_idx = int(h["slot_index"])
+                elif "start_slot" in h and h["start_slot"] is not None:
+                    slot_idx = int(h["start_slot"])
+                elif "day" in h and "period" in h:
+                    slot_idx = self.day_period_to_slot_index(str(h["day"]), int(h["period"]))
+                elif "time_slot_id" in h and h["time_slot_id"] is not None:
+                    ts_str = str(h["time_slot_id"]).upper()
+                    m = re.match(r"^([A-Z]{3})[_-]?(\d)$", ts_str)
+                    if m:
+                        slot_idx = self.day_period_to_slot_index(m.group(1), int(m.group(2)))
+
+                if slot_idx is not None and 0 <= slot_idx <= 47:
+                    model.add_hint(target_tsk["start_var"], slot_idx)
+                    applied_hints += 1
+
+                hint_room = str(h.get("room_id") or h.get("room") or h.get("room_code") or "").strip().upper()
+                if hint_room:
+                    for r_id, b_var in target_tsk["room_var_map"].items():
+                        r_code = str(room_by_id.get(r_id, {}).get("code") or r_id).upper()
+                        if hint_room in (str(r_id).upper(), r_code):
+                            model.add_hint(b_var, 1)
+                        else:
+                            model.add_hint(b_var, 0)
+
+            logger.info("HybridCPSATSolver: Applied %d warm-start hints to CpModel", applied_hints)
 
         # -------------------------------------------------------------------
         # 5. Calibrated Solver Parameters (Upgrade 4)

@@ -93,6 +93,20 @@ class LayaCPSATIntegrator:
         if not sections or not rooms or not time_slots:
             return hints
 
+        # --- ML4CO §3.1: Heterogeneous Graph Neural Network Warm-Start ---
+        try:
+            try:
+                from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter
+            except ImportError:
+                from solver.neural_warm_start import HeterogeneousGNNWarmStarter
+            gnn = HeterogeneousGNNWarmStarter()
+            gnn_hints = gnn.generate_warm_start_hints(sections, section_subjects, rooms, time_slots)
+            if gnn_hints:
+                logger.info("LayaCPSATIntegrator: Heterogeneous GNN produced %d warm-start hints.", len(gnn_hints))
+                return gnn_hints
+        except Exception as exc:
+            logger.debug("LayaCPSATIntegrator: GNN hints fallback to heuristic rotation (%s)", exc)
+
         # --- Build index maps ---
         rooms_by_code: Dict[str, str] = {}
         for r in rooms:
@@ -201,6 +215,8 @@ class LayaCPSATIntegrator:
                                 "subject_id": sub_id,
                                 "room_id": target_rm,
                                 "time_slot_id": slot_id,
+                                "day": d,
+                                "period": p + period_offset,
                             })
 
                 # --- Minors / Honors Subjects (HC-09) ---
@@ -214,6 +230,8 @@ class LayaCPSATIntegrator:
                                 "subject_id": sub_id,
                                 "room_id": rm,
                                 "time_slot_id": slot_id,
+                                "day": d,
+                                "period": p,
                             })
 
                 # --- Theory Subjects (SC-09 Diurnal Alignment) ---
@@ -228,6 +246,8 @@ class LayaCPSATIntegrator:
                             "subject_id": sub_id,
                             "room_id": rm,
                             "time_slot_id": slot_id,
+                            "day": t_slot_key[0],
+                            "period": t_slot_key[1],
                         })
 
         elapsed_ms = round((time.time() - start_t) * 1000, 1)

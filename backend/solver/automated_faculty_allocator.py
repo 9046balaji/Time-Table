@@ -37,6 +37,14 @@ except ImportError:
     except ImportError:
         from constraints import ConstraintRules
 
+try:
+    from backend.solver.preference_learning import DynamicPreferenceEngine
+except ImportError:
+    try:
+        from solver.preference_learning import DynamicPreferenceEngine
+    except ImportError:
+        DynamicPreferenceEngine = None
+
 
 
 class AutomatedFacultyAllocator:
@@ -63,6 +71,7 @@ class AutomatedFacultyAllocator:
         faculty_pool: List[Dict[str, Any]],
         existing_allocations: Optional[Dict[str, int]] = None,
         enforce_ltp_bundling: bool = True,
+        preference_engine: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Executes automated faculty allocation.
@@ -287,6 +296,17 @@ class AutomatedFacultyAllocator:
         # 4.5 Reward co-faculty assignment when capacity allows
         for v_co in y_co.values():
             obj_terms.append(v_co * -10)
+
+        # 4.6 NeuMF Dynamic Preference Learning (SC-03):
+        # Prefer allocating faculty to subjects where NeuMF predicts high satisfaction/affinity
+        if preference_engine is not None and hasattr(preference_engine, "get_affinity"):
+            for (sec_id, r_idx, fname), var in y.items():
+                req = curriculum_requirements[r_idx]
+                scode = req.get("subject_code", "")
+                affinity = preference_engine.get_affinity(fname, scode)
+                bonus = int(round(affinity * 30))
+                if bonus > 0:
+                    obj_terms.append(var * -bonus)
 
         if obj_terms:
             model.minimize(sum(obj_terms))

@@ -23,6 +23,36 @@ from backend.solver.quickxplain import QuickXplain
 
 logger = logging.getLogger(__name__)
 
+try:
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+    HAS_TORCH = True
+except ImportError:
+    HAS_TORCH = False
+
+
+if HAS_TORCH:
+    class NeuLNSPolicyNetwork(nn.Module):
+        """
+        Deep Reinforcement Learning Policy Network for NeuLNS.
+        Observes the 16-dimensional schedule clash topology vector s_t and
+        outputs action logits over the 5 destroy operators.
+        """
+        def __init__(self, in_features: int = 16, num_actions: int = 5):
+            super().__init__()
+            self.fc1 = nn.Linear(in_features, 32)
+            self.fc2 = nn.Linear(32, 16)
+            self.actor = nn.Linear(16, num_actions)
+            self.critic = nn.Linear(16, 1)
+
+        def forward(self, state: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+            x = F.relu(self.fc1(state))
+            x = F.relu(self.fc2(x))
+            logits = self.actor(x)
+            value = self.critic(x)
+            return logits, value
+
 
 class DestroyOperatorType(str, Enum):
     ROOM_NEIGHBORHOOD_DESTROY = "ROOM_NEIGHBORHOOD_DESTROY"
@@ -83,8 +113,71 @@ class RLAdaptiveLNS:
         }
         self.history: List[ALNSIterationRecord] = []
 
-    def select_destroy_operator(self) -> DestroyOperatorType:
-        """Roulette-wheel selection of destroy operator proportional to current weight."""
+        # NeuLNS Deep RL Policy Network (Technique 2)
+        self.policy_net: Optional[Any] = None
+        self.optimizer: Optional[Any] = None
+        if HAS_TORCH:
+            try:
+                self.policy_net = NeuLNSPolicyNetwork(in_features=16, num_actions=len(DestroyOperatorType))
+                self.optimizer = torch.optim.Adam(self.policy_net.parameters(), lr=1e-3)
+            except Exception as exc:
+                logger.warning("RLAdaptiveLNS: Policy network init skipped (%s)", exc)
+                self.policy_net = None
+
+    @classmethod
+    def extract_state_features(cls, clash_report: ClashReport, schedule: List[Dict[str, Any]]) -> List[float]:
+        """Extracts 16-dimensional continuous state representation s_t of the clash topology."""
+        state = [0.0] * 16
+        state[0] = min(float(clash_report.total_hard_violations) / 10.0, 1.0)
+        state[1] = min(float(clash_report.room_clashes) / 5.0, 1.0)
+        state[2] = min(float(clash_report.faculty_clashes) / 5.0, 1.0)
+        state[3] = min(float(clash_report.student_clashes) / 5.0, 1.0)
+        state[4] = min(float(len(schedule)) / 1000.0, 1.0)
+
+        if clash_report.details:
+            first = clash_report.details[0]
+            ctype = first.clash_type.upper()
+            if "ROOM" in ctype:
+                state[5] = 1.0
+            elif "FACULTY" in ctype:
+                state[6] = 1.0
+            elif "STUDENT" in ctype or "SECTION" in ctype:
+                state[7] = 1.0
+
+            days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+            d_str = first.day.upper()[:3]
+            if d_str in days:
+                state[8] = float(days.index(d_str)) / 5.0
+
+            state[9] = float(first.period) / 8.0
+            target_key = first.key or ""
+            state[10] = float("LAB" in target_key.upper() or "AFTF" in target_key.upper())
+
+        return state
+
+    def select_destroy_operator(
+        self,
+        clash_report: Optional[ClashReport] = None,
+        schedule: Optional[List[Dict[str, Any]]] = None,
+    ) -> DestroyOperatorType:
+        """
+        Contextual DRL-guided operator selection (NeuLNS) when clash state is provided,
+        with seamless fallback to MAB roulette-wheel selection.
+        """
+        if self.policy_net is not None and clash_report is not None and schedule is not None and HAS_TORCH:
+            try:
+                state_vec = self.extract_state_features(clash_report, schedule)
+                s_t = torch.tensor(state_vec, dtype=torch.float32).unsqueeze(0)
+                with torch.no_grad():
+                    logits, _ = self.policy_net(s_t)
+                    action_idx = int(torch.argmax(logits, dim=-1).item())
+                operators = list(DestroyOperatorType)
+                if 0 <= action_idx < len(operators):
+                    return operators[action_idx]
+            except Exception as exc:
+                logger.debug("NeuLNS policy forward pass failed (%s), falling back to MAB.", exc)
+
+        # MAB roulette-wheel selection fallback
         total = sum(self.destroy_weights.values())
         r = random.uniform(0, total)
         cum = 0.0
@@ -244,9 +337,10 @@ class RLAdaptiveLNS:
         self,
         destroy_op: DestroyOperatorType,
         repair_op: RepairOperatorType,
-        reward: float
+        reward: float,
+        state_vector: Optional[List[float]] = None,
     ) -> None:
-        """RL Credit Assignment: updates weights via exponential moving average decay."""
+        """RL Credit Assignment: updates weights via exponential moving average decay and DRL gradient update."""
         self.operator_call_counts[destroy_op.value] += 1
         self.operator_call_counts[repair_op.value] += 1
 
@@ -254,15 +348,32 @@ class RLAdaptiveLNS:
             self.operator_success_counts[destroy_op.value] += 1
             self.operator_success_counts[repair_op.value] += 1
 
-        # Destroy weight update
+        # Destroy weight update (MAB)
         old_dw = self.destroy_weights[destroy_op]
         new_dw = max(self.MIN_WEIGHT, self.DECAY_LAMBDA * old_dw + (1.0 - self.DECAY_LAMBDA) * (old_dw + reward))
         self.destroy_weights[destroy_op] = new_dw
 
-        # Repair weight update
+        # Repair weight update (MAB)
         old_rw = self.repair_weights[repair_op]
         new_rw = max(self.MIN_WEIGHT, self.DECAY_LAMBDA * old_rw + (1.0 - self.DECAY_LAMBDA) * (old_rw + reward))
         self.repair_weights[repair_op] = new_rw
+
+        # NeuLNS Deep RL Actor-Critic Policy Gradient Update
+        if self.policy_net is not None and self.optimizer is not None and state_vector is not None and HAS_TORCH:
+            try:
+                s_t = torch.tensor(state_vector, dtype=torch.float32).unsqueeze(0)
+                logits, value = self.policy_net(s_t)
+                action_idx = list(DestroyOperatorType).index(destroy_op)
+                log_probs = F.log_softmax(logits, dim=-1)
+                actor_loss = -log_probs[0, action_idx] * float(reward)
+                critic_loss = F.mse_loss(value.squeeze(), torch.tensor(float(reward), dtype=torch.float32))
+                loss = actor_loss + 0.5 * critic_loss
+
+                self.optimizer.zero_grad()
+                loss.backward()
+                self.optimizer.step()
+            except Exception as exc:
+                logger.debug("NeuLNS gradient step skipped (%s)", exc)
 
     def optimize_schedule(
         self,
@@ -284,10 +395,11 @@ class RLAdaptiveLNS:
             if best_clashes == 0:
                 break
 
-            destroy_op = self.select_destroy_operator()
+            report = self.checker.detect(current_schedule)
+            state_vec = self.extract_state_features(report, current_schedule)
+            destroy_op = self.select_destroy_operator(clash_report=report, schedule=current_schedule)
             repair_op = self.select_repair_operator()
 
-            report = self.checker.detect(current_schedule)
             unfrozen = self.apply_destroy_operator(destroy_op, current_schedule, report)
 
             candidate_schedule = self.apply_repair_operator(
@@ -318,7 +430,7 @@ class RLAdaptiveLNS:
                 accepted = False
 
             # Credit assignment
-            self.update_operator_weights(destroy_op, repair_op, reward)
+            self.update_operator_weights(destroy_op, repair_op, reward, state_vector=state_vec)
 
             record = ALNSIterationRecord(
                 iteration=it,
