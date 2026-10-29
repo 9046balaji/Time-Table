@@ -534,7 +534,10 @@ class SeedService:
                 if c:
                     slots_by_sub[c].append(sl)
 
+            is_4th_sec = any(sname.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sname.upper()
             for c, s_list in slots_by_sub.items():
+                if is_4th_sec and ("22AM201" in c.upper() or "22MH301" in c.upper()):
+                    continue
                 sub_id = subject_map.get(c)
                 if not sub_id:
                     continue

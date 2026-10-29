@@ -588,8 +588,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
             if is_fourth_sec:
                 # 4th Year Architecture (HC-10 & HC-12):
-                # 1. SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, 2 continuous slots per day).
-                # 2. Core academic subjects must sum to <= 27 slots/week.
+                # 1. Filter out phantom junior courses or dummy locks that might linger in DB (e.g. 22AM201 or unassigned 22MH301)
+                clean_c_items = [
+                    it for it in clean_c_items
+                    if not (
+                        str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
+                        or (str(it.get("subject_code", "")).strip().upper().startswith("22MH301") and is_pseudo_or_section_faculty(it.get("faculty_name")))
+                    )
+                ]
+                # 2. SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, 2 continuous slots per day).
+                # 3. Core academic subjects must sum to <= 27 slots/week.
                 sl_c = next((it for it in clean_c_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))), None)
                 if sl_c:
                     sl_c["slots_needed"] = 12
@@ -771,6 +779,24 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
         if is_fourth:
             target_quota = 39
+            # Filter out phantom junior courses or unassigned dummy locks in 4th year
+            sec_items = [
+                it for it in sec_items
+                if not (
+                    str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
+                    or (str(it.get("subject_code", "")).strip().upper().startswith("22MH301") and is_pseudo_or_section_faculty(it.get("faculty_name")))
+                )
+            ]
+            section_subjects[:] = [
+                it for it in section_subjects
+                if not (
+                    (str(it.get("section_id", "")).strip().upper() == sec_str or str(it.get("section_name", "")).strip().upper() == sec_str)
+                    and (
+                        str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
+                        or (str(it.get("subject_code", "")).strip().upper().startswith("22MH301") and is_pseudo_or_section_faculty(it.get("faculty_name")))
+                    )
+                )
+            ]
             # In 4th Year, SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, HC-10)
             sl_item = next(
                 (it for it in sec_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
