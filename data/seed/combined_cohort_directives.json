@@ -1,0 +1,288 @@
+[
+  {
+    "id": "COMB_01",
+    "primary_section": "II CSBS-A",
+    "secondary_sections": [
+      "II DS-A"
+    ],
+    "subject_name": "Probability and Statistics",
+    "subject_code": "22ST203",
+    "designated_room": "607",
+    "room_capacity_needed": 72
+  },
+  {
+    "id": "COMB_02",
+    "primary_section": "II CSBS-A",
+    "secondary_sections": [
+      "II CS-A"
+    ],
+    "subject_name": "Data Structures using Python",
+    "subject_code": "22TP202",
+    "designated_room": "607",
+    "room_capacity_needed": 72
+  },
+  {
+    "id": "COMB_03",
+    "primary_section": "II CSBS-A",
+    "secondary_sections": [
+      "II DS-A"
+    ],
+    "subject_name": "Database Management Systems",
+    "subject_code": "22CS201",
+    "designated_room": "607",
+    "room_capacity_needed": 72
+  },
+  {
+    "id": "COMB_04",
+    "primary_section": "II CSBS-A",
+    "secondary_sections": [
+      "II DS-B"
+    ],
+    "subject_name": "Object-Oriented Programming through JAVA",
+    "subject_code": "22CS203",
+    "designated_room": "607",
+    "room_capacity_needed": 72
+  },
+  {
+    "id": "COMB_05",
+    "primary_section": "II CSBS-A",
+    "secondary_sections": [
+      "III BS(DS)"
+    ],
+    "subject_name": "Operating Systems",
+    "subject_code": "22CS207",
+    "designated_room": "607",
+    "room_capacity_needed": 72
+  },
+  {
+    "id": "COMB_06",
+    "primary_section": "II IOT-A",
+    "secondary_sections": [
+      "II CS-B"
+    ],
+    "subject_name": "Data Structures using Python",
+    "subject_code": "22TP202",
+    "designated_room": "614",
+    "room_capacity_needed": 60
+  },
+  {
+    "id": "COMB_07",
+    "primary_section": "II IOT-A",
+    "secondary_sections": [
+      "II DS-B"
+    ],
+    "subject_name": "Database Management Systems",
+    "subject_code": "22CS201",
+    "designated_room": "614",
+    "room_capacity_needed": 60
+  },
+  {
+    "id": "COMB_08",
+    "primary_section": "III AIML-F",
+    "secondary_sections": [
+      "II MSC"
+    ],
+    "subject_name": "Deep Learning",
+    "subject_code": "22AM301",
+    "designated_room": "AFTF-12",
+    "room_capacity_needed": 75
+  },
+  {
+    "id": "COMB_09",
+    "primary_section": "III AIML-F",
+    "secondary_sections": [
+      "II MSC"
+    ],
+    "subject_name": "Fundamentals of Image Processing",
+    "subject_code": "22AM304",
+    "designated_room": "AFTF-12",
+    "room_capacity_needed": 75
+  },
+  {
+    "id": "COMB_10",
+    "primary_section": "III IOT-A",
+    "secondary_sections": [
+      "II MSC"
+    ],
+    "subject_name": "Mobile Application Development",
+    "subject_code": "22CS808",
+    "designated_room": "402",
+    "room_capacity_needed": 36
+  },
+  {
+    "id": "COMB_11",
+    "primary_section": "III CSBS-A",
+    "secondary_sections": [
+      "IV CSBS-A"
+    ],
+    "subject_name": "Artificial Intelligence Search Methods",
+    "subject_code": "22AM201",
+    "designated_room": "502",
+    "room_capacity_needed": 36
+  },
+  {
+    "id": "COMB_12",
+    "primary_section": "IV CSBS-A",
+    "secondary_sections": [
+      "II MSC"
+    ],
+    "subject_name": "Big Data Analytics",
+    "subject_code": "22CS402",
+    "designated_room": "502",
+    "room_capacity_needed": 36
+  },
+  {
+    "id": "COMB_13",
+    "primary_section": "I BS(DS)",
+    "secondary_sections": [
+      "I MSC"
+    ],
+    "subject_name": "Statistics for Data Science - 1",
+    "subject_code": "22ST101",
+    "designated_room": "602",
+    "room_capacity_needed": 36
+  },
+  {
+    "id": "COMB_14",
+    "primary_section": "I BS(DS)",
+    "secondary_sections": [
+      "I MSC"
+    ],
+    "subject_name": "Industry Interface Course (Agentic Tools)",
+    "subject_code": "22AM303",
+    "designated_room": "602",
+    "room_capacity_needed": 36
+  },
+  {
+    "id": "COMB_15",
+    "primary_section": "III BS(DS)",
+    "secondary_sections": [
+      "II MSC"
+    ],
+    "subject_name": "Fundamentals of Image Processing",
+    "subject_code": "22AM304",
+    "designated_room": "602",
+    "room_capacity_needed": 36
+  },
+  {
+    "id": "COMB_16",
+    "primary_section": "III BS(DS)",
+    "secondary_sections": [
+      "II CSBS-A"
+    ],
+    "subject_name": "Operating Systems",
+    "subject_code": "22CS207",
+    "designated_room": "602",
+    "room_capacity_needed": 36
+  },
+  {
+    "id": "COMB_17",
+    "primary_section": "II CS-A",
+    "secondary_sections": [
+      "II CS-B"
+    ],
+    "subject_name": "Quantitative Aptitude and Logical Reasoning",
+    "subject_code": "22TP302",
+    "designated_room": "514-A",
+    "room_capacity_needed": 70
+  },
+  {
+    "id": "COMB_18",
+    "primary_section": "II DS-A",
+    "secondary_sections": [
+      "II DS-B"
+    ],
+    "subject_name": "Quantitative Aptitude and Logical Reasoning",
+    "subject_code": "22TP302",
+    "designated_room": "514-B",
+    "room_capacity_needed": 70
+  },
+  {
+    "id": "COMB_19",
+    "primary_section": "III CS-A",
+    "secondary_sections": [
+      "III DS-A"
+    ],
+    "subject_name": "Generative AI and Agentic Systems",
+    "subject_code": "22AM811",
+    "designated_room": "AFTF-13",
+    "room_capacity_needed": 75
+  },
+  {
+    "id": "COMB_20",
+    "primary_section": "III CS-A",
+    "secondary_sections": [
+      "III DS-B"
+    ],
+    "subject_name": "Text Mining",
+    "subject_code": "22AM402",
+    "designated_room": "AFTF-14",
+    "room_capacity_needed": 75
+  },
+  {
+    "id": "COMB_21",
+    "primary_section": "IV CS-A",
+    "secondary_sections": [
+      "IV DS-A"
+    ],
+    "subject_name": "Cloud Computing",
+    "subject_code": "22AM801",
+    "designated_room": "618",
+    "room_capacity_needed": 70
+  },
+  {
+    "id": "COMB_22",
+    "primary_section": "II BS(DS)",
+    "secondary_sections": [
+      "II MSC"
+    ],
+    "subject_name": "Database Management Systems",
+    "subject_code": "22CS201",
+    "designated_room": "501",
+    "room_capacity_needed": 63
+  },
+  {
+    "id": "COMB_23",
+    "primary_section": "I MTECH",
+    "secondary_sections": [
+      "II MTECH"
+    ],
+    "subject_name": "Introduction to Innovation, IP Management and Entrepreneurship",
+    "subject_code": "22CB801",
+    "designated_room": "601",
+    "room_capacity_needed": 30
+  },
+  {
+    "id": "COMB_24",
+    "primary_section": "III AIML-A",
+    "secondary_sections": [
+      "III AIML-B"
+    ],
+    "subject_name": "Cryptography and Network Security",
+    "subject_code": "22AM804",
+    "designated_room": "218",
+    "room_capacity_needed": 70
+  },
+  {
+    "id": "COMB_25",
+    "primary_section": "III AIML-C",
+    "secondary_sections": [
+      "III AIML-D"
+    ],
+    "subject_name": "Machine Learning",
+    "subject_code": "22AM204",
+    "designated_room": "219",
+    "room_capacity_needed": 70
+  },
+  {
+    "id": "COMB_26",
+    "primary_section": "III AIML-E",
+    "secondary_sections": [
+      "III AIML-G"
+    ],
+    "subject_name": "Generative AI and Agentic Systems",
+    "subject_code": "22AM811",
+    "designated_room": "418",
+    "room_capacity_needed": 70
+  }
+]

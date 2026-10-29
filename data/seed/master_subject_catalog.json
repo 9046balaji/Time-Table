@@ -1,0 +1,1787 @@
+[
+  {
+    "code": "22MT103",
+    "full_name": "Linear Algebra and Ordinary Differential Equations",
+    "lecture_hours": 3,
+    "tutorial_hours": 1,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "LINEAR ALGEBRA AND ORDINARY DIFFERENTIAL EQUATIONS",
+      "LA&ODE",
+      "LINEAR ALGEBRA",
+      "ODE",
+      "EM-I",
+      "ENGINEERING MATHEMATICS-I"
+    ]
+  },
+  {
+    "code": "22PY105",
+    "full_name": "Semiconductor Physics and Electromagnetics",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "SEMICONDUCTOR PHYSICS AND ELECTROMAGNETICS",
+      "PHYSICS",
+      "SEMICONDUCTOR PHYSICS",
+      "SPE",
+      "EP"
+    ]
+  },
+  {
+    "code": "22EE101",
+    "full_name": "Basics of Electrical and Electronics Engineering",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "BASICS OF ELECTRICAL AND ELECTRONICS ENGINEERING",
+      "BEEE",
+      "BEE",
+      "EEE"
+    ]
+  },
+  {
+    "code": "22CS103",
+    "full_name": "IT Workshop and Tools",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 3,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 3,
+    "title_aliases": [
+      "IT WORKSHOP AND TOOLS",
+      "IT WORKSHOP",
+      "ITW",
+      "ITW&CS",
+      "IT WORKSHOP AND CYBER SECURITY"
+    ]
+  },
+  {
+    "code": "22TP103",
+    "full_name": "Programming in C",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 3,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 3,
+    "title_aliases": [
+      "PROGRAMMING IN C",
+      "C PROGRAMMING",
+      "PIC",
+      "PROG IN C",
+      "C(P)"
+    ]
+  },
+  {
+    "code": "22EN102",
+    "full_name": "English Proficiency and Communication Skills",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "ENGLISH PROFICIENCY AND COMMUNICATION SKILLS",
+      "ENGLISH",
+      "ECS",
+      "EPCS",
+      "ENGLISH COMMUNICATION SKILLS"
+    ]
+  },
+  {
+    "code": "22TP101",
+    "full_name": "Constitution of India",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "CONSTITUTION OF INDIA",
+      "CONSTITUTION",
+      "COI",
+      "CI"
+    ]
+  },
+  {
+    "code": "22SA101",
+    "full_name": "Physical Fitness, Sports and Games-I",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "PHYSICAL FITNESS, SPORTS AND GAMES-I",
+      "SPORTS",
+      "PHYSICAL FITNESS",
+      "GAMES",
+      "SPORTS-I"
+    ]
+  },
+  {
+    "code": "22MT105",
+    "full_name": "Advanced Engineering Mathematics",
+    "lecture_hours": 3,
+    "tutorial_hours": 1,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "ADVANCED ENGINEERING MATHEMATICS",
+      "AEM",
+      "ADV ENGG MATH",
+      "MATHS-II"
+    ]
+  },
+  {
+    "code": "22MT107",
+    "full_name": "Discrete Mathematical Structures",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "DISCRETE MATHEMATICAL STRUCTURES",
+      "DMS",
+      "DISCRETE MATHEMATICAL",
+      "DISCRETE MATH",
+      "DISCRETE STRUCTURES"
+    ]
+  },
+  {
+    "code": "22ME101",
+    "full_name": "Engineering Graphics",
+    "lecture_hours": 1,
+    "tutorial_hours": 0,
+    "lab_hours": 3,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 3,
+    "title_aliases": [
+      "ENGINEERING GRAPHICS",
+      "EG",
+      "ENGINEERING DRAWING",
+      "ED"
+    ]
+  },
+  {
+    "code": "22TP104",
+    "full_name": "Basic Coding Competency",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "BASIC CODING COMPETENCY",
+      "BCC",
+      "CODING COMPETENCY-I",
+      "CODING COMPETENCY"
+    ]
+  },
+  {
+    "code": "22EN104",
+    "full_name": "Technical English Communication",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "TECHNICAL ENGLISH COMMUNICATION",
+      "TEC",
+      "TECHNICAL ENGLISH"
+    ]
+  },
+  {
+    "code": "22CS104",
+    "full_name": "Python Programming",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 3,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 3,
+    "title_aliases": [
+      "PYTHON PROGRAMMING",
+      "PYTHON",
+      "PYTHON(P)",
+      "PP"
+    ]
+  },
+  {
+    "code": "22SA102",
+    "full_name": "Orientation Session",
+    "lecture_hours": 1,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "ORIENTATION SESSION",
+      "ORIENTATION",
+      "OS-ORIENT"
+    ]
+  },
+  {
+    "code": "22SA103",
+    "full_name": "Physical Fitness, Sports and Games-II",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "PHYSICAL FITNESS, SPORTS AND GAMES-II",
+      "SPORTS-II",
+      "GAMES-II"
+    ]
+  },
+  {
+    "code": "22ST203",
+    "full_name": "Probability Theory and Statistics for Machine Learning",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "PROBABILITY THEORY AND STATISTICS FOR MACHINE LEARNING",
+      "STATISTICAL FOUNDATION FOR COMPUTING AND DATA SCIENCE",
+      "STATISTICAL FOUNDATION FOR COMPUTING",
+      "STATISTICAL FOUNDATION",
+      "SFCDS",
+      "PROBABILITY AND STATISTICS",
+      "P&S",
+      "PTSML",
+      "PSM",
+      "PROBABILITY AND STATISTICAL METHODS"
+    ]
+  },
+  {
+    "code": "22MS201",
+    "full_name": "Management Science",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "MANAGEMENT SCIENCE",
+      "MS"
+    ]
+  },
+  {
+    "code": "22TP202",
+    "full_name": "Data Structures using Python",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATA STRUCTURES USING PYTHON",
+      "DATA STRUCTURES",
+      "DS",
+      "DSA",
+      "DS(P)",
+      "DS(T)",
+      "DSA(P)",
+      "DATA STRUCTURES AND ALGORITHMS"
+    ]
+  },
+  {
+    "code": "22AM201",
+    "full_name": "Artificial Intelligence Search Methods for Problem Solving",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "ARTIFICIAL INTELLIGENCE SEARCH METHODS FOR PROBLEM SOLVING",
+      "ARTIFICIAL INTELLIGENCE",
+      "AI",
+      "AISMS",
+      "AI(P)",
+      "AI(T)",
+      "ARTIFICIAL INTELLIGENCE SEARCH METHODS"
+    ]
+  },
+  {
+    "code": "22AM202",
+    "full_name": "Digital Logic and Computer Organization",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "DIGITAL LOGIC AND COMPUTER ORGANIZATION",
+      "DIGITAL LOGIC & COMPUTER ORGANIZATION",
+      "DLOC",
+      "DLCO",
+      "DIGITAL LOGIC"
+    ]
+  },
+  {
+    "code": "22CS201",
+    "full_name": "Database Management Systems",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATABASE MANAGEMENT SYSTEMS",
+      "DATABASE MANAGEMENT",
+      "DBMS",
+      "DBMS(P)",
+      "DBMS(T)"
+    ]
+  },
+  {
+    "code": "22CT201",
+    "full_name": "Environmental Studies",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "ENVIRONMENTAL STUDIES",
+      "ES",
+      "EVS",
+      "ENVIRONMENTAL SCIENCE"
+    ]
+  },
+  {
+    "code": "22SA201",
+    "full_name": "Life Skills-I",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "LIFE SKILLS-I",
+      "LIFE SKILLS 1",
+      "LIFE SKILLS",
+      "LS-I"
+    ]
+  },
+  {
+    "code": "22AM205",
+    "full_name": "Data Engineering Foundations",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATA ENGINEERING FOUNDATIONS",
+      "DATA ENGINEERING",
+      "DEF",
+      "DEF(P)",
+      "DEF(L)"
+    ]
+  },
+  {
+    "code": "22TP203",
+    "full_name": "Advanced Coding Competency",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "ADVANCED CODING COMPETENCY",
+      "ACC",
+      "CODING COMPETENCY (CRT)",
+      "CODING COMPETENCY(CRT)",
+      "CC",
+      "CRT"
+    ]
+  },
+  {
+    "code": "22TP204",
+    "full_name": "Professional Communication",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "PROFESSIONAL COMMUNICATION",
+      "PC",
+      "PROF COMM"
+    ]
+  },
+  {
+    "code": "22AM203",
+    "full_name": "Design and Analysis of Algorithms using Python",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DESIGN AND ANALYSIS OF ALGORITHMS USING PYTHON",
+      "DESIGN AND ANALYSIS OF ALGORITHMS",
+      "DAA",
+      "DAA(P)",
+      "DAA(T)"
+    ]
+  },
+  {
+    "code": "22AM204",
+    "full_name": "Machine Learning",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "MACHINE LEARNING",
+      "ML",
+      "ML(P)",
+      "ML(T)",
+      "AML",
+      "ADVANCED MACHINE LEARNING"
+    ]
+  },
+  {
+    "code": "22CS203",
+    "full_name": "Object-Oriented Programming through JAVA",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "OBJECT-ORIENTED PROGRAMMING THROUGH JAVA",
+      "OBJECT ORIENTED PROGRAMMING",
+      "OBJECT-ORIENTED PROGRAMMING",
+      "OOPS",
+      "OOP",
+      "OOP(P)",
+      "OOP(T)",
+      "JAVA",
+      "JAVA(P)",
+      "FOOP",
+      "FUNDAMENTALS OF OBJECT ORIENTED PROGRAMMING"
+    ]
+  },
+  {
+    "code": "22CS207",
+    "full_name": "Operating Systems",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "OPERATING SYSTEMS",
+      "OPERATING SYSTEM",
+      "OS",
+      "OS(P)"
+    ]
+  },
+  {
+    "code": "22SA202",
+    "full_name": "Life Skills-II",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "LIFE SKILLS-II",
+      "LIFE SKILLS 2",
+      "LS-II"
+    ]
+  },
+  {
+    "code": "22TP301",
+    "full_name": "Soft Skills Laboratory",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "SOFT SKILLS LABORATORY",
+      "SOFT SKILLS LAB",
+      "SOFT SKILLS",
+      "SS",
+      "SS LAB"
+    ]
+  },
+  {
+    "code": "22AM301",
+    "full_name": "Deep Learning",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": true,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DEEP LEARNING",
+      "DEEP LEARNING & NEURAL NETWORKS",
+      "DL",
+      "DL(P)",
+      "DL LAB"
+    ]
+  },
+  {
+    "code": "22CS204",
+    "full_name": "Computer Networks",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "COMPUTER NETWORKS",
+      "NETWORKS",
+      "CN",
+      "CN(P)",
+      "CS"
+    ]
+  },
+  {
+    "code": "22DS203",
+    "full_name": "Formal Languages and Automata Theory",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "FORMAL LANGUAGES AND AUTOMATA THEORY",
+      "FLAT",
+      "AUTOMATA THEORY",
+      "AUTOMATA"
+    ]
+  },
+  {
+    "code": "22AM302",
+    "full_name": "Inter-Disciplinary Project \u2013 Phase I",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "IDP",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "INTER-DISCIPLINARY PROJECT \u2013 PHASE I",
+      "INTER-DISCIPLINARY PROJECT",
+      "INTER DISCIPLINARY PROJECT",
+      "INTER DEPARTMENTAL PROJECT",
+      "INTER DEPARTMENTAL PROJECT WITH AGENTIC TOOLS",
+      "IDP",
+      "IDP PROJECT"
+    ]
+  },
+  {
+    "code": "22AM303",
+    "full_name": "Industry Interface Course (Agentic Tools)",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "IIC",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "INDUSTRY INTERFACE COURSE",
+      "AGENTIC TOOLS",
+      "AGENTIC TOOLS (IIC COURSE)",
+      "AGENTIC AI TOOLS",
+      "IIC",
+      "IIC COURSE",
+      "AAT"
+    ]
+  },
+  {
+    "code": "22TP303",
+    "full_name": "CRT: Full Stack Development",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "CRT",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "CRT: FSD (FULL STACK DEVELOPMENT)",
+      "CRT: FSD",
+      "CRT-FSD",
+      "FSD",
+      "FULL STACK DEVELOPMENT",
+      "FSD(CRT)"
+    ]
+  },
+  {
+    "code": "22TP302",
+    "full_name": "Quantitative Aptitude and Logical Reasoning",
+    "lecture_hours": 1,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "QUANTITATIVE APTITUDE AND LOGICAL REASONING",
+      "QUANTITATIVE APTITUDE & LOGICAL REASONING",
+      "QUANTITATIVE APTITUDE",
+      "QUANTITATIVE ANALYSIS",
+      "QALR",
+      "QA&LR"
+    ]
+  },
+  {
+    "code": "22AM304",
+    "full_name": "Fundamentals of Image Processing",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "FUNDAMENTALS OF IMAGE PROCESSING",
+      "IMAGE PROCESSING",
+      "FIP",
+      "FIP(P)",
+      "DIGITAL IMAGE PROCESSING",
+      "DIP"
+    ]
+  },
+  {
+    "code": "22AM305",
+    "full_name": "Reinforcement Learning",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": true,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "REINFORCEMENT LEARNING",
+      "RL",
+      "RL(P)"
+    ]
+  },
+  {
+    "code": "22CS303",
+    "full_name": "Web Technologies",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "WEB TECHNOLOGIES",
+      "WT",
+      "WT(P)",
+      "WEB TECH",
+      "MWA",
+      "MODERN WEB APPLICATIONS"
+    ]
+  },
+  {
+    "code": "22AM306",
+    "full_name": "Inter-Disciplinary Project \u2013 Phase II",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "IDP",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "INTER-DISCIPLINARY PROJECT \u2013 PHASE II",
+      "IDP-II",
+      "IDP PHASE II"
+    ]
+  },
+  {
+    "code": "22AM401",
+    "full_name": "Knowledge Representation and Reasoning",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "KNOWLEDGE REPRESENTATION AND REASONING",
+      "KRR",
+      "KNOWLEDGE REPRESENTATION"
+    ]
+  },
+  {
+    "code": "22AM402",
+    "full_name": "Text Mining",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "TEXT MINING",
+      "TM",
+      "TM(P)",
+      "TM(L)",
+      "TEXT MINING(L)",
+      "TEXT MINING(P)"
+    ]
+  },
+  {
+    "code": "22CS402",
+    "full_name": "Big Data Analytics",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "BIG DATA ANALYTICS",
+      "BDA",
+      "BIG DATA",
+      "BDA(P)"
+    ]
+  },
+  {
+    "code": "22AM404",
+    "full_name": "Ethics in Computing and Artificial Intelligence",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "ETHICS IN COMPUTING AND ARTIFICIAL INTELLIGENCE",
+      "ETHICS IN COMPUTING",
+      "ETHICS IN COMPUTING AND CYBER SECURITY",
+      "ETHICS IN COMPUTING AND DATA SCIENCE",
+      "ETHICS IN COMPUTING AND BUSINESS SYSTEMS",
+      "ETHICS",
+      "ECCS"
+    ]
+  },
+  {
+    "code": "22AM403",
+    "full_name": "Internship / Project Work",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 12,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 3,
+    "title_aliases": [
+      "INTERNSHIP / PROJECT WORK",
+      "INTERNSHIP",
+      "PROJECT WORK",
+      "PROJECT"
+    ]
+  },
+  {
+    "code": "22AM801",
+    "full_name": "Cloud Computing",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "CLOUD COMPUTING",
+      "CC",
+      "CLOUD",
+      "22CS403",
+      "CLOUD COMPUTING & ANALYTICS",
+      "CCA"
+    ]
+  },
+  {
+    "code": "22AM802",
+    "full_name": "Compiler Design",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "COMPILER DESIGN",
+      "CD"
+    ]
+  },
+  {
+    "code": "22AM803",
+    "full_name": "Computer Vision",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": true,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "COMPUTER VISION",
+      "CV",
+      "CV(P)",
+      "HONORS: COMPUTER VISION"
+    ]
+  },
+  {
+    "code": "22AM804",
+    "full_name": "Cryptography and Network Security",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "CRYPTOGRAPHY AND NETWORK SECURITY",
+      "CRYPTOGRAPHY & NETWORK SECURITY",
+      "CNS",
+      "CNS(P)",
+      "NETWORK SECURITY",
+      "NS"
+    ]
+  },
+  {
+    "code": "22AM805",
+    "full_name": "Data Science using Python",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATA SCIENCE USING PYTHON",
+      "DATA SCIENCE",
+      "DS USING PYTHON",
+      "PDS",
+      "PYTHON FOR DATA SCIENCE"
+    ]
+  },
+  {
+    "code": "22AM806",
+    "full_name": "Data Warehousing and Data Mining",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATA WAREHOUSING AND DATA MINING",
+      "DWDM",
+      "DATA MINING AND ANALYTICS",
+      "DMA",
+      "DATA MINING & ANALYTICS"
+    ]
+  },
+  {
+    "code": "22AM807",
+    "full_name": "Nature Inspired Computing Methods",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "NATURE INSPIRED COMPUTING METHODS",
+      "NICM",
+      "NATURE INSPIRED COMPUTING"
+    ]
+  },
+  {
+    "code": "22AM808",
+    "full_name": "Soft Computing",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "SOFT COMPUTING",
+      "SC"
+    ]
+  },
+  {
+    "code": "22AM809",
+    "full_name": "Introduction to Software Engineering",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "INTRODUCTION TO SOFTWARE ENGINEERING",
+      "SOFTWARE ENGINEERING",
+      "SE"
+    ]
+  },
+  {
+    "code": "22AM810",
+    "full_name": "Internet of Things",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "INTERNET OF THINGS",
+      "IOT",
+      "IOT(P)",
+      "IOT ARCHITECTURE AND PROTOCOLS",
+      "IOT ARCHITECTURE & PROTOCOLS",
+      "IOT A & P"
+    ]
+  },
+  {
+    "code": "22AM811",
+    "full_name": "Generative AI and Agentic Systems",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": true,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "GENERATIVE AI AND AGENTIC SYSTEMS",
+      "GENERATIVE AI",
+      "GENERATIVE ARTIFICIAL INTELLIGENCE",
+      "GENAI",
+      "GEN AI",
+      "GEN AI & AS",
+      "22CS959",
+      "AGENTIC AI"
+    ]
+  },
+  {
+    "code": "22AM812",
+    "full_name": "Machine Learning Operations",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": true,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "MACHINE LEARNING OPERATIONS",
+      "MLOPS",
+      "MLOP",
+      "MLOP(P)"
+    ]
+  },
+  {
+    "code": "22CS801",
+    "full_name": "Advanced Data Structures",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "ADVANCED DATA STRUCTURES",
+      "ADVANCED DATA STRUCTURES AND ALGORITHMS",
+      "ADS",
+      "ADS(P)"
+    ]
+  },
+  {
+    "code": "22CS802",
+    "full_name": "Advanced JAVA Programming",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "ADVANCED JAVA PROGRAMMING",
+      "ADVANCED JAVA",
+      "AJP"
+    ]
+  },
+  {
+    "code": "22CS803",
+    "full_name": "Computer Graphics",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "COMPUTER GRAPHICS",
+      "CG"
+    ]
+  },
+  {
+    "code": "22CS808",
+    "full_name": "Mobile Application Development",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "MOBILE APPLICATION DEVELOPMENT",
+      "MAD",
+      "MAD(P)"
+    ]
+  },
+  {
+    "code": "22CS406",
+    "full_name": "Privacy Preserving and Intrusion Detection Systems",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "PRIVACY PRESERVING AND INTRUSION DETECTION",
+      "INTRUSION DETECTION AND PREVENTION SYSTEMS",
+      "INTRUSION DETECTION",
+      "ID&PS",
+      "IDPS",
+      "22CS406"
+    ]
+  },
+  {
+    "code": "22CS811",
+    "full_name": "Cloud Security",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "CLOUD SECURITY",
+      "CS"
+    ]
+  },
+  {
+    "code": "22CS812",
+    "full_name": "Data Wrangling and Visualization",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATA WRANGLING AND VISUALIZATION",
+      "DATA WRANGLING & VISUALIZATION",
+      "DWV",
+      "DWV(P)",
+      "AT&DWV",
+      "AGENTIC AI TOOLS AND DATA WRANGLING AND VISUALIZATION (OE)"
+    ]
+  },
+  {
+    "code": "22CS813",
+    "full_name": "Ethical Hacking",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "ETHICAL HACKING",
+      "EH",
+      "EH(P)"
+    ]
+  },
+  {
+    "code": "22CS208",
+    "full_name": "Foundations of Information Security",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "FOUNDATIONS OF INFORMATION SECURITY",
+      "FIS",
+      "INFORMATION SECURITY",
+      "IS"
+    ]
+  },
+  {
+    "code": "22CS209",
+    "full_name": "Mathematical Foundations for Cyber Security",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "MATHEMATICAL FOUNDATIONS FOR CYBER SECURITY",
+      "MATHEMATICAL FOUNDATIONS OF CYBER SECURITY",
+      "MATHEMATICAL FOUNDATIONS OF COMPUTER SCIENCE",
+      "MFCS",
+      "MFSC"
+    ]
+  },
+  {
+    "code": "22CS816",
+    "full_name": "Web and Database Security",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "WEB AND DATABASE SECURITY",
+      "WDS",
+      "WDS(P)"
+    ]
+  },
+  {
+    "code": "22CS958",
+    "full_name": "Penetration Testing and Vulnerability Assessment",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "PENETRATION TESTING AND VULNERABILITY ASSESSMENT",
+      "PTVA",
+      "PENETRATION TESTING"
+    ]
+  },
+  {
+    "code": "22DS201",
+    "full_name": "Foundations of Data Science and Exploratory Data Analysis",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "FOUNDATIONS OF DATA SCIENCE AND EXPLORATORY DATA ANALYSIS",
+      "FOUNDATIONS OF DATA SCIENCE",
+      "EXPLORATORY DATA ANALYSIS",
+      "DSF",
+      "DSF(P)",
+      "FDS",
+      "FOUNDATIONS FOR DATA SCIENCE"
+    ]
+  },
+  {
+    "code": "22DS801",
+    "full_name": "Applied Time Series Analysis and Forecasting",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "APPLIED TIME SERIES ANALYSIS AND FORECASTING",
+      "TIME SERIES ANALYSIS",
+      "TSAF",
+      "TS&AF",
+      "APPLIED TIME SERIES"
+    ]
+  },
+  {
+    "code": "22CB801",
+    "full_name": "Introduction to Innovation, IP Management and Entrepreneurship",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "INTRODUCTION TO INNOVATION, IP MANAGEMENT AND ENTREPRENEURSHIP",
+      "IIMP",
+      "IP MANAGEMENT",
+      "ENTREPRENEURSHIP"
+    ]
+  },
+  {
+    "code": "22CB802",
+    "full_name": "IT Project Management",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "IT PROJECT MANAGEMENT",
+      "ITPM"
+    ]
+  },
+  {
+    "code": "22CB305",
+    "full_name": "Usability Design and Software Applications",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "USABILITY DESIGN AND SOFTWARE APPLICATIONS",
+      "UDSA",
+      "USABILITY DESIGN"
+    ]
+  },
+  {
+    "code": "22IT201",
+    "full_name": "Microprocessor and Microcontrollers",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "MICROPROCESSOR AND MICROCONTROLLERS",
+      "MICROPROCESSORS AND MICROCONTROLLERS",
+      "MPMC",
+      "MPMC(P)"
+    ]
+  },
+  {
+    "code": "22IT301",
+    "full_name": "Full Stack Development for AI Applications",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "FULL STACK DEVELOPMENT FOR AI APPLICATIONS",
+      "FSD-AI",
+      "FED"
+    ]
+  },
+  {
+    "code": "22PY201",
+    "full_name": "Physics for Quantum Computing",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "PHYSICS FOR QUANTUM COMPUTING",
+      "PQC",
+      "QUANTUM COMPUTING"
+    ]
+  },
+  {
+    "code": "22IT801",
+    "full_name": "AI Integrated Embedded Systems",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "AI INTEGRATED EMBEDDED SYSTEMS",
+      "AI INTEGRTED EMBEDDED SYSTEMS",
+      "AI & IES",
+      "AI &IES"
+    ]
+  },
+  {
+    "code": "22BD201",
+    "full_name": "Data Handling and Visualization",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATA HANDLING AND VISUALIZATION",
+      "DHV",
+      "DHV(P)"
+    ]
+  },
+  {
+    "code": "22BD102",
+    "full_name": "Design Thinking & Orientation",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "DESIGN THINKING & ORIENTATION",
+      "DTO",
+      "DESIGN THINKING"
+    ]
+  },
+  {
+    "code": "22MT101",
+    "full_name": "Elementary Mathematics",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "ELEMENTARY MATHEMATICS",
+      "EM"
+    ]
+  },
+  {
+    "code": "22BD202",
+    "full_name": "Foundations for Machine Learning",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "FOUNDATIONS FOR MACHINE LEARNING",
+      "FML"
+    ]
+  },
+  {
+    "code": "22BD301",
+    "full_name": "Machine Learning - II",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "MACHINE LEARNING - II",
+      "ML-II",
+      "ML 2"
+    ]
+  },
+  {
+    "code": "22ST101",
+    "full_name": "Statistics for Data Science - 1",
+    "lecture_hours": 2,
+    "tutorial_hours": 2,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "STATISTICS FOR DATA SCIENCE - 1",
+      "SDS",
+      "SDS-1"
+    ]
+  },
+  {
+    "code": "22EN105",
+    "full_name": "Business English Communication",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "BUSINESS ENGLISH COMMUNICATION",
+      "BEC"
+    ]
+  },
+  {
+    "code": "22MT504",
+    "full_name": "Data Engineering Pipelines",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "DATA ENGINEERING PIPELINES",
+      "DEP",
+      "DEP(P)"
+    ]
+  },
+  {
+    "code": "22MT503",
+    "full_name": "Cloud and Edge AI",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": true,
+    "gpu_required": true,
+    "slot_type": "L",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "CLOUD AND EDGE AI",
+      "CEAI",
+      "EDGE AI"
+    ]
+  },
+  {
+    "code": "22MT506",
+    "full_name": "Mathematics for Artificial Intelligence and Data Science",
+    "lecture_hours": 3,
+    "tutorial_hours": 1,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "MATHEMATICS FOR ARTIFICIAL INTELLIGENCE AND DATA SCIENCE",
+      "MAI",
+      "MATHS FOR AI"
+    ]
+  },
+  {
+    "code": "22AM951",
+    "full_name": "Optimization Techniques",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "OPTIMIZATION TECHNIQUES",
+      "OT"
+    ]
+  },
+  {
+    "code": "22AM952",
+    "full_name": "Evolutionary Computing",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "EVOLUTIONARY COMPUTING",
+      "EC"
+    ]
+  },
+  {
+    "code": "22AM953",
+    "full_name": "Kernel Methods for Pattern Analysis",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "KERNEL METHODS FOR PATTERN ANALYSIS",
+      "KMPA"
+    ]
+  },
+  {
+    "code": "22AM954",
+    "full_name": "Parallel and Distributed Computing",
+    "lecture_hours": 3,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "PARALLEL AND DISTRIBUTED COMPUTING",
+      "PDC",
+      "PARALLEL COMPUTING"
+    ]
+  },
+  {
+    "code": "22AM956",
+    "full_name": "Capstone Project",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 6,
+    "is_lab": true,
+    "gpu_required": false,
+    "slot_type": "P",
+    "requires_consecutive": 3,
+    "title_aliases": [
+      "CAPSTONE PROJECT",
+      "CAPSTONE"
+    ]
+  },
+  {
+    "code": "22LB001",
+    "full_name": "Departmental Library Reading Slot",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 1,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "LIBRARY",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "LIBRARY",
+      "LIB",
+      "LIBRARY SLOTS",
+      "DEPARTMENTAL LIBRARY"
+    ]
+  },
+  {
+    "code": "22CN001",
+    "full_name": "Student Mentoring & Counselling",
+    "lecture_hours": 1,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "COUNSELLING",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "COUNSELLING",
+      "COUNSELING",
+      "MENTORING",
+      "COUNCELORS",
+      "COUNSELLORS"
+    ]
+  },
+  {
+    "code": "22SL401",
+    "full_name": "Self Learning / Experiential Learning",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "SL_EL",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "SL",
+      "SL/EL",
+      "SL_EL",
+      "SL/EL/IL",
+      "SL/EL/AL/IL",
+      "SL/EL/IP",
+      "SELF LEARNING",
+      "SELF-LEARNING",
+      "SL(SELF LEARNING)"
+    ]
+  },
+  {
+    "code": "22MH301",
+    "full_name": "Global Minors / Honours Slot",
+    "lecture_hours": 0,
+    "tutorial_hours": 0,
+    "lab_hours": 2,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "MINORS",
+    "requires_consecutive": 2,
+    "title_aliases": [
+      "MINORS",
+      "HONORS",
+      "MINORS/HONORS",
+      "MINORHONORS",
+      "MINOR",
+      "HONOR"
+    ]
+  },
+  {
+    "code": "22OE301",
+    "full_name": "Open Elective (NPTEL / MOOCs)",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "OE",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "OE",
+      "OPEN ELECTIVE",
+      "NPTEL",
+      "(DE)(NPTEL)(L)",
+      "OPEN ELECTIVE (NPTEL)"
+    ]
+  },
+  {
+    "code": "22IK101",
+    "full_name": "Indian Knowledge Systems",
+    "lecture_hours": 2,
+    "tutorial_hours": 0,
+    "lab_hours": 0,
+    "is_lab": false,
+    "gpu_required": false,
+    "slot_type": "L",
+    "requires_consecutive": 1,
+    "title_aliases": [
+      "INDIAN KNOWLEDGE SYSTEMS",
+      "IKS"
+    ]
+  }
+]

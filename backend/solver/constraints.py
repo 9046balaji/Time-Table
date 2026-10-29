@@ -199,8 +199,12 @@ class ConstraintRules:
         sc = str(sub_code or "").strip().upper()
         if any(k in sc for k in ("CRT", "COUNSELL", "MENTOR", "IDP")) or any(k in st for k in ("CRT", "COUNSELL", "MENTOR", "IDP")):
             return False
+        if sc.startswith("22SL") or sc.startswith("22LB") or sc.startswith("22MH") or sc.startswith("22OE"):
+            return True
+        if st in ("SL_EL", "LIBRARY", "LIB", "SL", "MINORS", "HONORS", "M_H", "OE", "IIC"):
+            return True
         keywords = ("MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE", "SL", "EL")
-        return any(k in sc for k in keywords) or any(k in st for k in keywords) or st in ("SL_EL", "LIBRARY", "LIB", "SL") or sc in ("SL", "LIB", "EL")
+        return any(k in sc for k in keywords) or any(k in st for k in keywords) or sc in ("SL", "LIB", "EL", "22LB001", "22SL401", "22MH301", "22OE301", "22AM303")
 
     @classmethod
     def get_constraint_parameters(cls, constraint_code: str) -> Dict[str, Any]:

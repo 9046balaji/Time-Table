@@ -2,92 +2,50 @@ import re
 from typing import Tuple, Dict, Optional, Set, List, Any, Callable
 
 
-# Full-title → short-code bridge (50+ subject variants from VFSTR ACSE)
-SUBJECT_TITLE_TO_CODE: Dict[str, str] = {
-    # Core II Year AIML
-    "DATA STRUCTURES": "DS",
-    "STATISTICAL FOUNDATION FOR COMPUTING": "SFCDS",
-    "STATISTICAL FOUNDATION": "SFCDS",
-    "DISCRETE MATHEMATICAL STRUCTURES": "DMS",
-    "DISCRETE MATHEMATICAL": "DMS",
-    "DISCRETE MATH": "DMS",
-    "ARTIFICIAL INTELLIGENCE": "AI",
-    "DATABASE MANAGEMENT SYSTEMS": "DBMS",
-    "DATABASE MANAGEMENT": "DBMS",
-    "OBJECT ORIENTED PROGRAMMING": "OOPS",
-    "OBJECT-ORIENTED PROGRAMMING": "OOPS",
-    "DATA ENGINEERING FOUNDATIONS": "DEF",
-    "DATA ENGINEERING": "DEF",
-    # III Year
-    "DEEP LEARNING": "DL",
-    "WEB TECHNOLOGIES": "WT",
-    "COMPUTER VISION": "CV",
-    "ADVANCED DATA STRUCTURES": "ADS",
-    "ADVANCED DATA STRUCTURES AND ALGORITHMS": "ADS",
-    "MACHINE LEARNING OPERATIONS": "MLOP",
-    "MLOPS": "MLOP",
-    "INTERDISCIPLINARY PROJECT": "IDP",
-    "INTER DISCIPLINARY PROJECT": "IDP",
-    "IDP PROJECT": "IDP",
-    # IV Year
-    "GENERATIVE AI": "GENAI",
-    "GENERATIVE ARTIFICIAL INTELLIGENCE": "GENAI",
-    "GEN AI": "GENAI",
-    "CRYPTOGRAPHY AND NETWORK SECURITY": "CNS",
-    "CRYPTOGRAPHY & NETWORK SECURITY": "CNS",
-    "INTERNET OF THINGS": "IOT",
-    "TECHNICAL MANAGEMENT": "TM",
-    "TEXT MINING": "TM",
-    # Special / common
-    "MACHINE LEARNING": "ML",
-    "NATURAL LANGUAGE PROCESSING": "NLP",
-    "REINFORCEMENT LEARNING": "RL",
-    "CLOUD COMPUTING": "CC",
-    "OPERATIONS RESEARCH": "OR",
-    "QUANTITATIVE APTITUDE": "QALR",
-    "QUANTITATIVE ANALYSIS": "QALR",
-    "OPEN ELECTIVE": "OE",
-    "CAREER READINESS TRAINING": "CRT",
-    "INNOVATION AND INCUBATION": "IIC",
-    "SELF LEARNING": "SL_EL",
-    "SL/EL/IL": "SL_EL",
-    # Additional ACSE Academic Courses & Electives
-    "OPTIMIZATION TECHNIQUES": "OT",
-    "FOUNDATIONS OF DATA SCIENCE": "DSF",
-    "FOUNDATIONS OF DATA SCIENCE AND EXPLORATORY DATA ANALYSIS": "DSF",
-    "EXPLORATORY DATA ANALYSIS": "DSF",
-    "WEB AND DATABASE SECURITY": "WDS",
-    "ETHICS IN COMPUTING": "ECCS",
-    "ETHICS IN COMPUTING AND CYBER SECURITY": "ECCS",
-    "INTRUSION DETECTION": "ID&PS",
-    "INTRUSION DETECTION AND PREVANTATION SYSTEMS": "ID&PS",
-    "INTRUSION DETECTION AND PREVENTION SYSTEMS": "ID&PS",
-    "AI INTEGRATED EMBEDDED SYSTEMS": "AI & IES",
-    "AI INTEGRTED EMBEDDED SYSTEMS": "AI & IES",
-    "CLOUD COMPUTING & ANALYTICS": "CCA",
-    "CLOUD COMPUTING AND ANALYTICS": "CCA",
-    "DIGITAL LOGIC & COMPUTER ORGANIZATION": "DLOC",
-    "DIGITAL LOGIC AND COMPUTER ORGANIZATION": "DLOC",
-    "MICROPROCESSORS AND MICROCONTROLLERS": "MPMC",
-    "MATHEMATICAL FOUNDATIONS OF COMPUTER SCIENCE": "MFCS",
-    "MATHEMATICAL FOUNDATIONS FOR CYBER SECURITY": "MFCS",
-    "MATHEMATICAL FOUNDATIONS OF CYBER SECURITY": "MFCS",
-    "KNOWLEDGE REPRESENTATION AND REASONING": "KRR",
-    "INTER DEPARTMENTAL PROJECT": "IDP",
-    "INTER DEPARTMENTAL PROJECT WITH AGENTIC TOOLS": "IDP",
-    "INTRODUCTION TO INNOVATION, IP MANAGEMENT AND ENTREPRENEURSHIP": "IIMP",
-    "INTRODUCTION TO INNOVATION, IP MANAGEMENT AND ENTREPRENEURSHIP (DEPARTMENT ELECTIVE)": "IIMP",
-    "DATA MINING AND ANALYTICS": "DMA",
-    "DATA MINING & ANALYTICS": "DMA",
-    "POST QUANTUM CRYPTOGRAPHY": "PQC",
-    "CODING COMPETENCY": "CC",
-    "CODING COMPETENCY(CRT)": "CC",
-    "CODING COMPETENCY (CRT)": "CC",
-    "IOT ARCHITECTURE & PROTOCOLS": "IOT A & P",
-    "IOT ARCHITECTURE AND PROTOCOLS": "IOT A & P",
-    "APPLIED TIME SERIES ANALYSIS AND FORECASTING": "TSAF",
-    "APPLIED TIME SERIES ANALYSIS AND FORECASTING (DE)": "TSAF",
-}
+import os
+import json
+
+# Master Course Catalog Alias-to-Official-Code Bridge
+_CATALOG_PATHS = [
+    "data/seed/master_subject_catalog.json",
+    "/app/data/seed/master_subject_catalog.json",
+    "../data/seed/master_subject_catalog.json",
+    os.path.join(os.path.dirname(__file__), "../../data/seed/master_subject_catalog.json"),
+]
+
+def _load_master_subject_catalog() -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Loads master subject catalog and builds alias-to-code and title-to-code mappings."""
+    alias_map: Dict[str, str] = {}
+    title_map: Dict[str, str] = {}
+    found_path = None
+    for p in _CATALOG_PATHS:
+        if os.path.isfile(p):
+            found_path = p
+            break
+
+    if found_path:
+        try:
+            with open(found_path, "r", encoding="utf-8") as f:
+                catalog = json.load(f)
+            for item in catalog:
+                official_code = item["code"].strip().upper()
+                full_title = item.get("full_name", "").strip().upper()
+                alias_map[official_code] = official_code
+                if full_title:
+                    alias_map[full_title] = official_code
+                    title_map[full_title] = official_code
+                for alias in item.get("title_aliases", []):
+                    a_u = alias.strip().upper()
+                    if a_u:
+                        alias_map[a_u] = official_code
+                        if len(a_u) > 4:
+                            title_map[a_u] = official_code
+        except Exception:
+            pass
+
+    return alias_map, title_map
+
+MASTER_ALIAS_TO_CODE, SUBJECT_TITLE_TO_CODE = _load_master_subject_catalog()
 
 
 def tokenize_name(name: Optional[str]) -> List[str]:
@@ -317,7 +275,8 @@ def normalize_room_code(raw: Optional[str]) -> str:
 def normalize_subject_code(subj_part: Optional[str]) -> Tuple[str, str]:
     """
     Given a raw legend subject part like 'Data Structures(L)' or 'DS(T&P)',
-    returns (clean_code, type_suffix) e.g. ('DS', '(L)') or ('DS', '(T&P)').
+    returns (official_code, type_suffix) e.g. ('22TP202', '(L)') or ('22TP202', '(T&P)').
+    Resolves against the authoritative master subject catalog.
     """
     if not subj_part:
         return "", ""
@@ -327,27 +286,35 @@ def normalize_subject_code(subj_part: Optional[str]) -> Tuple[str, str]:
 
     # Extract type suffix
     suffix = ""
-    for s in ["(T&P)", "(T)", "(P)", "(L)"]:
+    for s in ["(T&P)", "(T)", "(P)", "(L)", "(CRT)"]:
         if s in subj_upper:
             suffix = s
             break
 
     # Strip suffix from the text to get bare title
-    bare = re.sub(r'\([A-Z&]+\)', '', subj_str).strip()
+    bare = re.sub(r'\(.*?\)', '', subj_str).strip()
     bare_upper = bare.upper()
+    bare_clean = re.sub(r'[^A-Z0-9& ]', ' ', bare_upper).strip()
+    bare_clean = re.sub(r'\s+', ' ', bare_clean)
 
-    # Direct short-code match check
-    if len(bare) <= 8 and bare_upper.replace("-", "").replace("_", "").isalpha():
-        return bare_upper, suffix
+    # 1. Direct match in master alias catalog (covers official codes like 22AM201, abbreviations like DS, and full titles)
+    if bare_upper in MASTER_ALIAS_TO_CODE:
+        return MASTER_ALIAS_TO_CODE[bare_upper], suffix
+    if bare_clean in MASTER_ALIAS_TO_CODE:
+        return MASTER_ALIAS_TO_CODE[bare_clean], suffix
 
-    # Full-title lookup
+    # 2. Substring match across catalog aliases
+    for alias, code in MASTER_ALIAS_TO_CODE.items():
+        if len(alias) >= 4 and (alias in bare_clean or bare_clean in alias):
+            return code, suffix
+
+    # 3. Full-title map fallback
     for title, code in SUBJECT_TITLE_TO_CODE.items():
         if title in bare_upper:
             return code, suffix
 
-    # Fallback: return first word as code
-    first_word = bare_upper.split()[0] if bare_upper.split() else bare_upper
-    return first_word, suffix
+    # Fallback: return cleaned bare title
+    return bare_clean or bare_upper, suffix
 
 
 def normalize_section_name(raw: Optional[str]) -> str:

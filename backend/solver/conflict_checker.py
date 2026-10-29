@@ -194,10 +194,10 @@ class ConflictChecker:
             # ---------------------------------------------------------
             if check_extended_rules:
                 room_code = ConstraintRules.normalize_string(self._get_attr(slot, "room", ""))
-                # HC-06 Room Type: Lab in classroom (Rule G2: IDP can use classrooms or project labs)
                 if ConstraintRules.is_constraint_active("HC-06"):
-                    is_idp = "IDP" in code_norm or "INTERDISCIPLINARY" in code_norm or subject_type == "IDP"
-                    if not is_idp and (subject_type in ("P", "LAB") or code_norm in ConstraintRules.LAB_SUBJECTS) and room_code in ConstraintRules.get_classroom_rooms():
+                    is_idp = subject_type == "IDP" or code_norm in ("22AM302", "22AM306") or "IDP" in code_norm or "INTERDISCIPLINARY" in code_norm
+                    is_lab = ConstraintRules.is_lab_subject(subject_code, subject_type)
+                    if not is_idp and is_lab and room_code in ConstraintRules.get_classroom_rooms():
                         report.room_type_clashes += 1
                         report.details.append(
                             ClashDetail(

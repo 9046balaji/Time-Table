@@ -228,9 +228,11 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         def is_self_directed_subject(sub_code: str, stype: str = "") -> bool:
             sc_u = sub_code.strip().upper()
             st_u = stype.strip().upper()
-            if st_u in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB"):
+            if st_u in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB", "OE", "CRT"):
                 return True
-            if sc_u in ("SL", "LIB", "COUNSELLING", "MINORS", "HONORS", "MINORS/HONORS", "CRT-FSD", "OE", "LIBRARY"):
+            if sc_u in ("22SL401", "22LB001", "22CN001", "22MH301", "22OE301", "SL", "LIB", "COUNSELLING", "MINORS", "HONORS", "MINORS/HONORS", "CRT-FSD", "OE", "LIBRARY"):
+                return True
+            if sc_u.startswith("22SL") or sc_u.startswith("22LB") or sc_u.startswith("22MH") or sc_u.startswith("22OE"):
                 return True
             if any(k in sc_u for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY", "COUNSELL")):
                 return True
@@ -239,14 +241,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         def is_pure_sl(sub_code: str, stype: str = "") -> bool:
             sc_u = sub_code.strip().upper()
             st_u = stype.strip().upper()
-            if sc_u in ("MINORS", "HONORS", "MINORS/HONORS", "LIBRARY", "COUNSELLING", "LIB", "COUNSELL", "CRT-FSD", "CRT", "OE"):
+            if sc_u in ("22MH301", "22LB001", "22CN001", "22OE301", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY", "COUNSELLING", "LIB", "COUNSELL", "CRT-FSD", "CRT", "OE"):
                 return False
             if st_u in ("MINORS", "HONORS", "LIBRARY", "COUNSELLING", "LIB", "CRT", "OE"):
                 return False
             if any(k in sc_u for k in ("CRT", "OE")):
                 return False
             return (
-                sc_u in ("SL", "SL/EL", "SL_EL", "SELF LEARNING", "SELF-LEARNING")
+                sc_u.startswith("22SL")
+                or sc_u in ("SL", "SL/EL", "SL_EL", "SELF LEARNING", "SELF-LEARNING")
                 or st_u in ("SL", "SL_EL", "SL/EL")
                 or any(k in sc_u for k in ("SL/EL", "SL_EL", "SELF LEARNING"))
             )

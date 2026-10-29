@@ -1,0 +1,763 @@
+{
+  "NB604": {
+    "code": "NB604",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (OOP, DS, AI), Prog. Tut.",
+    "aliases": [
+      "NB604",
+      "604"
+    ]
+  },
+  "NB605": {
+    "code": "NB605",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (OOP, DS, DBMS), Prog. Tut.",
+    "aliases": [
+      "NB605",
+      "605"
+    ]
+  },
+  "NB606": {
+    "code": "NB606",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (AI, ML, CN), Prog. Tut.",
+    "aliases": [
+      "NB606",
+      "606"
+    ]
+  },
+  "NB611": {
+    "code": "NB611",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 75,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG",
+      "T"
+    ],
+    "description": "2h Labs (Data Science, Cloud), Tut.",
+    "aliases": [
+      "NB611",
+      "611"
+    ]
+  },
+  "NB612": {
+    "code": "NB612",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 75,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG",
+      "T"
+    ],
+    "description": "2h Labs (Web Tech, Networks), Tut.",
+    "aliases": [
+      "NB612",
+      "612"
+    ]
+  },
+  "NB613": {
+    "code": "NB613",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 75,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (Data Engineering, Big Data)",
+    "aliases": [
+      "NB613",
+      "613"
+    ]
+  },
+  "NB615": {
+    "code": "NB615",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (Cloud, Cyber Security)",
+    "aliases": [
+      "NB615",
+      "615"
+    ]
+  },
+  "NB616": {
+    "code": "NB616",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (Web Technologies, OOP)",
+    "aliases": [
+      "NB616",
+      "616"
+    ]
+  },
+  "NB617": {
+    "code": "NB617",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (Big Data, Image Processing)",
+    "aliases": [
+      "NB617",
+      "617"
+    ]
+  },
+  "NB215": {
+    "code": "NB215",
+    "building": "HB",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (Systems Programming, OS)",
+    "aliases": [
+      "NB215",
+      "215"
+    ]
+  },
+  "NB216": {
+    "code": "NB216",
+    "building": "HB",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (Data Structures, Python)",
+    "aliases": [
+      "NB216",
+      "216"
+    ]
+  },
+  "NB217": {
+    "code": "NB217",
+    "building": "HB",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "2h Labs (Web Tech, Cyber Security)",
+    "aliases": [
+      "NB217",
+      "217"
+    ]
+  },
+  "LAB 1": {
+    "code": "LAB 1",
+    "building": "CL",
+    "floor": 2,
+    "capacity": 60,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "Central Library Computer Lab 1",
+    "aliases": [
+      "LAB 1",
+      "LAB-1",
+      "CL-LAB1"
+    ]
+  },
+  "LAB 2": {
+    "code": "LAB 2",
+    "building": "CL",
+    "floor": 2,
+    "capacity": 60,
+    "venue_type": "Lab",
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "description": "Central Library Computer Lab 2",
+    "aliases": [
+      "LAB 2",
+      "LAB-2",
+      "CL-LAB2"
+    ]
+  },
+  "AFTF-12": {
+    "code": "AFTF-12",
+    "building": "AF",
+    "floor": 3,
+    "capacity": 75,
+    "venue_type": "GPU",
+    "allowed_modalities": [
+      "P",
+      "P_GPU"
+    ],
+    "description": "2h/3h Labs: Deep Learning, GenAI",
+    "aliases": [
+      "AFTF12",
+      "AFTF-12"
+    ]
+  },
+  "AFTF-13": {
+    "code": "AFTF-13",
+    "building": "AF",
+    "floor": 3,
+    "capacity": 75,
+    "venue_type": "GPU",
+    "allowed_modalities": [
+      "P",
+      "P_GPU"
+    ],
+    "description": "2h/3h Labs: Deep Learning, Vision",
+    "aliases": [
+      "AFTF13",
+      "AFTF-13",
+      "AFTF-13 (U-BLOCK)"
+    ]
+  },
+  "AFTF-14": {
+    "code": "AFTF-14",
+    "building": "AF",
+    "floor": 3,
+    "capacity": 75,
+    "venue_type": "GPU",
+    "allowed_modalities": [
+      "P",
+      "P_GPU"
+    ],
+    "description": "2h/3h Labs: Computer Vision, MLOps",
+    "aliases": [
+      "AFTF14",
+      "AFTF-14"
+    ]
+  },
+  "AFTF-7E": {
+    "code": "AFTF-7E",
+    "building": "AF",
+    "floor": 3,
+    "capacity": 72,
+    "venue_type": "GPU",
+    "allowed_modalities": [
+      "P",
+      "P_GPU"
+    ],
+    "description": "High-density GPU Computing Lab",
+    "aliases": [
+      "AFTF7E",
+      "AFTF-7E",
+      "ATF07",
+      "ATF-07"
+    ]
+  },
+  "AFF-09": {
+    "code": "AFF-09",
+    "building": "AF",
+    "floor": 1,
+    "capacity": 75,
+    "venue_type": "Project",
+    "allowed_modalities": [
+      "P",
+      "PROJECT",
+      "IDP"
+    ],
+    "description": "2h/3h Labs: Capstone IDP, IoT",
+    "aliases": [
+      "AFF09",
+      "AFF-09",
+      "AFF-9",
+      "AFF9"
+    ]
+  },
+  "AFF-10": {
+    "code": "AFF-10",
+    "building": "AF",
+    "floor": 1,
+    "capacity": 75,
+    "venue_type": "Project",
+    "allowed_modalities": [
+      "P",
+      "PROJECT",
+      "QALR"
+    ],
+    "description": "2h/3h Labs: Capstone Projects, QALR",
+    "aliases": [
+      "AFF10",
+      "AFF-10"
+    ]
+  },
+  "NB607": {
+    "code": "NB607",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (Core AIML), Math Tut.",
+    "aliases": [
+      "NB607",
+      "607"
+    ]
+  },
+  "NB614": {
+    "code": "NB614",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (CS/DS Core), Math Tut.",
+    "aliases": [
+      "NB614",
+      "614"
+    ]
+  },
+  "NB618": {
+    "code": "NB618",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (AIML/CS Core), Math Tut.",
+    "aliases": [
+      "NB618",
+      "618"
+    ]
+  },
+  "NB514-A": {
+    "code": "NB514-A",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (Year 3/4 Core)",
+    "aliases": [
+      "NB514-A",
+      "514-A",
+      "514A"
+    ]
+  },
+  "NB514-B": {
+    "code": "NB514-B",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (Year 3/4 Core)",
+    "aliases": [
+      "NB514-B",
+      "514-B",
+      "514B"
+    ]
+  },
+  "NB518": {
+    "code": "NB518",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (Year 2/3 Core)",
+    "aliases": [
+      "NB518",
+      "518"
+    ]
+  },
+  "NB418": {
+    "code": "NB418",
+    "building": "NB",
+    "floor": 4,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (Electives, Placement)",
+    "aliases": [
+      "NB418",
+      "418"
+    ]
+  },
+  "NB218": {
+    "code": "NB218",
+    "building": "HB",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "1h Lectures (Year 2 Foundations)",
+    "aliases": [
+      "NB218",
+      "218"
+    ]
+  },
+  "501-A": {
+    "code": "501-A",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 501-A",
+    "aliases": [
+      "501-A",
+      "501A",
+      "NB501-A"
+    ]
+  },
+  "519-A": {
+    "code": "519-A",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 519-A",
+    "aliases": [
+      "519-A",
+      "519A",
+      "NB519-A"
+    ]
+  },
+  "619-A": {
+    "code": "619-A",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 619-A",
+    "aliases": [
+      "619-A",
+      "619A",
+      "NB619-A"
+    ]
+  },
+  "219": {
+    "code": "219",
+    "building": "HB",
+    "floor": 2,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 219",
+    "aliases": [
+      "219",
+      "NB219"
+    ]
+  },
+  "601": {
+    "code": "601",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 601",
+    "aliases": [
+      "601",
+      "NB601"
+    ]
+  },
+  "603": {
+    "code": "603",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 603",
+    "aliases": [
+      "603",
+      "NB603"
+    ]
+  },
+  "608": {
+    "code": "608",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 608",
+    "aliases": [
+      "608",
+      "NB608"
+    ]
+  },
+  "609": {
+    "code": "609",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 609",
+    "aliases": [
+      "609",
+      "NB609"
+    ]
+  },
+  "610": {
+    "code": "610",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 610",
+    "aliases": [
+      "610",
+      "NB610"
+    ]
+  },
+  "401": {
+    "code": "401",
+    "building": "NB",
+    "floor": 4,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 401",
+    "aliases": [
+      "401",
+      "NB401"
+    ]
+  },
+  "501": {
+    "code": "501",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 501",
+    "aliases": [
+      "501",
+      "NB501"
+    ]
+  },
+  "514": {
+    "code": "514",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "description": "Theory Classroom 514",
+    "aliases": [
+      "514",
+      "NB514"
+    ]
+  },
+  "NB402": {
+    "code": "NB402",
+    "building": "NB",
+    "floor": 4,
+    "capacity": 36,
+    "venue_type": "Small_Classroom",
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE"
+    ],
+    "description": "Small Cohorts (IoT, CSBS, Electives)",
+    "aliases": [
+      "NB402",
+      "402"
+    ]
+  },
+  "NB502": {
+    "code": "NB502",
+    "building": "NB",
+    "floor": 5,
+    "capacity": 36,
+    "venue_type": "Small_Classroom",
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE"
+    ],
+    "description": "Small Cohorts (CSBS, Data Science)",
+    "aliases": [
+      "NB502",
+      "502"
+    ]
+  },
+  "NB602": {
+    "code": "NB602",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 36,
+    "venue_type": "Small_Classroom",
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE"
+    ],
+    "description": "Small Cohorts (B.Sc, M.Sc, Elective)",
+    "aliases": [
+      "NB602",
+      "602"
+    ]
+  },
+  "NB619": {
+    "code": "NB619",
+    "building": "NB",
+    "floor": 6,
+    "capacity": 32,
+    "venue_type": "Small_Classroom",
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE"
+    ],
+    "description": "Research Cohorts (M.Tech, Special)",
+    "aliases": [
+      "NB619",
+      "619"
+    ]
+  },
+  "VIRTUAL_LIBRARY": {
+    "code": "VIRTUAL_LIBRARY",
+    "building": "CL",
+    "floor": 1,
+    "capacity": 100,
+    "venue_type": "Virtual",
+    "allowed_modalities": [
+      "LIB",
+      "LIBRARY"
+    ],
+    "description": "Virtual Departmental Library",
+    "aliases": [
+      "LIB",
+      "VIRTUAL_LIBRARY",
+      "LIBRARY"
+    ]
+  }
+}

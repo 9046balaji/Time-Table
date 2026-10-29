@@ -132,11 +132,11 @@ class CPSATSolver:
     Production-grade CP-SAT Timetable Constraint Optimizer.
     Enforces Hard Constraints HC-01 through HC-13 and optimizes slot compacting objectives.
     """
-
     SELF_DIRECTED_TYPES: FrozenSet[str] = frozenset({
         "LIBRARY", "LIB", "IIC", "SL_EL", "SL/EL", "SL", "EL", "OE", "SPECIAL",
         "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC", "M_H",
-        "NPTEL", "MOOC", "ONLINE", "NCC", "NSS"
+        "NPTEL", "MOOC", "ONLINE", "NCC", "NSS",
+        "22LB001", "22SL401", "22MH301", "22OE301", "22AM303"
     })
     
     VIRTUAL_LIB_ROOM: Dict[str, Any] = {
@@ -159,6 +159,8 @@ class CPSATSolver:
             return False
         if st in cls.SELF_DIRECTED_TYPES or sc in cls.SELF_DIRECTED_TYPES:
             return True
+        if sc.startswith("22SL") or sc.startswith("22LB") or sc.startswith("22MH") or sc.startswith("22OE"):
+            return True
         keywords = (
             "MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE",
             "NPTEL", "MOOC", "ONLINE", "NCC", "NSS"
@@ -173,6 +175,8 @@ class CPSATSolver:
         return (
             sc == "IDP"
             or sc.startswith("IDP(")
+            or sc.startswith("22AM302")
+            or sc.startswith("22AM306")
             or "IDP" in sc.split()
             or "INTERDISCIPLINARY" in sc
             or "INTER-DEPARTMENTAL" in sc
@@ -187,6 +191,7 @@ class CPSATSolver:
         nm = str(name or "").strip().upper()
         return (
             sc == "OE"
+            or sc.startswith("22OE")
             or sc.startswith("OE-")
             or sc.startswith("OE_")
             or sc.startswith("OE(")
@@ -205,11 +210,12 @@ class CPSATSolver:
         st = str(sub_type or "").strip().upper()
         nm = str(name or "").strip().upper()
         return (
-            sc in ("SL", "SL/EL", "SL_EL", "SL-EL")
+            sc.startswith("22SL")
+            or sc in ("SL", "SL/EL", "SL_EL", "SL-EL")
             or any(k in sc for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING", "LEARNING"))
             or any(k in st for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
-            or any(k in nm for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
-        )
+        )      or any(k in nm for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
+        
 
     @staticmethod
     def _has_faculty(ss: Dict[str, Any]) -> bool:
@@ -392,7 +398,12 @@ class CPSATSolver:
         # Check if Minors/Honors exists anywhere in this solve scope
         has_minors_scope = any(
             self.is_self_directed_subject(ss.get("subject_type"), ss.get("subject_code"))
-            and ("MINOR" in str(ss.get("subject_code", "")).upper() or "HONOR" in str(ss.get("subject_code", "")).upper())
+            and (
+                str(ss.get("subject_code", "")).upper().startswith("22MH")
+                or str(ss.get("subject_type", "")).upper() in ("MINORS", "HONORS", "M_H")
+                or "MINOR" in str(ss.get("subject_code", "")).upper()
+                or "HONOR" in str(ss.get("subject_code", "")).upper()
+            )
             for ss in section_subjects
         )
 

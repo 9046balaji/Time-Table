@@ -513,32 +513,79 @@ class SeedService:
                         slot_map[(d, p)] = int(ts.id)
 
 
-        # 9. Seed Subjects & Section Curriculum Mappings (from parsed V7)
+        # 9. Seed Subjects from Master Subject Catalog & Curriculum
         subject_map: Dict[str, int] = {}
+        
+        # Seed all 103 canonical curriculum courses first
+        seed_paths = [
+            "data/seed/master_subject_catalog.json",
+            "/app/data/seed/master_subject_catalog.json",
+            os.path.join(os.path.dirname(__file__), "../../../data/seed/master_subject_catalog.json"),
+        ]
+        cat_data = []
+        for sp in seed_paths:
+            if os.path.isfile(sp):
+                try:
+                    with open(sp, "r", encoding="utf-8") as f:
+                        cat_data = json.load(f)
+                    break
+                except Exception:
+                    pass
+
+        for c in cat_data:
+            c_code = (c.get("code") or "").strip()
+            if not c_code:
+                continue
+            sub_res = await db.execute(select(Subject).where(Subject.code == c_code))
+            existing_sub = sub_res.scalar_one_or_none()
+            if not existing_sub:
+                new_sub = Subject(
+                    dept_id=dept.id,
+                    code=c_code,
+                    full_name=c.get("full_name", c_code),
+                    lecture_hours=c.get("lecture_hours", 3),
+                    tutorial_hours=c.get("tutorial_hours", 0),
+                    lab_hours=c.get("lab_hours", 0),
+                    is_lab=c.get("is_lab", False),
+                    gpu_required=c.get("gpu_required", False),
+                    slot_type=c.get("slot_type", "L"),
+                    requires_consecutive=c.get("requires_consecutive", 1),
+                )
+                db.add(new_sub)
+                await db.flush()
+                subject_map[c_code] = int(new_sub.id)
+            else:
+                subject_map[c_code] = int(existing_sub.id)
+
+        # Map any remaining raw slots to canonical subject ID
         for slot in parsed_result.raw_entries:
             code = (slot.subject_code or "UNKNOWN").strip()
             if not code or code in subject_map:
                 continue
+            norm_code = SUBJECT_TITLE_TO_CODE.get(code, code)
+            if norm_code in subject_map:
+                subject_map[code] = subject_map[norm_code]
+                continue
             stype = slot.subject_type or "L"
-            fname = SUBJECT_TITLE_TO_CODE.get(code, code)
             is_lab = (stype in ("P", "LAB")) or "LAB" in code or "(P)" in code
             gpu = "AFTF" in (slot.room or "")
             sub = Subject(
                 dept_id=dept.id,
                 code=code,
-                full_name=fname,
+                full_name=norm_code,
                 lecture_hours=2 if not is_lab and stype == "L" else 0,
                 tutorial_hours=2 if not is_lab and stype == "T" else 0,
                 lab_hours=2 if is_lab else 0,
                 is_lab=is_lab,
                 gpu_required=gpu,
                 slot_type=stype,
-                requires_consecutive=2 if is_lab else 1
+                requires_consecutive=2 if is_lab else 1,
             )
             db.add(sub)
-            await db.commit()
-            await db.refresh(sub)
+            await db.flush()
             subject_map[code] = int(sub.id)
+
+        await db.commit()
 
         # Seed SectionSubject mappings per section
         for sname, sec_slots in parsed_result.sections.items():
