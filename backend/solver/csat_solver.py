@@ -527,6 +527,7 @@ class CPSATSolver:
                     if key and key in sub_alias_to_id:
                         resolved_subids.update(sub_alias_to_id[key])
                 base_target_code = self.get_base_subject_code(sub_code)
+                item_type = str(item.get("entry_type") or item.get("subject_type") or ("P" if "(P)" in sub_code else ("T" if "(T)" in sub_code else "L"))).upper()
                 for ss_list in sec_subjs_by_sec.values():
                     for ss in ss_list:
                         ss_c = str(ss.get("subject_code", "")).strip().upper()
@@ -536,7 +537,10 @@ class CPSATSolver:
                         if (sub_code and sub_code == ss_c) or (sub_name and sub_name == ss_n) or (sub_id_raw and sub_id_raw == ss_id):
                             resolved_subids.add(ss.get("subject_id") or ss.get("id"))
                         elif base_target_code and ss_base and base_target_code == ss_base:
-                            resolved_subids.add(ss.get("subject_id") or ss.get("id"))
+                            ss_type = str(ss.get("subject_type") or ("P" if "(P)" in ss_c else ("T" if "(T)" in ss_c else "L"))).upper()
+                            # Guard: Prevent cross-modality contamination (e.g., lecture lock attaching to lab)
+                            if (item_type in ("P", "LAB") and ss_type in ("P", "LAB")) or (item_type == "T" and ss_type == "T") or (item_type not in ("P", "LAB", "T") and ss_type not in ("P", "LAB", "T")):
+                                resolved_subids.add(ss.get("subject_id") or ss.get("id"))
 
                 for rsid in resolved_sids:
                     for rsubid in resolved_subids:
@@ -610,9 +614,9 @@ class CPSATSolver:
                     if compat_pool:
                         room_pool = compat_pool
 
-                # Designated room for combined groups (HC-13)
+                # Designated room for combined groups (HC-13) - applies to theory/tutorials, not computer labs
                 designated_grp_room = combined_group_rooms.get((s_id, sub_id))
-                if designated_grp_room:
+                if designated_grp_room and not is_lab:
                     designated_pool = [
                         r for r in room_pool
                         if str(r.get("code", "")).upper() == designated_grp_room.upper()
@@ -621,9 +625,10 @@ class CPSATSolver:
                     if designated_pool:
                         room_pool = designated_pool
 
-
                 # Extract faculty assignments for this subject
-                ss_facs: Set[str] = set()
+                # Distinguish Lead Faculty (primary instructor, hard non-overlap)
+                # from Teaching Assistants / co-faculty (secondary support, non-blocking)
+                lead_fac: Optional[str] = None
                 raw_fname = (
                     ss.get("faculty_name")
                     or ss.get("faculty")
@@ -633,20 +638,37 @@ class CPSATSolver:
                 if raw_fname and str(raw_fname).strip():
                     rf_u = str(raw_fname).strip().upper()
                     if rf_u not in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", "--", ""):
-                        ss_facs.add(str(raw_fname).strip())
+                        lead_fac = str(raw_fname).strip()
+
+                ta_facs: Set[str] = set()
                 for co in (ss.get("co_faculty") or []):
                     if co and str(co).strip():
-                        ss_facs.add(str(co).strip())
+                        co_u = str(co).strip().upper()
+                        if co_u not in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", "--", ""):
+                            if not lead_fac:
+                                lead_fac = str(co).strip()
+                            elif str(co).strip() != lead_fac:
+                                ta_facs.add(str(co).strip())
+
                 for co in (ss.get("facultyNames") or []):
                     if co and str(co).strip():
-                        ss_facs.add(str(co).strip())
-                if not ss_facs and not is_self_directed:
+                        co_u = str(co).strip().upper()
+                        if co_u not in ("NONE", "NULL", "UNASSIGNED", "TBD", "NA", "NOTASSIGNED", "--", ""):
+                            if not lead_fac:
+                                lead_fac = str(co).strip()
+                            elif str(co).strip() != lead_fac:
+                                ta_facs.add(str(co).strip())
+
+                if not lead_fac and not is_self_directed:
                     base_sub_code = self.get_base_subject_code(sub_code)
                     for f_name, codes in faculty_subject_map.items():
                         codes_set = set(codes)
                         codes_base_set = {self.get_base_subject_code(c) for c in codes}
                         if sub_code in codes_set or base_sub_code in codes_base_set:
-                            ss_facs.add(f_name)
+                            lead_fac = f_name
+                            break
+
+                ss_facs: Set[str] = {lead_fac} if lead_fac else set()
 
                 for t in usable_slots:
                     t_id = t["id"]
@@ -799,32 +821,24 @@ class CPSATSolver:
                             # Multi-Period Span Calculation (Labs & IDP span >= 2 continuous periods)
                             c_slots_needed = 2 if is_idp else min(3, max(1, int(getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or (2 if is_lab else 1))))
 
-                            # Check whether room is blocked at the starting slot OR any subsequent span slot
+                            # Check whether room is blocked at this slot
                             is_r_blocked = False
+                            chk_day_p = f"{t_day}_{t_p}".upper()
                             if norm_blocked_rooms:
-                                for p_off in range(c_slots_needed):
-                                    p_chk = t_p + p_off
-                                    if p_chk > 8:
-                                        is_r_blocked = True
-                                        break
-                                    chk_day_p = f"{t_day}_{p_chk}".upper()
-                                    if (
-                                        (r_u, chk_day_p) in norm_blocked_rooms
-                                        or (r_code_u, chk_day_p) in norm_blocked_rooms
-                                        or (ConstraintRules.normalize_string(r_code_u), chk_day_p) in norm_blocked_rooms
-                                        or (p_off == 0 and (
-                                            (r_u, t_u) in norm_blocked_rooms
-                                            or (r_code_u, t_u) in norm_blocked_rooms
-                                            or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
-                                        ))
-                                    ):
-                                        is_r_blocked = True
-                                        break
+                                if (
+                                    (r_u, chk_day_p) in norm_blocked_rooms
+                                    or (r_code_u, chk_day_p) in norm_blocked_rooms
+                                    or (ConstraintRules.normalize_string(r_code_u), chk_day_p) in norm_blocked_rooms
+                                    or (r_u, t_u) in norm_blocked_rooms
+                                    or (r_code_u, t_u) in norm_blocked_rooms
+                                    or (ConstraintRules.normalize_string(r_code_u), t_u) in norm_blocked_rooms
+                                ):
+                                    is_r_blocked = True
 
                             if not is_self_directed and is_r_blocked:
                                 continue
 
-                            # Check whether faculty is blocked at the starting slot OR any subsequent span slot
+                            # Check whether faculty is blocked at this slot
                             fac_blocked = False
                             if not is_self_directed and norm_blocked_facs and ss_facs:
                                 for f_cand in ss_facs:
@@ -839,25 +853,15 @@ class CPSATSolver:
                                     fc_norm = ConstraintRules.normalize_string(fc_str)
                                     fc_canon = re.sub(r'[^A-Z0-9]', '', fc_str)
 
-                                    for p_off in range(c_slots_needed):
-                                        p_chk = t_p + p_off
-                                        if p_chk > 8:
-                                            fac_blocked = True
-                                            break
-                                        chk_day_p = f"{t_day}_{p_chk}".upper()
-                                        if (
-                                            (fc_str, chk_day_p) in norm_blocked_facs
-                                            or (fc_norm, chk_day_p) in norm_blocked_facs
-                                            or (fc_canon, chk_day_p) in norm_blocked_facs
-                                            or (p_off == 0 and (
-                                                (fc_str, t_u) in norm_blocked_facs
-                                                or (fc_norm, t_u) in norm_blocked_facs
-                                                or (fc_canon, t_u) in norm_blocked_facs
-                                            ))
-                                        ):
-                                            fac_blocked = True
-                                            break
-                                    if fac_blocked:
+                                    if (
+                                        (fc_str, chk_day_p) in norm_blocked_facs
+                                        or (fc_norm, chk_day_p) in norm_blocked_facs
+                                        or (fc_canon, chk_day_p) in norm_blocked_facs
+                                        or (fc_str, t_u) in norm_blocked_facs
+                                        or (fc_norm, t_u) in norm_blocked_facs
+                                        or (fc_canon, t_u) in norm_blocked_facs
+                                    ):
+                                        fac_blocked = True
                                         break
 
                             if fac_blocked:
@@ -1224,19 +1228,12 @@ class CPSATSolver:
                 if all_sub_vars:
                     if (s_id, sub_id) in locked_by_sec_sub:
                         model.add(sum(all_sub_vars) == len(all_sub_vars))
-                    elif len(all_sub_vars) >= needed:
-                        if allow_soft_quota_slack and not is_lab and not is_idp:
-                            actual_count = model.new_int_var(0, needed, f"cnt_{s_id}_{sub_id}")
-                            model.add(actual_count == sum(all_sub_vars))
-                            slack = model.new_int_var(0, needed, f"slack_{s_id}_{sub_id}")
-                            model.add(slack == needed - actual_count)
-                            obj_terms.append(slack * 500)
-                        else:
-                            model.add(sum(all_sub_vars) == needed)
+                    elif len(all_sub_vars) >= needed and not allow_soft_quota_slack:
+                        model.add(sum(all_sub_vars) == needed)
                     else:
-                        # Fallback: if available candidates are fewer than needed due to blocking,
-                        # schedule as many as possible without forcing impossible slot-overlaps
-                        actual_count = model.new_int_var(0, len(all_sub_vars), f"cnt_{s_id}_{sub_id}")
+                        # Fallback / Slack: if available candidates are fewer than needed or soft slack allowed
+                        max_cnt = min(needed, len(all_sub_vars))
+                        actual_count = model.new_int_var(0, max_cnt, f"cnt_{s_id}_{sub_id}")
                         model.add(actual_count == sum(all_sub_vars))
                         missing_slots = model.new_int_var(0, needed, f"miss_{s_id}_{sub_id}")
                         model.add(missing_slots == needed - actual_count)
@@ -1276,7 +1273,7 @@ class CPSATSolver:
                                         lab_starts_by_sec_period[(s_id, p1)].append(start_var)
 
                         if session_start_vars:
-                            if len(session_start_vars) >= num_sessions:
+                            if len(session_start_vars) >= num_sessions and not allow_soft_quota_slack:
                                 model.add(sum(session_start_vars) == num_sessions)
                             else:
                                 logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for %s (%s): has %d, needs %d! Adding soft slack.", sub_id, sub_code, len(session_start_vars), num_sessions)
@@ -2071,29 +2068,30 @@ class CPSATSolver:
 
         def _get_year(s: Dict[str, Any]) -> int:
             name = str(s.get("name") or s.get("id") or "").upper()
+            if any(k in name for k in ("MSC", "MTECH", "M.SC", "M.TECH", "POSTGRADUATE")) or s.get("year_level") == 5:
+                return 5
             if "IV " in name or "YEAR-4" in name or "4TH" in name or s.get("year_level") == 4:
                 return 4
             if "III " in name or "YEAR-3" in name or "3RD" in name or s.get("year_level") == 3:
                 return 3
-            if s.get("year_level") == 1:
+            if s.get("year_level") == 1 or any(name.startswith(p) for p in ("I ", "I-", "I_")):
                 return 1
             return 2
 
-        cohorts: Dict[int, List[Dict[str, Any]]] = {1: [], 2: [], 3: [], 4: []}
+        cohorts: Dict[int, List[Dict[str, Any]]] = {1: [], 2: [], 3: [], 4: [], 5: []}
         for sec in sections:
             s_id = sec.get("id")
             s_id_str = str(sec.get("name") or s_id).upper()
             if sec.get("is_internship_semester") or (
                 len([ss for ss in section_subjects if ss.get("section_id") == s_id]) == 0
-                and ("MTECH" in s_id_str or "INTERN" in s_id_str)
+                and ("INTERN" in s_id_str)
             ):
                 continue
             cohorts[_get_year(sec)].append(sec)
 
-        # FIX #1 (P0 CRITICAL): Schedule Year 2 first — it's the largest group (12+ II AIML sections)
-        # sharing faculty with Year 3. Scheduling it last caused total slot saturation for all II AIML.
-        # New order: Yr2 -> Yr3 -> Yr4 -> Yr1 (most constrained first)
-        active_years = [yr for yr in [2, 3, 4, 1] if cohorts[yr]]
+        # FIX #1 (P0 CRITICAL): Partition and schedule stages in constraint order:
+        # Yr2 (Sophomores - 19 sections, 12 AIML sharing massive faculty) -> Yr3 (Juniors - 45h peak labs) -> Yr4 (Seniors - morning SL/EL locks) -> Yr1 (NB602 anchor) -> Yr5 (Postgraduates)
+        active_years = [yr for yr in [2, 3, 4, 1, 5] if cohorts[yr]]
         cohort_stages: List[List[Dict[str, Any]]] = []
         target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
 
@@ -2116,14 +2114,9 @@ class CPSATSolver:
                 if s_name and s_id and s_id in sec_subjs_map:
                     sec_subjs_map[s_name].update(sec_subjs_map[s_id])
 
-            # Cohort Hierarchy: Schedule Year 4 first, then Year 3, then Year 1, then Year 2!
-            # Year 4 is the most constrained by HC-10 (P1-P2 MON-SAT blocked for Self-Learning)
-            # and HC-09 (Wed/Thu P7-P8 blocked for Minors/Honors), giving it tight temporal windows (~28 open slots for 33 classes).
-            # Year 3 is the most constrained spatially/computationally by lab requirements (6 practical lab blocks per section,
-            # demanding 12 lab hours in specialized computer labs).
-            # Year 1 has only 1 normal section (I BS(DS)) requiring its anchor room NB602 cleanly.
-            # Year 2 has 19 sections: we prioritize non-AIML sections (BS, CS, CSBS, DS, IOT) before the massive AIML cohort.
-            for yr in [4, 3, 1, 2]:
+            # Cohort Hierarchy: Schedule Year 2 first (largest cohort with 19 sections sharing faculty),
+            # then Year 3 (13 sections), then Year 4 (8 senior sections), then Year 1 (I BS(DS)), then Postgraduate (Yr 5).
+            for yr in [2, 3, 4, 1, 5]:
                 yr_secs = cohorts[yr]
                 if not yr_secs:
                     continue
@@ -2138,48 +2131,10 @@ class CPSATSolver:
                     )
                 )
 
-                # Group small sister section pairs (<= 2 sections, e.g. CS-A & CS-B, DS-A & DS-B, CSBS & IOT)
-                # together into one stage so that shared faculty can be coordinated seamlessly by CP-SAT.
-                # Sections in large cohorts (e.g. AIML A-L) or solo branches remain 1-section stages.
-                visited_names = set()
-                yr_grouped: List[List[Dict[str, Any]]] = []
-                for s in sorted_yr_secs:
-                    s_name = str(s.get("name") or s.get("id") or "").strip().upper()
-                    if s_name in visited_names:
-                        continue
-
-                    # Check for coupled inter-branch pairs that share core faculty (e.g. CSBS and IOT)
-                    if any(b in s_name for b in ("CSBS", "IOT")):
-                        partner_branch = "IOT" if "CSBS" in s_name else "CSBS"
-                        partner_sec = next(
-                            (s2 for s2 in yr_secs
-                             if partner_branch in str(s2.get("name") or s2.get("id") or "").strip().upper()
-                             and str(s2.get("name") or s2.get("id") or "").strip().upper() not in visited_names),
-                            None
-                        )
-                        if partner_sec:
-                            yr_grouped.append([s, partner_sec])
-                            visited_names.add(s_name)
-                            visited_names.add(str(partner_sec.get("name") or partner_sec.get("id") or "").strip().upper())
-                            continue
-
-                    m = re.match(r'^(I{1,3}|IV)\s+([A-Z]+)[-_]([A-Z])$', s_name)
-                    if m:
-                        yr_part, branch_part, letter = m.groups()
-                        sisters = []
-                        for s2 in yr_secs:
-                            s2_name = str(s2.get("name") or s2.get("id") or "").strip().upper()
-                            m2 = re.match(r'^(I{1,3}|IV)\s+([A-Z]+)[-_]([A-Z])$', s2_name)
-                            if m2 and m2.group(1) == yr_part and m2.group(2) == branch_part:
-                                sisters.append(s2)
-                        if len(sisters) <= 2:
-                            yr_grouped.append(sisters)
-                            for sis in sisters:
-                                visited_names.add(str(sis.get("name") or sis.get("id") or "").strip().upper())
-                            continue
-                    yr_grouped.append([s])
-                    visited_names.add(s_name)
-
+                # Schedule each section as a focused 1-section sequential stage.
+                # Cross-section exclusivity is guaranteed via occupied_room_slots and occupied_faculty_slots.
+                # Combined cohort bundling (HC-13) is synchronized via combined_locked_by_sec.
+                yr_grouped: List[List[Dict[str, Any]]] = [[s] for s in sorted_yr_secs]
                 for stg in yr_grouped:
                     cohort_stages.append(stg)
 
@@ -2440,8 +2395,14 @@ class CPSATSolver:
                             e_room = str(e.get("room") or e.get("room_id") or e.get("room_code") or "").strip().upper()
                             grp_room = str(grp.get("room_id") or "").strip().upper()
 
-                            # If the combined group designates a specific room, e must match that room
-                            if grp_room and e_room and grp_room != e_room and grp_room.replace("-", "") != e_room.replace("-", ""):
+                            is_lab_entry = (
+                                str(e.get("entry_type") or e.get("type") or "").upper() in ("P", "LAB")
+                                or int(e.get("span_periods") or e.get("spanPeriods") or 1) >= 2
+                            )
+
+                            # If the combined group designates a specific room, e must match that room for theory/tutorials.
+                            # Practical labs take place in computer/hardware labs, so exempt them from classroom equality!
+                            if not is_lab_entry and grp_room and e_room and grp_room != e_room and grp_room.replace("-", "") != e_room.replace("-", ""):
                                 continue
 
                             # Exact base subject code matching (NEVER use 'k in e_code' which falsely matches 'DS' in 'SFCDS')
@@ -2467,6 +2428,7 @@ class CPSATSolver:
                                         "day": e.get("day"),
                                         "period": e.get("period"),
                                         "faculty_ids": e.get("faculty_ids") or e.get("faculty") or [],
+                                        "entry_type": e.get("entry_type") or e.get("type") or ("P" if is_lab_entry else "L"),
                                     }
                                     combined_locked_by_sec[partner_u].append(lock_entry)
                                     logger.info(

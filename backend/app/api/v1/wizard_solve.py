@@ -3,7 +3,7 @@ import asyncio
 import logging
 from fastapi import APIRouter, HTTPException, status
 from collections import defaultdict
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple, Set
 
 logger = logging.getLogger(__name__)
 try:
@@ -191,14 +191,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
         # Fetch active faculty names and caps for pool
         fac_q = await db_session.execute(
-            select(Faculty.name, Faculty.max_hours_per_week, Faculty.designation, Faculty.cadre)
+            select(Faculty.id, Faculty.name, Faculty.max_hours_per_week, Faculty.designation, Faculty.cadre)
             .where(Faculty.name.isnot(None))
             .order_by(Faculty.name)
         )
         fac_caps: Dict[str, int] = {}
-        for fn, max_h, desig, cadre in fac_q.all():
+        fac_id_to_name: Dict[int, str] = {}
+        for fid, fn, max_h, desig, cadre in fac_q.all():
             fn_clean = str(fn).strip()
             if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
+                fac_id_to_name[fid] = fn_clean
                 clean_u = fn_clean.upper()
                 if any(clean_u.startswith(p) for p in ("I ", "II ", "III ", "IV ")) or any(k in clean_u for k in ("AIML-", "CS-", "DS-", "CSBS", "IOT")):
                     continue
@@ -286,49 +288,55 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 return fallback_fac_pool[idx]
             return f"Faculty ({sec_n} - {subj_c})"
 
-        # Track cumulative allocated hours to prevent faculty over-allocation beyond individual caps
+        # Lead faculty cache per (section_name, clean_subject_code).
+        # Ensures that ONE AND ONLY ONE lead faculty is assigned across lectures, tutorials,
+        # and labs for any course within a section. Multiple faculty will NEVER be assigned
+        # to teach the same subject to the same section.
+        section_subject_lead: Dict[Tuple[str, str], str] = {}
         allocated_faculty_hours: Dict[str, int] = defaultdict(int)
 
         def get_balanced_faculty(base_fac: Optional[str], sec_n: str, subj_c: str, role_sfx: str, slots: int) -> str:
             clean_c = subj_c.split("(")[0].strip().upper()
+            sec_clean = sec_n.strip().upper()
+            cache_key = (sec_clean, clean_c)
 
             # Discard corrupted section names mistakenly stored as faculty
             if is_pseudo_or_section_faculty(base_fac):
                 base_fac = None
 
-            # If explicit base faculty is provided and within their individual cap, keep them
-            if base_fac:
-                cap = get_faculty_cap(base_fac)
-                if allocated_faculty_hours[base_fac] + slots <= cap:
-                    allocated_faculty_hours[base_fac] += slots
-                    return base_fac
+            # 1. If this section and subject already has a locked lead faculty, ALWAYS return them
+            if cache_key in section_subject_lead:
+                lead = section_subject_lead[cache_key]
+                allocated_faculty_hours[lead] += slots
+                return lead
 
-            # Look for a subject-qualified candidate within their cap, preferring least loaded
+            # 2. If explicit base faculty is provided in DB/request, ALWAYS use them as the lead
+            # NEVER replace or eject a designated teacher with an 'available' candidate!
+            if base_fac and base_fac.strip():
+                fac_name = base_fac.strip()
+                section_subject_lead[cache_key] = fac_name
+                allocated_faculty_hours[fac_name] += slots
+                return fac_name
+
+            # 3. Only if no faculty was assigned in DB/request, resolve a qualified instructor
             cands = [c for c in known_sub_fac_map.get(clean_c, []) if not is_pseudo_or_section_faculty(c)]
-            cands_within_cap = [c for c in cands if allocated_faculty_hours[c] + slots <= get_faculty_cap(c)]
-            if cands_within_cap:
-                cands_within_cap.sort(key=lambda x: (allocated_faculty_hours[x], x))
-                chosen = cands_within_cap[0]
+            if cands:
+                cands.sort(key=lambda x: (allocated_faculty_hours[x], x))
+                chosen = cands[0]
+                section_subject_lead[cache_key] = chosen
                 allocated_faculty_hours[chosen] += slots
                 return chosen
 
-            # Look for a department pool candidate within capacity, preferring least loaded
-            pool_within_cap = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c) and allocated_faculty_hours[c] + slots <= get_faculty_cap(c)]
-            if pool_within_cap:
-                pool_within_cap.sort(key=lambda x: (allocated_faculty_hours[x], x))
-                chosen = pool_within_cap[0]
-                allocated_faculty_hours[chosen] += slots
-                return chosen
-
-            # Fallback: Pick candidate from pool with lowest total hours overall
             valid_pool = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c)]
             if valid_pool:
                 valid_pool.sort(key=lambda x: (allocated_faculty_hours[x], x))
                 chosen = valid_pool[0]
+                section_subject_lead[cache_key] = chosen
                 allocated_faculty_hours[chosen] += slots
                 return chosen
 
-            fac = base_fac or resolve_real_faculty(sec_n, subj_c, role_sfx)
+            fac = resolve_real_faculty(sec_n, subj_c, role_sfx)
+            section_subject_lead[cache_key] = fac
             allocated_faculty_hours[fac] += slots
             return fac
 
@@ -399,13 +407,19 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     p_needed = ss_row.lab_slots_needed
                     raw_p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else (ss_row.lecture_faculty.name if ss_row.lecture_faculty else None)
                     p_fac = get_balanced_faculty(raw_p_fac, s_name, sub_code, "P", p_needed)
+                    co_facs = []
+                    if ss_row.lab_co_faculty_ids and isinstance(ss_row.lab_co_faculty_ids, list):
+                        for cid in ss_row.lab_co_faculty_ids:
+                            cname = fac_id_to_name.get(cid)
+                            if cname and not is_pseudo_or_section_faculty(cname) and cname != p_fac:
+                                co_facs.append(cname)
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": f"{sub_code}(P)",
                         "subject_type": "P",
                         "slots_needed": p_needed,
                         "faculty_name": p_fac,
                         "continuous_slots": min(2, ss_row.lab_consecutive_override or 2),
-                        "co_faculty": []
+                        "co_faculty": co_facs
                     })
                 elif (ss_row.lab_slots_needed or 0) > 0 and is_idp and (ss_row.lecture_slots_needed or 0) == 0:
                     # IDP recorded as lab-only (e.g., III IOT) - add exactly one 2-hour IDP block
@@ -456,12 +470,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
             # B. Check total demanded hours against institutional year quota (HC-12)
             y_lvl = getattr(sec_match, "year_level", 2) or 2
-            sec_quota = 36 if y_lvl == 2 else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 45))
+            # Yr 2 quota allows up to 43 available slots to preserve accredited syllabus (CC, SFCDS, tutorials)
+            sec_quota = 43 if y_lvl == 2 else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 45))
             is_fourth_sec = (y_lvl == 4) or any(sec.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.upper()
             assign_needed_map = {}
             for idx_a, assign in enumerate(clean_assigns):
                 is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
-                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
+                is_cc = any(k in assign.subject_code.upper() for k in ("CC", "COMPETITIVE CODING"))
+                default_hours = 4 if is_cc else (2 if assign.subject_type == "P" else 3)
+                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", default_hours)
                 assign_needed_map[idx_a] = needed_slots
 
             if is_fourth_sec:
@@ -561,9 +578,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 clean_c_items.append(dict(it))
 
             # B. Check total demanded hours against institutional year quota (HC-12)
-            # Yr 2: 36 slots/wk; Yr 3: 45 slots/wk; Yr 4: 39 slots/wk; Yr 1: 36 slots/wk
+            # Yr 2: up to 43 slots/wk (respecting accredited contact hours); Yr 3: 45 slots/wk; Yr 4: 39 slots/wk; Yr 1: 36 slots/wk
             y_lvl = getattr(sec_match, "year_level", 2) or 2
-            sec_quota = 36 if y_lvl in (1, 2) else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 36))
+            sec_quota = 43 if y_lvl == 2 else (45 if y_lvl == 3 else (39 if y_lvl == 4 else 36))
             is_fourth_sec = (y_lvl == 4) or any(sec.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.upper()
 
             if is_fourth_sec:
@@ -702,8 +719,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip()]
                 is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
-                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3)
-                c_slots = 2 if is_idp else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
+                is_cc = any(k in assign.subject_code.upper() for k in ("CC", "COMPETITIVE CODING"))
+                default_hours = 4 if is_cc else (2 if assign.subject_type == "P" else 3)
+                needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", default_hours)
+                c_slots = 2 if (is_idp or is_cc) else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
                 fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
 
                 section_subjects.append({
@@ -838,7 +857,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             elif any(sec_str.startswith(p) for p in ("I ", "I-", "I_")) or sec_str.startswith("1"):
                 target_quota = min(36, sec_total) if sec_total > 0 else 35
             elif any(sec_str.startswith(p) for p in ("II ", "II-", "II_")) or " II" in sec_str:
-                target_quota = 36
+                # Dynamic Year 2 Quota: Respect natural accredited syllabus up to max 43 available weekly slots
+                # (Leaves Wed P5 counselling and Wed/Thu P7-P8 minors intact)
+                target_quota = min(43, max(36, sec_total))
             else:
                 target_quota = 45  # Default 3rd Year: 45 slots/week
 

@@ -1,5 +1,5 @@
 import re
-from typing import Tuple, Dict, Optional, Set, List
+from typing import Tuple, Dict, Optional, Set, List, Any, Callable
 
 
 # Full-title → short-code bridge (50+ subject variants from VFSTR ACSE)
@@ -37,6 +37,7 @@ SUBJECT_TITLE_TO_CODE: Dict[str, str] = {
     "CRYPTOGRAPHY & NETWORK SECURITY": "CNS",
     "INTERNET OF THINGS": "IOT",
     "TECHNICAL MANAGEMENT": "TM",
+    "TEXT MINING": "TM",
     # Special / common
     "MACHINE LEARNING": "ML",
     "NATURAL LANGUAGE PROCESSING": "NLP",
@@ -50,27 +51,174 @@ SUBJECT_TITLE_TO_CODE: Dict[str, str] = {
     "INNOVATION AND INCUBATION": "IIC",
     "SELF LEARNING": "SL_EL",
     "SL/EL/IL": "SL_EL",
+    # Additional ACSE Academic Courses & Electives
+    "OPTIMIZATION TECHNIQUES": "OT",
+    "FOUNDATIONS OF DATA SCIENCE": "DSF",
+    "FOUNDATIONS OF DATA SCIENCE AND EXPLORATORY DATA ANALYSIS": "DSF",
+    "EXPLORATORY DATA ANALYSIS": "DSF",
+    "WEB AND DATABASE SECURITY": "WDS",
+    "ETHICS IN COMPUTING": "ECCS",
+    "ETHICS IN COMPUTING AND CYBER SECURITY": "ECCS",
+    "INTRUSION DETECTION": "ID&PS",
+    "INTRUSION DETECTION AND PREVANTATION SYSTEMS": "ID&PS",
+    "INTRUSION DETECTION AND PREVENTION SYSTEMS": "ID&PS",
+    "AI INTEGRATED EMBEDDED SYSTEMS": "AI & IES",
+    "AI INTEGRTED EMBEDDED SYSTEMS": "AI & IES",
+    "CLOUD COMPUTING & ANALYTICS": "CCA",
+    "CLOUD COMPUTING AND ANALYTICS": "CCA",
+    "DIGITAL LOGIC & COMPUTER ORGANIZATION": "DLOC",
+    "DIGITAL LOGIC AND COMPUTER ORGANIZATION": "DLOC",
+    "MICROPROCESSORS AND MICROCONTROLLERS": "MPMC",
+    "MATHEMATICAL FOUNDATIONS OF COMPUTER SCIENCE": "MFCS",
+    "MATHEMATICAL FOUNDATIONS FOR CYBER SECURITY": "MFCS",
+    "MATHEMATICAL FOUNDATIONS OF CYBER SECURITY": "MFCS",
+    "KNOWLEDGE REPRESENTATION AND REASONING": "KRR",
+    "INTER DEPARTMENTAL PROJECT": "IDP",
+    "INTER DEPARTMENTAL PROJECT WITH AGENTIC TOOLS": "IDP",
+    "INTRODUCTION TO INNOVATION, IP MANAGEMENT AND ENTREPRENEURSHIP": "IIMP",
+    "INTRODUCTION TO INNOVATION, IP MANAGEMENT AND ENTREPRENEURSHIP (DEPARTMENT ELECTIVE)": "IIMP",
+    "DATA MINING AND ANALYTICS": "DMA",
+    "DATA MINING & ANALYTICS": "DMA",
+    "POST QUANTUM CRYPTOGRAPHY": "PQC",
+    "CODING COMPETENCY": "CC",
+    "CODING COMPETENCY(CRT)": "CC",
+    "CODING COMPETENCY (CRT)": "CC",
+    "IOT ARCHITECTURE & PROTOCOLS": "IOT A & P",
+    "IOT ARCHITECTURE AND PROTOCOLS": "IOT A & P",
+    "APPLIED TIME SERIES ANALYSIS AND FORECASTING": "TSAF",
+    "APPLIED TIME SERIES ANALYSIS AND FORECASTING (DE)": "TSAF",
 }
+
+
+def tokenize_name(name: Optional[str]) -> List[str]:
+    """
+    Splits a faculty name into lowercase alphanumeric word tokens,
+    stripping honorifics, legend prefixes, and punctuation.
+    """
+    if not name:
+        return []
+    s = name.strip()
+    s = re.sub(r'[\r\n].*', '', s).strip()
+    s = s.rstrip('.').rstrip(':').rstrip(',').strip()
+    s = re.sub(r'^\([A-Z&]+\)\s*:', '', s).strip()
+    s = re.sub(r'^(dr\.|dr|prof\.|prof|mr\.|mr|ms\.|ms|mrs\.|mrs)\s*', '', s, flags=re.IGNORECASE)
+    s = re.sub(r'[^a-zA-Z\s]', ' ', s)
+    return [t.lower() for t in s.split() if t.strip()]
 
 
 def canonical_faculty_key(raw: Optional[str]) -> str:
     """
     Produces a normalized alphanumeric string for unambiguous faculty identity resolution.
-    Strips honorifics (Dr, Prof, Mr, Ms, Mrs), removes punctuation, and collapses whitespace.
+    Strips multiline artifacts, trailing punctuation, honorifics (Dr, Prof, Mr, Ms, Mrs),
+    and non-alphanumeric characters, converting to lowercase.
     """
     if not raw:
         return ""
-    s = raw.strip()
-    s = re.sub(r'^(dr\.|dr|prof\.|prof|mr\.|mr|ms\.|ms|mrs\.|mrs)\s*', '', s, flags=re.IGNORECASE)
-    s = re.sub(r'[^a-zA-Z0-9]', '', s).lower()
-    return s
+    tokens = tokenize_name(raw)
+    return "".join(tokens)
+
+
+def match_faculty_algorithmically(
+    raw_name: str,
+    faculty_list: List[Any],
+    get_name: Optional[Callable[[Any], str]] = None
+) -> Tuple[Optional[Any], float, str]:
+    """
+    Pure algorithmic, non-hardcoded resolution of raw faculty strings against candidate records.
+    Enforces strict mathematical uniqueness: ANY non-exact match is immediately rejected
+    if more than one candidate in the pool satisfies the criteria.
+    """
+    if not raw_name:
+        return None, 0.0, "empty_raw_name"
+        
+    raw_tokens = tokenize_name(raw_name)
+    if not raw_tokens:
+        return None, 0.0, "no_valid_tokens"
+        
+    raw_key = "".join(raw_tokens)
+    
+    def _name_of(item: Any) -> str:
+        if get_name:
+            return get_name(item)
+        if isinstance(item, dict):
+            return item.get("name", "")
+        return getattr(item, "name", str(item))
+
+    # Precompute tokens and keys for candidates
+    candidates_info = []
+    for f in faculty_list:
+        f_name = _name_of(f)
+        f_tokens = tokenize_name(f_name)
+        f_key = "".join(f_tokens)
+        candidates_info.append((f, f_name, f_tokens, f_key))
+
+    # Tier 1: Exact token sequence match (Score 1.0)
+    for f, f_name, f_tokens, f_key in candidates_info:
+        if f_tokens == raw_tokens:
+            return f, 1.0, f"exact_tokens({f_name})"
+
+    # Tier 2: Exact collapsed alphanumeric key match (Score 1.0)
+    for f, f_name, f_tokens, f_key in candidates_info:
+        if f_key == raw_key:
+            return f, 1.0, f"exact_key({f_name})"
+
+    # Tier 3: Algorithmic Initial Expansion Match (Score 0.95)
+    # Checks if raw initial token(s) match candidate prefix/surname initial with identical core token
+    initial_tokens = [t for t in raw_tokens if len(t) <= 2]
+    core_tokens = [t for t in raw_tokens if len(t) >= 4]
+
+    if initial_tokens and core_tokens:
+        matches = []
+        for f, f_name, f_tokens, f_key in candidates_info:
+            f_core = [t for t in f_tokens if len(t) >= 4]
+            if all(ct in f_core for ct in core_tokens):
+                f_other = [t for t in f_tokens if t not in core_tokens]
+                all_initials_matched = True
+                for init in initial_tokens:
+                    if not any(ot.startswith(init) for ot in f_other):
+                        all_initials_matched = False
+                        break
+                if all_initials_matched:
+                    matches.append((f, f_name))
+        if len(matches) == 1:
+            return matches[0][0], 0.95, f"unique_initial_expansion({matches[0][1]})"
+        elif len(matches) > 1:
+            return None, 0.0, f"ambiguous_initial_expansion({len(matches)}_candidates)"
+
+    # Tier 4: Multi-token Subset Match (Score 0.90)
+    # Checks if raw multi-word core uniquely matches candidate when an initial is omitted
+    if len(raw_tokens) >= 2 and all(len(t) >= 4 for t in raw_tokens):
+        matches = []
+        for f, f_name, f_tokens, f_key in candidates_info:
+            if all(rt in f_tokens for rt in raw_tokens):
+                matches.append((f, f_name))
+        if len(matches) == 1:
+            return matches[0][0], 0.90, f"unique_multi_token_subset({matches[0][1]})"
+        elif len(matches) > 1:
+            return None, 0.0, f"ambiguous_multi_token_subset({len(matches)}_candidates)"
+
+    # Tier 5: Unique Distinctive Core Token Match (Score 0.85)
+    # Only for single distinctive tokens >= 6 characters with unique candidate match
+    if len(raw_tokens) == 1 and len(raw_tokens[0]) >= 6:
+        target = raw_tokens[0]
+        matches = []
+        for f, f_name, f_tokens, f_key in candidates_info:
+            if target in f_tokens:
+                matches.append((f, f_name))
+        if len(matches) == 1:
+            return matches[0][0], 0.85, f"unique_distinctive_token({matches[0][1]})"
+        elif len(matches) > 1:
+            return None, 0.0, f"ambiguous_single_token({len(matches)}_candidates)"
+
+    return None, 0.0, "no_match"
+
 
 
 def normalize_faculty_name(raw: Optional[str]) -> str:
     """
     Strips legend artefacts like '(P):' / '(L):' prefixes, leading dots,
     standardizes honorifics (e.g. 'Dr ' -> 'Dr. '), collapses whitespace,
-    and removes trailing punctuation.
+    and removes trailing punctuation without hardcoded name substitutions.
     """
     if not raw:
         return ""
@@ -83,12 +231,12 @@ def normalize_faculty_name(raw: Optional[str]) -> str:
 
     # Remove type-prefix artefacts e.g. "(P):Dr. Name", "(T&P):Name"
     name = re.sub(r'^\([A-Z&]+\)\s*:', '', name).strip()
-    # Standardize honorifics e.g. 'Dr ' -> 'Dr. '
-    name = re.sub(r'^(Dr|Prof|Mr|Ms|Mrs)\s+', r'\1. ', name, flags=re.IGNORECASE)
-    # Remove leading dots or commas
-    name = name.lstrip('.').lstrip(',').strip()
+    # Remove leading and trailing dots or commas
+    name = name.lstrip('.').lstrip(',').rstrip('.').rstrip(',').rstrip(':').strip()
     # Collapse multiple spaces
     name = re.sub(r'\s+', ' ', name)
+    # Standardize honorifics e.g. 'Dr ' -> 'Dr. '
+    name = re.sub(r'^(Dr|Prof|Mr|Ms|Mrs)\s+', r'\1. ', name, flags=re.IGNORECASE)
     return name
 
 
@@ -112,11 +260,10 @@ def extract_lead_and_co_faculty(raw: Optional[str]) -> Tuple[str, List[str]]:
         if not norm or len(norm) < 3:
             continue
         up = norm.upper()
-        if any(k in up for k in [
-            'TOTAL', 'HOUR', 'NIL', 'NONE', 'N/A', '***',
-            'LECTURE', 'TUTORIAL', 'PRACTICAL', 'LAB', 'DEPARTMENT ELECTIVE',
-            'MINOR', 'HONOR', 'OUT SOURCE', 'OUTSOURCE', 'TRAINER'
-        ]):
+        words = set(re.findall(r'[A-Z0-9]+', up))
+        if words & {'TOTAL', 'HOURS', 'HOUR', 'NIL', 'NONE', 'OUTSOURCE', 'TRAINER'} or '***' in up:
+            continue
+        if norm.strip().upper() in {'LAB', 'LABS', 'PRACTICAL', 'LECTURE', 'TUTORIAL', 'DEPARTMENT ELECTIVE', 'MINOR', 'HONOR'}:
             continue
         key = canonical_faculty_key(norm)
         if key not in seen:
