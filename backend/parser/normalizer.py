@@ -62,7 +62,7 @@ def get_subject_full_name(code_or_alias: Optional[str]) -> str:
     """
     if not code_or_alias:
         return ""
-    raw = str(code_or_alias).strip()
+    raw = code_or_alias.strip()
     clean = re.sub(r'\(.*?\)', '', raw).strip().upper()
     return SUBJECT_CODE_TO_FULL_TITLE.get(clean) or SUBJECT_CODE_TO_FULL_TITLE.get(raw.upper()) or raw
 
