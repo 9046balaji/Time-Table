@@ -1,7 +1,51 @@
 import re
+import os
+import json
 import math
 from typing import List, Dict, Any, Tuple, Set, Optional
 from functools import lru_cache
+
+# Dynamic Venue Seed Loader
+_SEED_PATHS = [
+    "data/seed",
+    "/app/data/seed",
+    "../data/seed",
+    os.path.join(os.path.dirname(__file__), "../../data/seed"),
+]
+
+def _load_json_seed(filename: str) -> Any:
+    for base in _SEED_PATHS:
+        p = os.path.join(base, filename)
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+    return {}
+
+_PHYSICAL_VENUES_SEED = _load_json_seed("physical_venues.json") or {}
+
+_DYNAMIC_ROOM_ALIASES: Dict[str, str] = {}
+_DEFAULT_CLASSROOM_SET: Set[str] = set()
+_DEFAULT_LAB_SET: Set[str] = set()
+_DEFAULT_DEDICATED_LAB_SET: Set[str] = set()
+
+for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
+    _code = str(_vdata.get("code") or _vk).strip()
+    _mods = set(_vdata.get("allowed_modalities", []))
+    _rtype = str(_vdata.get("room_type", "")).lower()
+
+    if "L" in _mods or "classroom" in _rtype or _code.isdigit():
+        _DEFAULT_CLASSROOM_SET.add(_code)
+    if "P" in _mods or "lab" in _rtype or "project" in _rtype:
+        _DEFAULT_LAB_SET.add(_code)
+    if ("P" in _mods and "L" not in _mods) or "virtual" in _rtype:
+        _DEFAULT_DEDICATED_LAB_SET.add(_code)
+
+    _DYNAMIC_ROOM_ALIASES[_code.upper()] = _code
+    for _a in _vdata.get("aliases", []):
+        _DYNAMIC_ROOM_ALIASES[_a.upper().strip()] = _code
 
 
 class ConstraintRules:
@@ -19,37 +63,17 @@ class ConstraintRules:
         "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
         "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
     }
-    # Ground truth empirical venue catalog: Exactly 32 physical N-Block rooms
-    # (NB601, NB-601, 601 are all the same room, canonicalized to "601")
-    NBLOCK_NUMBERED_ROOMS: Set[str] = {
-        "215", "216", "217", "218", "219",
-        "402", "418",
-        "501", "501-A", "502", "514", "514-A", "514-B", "518", "519-A",
-        "601", "602", "604", "605", "606", "607", "608",
-        "611", "612", "613", "614", "615", "616", "617", "618", "619", "619-A",
-    }
 
-    # Exactly 27 Distinct Physical Lab Rooms (22 N-Block hybrid rooms + 5 other venues)
-    PRACTICAL_ELIGIBLE_ROOMS: Set[str] = {
-        # 22 Numbered N-Block rooms hosting practical sessions:
-        "604", "615", "611", "612", "616", "617", "605", "601", "606", "501", "619", "613",
-        "215", "216", "217", "218", "219", "518", "402", "502", "602", "608",
-        "514", "514-A", "514-B", "501-A", "619-A",
-        # Other lab / practical venues:
-        "AFTF-12", "AFTF-13", "AFTF-14", "AFTF-7E", "AFF-09", "AFF-10", "LAB 1", "LAB 2",
-    }
-
-    # Venues strictly reserved for practicals only (never regular theory lectures)
-    DEDICATED_LAB_ONLY_ROOMS: Set[str] = {
-        "LAB 1", "LAB 2", "VIRTUAL_LIBRARY",
-    }
-
-    # Default classrooms: all 32 N-Block rooms
-    _DEFAULT_CLASSROOM_ROOMS: Set[str] = NBLOCK_NUMBERED_ROOMS
+    # Dynamic classroom and laboratory venue registries
+    _DEFAULT_CLASSROOM_ROOMS: Set[str] = _DEFAULT_CLASSROOM_SET
     CLASSROOM_ROOMS: Set[str] = _DEFAULT_CLASSROOM_ROOMS
+    NBLOCK_NUMBERED_ROOMS: Set[str] = _DEFAULT_CLASSROOM_ROOMS
 
-    _DEFAULT_LAB_ROOMS: Set[str] = PRACTICAL_ELIGIBLE_ROOMS
+    _DEFAULT_LAB_ROOMS: Set[str] = _DEFAULT_LAB_SET
     LAB_ROOMS: Set[str] = _DEFAULT_LAB_ROOMS
+    PRACTICAL_ELIGIBLE_ROOMS: Set[str] = _DEFAULT_LAB_SET
+
+    DEDICATED_LAB_ONLY_ROOMS: Set[str] = _DEFAULT_DEDICATED_LAB_SET
 
     RESERVED_ROOM_CODES: Set[str] = set()
 
@@ -71,38 +95,11 @@ class ConstraintRules:
         if sub_match:
             clean = f"{sub_match.group(1)}-{sub_match.group(2)}"
 
-        # Alias mappings to single canonical physical venue
-        alias_map = {
-            "ATF-07": "AFTF-7E",
-            "ATF07": "AFTF-7E",
-            "AFTF7E": "AFTF-7E",
-            "AFTF-07E": "AFTF-7E",
-            "AFTF-7E (U-BLOCK)": "AFTF-7E",
-            "AFTF-7E(U-BLOCK)": "AFTF-7E",
-            "AFTF-13 (U-BLOCK)": "AFTF-13",
-            "AFTF-13(U-BLOCK)": "AFTF-13",
-            "AFTF13": "AFTF-13",
-            "AFTF12": "AFTF-12",
-            "AFTF14": "AFTF-14",
-            "AFF09": "AFF-09",
-            "AFF-9": "AFF-09",
-            "AFF10": "AFF-10",
-            "LAB-1": "LAB 1",
-            "LIB-LAB-1": "LAB 1",
-            "LIBRARY LAB-1": "LAB 1",
-            "LIBRARY LAB 1": "LAB 1",
-            "LIBLAB1": "LAB 1",
-            "LAB-2": "LAB 2",
-            "LIB-LAB-2": "LAB 2",
-            "LIBRARY LAB-2": "LAB 2",
-            "LIBRARY LAB 2": "LAB 2",
-            "LIBLAB2": "LAB 2",
-            "VIRTUAL_LIB": "VIRTUAL_LIBRARY",
-        }
-        if clean in alias_map:
-            return alias_map[clean]
-        if norm in alias_map:
-            return alias_map[norm]
+        # Authoritative alias lookup dynamically backed by physical_venues.json and DB
+        if clean in _DYNAMIC_ROOM_ALIASES:
+            return _DYNAMIC_ROOM_ALIASES[clean]
+        if norm in _DYNAMIC_ROOM_ALIASES:
+            return _DYNAMIC_ROOM_ALIASES[norm]
         return clean
 
     @classmethod
@@ -119,6 +116,13 @@ class ConstraintRules:
         if not room_code:
             return False
         canon = cls.canonical_room_code(room_code)
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            db_labs = ConstraintContextService.get_lab_rooms()
+            if db_labs and canon in db_labs:
+                return True
+        except Exception:
+            pass
         return canon in cls.PRACTICAL_ELIGIBLE_ROOMS
 
     @classmethod

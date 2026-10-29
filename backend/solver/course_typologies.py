@@ -115,10 +115,16 @@ for _k, _data in _RAW_VENUES.items():
             _vtype = _vt
             break
 
+    _fl_raw = str(_data.get("floor", 6)).upper()
+    try:
+        _floor_int = 3 if "AFTF" in _fl_raw else (1 if "AFF" in _fl_raw else int(re.sub(r"[^0-9]", "", _fl_raw) or 6))
+    except Exception:
+        _floor_int = 6
+
     _spec = VenueSpec(
         code=_data["code"],
         block=_data.get("building", _data.get("block", "NB")),
-        floor=int(_data.get("floor", 6)),
+        floor=_floor_int,
         capacity=int(_data.get("capacity", 60)),
         venue_type=_vtype,
         compatible_modalities=set(_data.get("allowed_modalities", ["L", "T"])),

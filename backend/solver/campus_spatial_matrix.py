@@ -12,7 +12,10 @@ VFSTR Campus Block Map (from VFSTR forensic audit):
 - Transit cost NB→AF: ~8 minutes (inter-block penalty weight = 40)
 """
 
-from typing import Dict, Optional, Tuple, List, Set
+import os
+import json
+import re
+from typing import Dict, Optional, Tuple, List, Set, Any
 
 try:
     import numpy as np
@@ -20,60 +23,56 @@ try:
 except ImportError:
     HAS_NUMPY = False
 
-# Block assignment for each room code prefix
-_ROOM_TO_BLOCK: Dict[str, str] = {
-    # New Block rooms (6th Floor)
-    "NB601": "NB", "NB601A": "NB", "NB601-A": "NB", "NB602": "NB", "NB603": "NB",
-    "NB604": "NB", "NB605": "NB", "NB606": "NB", "NB607": "NB", "NB608": "NB",
-    "NB609": "NB", "NB610": "NB", "NB611": "NB", "NB612": "NB", "NB613": "NB",
-    "NB614": "NB", "NB615": "NB", "NB616": "NB", "NB617": "NB", "NB618": "NB",
-    "NB619": "NB", "NB619A": "NB", "NB619-A": "NB",
-    # New Block rooms (5th Floor)
-    "NB501": "NB", "NB501A": "NB", "NB501-A": "NB", "NB502": "NB", "NB514": "NB",
-    "NB514-A": "NB", "NB514-B": "NB", "NB514A": "NB", "NB514B": "NB", "NB518": "NB",
-    "NB519": "NB", "NB519A": "NB", "NB519-A": "NB",
-    # New Block rooms (4th Floor)
-    "NB402": "NB", "NB418": "NB",
-    # New Block rooms (2nd Floor)
-    "NB215": "NB", "NB216": "NB", "NB217": "NB", "NB218": "NB", "NB219": "NB", "NB-219": "NB",
-    # Short codes (used in V5)
-    "601": "NB", "602": "NB", "603": "NB", "604": "NB", "605": "NB",
-    "606": "NB", "607": "NB", "608": "NB", "609": "NB", "610": "NB",
-    "611": "NB", "612": "NB", "613": "NB", "614": "NB", "615": "NB",
-    "616": "NB", "617": "NB", "618": "NB", "619": "NB",
-    "501": "NB", "502": "NB", "514": "NB", "518": "NB",
-    "402": "NB", "418": "NB",
-    "215": "NB", "216": "NB", "217": "NB", "218": "NB", "219": "NB",
-    # Applied Facilities (GPU & Project Labs)
-    "AFTF-12": "AF", "AFTF-13": "AF", "AFTF-14": "AF",
-    "AFTF12": "AF", "AFTF13": "AF", "AFTF14": "AF",
-    "AFF-09": "AF", "AFF-10": "AF", "AFF09": "AF", "AFF10": "AF",
-    "AF-09": "AF", "AF-10": "AF",
-    # Virtual / online rooms — no transit penalty
-    "VIRTUAL_LIBRARY": "VIRTUAL", "ONLINE": "VIRTUAL", "VIRTUAL": "VIRTUAL",
-}
+# Dynamic Venue Seed Loader
+_SEED_PATHS = [
+    "data/seed",
+    "/app/data/seed",
+    "../data/seed",
+    os.path.join(os.path.dirname(__file__), "../../data/seed"),
+]
 
-# Floor assignment for each room code
-_ROOM_TO_FLOOR: Dict[str, int] = {
-    # 2nd Floor (NB)
-    "NB215": 2, "NB216": 2, "NB217": 2, "NB218": 2, "NB-219": 2, "NB219": 2,
-    "215": 2, "216": 2, "217": 2, "218": 2, "219": 2,
-    # 4th Floor (NB)
-    "NB402": 4, "NB418": 4, "402": 4, "418": 4,
-    # 5th Floor (NB)
-    "NB501": 5, "NB501-A": 5, "NB501A": 5, "NB502": 5, "NB514": 5, "NB514-A": 5,
-    "NB514-B": 5, "NB514A": 5, "NB514B": 5, "NB518": 5, "NB519-A": 5, "NB519A": 5,
-    "501": 5, "502": 5, "514": 5, "518": 5,
-    # 6th Floor (NB)
-    "NB601": 6, "NB601A": 6, "NB601-A": 6, "NB602": 6, "NB604": 6, "NB605": 6,
-    "NB606": 6, "NB607": 6, "NB608": 6, "NB611": 6, "NB612": 6, "NB613": 6,
-    "NB614": 6, "NB615": 6, "NB616": 6, "NB617": 6, "NB618": 6, "NB619": 6, "NB619-A": 6,
-    "601": 6, "602": 6, "604": 6, "605": 6, "606": 6, "607": 6, "608": 6, "611": 6,
-    "612": 6, "613": 6, "614": 6, "615": 6, "616": 6, "617": 6, "618": 6, "619": 6,
-    # Applied Facilities (AF)
-    "AFTF-12": 3, "AFTF-13": 3, "AFTF-14": 3, "AFTF12": 3, "AFTF13": 3, "AFTF14": 3,
-    "AFF-09": 1, "AFF-10": 1, "AFF09": 1, "AFF10": 1,
-}
+def _load_json_seed(filename: str) -> Any:
+    for base in _SEED_PATHS:
+        p = os.path.join(base, filename)
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+    return {}
+
+_PHYSICAL_VENUES_SEED = _load_json_seed("physical_venues.json") or {}
+
+_DEFAULT_ROOM_TO_BLOCK: Dict[str, str] = {}
+_DEFAULT_ROOM_TO_FLOOR: Dict[str, int] = {}
+
+for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
+    _code = str(_vdata.get("code") or _vk).strip().upper()
+    _blk_raw = str(_vdata.get("block") or _vdata.get("building") or "NB").upper()
+    if "APPLIED" in _blk_raw or "AF" in _blk_raw or "AFTF" in _code or "AFF" in _code:
+        _b = "AF"
+    elif "DIVISIONAL" in _blk_raw or "H-BLOCK" in _blk_raw or "HB" in _blk_raw:
+        _b = "HB"
+    elif "LIBRARY" in _blk_raw or "VIRTUAL" in _blk_raw or "CENTRAL" in _blk_raw:
+        _b = "VIRTUAL" if "VIRTUAL" in _code else "CL"
+    else:
+        _b = "NB"
+
+    try:
+        _fl_str = str(_vdata.get("floor", "6")).upper().replace("AFTF", "3").replace("AFF", "1")
+        _fl = int(re.sub(r"[^0-9]", "", _fl_str) or 6)
+    except Exception:
+        _fl = 3 if "AFTF" in _code else (1 if "AFF" in _code else 6)
+
+    _DEFAULT_ROOM_TO_BLOCK[_code] = _b
+    _DEFAULT_ROOM_TO_FLOOR[_code] = _fl
+    for _a in _vdata.get("aliases", []):
+        _DEFAULT_ROOM_TO_BLOCK[_a.upper().strip()] = _b
+        _DEFAULT_ROOM_TO_FLOOR[_a.upper().strip()] = _fl
+
+_ROOM_TO_BLOCK = _DEFAULT_ROOM_TO_BLOCK
+_ROOM_TO_FLOOR = _DEFAULT_ROOM_TO_FLOOR
 
 # Transit cost matrix: (from_block, to_block) -> penalty weight for SC-07
 _TRANSIT_COST: Dict[Tuple[str, str], int] = {
@@ -88,9 +87,6 @@ _TRANSIT_COST: Dict[Tuple[str, str], int] = {
     ("VIRTUAL", "VIRTUAL"): 0,
 }
 
-
-_DEFAULT_ROOM_TO_BLOCK = _ROOM_TO_BLOCK
-_DEFAULT_ROOM_TO_FLOOR = _ROOM_TO_FLOOR
 _DEFAULT_TRANSIT_COST = _TRANSIT_COST
 
 

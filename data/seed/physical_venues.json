@@ -1,763 +1,1859 @@
 {
   "NB604": {
     "code": "NB604",
+    "canonical_code": "604",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 72,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (OOP, DS, AI), Prog. Tut.",
     "aliases": [
       "NB604",
-      "604"
-    ]
+      "604",
+      "NB-604"
+    ],
+    "description": "2h Labs (OOP, DS, AI), Prog. Tut."
+  },
+  "604": {
+    "code": "NB604",
+    "canonical_code": "604",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB604",
+      "604",
+      "NB-604"
+    ],
+    "description": "2h Labs (OOP, DS, AI), Prog. Tut."
   },
   "NB605": {
     "code": "NB605",
+    "canonical_code": "605",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 72,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (OOP, DS, DBMS), Prog. Tut.",
     "aliases": [
       "NB605",
-      "605"
-    ]
+      "605",
+      "NB-605"
+    ],
+    "description": "2h Labs (OOP, DS, DBMS), Prog. Tut."
+  },
+  "605": {
+    "code": "NB605",
+    "canonical_code": "605",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB605",
+      "605",
+      "NB-605"
+    ],
+    "description": "2h Labs (OOP, DS, DBMS), Prog. Tut."
   },
   "NB606": {
     "code": "NB606",
+    "canonical_code": "606",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 72,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (AI, ML, CN), Prog. Tut.",
     "aliases": [
       "NB606",
-      "606"
-    ]
+      "606",
+      "NB-606"
+    ],
+    "description": "2h Labs (AI, ML, CN), Prog. Tut."
+  },
+  "606": {
+    "code": "NB606",
+    "canonical_code": "606",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB606",
+      "606",
+      "NB-606"
+    ],
+    "description": "2h Labs (AI, ML, CN), Prog. Tut."
   },
   "NB611": {
     "code": "NB611",
+    "canonical_code": "611",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 75,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG",
       "T"
     ],
-    "description": "2h Labs (Data Science, Cloud), Tut.",
     "aliases": [
       "NB611",
-      "611"
-    ]
+      "611",
+      "NB-611"
+    ],
+    "description": "2h Labs (Data Science, Cloud), Tut."
+  },
+  "611": {
+    "code": "NB611",
+    "canonical_code": "611",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 75,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG",
+      "T"
+    ],
+    "aliases": [
+      "NB611",
+      "611",
+      "NB-611"
+    ],
+    "description": "2h Labs (Data Science, Cloud), Tut."
   },
   "NB612": {
     "code": "NB612",
+    "canonical_code": "612",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 75,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG",
       "T"
     ],
-    "description": "2h Labs (Web Tech, Networks), Tut.",
     "aliases": [
       "NB612",
-      "612"
-    ]
+      "612",
+      "NB-612"
+    ],
+    "description": "2h Labs (Web Tech, Networks), Tut."
+  },
+  "612": {
+    "code": "NB612",
+    "canonical_code": "612",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 75,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG",
+      "T"
+    ],
+    "aliases": [
+      "NB612",
+      "612",
+      "NB-612"
+    ],
+    "description": "2h Labs (Web Tech, Networks), Tut."
   },
   "NB613": {
     "code": "NB613",
+    "canonical_code": "613",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 75,
     "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
+      "L",
       "P",
-      "T_PROG"
+      "T_PROG",
+      "T"
     ],
-    "description": "2h Labs (Data Engineering, Big Data)",
     "aliases": [
       "NB613",
-      "613"
-    ]
+      "613",
+      "NB-613"
+    ],
+    "description": "2h Labs (Data Engineering, Big Data)"
+  },
+  "613": {
+    "code": "NB613",
+    "canonical_code": "613",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 75,
+    "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "P",
+      "T_PROG",
+      "T"
+    ],
+    "aliases": [
+      "NB613",
+      "613",
+      "NB-613"
+    ],
+    "description": "2h Labs (Data Engineering, Big Data)"
   },
   "NB615": {
     "code": "NB615",
+    "canonical_code": "615",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 70,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (Cloud, Cyber Security)",
     "aliases": [
       "NB615",
-      "615"
-    ]
+      "615",
+      "NB-615"
+    ],
+    "description": "2h Labs (Cloud, Cyber Security)"
+  },
+  "615": {
+    "code": "NB615",
+    "canonical_code": "615",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB615",
+      "615",
+      "NB-615"
+    ],
+    "description": "2h Labs (Cloud, Cyber Security)"
   },
   "NB616": {
     "code": "NB616",
+    "canonical_code": "616",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 70,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (Web Technologies, OOP)",
     "aliases": [
       "NB616",
-      "616"
-    ]
+      "616",
+      "NB-616"
+    ],
+    "description": "2h Labs (Web Technologies, OOP)"
+  },
+  "616": {
+    "code": "NB616",
+    "canonical_code": "616",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB616",
+      "616",
+      "NB-616"
+    ],
+    "description": "2h Labs (Web Technologies, OOP)"
   },
   "NB617": {
     "code": "NB617",
+    "canonical_code": "617",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 70,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (Big Data, Image Processing)",
     "aliases": [
       "NB617",
-      "617"
-    ]
+      "617",
+      "NB-617"
+    ],
+    "description": "2h Labs (Big Data, Image Processing)"
+  },
+  "617": {
+    "code": "NB617",
+    "canonical_code": "617",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB617",
+      "617",
+      "NB-617"
+    ],
+    "description": "2h Labs (Big Data, Image Processing)"
   },
   "NB215": {
     "code": "NB215",
-    "building": "HB",
+    "canonical_code": "215",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
     "floor": 2,
     "capacity": 70,
     "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
+      "L",
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (Systems Programming, OS)",
     "aliases": [
       "NB215",
-      "215"
-    ]
+      "215",
+      "HB215"
+    ],
+    "description": "2h Labs (Systems Programming, OS)"
+  },
+  "215": {
+    "code": "NB215",
+    "canonical_code": "215",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB215",
+      "215",
+      "HB215"
+    ],
+    "description": "2h Labs (Systems Programming, OS)"
   },
   "NB216": {
     "code": "NB216",
-    "building": "HB",
+    "canonical_code": "216",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
     "floor": 2,
     "capacity": 70,
     "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
+      "L",
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (Data Structures, Python)",
     "aliases": [
       "NB216",
-      "216"
-    ]
+      "216",
+      "HB216"
+    ],
+    "description": "2h Labs (Data Structures, Python)"
+  },
+  "216": {
+    "code": "NB216",
+    "canonical_code": "216",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB216",
+      "216",
+      "HB216"
+    ],
+    "description": "2h Labs (Data Structures, Python)"
   },
   "NB217": {
     "code": "NB217",
-    "building": "HB",
+    "canonical_code": "217",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
     "floor": 2,
     "capacity": 70,
     "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
+      "L",
       "P",
       "T_PROG"
     ],
-    "description": "2h Labs (Web Tech, Cyber Security)",
     "aliases": [
       "NB217",
-      "217"
-    ]
+      "217",
+      "HB217"
+    ],
+    "description": "2h Labs (Web Tech, Cyber Security)"
+  },
+  "217": {
+    "code": "NB217",
+    "canonical_code": "217",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Lab",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "P",
+      "T_PROG"
+    ],
+    "aliases": [
+      "NB217",
+      "217",
+      "HB217"
+    ],
+    "description": "2h Labs (Web Tech, Cyber Security)"
   },
   "LAB 1": {
     "code": "LAB 1",
+    "canonical_code": "LAB 1",
     "building": "CL",
+    "block": "Central Library",
     "floor": 2,
     "capacity": 60,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "Central Library Computer Lab 1",
     "aliases": [
       "LAB 1",
       "LAB-1",
-      "CL-LAB1"
-    ]
+      "LIB-LAB-1",
+      "LIBRARY LAB-1",
+      "LIBRARY LAB 1",
+      "LIBLAB1"
+    ],
+    "description": "Central Library Computer Lab 1"
   },
   "LAB 2": {
     "code": "LAB 2",
+    "canonical_code": "LAB 2",
     "building": "CL",
+    "block": "Central Library",
     "floor": 2,
     "capacity": 60,
     "venue_type": "Lab",
+    "room_type": "computer_lab",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "T_PROG"
     ],
-    "description": "Central Library Computer Lab 2",
     "aliases": [
       "LAB 2",
       "LAB-2",
-      "CL-LAB2"
-    ]
+      "LIB-LAB-2",
+      "LIBRARY LAB-2",
+      "LIBRARY LAB 2",
+      "LIBLAB2"
+    ],
+    "description": "Central Library Computer Lab 2"
   },
   "AFTF-12": {
     "code": "AFTF-12",
+    "canonical_code": "AFTF-12",
     "building": "AF",
+    "block": "Applied Facilities Block",
     "floor": 3,
     "capacity": 75,
     "venue_type": "GPU",
+    "room_type": "gpu_lab",
+    "gpu_capable": true,
     "allowed_modalities": [
       "P",
       "P_GPU"
     ],
-    "description": "2h/3h Labs: Deep Learning, GenAI",
     "aliases": [
       "AFTF12",
       "AFTF-12"
-    ]
+    ],
+    "description": "2h/3h Labs: Deep Learning, GenAI"
   },
   "AFTF-13": {
     "code": "AFTF-13",
+    "canonical_code": "AFTF-13",
     "building": "AF",
+    "block": "Applied Facilities Block",
     "floor": 3,
     "capacity": 75,
     "venue_type": "GPU",
+    "room_type": "gpu_lab",
+    "gpu_capable": true,
     "allowed_modalities": [
       "P",
       "P_GPU"
     ],
-    "description": "2h/3h Labs: Deep Learning, Vision",
     "aliases": [
       "AFTF13",
       "AFTF-13",
-      "AFTF-13 (U-BLOCK)"
-    ]
+      "AFTF-13 (U-BLOCK)",
+      "AFTF-13(U-BLOCK)",
+      "UFTF-13"
+    ],
+    "description": "2h/3h Labs: Deep Learning, Vision"
   },
   "AFTF-14": {
     "code": "AFTF-14",
+    "canonical_code": "AFTF-14",
     "building": "AF",
+    "block": "Applied Facilities Block",
     "floor": 3,
     "capacity": 75,
     "venue_type": "GPU",
+    "room_type": "gpu_lab",
+    "gpu_capable": true,
     "allowed_modalities": [
       "P",
       "P_GPU"
     ],
-    "description": "2h/3h Labs: Computer Vision, MLOps",
     "aliases": [
       "AFTF14",
       "AFTF-14"
-    ]
+    ],
+    "description": "2h/3h Labs: Computer Vision, MLOps"
   },
   "AFTF-7E": {
     "code": "AFTF-7E",
+    "canonical_code": "AFTF-7E",
     "building": "AF",
+    "block": "Applied Facilities Block",
     "floor": 3,
     "capacity": 72,
     "venue_type": "GPU",
+    "room_type": "gpu_lab",
+    "gpu_capable": true,
     "allowed_modalities": [
       "P",
       "P_GPU"
     ],
-    "description": "High-density GPU Computing Lab",
     "aliases": [
       "AFTF7E",
       "AFTF-7E",
+      "AFTF-07E",
       "ATF07",
-      "ATF-07"
-    ]
+      "ATF-07",
+      "AFTF-7E (U-BLOCK)",
+      "AFTF-7E(U-BLOCK)"
+    ],
+    "description": "High-density GPU Computing Lab"
   },
   "AFF-09": {
     "code": "AFF-09",
+    "canonical_code": "AFF-09",
     "building": "AF",
+    "block": "Applied Facilities Block",
     "floor": 1,
     "capacity": 75,
     "venue_type": "Project",
+    "room_type": "project_room",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "PROJECT",
       "IDP"
     ],
-    "description": "2h/3h Labs: Capstone IDP, IoT",
     "aliases": [
       "AFF09",
       "AFF-09",
       "AFF-9",
       "AFF9"
-    ]
+    ],
+    "description": "2h/3h Labs: Capstone IDP, IoT"
   },
   "AFF-10": {
     "code": "AFF-10",
+    "canonical_code": "AFF-10",
     "building": "AF",
+    "block": "Applied Facilities Block",
     "floor": 1,
     "capacity": 75,
     "venue_type": "Project",
+    "room_type": "project_room",
+    "gpu_capable": false,
     "allowed_modalities": [
       "P",
       "PROJECT",
       "QALR"
     ],
-    "description": "2h/3h Labs: Capstone Projects, QALR",
     "aliases": [
       "AFF10",
       "AFF-10"
-    ]
+    ],
+    "description": "2h/3h Labs: Capstone Projects, QALR"
   },
   "NB607": {
     "code": "NB607",
+    "canonical_code": "607",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 72,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "1h Lectures (Core AIML), Math Tut.",
     "aliases": [
       "NB607",
-      "607"
-    ]
+      "607",
+      "NB-607"
+    ],
+    "description": "1h Lectures (Core AIML), Math Tut."
+  },
+  "607": {
+    "code": "NB607",
+    "canonical_code": "607",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 72,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "aliases": [
+      "NB607",
+      "607",
+      "NB-607"
+    ],
+    "description": "1h Lectures (Core AIML), Math Tut."
   },
   "NB614": {
     "code": "NB614",
+    "canonical_code": "614",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 60,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "1h Lectures (CS/DS Core), Math Tut.",
     "aliases": [
       "NB614",
-      "614"
-    ]
+      "614",
+      "NB-614"
+    ],
+    "description": "1h Lectures (CS/DS Core), Math Tut."
+  },
+  "614": {
+    "code": "NB614",
+    "canonical_code": "614",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "aliases": [
+      "NB614",
+      "614",
+      "NB-614"
+    ],
+    "description": "1h Lectures (CS/DS Core), Math Tut."
   },
   "NB618": {
     "code": "NB618",
+    "canonical_code": "618",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 70,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "1h Lectures (AIML/CS Core), Math Tut.",
     "aliases": [
       "NB618",
-      "618"
-    ]
+      "618",
+      "NB-618"
+    ],
+    "description": "1h Lectures (AIML/CS Core), Math Tut."
+  },
+  "618": {
+    "code": "NB618",
+    "canonical_code": "618",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "aliases": [
+      "NB618",
+      "618",
+      "NB-618"
+    ],
+    "description": "1h Lectures (AIML/CS Core), Math Tut."
   },
   "NB514-A": {
     "code": "NB514-A",
+    "canonical_code": "514-A",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 5,
     "capacity": 70,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "1h Lectures (Year 3/4 Core)",
     "aliases": [
       "NB514-A",
       "514-A",
-      "514A"
-    ]
+      "514A",
+      "NB514A"
+    ],
+    "description": "1h Lectures (Year 3/4 Core)"
+  },
+  "514-A": {
+    "code": "NB514-A",
+    "canonical_code": "514-A",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "NB514-A",
+      "514-A",
+      "514A",
+      "NB514A"
+    ],
+    "description": "1h Lectures (Year 3/4 Core)"
   },
   "NB514-B": {
     "code": "NB514-B",
+    "canonical_code": "514-B",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 5,
     "capacity": 70,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "1h Lectures (Year 3/4 Core)",
     "aliases": [
       "NB514-B",
       "514-B",
-      "514B"
-    ]
+      "514B",
+      "NB514B"
+    ],
+    "description": "1h Lectures (Year 3/4 Core)"
+  },
+  "514-B": {
+    "code": "NB514-B",
+    "canonical_code": "514-B",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "NB514-B",
+      "514-B",
+      "514B",
+      "NB514B"
+    ],
+    "description": "1h Lectures (Year 3/4 Core)"
   },
   "NB518": {
     "code": "NB518",
+    "canonical_code": "518",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 5,
     "capacity": 70,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "1h Lectures (Year 2/3 Core)",
     "aliases": [
       "NB518",
-      "518"
-    ]
+      "518",
+      "NB-518"
+    ],
+    "description": "1h Lectures (Year 2/3 Core)"
+  },
+  "518": {
+    "code": "NB518",
+    "canonical_code": "518",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "NB518",
+      "518",
+      "NB-518"
+    ],
+    "description": "1h Lectures (Year 2/3 Core)"
   },
   "NB418": {
     "code": "NB418",
+    "canonical_code": "418",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 4,
     "capacity": 70,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "1h Lectures (Electives, Placement)",
     "aliases": [
       "NB418",
-      "418"
-    ]
+      "418",
+      "NB-418"
+    ],
+    "description": "1h Lectures (Electives, Placement)"
+  },
+  "418": {
+    "code": "NB418",
+    "canonical_code": "418",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 4,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "aliases": [
+      "NB418",
+      "418",
+      "NB-418"
+    ],
+    "description": "1h Lectures (Electives, Placement)"
   },
   "NB218": {
     "code": "NB218",
-    "building": "HB",
+    "canonical_code": "218",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
     "floor": 2,
     "capacity": 70,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "1h Lectures (Year 2 Foundations)",
     "aliases": [
       "NB218",
-      "218"
-    ]
+      "218",
+      "HB218"
+    ],
+    "description": "1h Lectures (Year 2 Foundations)"
   },
-  "501-A": {
-    "code": "501-A",
+  "218": {
+    "code": "NB218",
+    "canonical_code": "218",
     "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
+    "floor": 2,
+    "capacity": 70,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "NB218",
+      "218",
+      "HB218"
+    ],
+    "description": "1h Lectures (Year 2 Foundations)"
+  },
+  "NB501-A": {
+    "code": "NB501-A",
+    "canonical_code": "501-A",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 5,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "Theory Classroom 501-A",
     "aliases": [
       "501-A",
       "501A",
-      "NB501-A"
-    ]
+      "NB501-A",
+      "NB501A"
+    ],
+    "description": "Theory Classroom 501-A"
   },
-  "519-A": {
-    "code": "519-A",
+  "501-A": {
+    "code": "NB501-A",
+    "canonical_code": "501-A",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 5,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "501-A",
+      "501A",
+      "NB501-A",
+      "NB501A"
+    ],
+    "description": "Theory Classroom 501-A"
+  },
+  "NB519-A": {
+    "code": "NB519-A",
+    "canonical_code": "519-A",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 519-A",
     "aliases": [
       "519-A",
       "519A",
-      "NB519-A"
-    ]
+      "NB519-A",
+      "NB519A"
+    ],
+    "description": "Theory Classroom 519-A"
   },
-  "619-A": {
-    "code": "619-A",
+  "519-A": {
+    "code": "NB519-A",
+    "canonical_code": "519-A",
     "building": "NB",
-    "floor": 6,
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 619-A",
+    "aliases": [
+      "519-A",
+      "519A",
+      "NB519-A",
+      "NB519A"
+    ],
+    "description": "Theory Classroom 519-A"
+  },
+  "NB619-A": {
+    "code": "NB619-A",
+    "canonical_code": "619-A",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
     "aliases": [
       "619-A",
       "619A",
-      "NB619-A"
-    ]
+      "NB619-A",
+      "NB619A"
+    ],
+    "description": "Theory Classroom 619-A"
   },
-  "219": {
-    "code": "219",
-    "building": "HB",
+  "619-A": {
+    "code": "NB619-A",
+    "canonical_code": "619-A",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "619-A",
+      "619A",
+      "NB619-A",
+      "NB619A"
+    ],
+    "description": "Theory Classroom 619-A"
+  },
+  "NB219": {
+    "code": "NB219",
+    "canonical_code": "219",
+    "building": "NB",
+    "block": "Divisional Bhavan / H-Block",
     "floor": 2,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "Theory Classroom 219",
     "aliases": [
       "219",
-      "NB219"
-    ]
+      "NB219",
+      "HB219"
+    ],
+    "description": "Theory Classroom 219"
   },
-  "601": {
-    "code": "601",
+  "219": {
+    "code": "NB219",
+    "canonical_code": "219",
     "building": "NB",
-    "floor": 6,
+    "block": "Divisional Bhavan / H-Block",
+    "floor": 2,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "Theory Classroom 601",
+    "aliases": [
+      "219",
+      "NB219",
+      "HB219"
+    ],
+    "description": "Theory Classroom 219"
+  },
+  "NB601": {
+    "code": "NB601",
+    "canonical_code": "601",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
     "aliases": [
       "601",
-      "NB601"
-    ]
+      "NB601",
+      "NB-601"
+    ],
+    "description": "Theory Classroom 601"
   },
-  "603": {
-    "code": "603",
+  "601": {
+    "code": "NB601",
+    "canonical_code": "601",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "601",
+      "NB601",
+      "NB-601"
+    ],
+    "description": "Theory Classroom 601"
+  },
+  "NB603": {
+    "code": "NB603",
+    "canonical_code": "603",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 603",
     "aliases": [
       "603",
-      "NB603"
-    ]
+      "NB603",
+      "NB-603"
+    ],
+    "description": "Theory Classroom 603"
   },
-  "608": {
-    "code": "608",
+  "603": {
+    "code": "NB603",
+    "canonical_code": "603",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 608",
+    "aliases": [
+      "603",
+      "NB603",
+      "NB-603"
+    ],
+    "description": "Theory Classroom 603"
+  },
+  "NB608": {
+    "code": "NB608",
+    "canonical_code": "608",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
     "aliases": [
       "608",
-      "NB608"
-    ]
+      "NB608",
+      "NB-608"
+    ],
+    "description": "Theory Classroom 608"
   },
-  "609": {
-    "code": "609",
+  "608": {
+    "code": "NB608",
+    "canonical_code": "608",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "608",
+      "NB608",
+      "NB-608"
+    ],
+    "description": "Theory Classroom 608"
+  },
+  "NB609": {
+    "code": "NB609",
+    "canonical_code": "609",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 609",
     "aliases": [
       "609",
-      "NB609"
-    ]
+      "NB609",
+      "NB-609"
+    ],
+    "description": "Theory Classroom 609"
   },
-  "610": {
-    "code": "610",
+  "609": {
+    "code": "NB609",
+    "canonical_code": "609",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 66,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 610",
+    "aliases": [
+      "609",
+      "NB609",
+      "NB-609"
+    ],
+    "description": "Theory Classroom 609"
+  },
+  "NB610": {
+    "code": "NB610",
+    "canonical_code": "610",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
     "aliases": [
       "610",
-      "NB610"
-    ]
+      "NB610",
+      "NB-610"
+    ],
+    "description": "Theory Classroom 610"
   },
-  "401": {
-    "code": "401",
+  "610": {
+    "code": "NB610",
+    "canonical_code": "610",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 66,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T"
+    ],
+    "aliases": [
+      "610",
+      "NB610",
+      "NB-610"
+    ],
+    "description": "Theory Classroom 610"
+  },
+  "NB401": {
+    "code": "NB401",
+    "canonical_code": "401",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 4,
     "capacity": 60,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 401",
     "aliases": [
       "401",
-      "NB401"
-    ]
+      "NB401",
+      "NB-401"
+    ],
+    "description": "Theory Classroom 401"
   },
-  "501": {
-    "code": "501",
+  "401": {
+    "code": "NB401",
+    "canonical_code": "401",
     "building": "NB",
-    "floor": 5,
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 4,
     "capacity": 60,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
       "T"
     ],
-    "description": "Theory Classroom 501",
+    "aliases": [
+      "401",
+      "NB401",
+      "NB-401"
+    ],
+    "description": "Theory Classroom 401"
+  },
+  "NB501": {
+    "code": "NB501",
+    "canonical_code": "501",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
     "aliases": [
       "501",
-      "NB501"
-    ]
+      "NB501",
+      "NB-501"
+    ],
+    "description": "Theory Classroom 501"
   },
-  "514": {
-    "code": "514",
+  "501": {
+    "code": "NB501",
+    "canonical_code": "501",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 5,
     "capacity": 60,
     "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T_MATH",
-      "T"
+      "T",
+      "P"
     ],
-    "description": "Theory Classroom 514",
+    "aliases": [
+      "501",
+      "NB501",
+      "NB-501"
+    ],
+    "description": "Theory Classroom 501"
+  },
+  "NB514": {
+    "code": "NB514",
+    "canonical_code": "514",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
     "aliases": [
       "514",
-      "NB514"
-    ]
+      "NB514",
+      "NB-514"
+    ],
+    "description": "Theory Classroom 514"
+  },
+  "514": {
+    "code": "NB514",
+    "canonical_code": "514",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 60,
+    "venue_type": "Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T_MATH",
+      "T",
+      "P"
+    ],
+    "aliases": [
+      "514",
+      "NB514",
+      "NB-514"
+    ],
+    "description": "Theory Classroom 514"
   },
   "NB402": {
     "code": "NB402",
+    "canonical_code": "402",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 4,
     "capacity": 36,
     "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T",
-      "ELECTIVE"
+      "ELECTIVE",
+      "P"
     ],
-    "description": "Small Cohorts (IoT, CSBS, Electives)",
     "aliases": [
       "NB402",
-      "402"
-    ]
+      "402",
+      "NB-402"
+    ],
+    "description": "Small Cohorts (IoT, CSBS, Electives)"
+  },
+  "402": {
+    "code": "NB402",
+    "canonical_code": "402",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 4,
+    "capacity": 36,
+    "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE",
+      "P"
+    ],
+    "aliases": [
+      "NB402",
+      "402",
+      "NB-402"
+    ],
+    "description": "Small Cohorts (IoT, CSBS, Electives)"
   },
   "NB502": {
     "code": "NB502",
+    "canonical_code": "502",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 5,
     "capacity": 36,
     "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T",
-      "ELECTIVE"
+      "ELECTIVE",
+      "P"
     ],
-    "description": "Small Cohorts (CSBS, Data Science)",
     "aliases": [
       "NB502",
-      "502"
-    ]
+      "502",
+      "NB-502"
+    ],
+    "description": "Small Cohorts (CSBS, Data Science)"
+  },
+  "502": {
+    "code": "NB502",
+    "canonical_code": "502",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 5,
+    "capacity": 36,
+    "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE",
+      "P"
+    ],
+    "aliases": [
+      "NB502",
+      "502",
+      "NB-502"
+    ],
+    "description": "Small Cohorts (CSBS, Data Science)"
   },
   "NB602": {
     "code": "NB602",
+    "canonical_code": "602",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 36,
     "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T",
-      "ELECTIVE"
+      "ELECTIVE",
+      "P"
     ],
-    "description": "Small Cohorts (B.Sc, M.Sc, Elective)",
     "aliases": [
       "NB602",
-      "602"
-    ]
+      "602",
+      "NB-602"
+    ],
+    "description": "Small Cohorts (B.Sc, M.Sc, Elective)"
+  },
+  "602": {
+    "code": "NB602",
+    "canonical_code": "602",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 36,
+    "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE",
+      "P"
+    ],
+    "aliases": [
+      "NB602",
+      "602",
+      "NB-602"
+    ],
+    "description": "Small Cohorts (B.Sc, M.Sc, Elective)"
   },
   "NB619": {
     "code": "NB619",
+    "canonical_code": "619",
     "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
     "floor": 6,
     "capacity": 32,
     "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
     "allowed_modalities": [
       "L",
       "T",
-      "ELECTIVE"
+      "ELECTIVE",
+      "P"
     ],
-    "description": "Research Cohorts (M.Tech, Special)",
     "aliases": [
       "NB619",
-      "619"
-    ]
+      "619",
+      "NB-619"
+    ],
+    "description": "Research Cohorts (M.Tech, Special)"
+  },
+  "619": {
+    "code": "NB619",
+    "canonical_code": "619",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 6,
+    "capacity": 32,
+    "venue_type": "Small_Classroom",
+    "room_type": "classroom",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "L",
+      "T",
+      "ELECTIVE",
+      "P"
+    ],
+    "aliases": [
+      "NB619",
+      "619",
+      "NB-619"
+    ],
+    "description": "Research Cohorts (M.Tech, Special)"
   },
   "VIRTUAL_LIBRARY": {
     "code": "VIRTUAL_LIBRARY",
+    "canonical_code": "VIRTUAL_LIBRARY",
     "building": "CL",
+    "block": "Central Library",
     "floor": 1,
     "capacity": 100,
     "venue_type": "Virtual",
+    "room_type": "virtual_room",
+    "gpu_capable": false,
     "allowed_modalities": [
       "LIB",
       "LIBRARY"
     ],
-    "description": "Virtual Departmental Library",
     "aliases": [
       "LIB",
       "VIRTUAL_LIBRARY",
-      "LIBRARY"
-    ]
+      "LIBRARY",
+      "VIRTUAL_LIB"
+    ],
+    "description": "Virtual Departmental Library"
+  },
+  "/AL/IL": {
+    "code": "/AL/IL",
+    "canonical_code": "/AL/IL",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 1,
+    "capacity": 50,
+    "venue_type": "Virtual",
+    "room_type": "activity_room",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "SL_EL",
+      "ACTIVITY"
+    ],
+    "aliases": [
+      "/AL/IL",
+      "AL/IL",
+      "AL_IL"
+    ],
+    "description": "Activity Learning Room"
+  },
+  "A-Block First Floor": {
+    "code": "A-Block First Floor",
+    "canonical_code": "A-Block First Floor",
+    "building": "NB",
+    "block": "Aryabhatta Bhavan / U-Block",
+    "floor": 1,
+    "capacity": 60,
+    "venue_type": "Virtual",
+    "room_type": "activity_room",
+    "gpu_capable": false,
+    "allowed_modalities": [
+      "SL_EL",
+      "ACTIVITY"
+    ],
+    "aliases": [
+      "A-Block First Floor",
+      "A-BLOCK FF"
+    ],
+    "description": "Activity Hall First Floor"
   }
 }

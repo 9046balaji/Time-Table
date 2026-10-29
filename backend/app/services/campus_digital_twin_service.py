@@ -26,6 +26,66 @@ class PredictiveOccupancyForecast(BaseModel):
     recommendation: str
 
 
+import os
+import json
+import re
+from collections import defaultdict
+
+def _build_campus_nodes() -> Dict[str, CampusNode]:
+    nodes: Dict[str, CampusNode] = {}
+    seed_paths = [
+        "data/seed/physical_venues.json",
+        "/app/data/seed/physical_venues.json",
+        os.path.join(os.path.dirname(__file__), "../../../data/seed/physical_venues.json"),
+    ]
+    venues_seed = {}
+    for sp in seed_paths:
+        if os.path.isfile(sp):
+            try:
+                with open(sp, "r", encoding="utf-8") as f:
+                    venues_seed = json.load(f)
+                break
+            except Exception:
+                pass
+
+    by_block_floor: Dict[Tuple[str, int], List[str]] = defaultdict(list)
+    for vk, vdata in venues_seed.items():
+        rcode = str(vdata.get("code") or vk).strip().upper()
+        if rcode in nodes:
+            continue
+        blk = str(vdata.get("block") or "New Block")
+        fl_str = str(vdata.get("floor", "6")).upper().replace("AFTF", "3").replace("AFF", "1")
+        try:
+            fl = int(re.sub(r"[^0-9]", "", fl_str) or 6)
+        except Exception:
+            fl = 6
+        by_block_floor[(blk, fl)].append(rcode)
+
+    for (blk, fl), r_list in by_block_floor.items():
+        for i, rcode in enumerate(r_list):
+            neighbors = []
+            if i > 0:
+                neighbors.append(r_list[i - 1])
+            if i < len(r_list) - 1:
+                neighbors.append(r_list[i + 1])
+            vdata = venues_seed.get(rcode, {})
+            cap = int(vdata.get("capacity", 60))
+            is_lab = "P" in vdata.get("allowed_modalities", []) or "lab" in str(vdata.get("room_type", "")).lower()
+            node = CampusNode(
+                room_code=rcode,
+                block=blk,
+                floor=fl,
+                capacity=cap,
+                is_lab=is_lab,
+                connected_neighbors=neighbors,
+            )
+            nodes[rcode] = node
+            for a in vdata.get("aliases", []):
+                nodes[a.upper().strip()] = node
+
+    return nodes
+
+
 class CampusDigitalTwinService:
     """
     Spatio-Temporal Campus Graph Digital Twin Service.
@@ -35,21 +95,8 @@ class CampusDigitalTwinService:
     ghost-booked venues.
     """
 
-    # Static Campus Graph Topology
-    CAMPUS_NODES: Dict[str, CampusNode] = {
-        # New Block (Classrooms & Labs)
-        "601": CampusNode(room_code="601", block="New Block", floor=6, capacity=60, connected_neighbors=["602", "604"]),
-        "602": CampusNode(room_code="602", block="New Block", floor=6, capacity=60, connected_neighbors=["601", "604"]),
-        "604": CampusNode(room_code="604", block="New Block", floor=6, capacity=60, connected_neighbors=["601", "602", "607"]),
-        "607": CampusNode(room_code="607", block="New Block", floor=6, capacity=70, connected_neighbors=["604", "611"]),
-        "611": CampusNode(room_code="611", block="New Block", floor=6, capacity=60, connected_neighbors=["607", "615"]),
-        "615": CampusNode(room_code="615", block="New Block", floor=6, capacity=60, connected_neighbors=["611", "619"]),
-        "619": CampusNode(room_code="619", block="New Block", floor=6, capacity=60, connected_neighbors=["615"]),
-        # Applied Facilities (Labs & Specialized Centers)
-        "AFTF-12": CampusNode(room_code="AFTF-12", block="Applied Facilities", floor=2, capacity=40, is_lab=True, connected_neighbors=["AFTF-13"]),
-        "AFTF-13": CampusNode(room_code="AFTF-13", block="Applied Facilities", floor=2, capacity=40, is_lab=True, connected_neighbors=["AFTF-12", "AFTF-14"]),
-        "AFTF-14": CampusNode(room_code="AFTF-14", block="Applied Facilities", floor=2, capacity=40, is_lab=True, connected_neighbors=["AFTF-13"]),
-    }
+    # Dynamic Campus Graph Topology from physical_venues.json
+    CAMPUS_NODES: Dict[str, CampusNode] = _build_campus_nodes()
 
     @classmethod
     def get_spatial_distance(cls, room1: str, room2: str) -> float:
