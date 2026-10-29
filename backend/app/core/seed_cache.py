@@ -36,25 +36,8 @@ def get_seed_data() -> Dict[str, Any]:
     if _SEED_CACHE:
         return _SEED_CACHE
 
-    paths = [
-        "data/seed/demo_timetable_seed.json",
-        "backend/data/seed/demo_timetable_seed.json",
-        "../data/seed/demo_timetable_seed.json",
-        "/app/data/seed/demo_timetable_seed.json",
-        "/app/backend/data/seed/demo_timetable_seed.json",
-        "c:/Users/ggvfj/Downloads/All Projects/Time_Table/data/seed/demo_timetable_seed.json",
-        "c:/Users/ggvfj/Downloads/All Projects/Time_Table/backend/data/seed/demo_timetable_seed.json",
-    ]
-
-    raw_data = None
-    for p in paths:
-        if os.path.exists(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    raw_data = json.load(f)
-                    break
-            except Exception as ex:
-                print(f"[SeedCache JSON Read Warning] {ex}")
+    from app.core.seed_loader import load_demo_timetable_seed
+    raw_data = load_demo_timetable_seed()
 
     if not raw_data:
         from parser.excel_parser import ExcelTimetableParser, resolve_v5_path

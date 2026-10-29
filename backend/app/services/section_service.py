@@ -1,3 +1,4 @@
+import logging
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -5,6 +6,8 @@ from sqlalchemy.orm import selectinload
 from app.models.section import Section
 from app.models.branch import Branch
 from app.core.seed_cache import get_seed_data
+
+logger = logging.getLogger(__name__)
 
 
 class SectionService:
@@ -49,6 +52,7 @@ class SectionService:
             pass
 
         items: List[Dict[str, Any]] = []
+        total_db = 0
         if db is not None:
             try:
                 from sqlalchemy import func
@@ -77,7 +81,11 @@ class SectionService:
                 else:
                     items = cls._get_seed_sections()
             except Exception as ex:
-                items = cls._get_seed_sections()
+                logger.error("[SectionService] Error querying sections from DB: %s", ex)
+                if total_db == 0:
+                    items = cls._get_seed_sections()
+                else:
+                    raise
         else:
             items = cls._get_seed_sections()
 

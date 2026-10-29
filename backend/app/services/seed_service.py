@@ -31,6 +31,11 @@ from backend.solver.campus_spatial_matrix import _TRANSIT_COST
 from backend.parser.normalizer import SUBJECT_TITLE_TO_CODE, extract_individual_faculty_names
 from app.services.constraint_context_service import ConstraintContextService
 from app.core.seed_cache import get_seed_data
+from app.core.seed_loader import (
+    load_json_seed,
+    load_physical_venues_seed,
+    load_master_subject_catalog_seed,
+)
 
 V5_FILE_PATH = "time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx"
 
@@ -255,22 +260,15 @@ class SeedService:
             # Drop legend placeholders like "***" that name no real person.
             if name and re.search(r"[A-Za-z]{2}", name)
         }
-        seed_dir = os.path.abspath("data/seed")
         for sname_json in ["original_v5_faculty.json", "original_v4_faculty.json"]:
-            spath = os.path.join(seed_dir, sname_json)
-            if os.path.exists(spath):
-                try:
-                    with open(spath, "r", encoding="utf-8") as f:
-                        f_data = json.load(f)
-                        if isinstance(f_data, dict):
-                            raw_faculty_names.update(f_data.keys())
-                        elif isinstance(f_data, list):
-                            for fitem in f_data:
-                                fn = fitem.get("name") if isinstance(fitem, dict) else str(fitem)
-                                if fn:
-                                    raw_faculty_names.add(fn)
-                except Exception as ex:
-                    print(f"[Auto-Seed Warning] Could not load faculty seed {sname_json}: {ex}")
+            f_data = load_json_seed(sname_json)
+            if isinstance(f_data, dict):
+                raw_faculty_names.update(f_data.keys())
+            elif isinstance(f_data, list):
+                for fitem in f_data:
+                    fn = fitem.get("name") if isinstance(fitem, dict) else str(fitem)
+                    if fn:
+                        raw_faculty_names.add(fn)
 
         # CRITICAL: Always unpack multiline / composite strings into individual normalized faculty
         all_faculty_names = set()
@@ -310,20 +308,7 @@ class SeedService:
 
         # 7. Seed All Rooms from Canonical Physical Venues Seed
         room_map = {}
-        seed_paths = [
-            "data/seed/physical_venues.json",
-            "/app/data/seed/physical_venues.json",
-            os.path.join(os.path.dirname(__file__), "../../../data/seed/physical_venues.json"),
-        ]
-        venues_seed = {}
-        for sp in seed_paths:
-            if os.path.isfile(sp):
-                try:
-                    with open(sp, "r", encoding="utf-8") as f:
-                        venues_seed = json.load(f)
-                    break
-                except Exception:
-                    pass
+        venues_seed = load_physical_venues_seed()
 
         # Deduplicate by canonical room code
         seen_codes = set()
@@ -480,20 +465,7 @@ class SeedService:
         subject_map: Dict[str, int] = {}
         
         # Seed all 103 canonical curriculum courses first
-        seed_paths = [
-            "data/seed/master_subject_catalog.json",
-            "/app/data/seed/master_subject_catalog.json",
-            os.path.join(os.path.dirname(__file__), "../../../data/seed/master_subject_catalog.json"),
-        ]
-        cat_data = []
-        for sp in seed_paths:
-            if os.path.isfile(sp):
-                try:
-                    with open(sp, "r", encoding="utf-8") as f:
-                        cat_data = json.load(f)
-                    break
-                except Exception:
-                    pass
+        cat_data = load_master_subject_catalog_seed()
 
         for c in cat_data:
             c_code = (c.get("code") or "").strip()
@@ -805,20 +777,7 @@ class SeedService:
 
         # 2. Seed All Rooms from Canonical Physical Venues Seed
         room_map: Dict[str, int] = {}
-        seed_paths = [
-            "data/seed/physical_venues.json",
-            "/app/data/seed/physical_venues.json",
-            os.path.join(os.path.dirname(__file__), "../../../data/seed/physical_venues.json"),
-        ]
-        venues_seed = {}
-        for sp in seed_paths:
-            if os.path.isfile(sp):
-                try:
-                    with open(sp, "r", encoding="utf-8") as f:
-                        venues_seed = json.load(f)
-                    break
-                except Exception:
-                    pass
+        venues_seed = load_physical_venues_seed()
 
         seen_codes = set()
         for vkey, vdata in venues_seed.items():

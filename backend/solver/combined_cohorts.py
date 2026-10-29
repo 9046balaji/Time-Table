@@ -14,28 +14,14 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
-# Search paths for fallback JSON data
-_SEED_PATHS = [
-    "data/seed",
-    "/app/data/seed",
-    "../data/seed",
-    os.path.join(os.path.dirname(__file__), "../../data/seed"),
-]
-
-def _load_json_seed(filename: str) -> Any:
-    for base in _SEED_PATHS:
-        p = os.path.join(base, filename)
-        if os.path.isfile(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                logger.warning(f"Failed to read {p}: {e}")
-    return []
+from solver.seed_loader import (
+    load_combined_cohort_directives_seed,
+    load_section_anchor_rooms_seed,
+)
 
 # Dynamically loaded default fallback registries
-OFFICIAL_COMBINED_COHORT_DIRECTIVES: List[Dict[str, Any]] = _load_json_seed("combined_cohort_directives.json") or []
-SECTION_ANCHOR_ROOMS: Dict[str, str] = _load_json_seed("section_anchor_rooms.json") or {}
+OFFICIAL_COMBINED_COHORT_DIRECTIVES: List[Dict[str, Any]] = load_combined_cohort_directives_seed()
+SECTION_ANCHOR_ROOMS: Dict[str, str] = load_section_anchor_rooms_seed()
 
 _DEFAULT_SECTION_ANCHOR_ROOMS: Dict[str, str] = SECTION_ANCHOR_ROOMS
 _DEFAULT_COMBINED_COHORTS: List[Dict[str, Any]] = OFFICIAL_COMBINED_COHORT_DIRECTIVES

@@ -1,8 +1,11 @@
+import logging
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models.room import Room
 from app.core.seed_cache import get_seed_data
+
+logger = logging.getLogger(__name__)
 
 
 class RoomService:
@@ -80,7 +83,11 @@ class RoomService:
                 else:
                     items = cls._get_seed_rooms()
             except Exception as ex:
-                items = cls._get_seed_rooms()
+                logger.error("[RoomService] Error querying rooms from DB: %s", ex)
+                if total_db == 0:
+                    items = cls._get_seed_rooms()
+                else:
+                    raise
         else:
             items = cls._get_seed_rooms()
 

@@ -5,50 +5,37 @@ from typing import Tuple, Dict, Optional, Set, List, Any, Callable
 import os
 import json
 
-# Master Course Catalog Alias-to-Official-Code Bridge
-_CATALOG_PATHS = [
-    "data/seed/master_subject_catalog.json",
-    "/app/data/seed/master_subject_catalog.json",
-    "../data/seed/master_subject_catalog.json",
-    os.path.join(os.path.dirname(__file__), "../../data/seed/master_subject_catalog.json"),
-]
+try:
+    from app.core.seed_loader import load_master_subject_catalog_seed
+except ImportError:
+    from backend.app.core.seed_loader import load_master_subject_catalog_seed
 
 def _load_master_subject_catalog() -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
     """Loads master subject catalog and builds alias-to-code, title-to-code, and code-to-full-title mappings."""
     alias_map: Dict[str, str] = {}
     title_map: Dict[str, str] = {}
     full_title_map: Dict[str, str] = {}
-    found_path = None
-    for p in _CATALOG_PATHS:
-        if os.path.isfile(p):
-            found_path = p
-            break
-
-    if found_path:
-        try:
-            with open(found_path, "r", encoding="utf-8") as f:
-                catalog = json.load(f)
-            for item in catalog:
-                official_code = item["code"].strip().upper()
-                raw_full = item.get("full_name", "").strip()
-                full_title = raw_full.upper()
-                alias_map[official_code] = official_code
-                if raw_full:
-                    full_title_map[official_code] = raw_full
-                    full_title_map[full_title] = raw_full
-                if full_title:
-                    alias_map[full_title] = official_code
-                    title_map[full_title] = official_code
-                for alias in item.get("title_aliases", []):
-                    a_u = alias.strip().upper()
-                    if a_u:
-                        alias_map[a_u] = official_code
-                        if raw_full:
-                            full_title_map[a_u] = raw_full
-                        if len(a_u) > 4:
-                            title_map[a_u] = official_code
-        except Exception:
-            pass
+    catalog = load_master_subject_catalog_seed()
+    if catalog:
+        for item in catalog:
+            official_code = item["code"].strip().upper()
+            raw_full = item.get("full_name", "").strip()
+            full_title = raw_full.upper()
+            alias_map[official_code] = official_code
+            if raw_full:
+                full_title_map[official_code] = raw_full
+                full_title_map[full_title] = raw_full
+            if full_title:
+                alias_map[full_title] = official_code
+                title_map[full_title] = official_code
+            for alias in item.get("title_aliases", []):
+                a_u = alias.strip().upper()
+                if a_u:
+                    alias_map[a_u] = official_code
+                    if raw_full:
+                        full_title_map[a_u] = raw_full
+                    if len(a_u) > 4:
+                        title_map[a_u] = official_code
 
     return alias_map, title_map, full_title_map
 

@@ -5,26 +5,16 @@ import math
 from typing import List, Dict, Any, Tuple, Set, Optional
 from functools import lru_cache
 
-# Dynamic Venue Seed Loader
-_SEED_PATHS = [
-    "data/seed",
-    "/app/data/seed",
-    "../data/seed",
-    os.path.join(os.path.dirname(__file__), "../../data/seed"),
-]
+from solver.seed_loader import (
+    load_json_seed,
+    load_physical_venues_seed,
+    load_leadership_faculty_seed,
+    load_lab_only_faculty_seed,
+    load_curriculum_policies_seed,
+    load_master_subject_catalog_seed,
+)
 
-def _load_json_seed(filename: str) -> Any:
-    for base in _SEED_PATHS:
-        p = os.path.join(base, filename)
-        if os.path.isfile(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-    return {}
-
-_PHYSICAL_VENUES_SEED = _load_json_seed("physical_venues.json") or {}
+_PHYSICAL_VENUES_SEED = load_physical_venues_seed()
 
 _DYNAMIC_ROOM_ALIASES: Dict[str, str] = {}
 _DEFAULT_CLASSROOM_SET: Set[str] = set()
@@ -72,7 +62,7 @@ for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
         for _a in _vdata.get("aliases", []):
             _DYNAMIC_U_BLOCK_ROOMS.add(_a.strip())
 
-_LEADERSHIP_SEED = _load_json_seed("leadership_faculty.json") or []
+_LEADERSHIP_SEED = load_leadership_faculty_seed()
 _DYNAMIC_LEADERSHIP_NAMES: Set[str] = set()
 for _lead in _LEADERSHIP_SEED:
     _lead_name = _lead.get("name", "").strip().upper()
@@ -81,7 +71,7 @@ for _lead in _LEADERSHIP_SEED:
     for _a in _lead.get("aliases", []):
         _DYNAMIC_LEADERSHIP_NAMES.add(_a.strip().upper())
 
-_LAB_ONLY_SEED = _load_json_seed("lab_only_faculty.json") or []
+_LAB_ONLY_SEED = load_lab_only_faculty_seed()
 _DYNAMIC_LAB_ONLY_NAMES: Set[str] = set()
 for _fac in _LAB_ONLY_SEED:
     _fn = _fac.get("name", "").strip().upper()
@@ -90,10 +80,10 @@ for _fac in _LAB_ONLY_SEED:
     for _a in _fac.get("aliases", []):
         _DYNAMIC_LAB_ONLY_NAMES.add(_a.strip().upper())
 
-_POLICIES_SEED = _load_json_seed("curriculum_policies.json") or {}
+_POLICIES_SEED = load_curriculum_policies_seed()
 _DYNAMIC_3RD_YEAR_LIB_EXCEPTIONS = set(_POLICIES_SEED.get("third_year_library_whitelist", []))
 
-_SUBJECT_CATALOG_SEED = _load_json_seed("master_subject_catalog.json") or []
+_SUBJECT_CATALOG_SEED = load_master_subject_catalog_seed()
 _DYNAMIC_GPU_PRIORITY_SUBJECTS: Set[str] = set()
 _DYNAMIC_LAB_SUBJECTS: Set[str] = {
     "LAB", "PRACTICAL", "WORKSHOP", "PROJECT", "SEMINAR", "INTERNSHIP",

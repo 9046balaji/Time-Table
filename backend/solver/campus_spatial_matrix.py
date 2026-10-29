@@ -23,26 +23,9 @@ try:
 except ImportError:
     HAS_NUMPY = False
 
-# Dynamic Venue Seed Loader
-_SEED_PATHS = [
-    "data/seed",
-    "/app/data/seed",
-    "../data/seed",
-    os.path.join(os.path.dirname(__file__), "../../data/seed"),
-]
+from solver.seed_loader import load_physical_venues_seed
 
-def _load_json_seed(filename: str) -> Any:
-    for base in _SEED_PATHS:
-        p = os.path.join(base, filename)
-        if os.path.isfile(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-    return {}
-
-_PHYSICAL_VENUES_SEED = _load_json_seed("physical_venues.json") or {}
+_PHYSICAL_VENUES_SEED = load_physical_venues_seed()
 
 _DEFAULT_ROOM_TO_BLOCK: Dict[str, str] = {}
 _DEFAULT_ROOM_TO_FLOOR: Dict[str, int] = {}

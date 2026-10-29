@@ -1,7 +1,10 @@
+import logging
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models.faculty import Faculty
+
+logger = logging.getLogger(__name__)
 
 
 class FacultyService:
@@ -24,6 +27,7 @@ class FacultyService:
         except Exception:
             pass
 
+        total_db = 0
         if db is not None:
             try:
                 from sqlalchemy import func
@@ -65,8 +69,10 @@ class FacultyService:
                     except Exception:
                         pass
                     return result
-            except Exception:
-                pass
+            except Exception as ex:
+                logger.error("[FacultyService] Error querying faculty from DB: %s", ex)
+                if total_db > 0:
+                    raise
 
 
         # Fallback to seed data if DB table uninitialized

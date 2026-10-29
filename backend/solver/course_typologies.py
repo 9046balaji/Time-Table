@@ -79,29 +79,12 @@ class VenueSpec:
         }
 
 
-# ---------------------------------------------------------------------------
-# Dynamic Seed Data Loaders (Database & Seed Fallback)
-# ---------------------------------------------------------------------------
-_SEED_PATHS = [
-    "data/seed",
-    "/app/data/seed",
-    "../data/seed",
-    os.path.join(os.path.dirname(__file__), "../../data/seed"),
-]
+from solver.seed_loader import (
+    load_physical_venues_seed,
+    load_master_subject_catalog_seed,
+)
 
-def _load_json_seed(filename: str) -> Any:
-    for base in _SEED_PATHS:
-        p = os.path.join(base, filename)
-        if os.path.isfile(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                logger.warning(f"Failed to read {p}: {e}")
-    return None
-
-
-_RAW_VENUES = _load_json_seed("physical_venues.json") or {}
+_RAW_VENUES = load_physical_venues_seed()
 
 # Populate the dynamic registry
 PHYSICAL_VENUES_39: Dict[str, VenueSpec] = {}
@@ -240,7 +223,7 @@ def classify_course_typology(
 
 
 # Cache master catalog subjects by code and aliases
-_MASTER_CATALOG_DATA = _load_json_seed("master_subject_catalog.json") or []
+_MASTER_CATALOG_DATA = load_master_subject_catalog_seed()
 _CATALOG_BY_CODE: Dict[str, Dict[str, Any]] = {}
 _CATALOG_BY_ALIAS: Dict[str, Dict[str, Any]] = {}
 

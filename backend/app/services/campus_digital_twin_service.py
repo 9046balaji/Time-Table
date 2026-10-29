@@ -33,20 +33,8 @@ from collections import defaultdict
 
 def _build_campus_nodes() -> Dict[str, CampusNode]:
     nodes: Dict[str, CampusNode] = {}
-    seed_paths = [
-        "data/seed/physical_venues.json",
-        "/app/data/seed/physical_venues.json",
-        os.path.join(os.path.dirname(__file__), "../../../data/seed/physical_venues.json"),
-    ]
-    venues_seed = {}
-    for sp in seed_paths:
-        if os.path.isfile(sp):
-            try:
-                with open(sp, "r", encoding="utf-8") as f:
-                    venues_seed = json.load(f)
-                break
-            except Exception:
-                pass
+    from app.core.seed_loader import load_physical_venues_seed
+    venues_seed = load_physical_venues_seed()
 
     by_block_floor: Dict[Tuple[str, int], List[str]] = defaultdict(list)
     for vk, vdata in venues_seed.items():
