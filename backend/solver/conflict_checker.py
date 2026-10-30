@@ -268,9 +268,10 @@ class ConflictChecker:
             # ---------------------------------------------------------
             room = ConstraintRules.normalize_string(self._get_attr(slot, "room", ""))
             is_minors = (
-                subject_type in ("MINORHONOR", "M_H")
+                subject_type in ("MINORHONOR", "M_H", "MINORS", "HONORS", "MINORS/HONORS")
                 or "MINOR" in code_norm
                 or "HONOR" in code_norm
+                or "22MH" in code_norm
             )
 
             is_virtual = "VIRTUAL" in room or room in self.IGNORED_ROOM_CODES

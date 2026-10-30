@@ -1,3 +1,4 @@
+import json
 import time
 import asyncio
 import logging
@@ -365,24 +366,31 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 stype = getattr(sub_row, "slot_type", "L") or "L"
 
                 # HC-14: 3rd and 4th years receive exactly 0 library slots
-                if sec_obj and sec_obj.year_level in (3, 4) and any(k in sub_code for k in ("LIB", "LIBRARY")):
+                if sec_obj and sec_obj.year_level in (3, 4) and any(k in sub_code for k in ("LIB", "LIBRARY", "22LB")):
                     continue
 
                 is_idp = (any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or stype == "IDP")
+                is_oe = (any(k in sub_code for k in ("OE", "22OE", "OPEN ELECTIVE")) or stype == "OE")
 
                 # Check lecture
                 if (ss_row.lecture_slots_needed or 0) > 0:
                     l_needed = max(2, ss_row.lecture_slots_needed) if is_idp else ss_row.lecture_slots_needed
-                    is_self_d = (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")) or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE")) or any(k in sub_code for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY"))
+                    is_self_d = (
+                        (stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB", "OE"))
+                        or (sub_code in ("SL", "LIB", "COUNSELLING", "MINORS/HONORS", "CRT-FSD", "OE", "22SL401", "22LB001", "22CN001", "22MH301", "22OE301"))
+                        or any(k in sub_code for k in ("SL/EL", "SL_EL", "SELF LEARNING", "LIBRARY", "22SL", "22LB", "22CN", "22MH", "22OE"))
+                        or is_oe
+                    )
                     raw_l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
                     l_fac = f"MENTOR ({s_name})" if is_self_d else get_balanced_faculty(raw_l_fac, s_name, sub_code, "L", l_needed)
                     self_d_type = (
-                        stype if stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB")
-                        else ("SL_EL" if (any(k in sub_code for k in ("SL", "EL")) and not any(k in sub_code for k in ("CRT", "OE")))
-                        else ("LIBRARY" if "LIB" in sub_code
-                        else ("MINORS" if "MINOR" in sub_code or "HONOR" in sub_code
-                        else ("COUNSELLING" if "COUNSELL" in sub_code
-                        else "L"))))
+                        stype if stype in ("SL_EL", "LIBRARY", "IIC", "COUNSELLING", "MINORS", "HONORS", "SL", "LIB", "OE")
+                        else ("SL_EL" if (any(k in sub_code for k in ("SL", "EL", "22SL")) and not any(k in sub_code for k in ("CRT", "OE", "22OE")))
+                        else ("LIBRARY" if ("LIB" in sub_code or "22LB" in sub_code)
+                        else ("MINORS" if ("MINOR" in sub_code or "HONOR" in sub_code or "22MH" in sub_code)
+                        else ("COUNSELLING" if ("COUNSELL" in sub_code or "22CN" in sub_code)
+                        else ("OE" if is_oe
+                        else "L")))))
                     )
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
@@ -1347,11 +1355,73 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         sub_map: Dict[str, Any] = {}
                         for s in sub_res.scalars().all():
                             if s.code:
-                                sub_map[str(s.code)] = s.id
-                                sub_map[str(s.code).strip().upper()] = s.id
+                                sid = int(s.id)
+                                c_raw = str(s.code).strip()
+                                c_up = c_raw.upper()
+                                sub_map[c_raw] = sid
+                                sub_map[c_up] = sid
+                                sub_map["".join(ch for ch in c_up if ch.isalnum())] = sid
+                                if "22SL" in c_up or "SELF LEARNING" in str(s.name or "").upper():
+                                    sub_map["SL"] = sid
+                                    sub_map["SL_EL"] = sid
+                                    sub_map["SL/EL"] = sid
+                                    sub_map["SELF LEARNING"] = sid
+                                if "22LB" in c_up or "LIBRARY" in str(s.name or "").upper():
+                                    sub_map["LIB"] = sid
+                                    sub_map["LIBRARY"] = sid
+                                if "22CN" in c_up or "COUNSELLING" in str(s.name or "").upper():
+                                    sub_map["COUNSELLING"] = sid
+                                    sub_map["MENTORING"] = sid
+                                if "22MH" in c_up or "MINOR" in str(s.name or "").upper() or "HONOR" in str(s.name or "").upper():
+                                    sub_map["MINORS"] = sid
+                                    sub_map["HONORS"] = sid
+                                    sub_map["MINORHONOR"] = sid
+                                    sub_map["MINORS/HONORS"] = sid
 
                         room_res = await db_session.execute(select(Room))
-                        room_map = {str(r.code): r.id for r in room_res.scalars().all() if r.code}
+                        room_map: Dict[str, int] = {}
+                        for r in room_res.scalars().all():
+                            if not r.code:
+                                continue
+                            r_id = int(r.id)
+                            c_str = str(r.code).strip()
+                            c_upper = c_str.upper()
+                            c_clean = "".join(ch for ch in c_upper if ch.isalnum())
+                            room_map[c_str] = r_id
+                            room_map[c_upper] = r_id
+                            room_map[c_clean] = r_id
+                            
+                            # Prefix normalization (619 <-> NB619)
+                            if not c_upper.startswith("NB") and not c_upper.startswith("AFTF") and not c_upper.startswith("LIB"):
+                                room_map[f"NB{c_str}"] = r_id
+                                room_map[f"NB{c_upper}"] = r_id
+                                room_map[f"NB-{c_str}"] = r_id
+                                room_map[f"NB-{c_upper}"] = r_id
+                            elif c_upper.startswith("NB"):
+                                without_nb = c_upper[2:].lstrip("-").strip()
+                                room_map[without_nb] = r_id
+                                room_map["".join(ch for ch in without_nb if ch.isalnum())] = r_id
+                                
+                            # Alias mapping
+                            if r.aliases:
+                                alias_list = r.aliases
+                                if isinstance(alias_list, str):
+                                    try:
+                                        alias_list = json.loads(alias_list)
+                                    except Exception:
+                                        alias_list = [alias_list]
+                                if isinstance(alias_list, list):
+                                    for a in alias_list:
+                                        if a:
+                                            a_str = str(a).strip()
+                                            room_map[a_str] = r_id
+                                            room_map[a_str.upper()] = r_id
+                                            room_map["".join(ch for ch in a_str.upper() if ch.isalnum())] = r_id
+
+                        for k in ("VIRTUAL", "VIRTUAL_LIBRARY", "VIRTUAL_ROOM"):
+                            if k in room_map:
+                                room_map["VIRTUAL"] = room_map[k]
+                                room_map["VIRTUAL_LIBRARY"] = room_map[k]
 
                         fac_res = await db_session.execute(select(Faculty))
                         fac_map: Dict[str, Any] = {}
@@ -1361,6 +1431,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 fac_map[f.name.upper().strip()] = f.id
                                 clean_fn = "".join(c for c in f.name.upper() if c.isalnum())
                                 fac_map_clean[clean_fn] = f.id
+
+                        co_fac_map: Dict[Tuple[str, str], List[str]] = {}
+                        for sn, s_list in sec_db_subjects.items():
+                            for itm in s_list:
+                                sc_item = itm.get("subject_code")
+                                cf_list = itm.get("co_faculty") or []
+                                if sc_item and cf_list:
+                                    sc_code_str = str(sc_item).strip()
+                                    co_fac_map[(sn.strip(), sc_code_str)] = cf_list
+                                    co_fac_map[(sn.strip().upper(), sc_code_str.upper())] = cf_list
 
                         entry_fac_pairs = []
 
@@ -1377,6 +1457,12 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 fac_val = e.get("faculty")
                                 fac_names = fac_val if isinstance(fac_val, list) else [f.strip() for f in str(fac_val or "").split(",") if f.strip()]
                                 
+                                cf_candidates = co_fac_map.get((str(s_name).strip(), str(sub_code).strip())) or co_fac_map.get((str(s_name).strip().upper(), str(sub_code).strip().upper())) or []
+                                for cf in cf_candidates:
+                                    cf_str = cf.strip()
+                                    if cf_str and cf_str not in fac_names:
+                                        fac_names.append(cf_str)
+
                                 matched_ids = []
                                 for fn in fac_names:
                                     norm_fn = "".join(c for c in fn.upper() if c.isalnum())
@@ -1388,11 +1474,19 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 sub_clean = (sub_code or "").split("(")[0].strip().upper()
                                 matched_sub_id = sub_map.get(sub_code) or sub_map.get(str(sub_code).strip().upper()) or sub_map.get(sub_clean)
 
+                                clean_rc = "".join(ch for ch in str(room_code or "").upper() if ch.isalnum())
+                                matched_room_id = (
+                                    room_map.get(room_code)
+                                    or room_map.get(str(room_code or "").strip())
+                                    or room_map.get(str(room_code or "").strip().upper())
+                                    or room_map.get(clean_rc)
+                                )
+
                                 entry_row = TimetableEntry(
                                     timetable_version_id=db_version_id,
                                     section_id=sec_id,
                                     subject_id=matched_sub_id,
-                                    room_id=room_map.get(room_code),
+                                    room_id=matched_room_id,
                                     time_slot_id=ts_id,
                                     entry_type=e.get("entry_type") or e.get("subjectType") or e.get("type") or "L",
                                     span_periods=e.get("span_periods") or e.get("spanPeriods") or 1,
@@ -1411,12 +1505,12 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
                             fac_link_rows = []
                             for entry_row, matched_ids in entry_fac_pairs:
-                                for fid in matched_ids:
+                                for idx_fid, fid in enumerate(matched_ids):
                                     fac_link_rows.append(
                                         TimetableEntryFaculty(
                                             timetable_entry_id=entry_row.id,
                                             faculty_id=fid,
-                                            role_type="LEAD"
+                                            role_type="LEAD" if idx_fid == 0 else "ASSISTANT"
                                         )
                                     )
                             if fac_link_rows:

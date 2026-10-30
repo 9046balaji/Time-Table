@@ -214,8 +214,52 @@ class CPSATSolver:
             or sc in ("SL", "SL/EL", "SL_EL", "SL-EL")
             or any(k in sc for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING", "LEARNING"))
             or any(k in st for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
-        )      or any(k in nm for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
-        
+        ) or any(k in nm for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
+
+    @classmethod
+    def is_minors_subject(cls, sub_code: Any, sub_type: Any = "", name: Any = "") -> bool:
+        """Reliably identifies whether a course assignment is Minors/Honors (Rule HC-09)."""
+        sc = str(sub_code or "").strip().upper()
+        st = str(sub_type or "").strip().upper()
+        nm = str(name or "").strip().upper()
+        return (
+            sc.startswith("22MH")
+            or "MINOR" in sc
+            or "HONOR" in sc
+            or sc in ("M_H", "MH")
+            or st in ("M_H", "MINORS", "HONORS", "MINORS/HONORS", "MINOR", "HONOR")
+            or "MINOR" in st
+            or "HONOR" in st
+            or "MINOR" in nm
+            or "HONOR" in nm
+        )
+
+    @classmethod
+    def is_counselling_subject(cls, sub_code: Any, sub_type: Any = "", name: Any = "") -> bool:
+        """Reliably identifies whether a course assignment is Mentoring & Counselling (Rule HC-15)."""
+        sc = str(sub_code or "").strip().upper()
+        st = str(sub_type or "").strip().upper()
+        nm = str(name or "").strip().upper()
+        return (
+            sc.startswith("22CN")
+            or any(k in sc for k in ("COUNSELL", "COUNSELING", "MENTOR"))
+            or any(k in st for k in ("COUNSELL", "COUNSELING", "MENTOR"))
+            or any(k in nm for k in ("COUNSELL", "COUNSELING", "MENTOR"))
+        )
+
+    @classmethod
+    def is_library_subject(cls, sub_code: Any, sub_type: Any = "", name: Any = "") -> bool:
+        """Reliably identifies whether a course assignment is Library reading (Rule HC-14)."""
+        sc = str(sub_code or "").strip().upper()
+        st = str(sub_type or "").strip().upper()
+        nm = str(name or "").strip().upper()
+        return (
+            sc.startswith("22LB")
+            or sc in ("LIB", "LIBRARY")
+            or st in ("LIB", "LIBRARY")
+            or "LIBRARY" in sc
+            or "LIBRARY" in nm
+        )
 
     @staticmethod
     def _has_faculty(ss: Dict[str, Any]) -> bool:
@@ -729,7 +773,7 @@ class CPSATSolver:
                             continue
 
                     # Domain Pruning 2: Minors/Honors Global Slot Protection (HC-09: Strictly WED P7-P8 & THU P7-P8)
-                    is_minors_sub = ("MINOR" in sub_code or "HONOR" in sub_code or sub_code == "M_H" or sub_type == "M_H")
+                    is_minors_sub = self.is_minors_subject(sub_code, sub_type, ss.get("name", ""))
                     if is_minors_sub:
                         if not (t_day in ("WED", "THU") and t_p in (7, 8)):
                             continue
@@ -787,10 +831,10 @@ class CPSATSolver:
                     # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
                     # WED P5 is reserved for Student Mentoring & Counselling for sections with counselling in syllabus (Rule S11)
                     sec_has_counselling = any(
-                        any(k in str(item.get("subject_code", "")).upper() for k in ("COUNSELLING", "COUNSELING", "MENTORING"))
+                        self.is_counselling_subject(item.get("subject_code"), item.get("subject_type"), item.get("name"))
                         for item in sec_subjs
                     )
-                    is_counselling = any(k in sub_code for k in ("COUNSELLING", "COUNSELING", "MENTORING"))
+                    is_counselling = self.is_counselling_subject(sub_code, sub_type, ss.get("name", ""))
                     if is_counselling:
                         # HC-15: Student Mentoring & Counselling is strictly locked to Wednesday Period 5
                         if not (t_day == "WED" and t_p == 5):
@@ -804,7 +848,7 @@ class CPSATSolver:
                         continue
 
                     # Domain Pruning 8: HC-14 & Micro-Pattern 6 Library Study Hours Architecture
-                    is_library = any(k in sub_code for k in ("LIB", "LIBRARY")) or sub_type in ("LIB", "LIBRARY")
+                    is_library = self.is_library_subject(sub_code, sub_type, ss.get("name", ""))
                     if is_library:
                         # HC-14: 3rd and 4th years receive exactly 0 library slots
                         if is_third_year or is_fourth_year:
@@ -1742,20 +1786,6 @@ class CPSATSolver:
             min_search_time=1.5
         )
 
-        # Warm-Start Variable Hints injection (ML4CO §3.1)
-        if warm_start_hints:
-            applied_hints = 0
-            for h in warm_start_hints:
-                s_id = h.get("section_id")
-                c_id = h.get("subject_id")
-                r_id = h.get("room_id")
-                t_id = h.get("time_slot_id")
-                key = (s_id, c_id, r_id, t_id)
-                if key in x:
-                    model.add_hint(x[key], 1)
-                    applied_hints += 1
-            logger.info("[CP-SAT Solver] Injected %d warm-start variable hints into CpModel", applied_hints)
-
         status = solver.solve(model, cb)
         runtime = time.time() - start_time
         logger.info("[CP-SAT Solver] Solve finished: status=%s (%s), runtime=%.2fs", status, solver.status_name(status), runtime)
@@ -2344,7 +2374,7 @@ class CPSATSolver:
             else:
                 # HC-09: HONORS/MINORS locked to Wed P7-P8 & Thu P7-P8 = max 4 eligible slots/week
                 _HONORS_MAX = 4
-                _HONORS_KW = ("HONOR", "MINOR", "M_H", "MINORHONOR")
+                _HONORS_KW = ("HONOR", "MINOR", "M_H", "MINORHONOR", "22MH")
                 for _ss in stage_subjs:
                     _sc = str(_ss.get("subject_code", "")).strip().upper()
                     _st = str(_ss.get("subject_type", "")).strip().upper()
