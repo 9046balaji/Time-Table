@@ -109,16 +109,18 @@ export function mapRawSlotsToSlotEntries(rawSlots: any[]): SlotEntry[] {
       ? s.faculty
       : (facList.length > 0 ? facList.join(', ') : (s.facultyName || ''));
 
-    const subjStr: string = String(s.subject || s.subject_code || 'LECTURE');
+    const subjCode: string = String(s.subjectCode || s.subject_code || s.raw_subject_text || s.subject || 'LECTURE');
+    const subjName: string = String(s.subjectName || s.subject_name || s.name || s.subject || subjCode);
     const roomStr: string = String(s.room || s.room_code || '');
 
-    const { subType, subjectCode, spanPeriods } = resolveSlotTypeAndCode(s, subjStr, roomStr);
+    const { subType, subjectCode, spanPeriods } = resolveSlotTypeAndCode(s, subjCode, roomStr);
 
     return {
       id: String(s.id || idx),
       day: s.day,
       period: Number(s.period),
       subjectCode,
+      subjectName: subjName,
       roomCode: roomStr,
       facultyName: facStr,
       facultyNames: facList,
@@ -217,18 +219,20 @@ export function getFacultyGridEntries(
 
   return (raw || []).map((e: any, idx: number) => {
     // Backend shape: subject/subjectCode/raw_subject_text, room/roomCode/room_code, section/section_name
-    const subjStr = String(e.subject || e.subjectCode || e.subject_code || e.raw_subject_text || 'LECTURE');
+    const subjCode = String(e.subjectCode || e.subject_code || e.raw_subject_text || e.subject || 'LECTURE');
+    const subjName = String(e.subjectName || e.subject_name || e.name || e.subject || subjCode);
     const roomStr = String(e.room || e.roomCode || e.room_code || e.raw_room_text || '');
     const secStr = String(e.section || e.section_name || e.sectionName || '');
     const facNameStr = activeFacultyObject?.name || facultyTimetableData?.faculty_name || 'Faculty';
 
-    const { subType, subjectCode, spanPeriods } = resolveSlotTypeAndCode(e, subjStr, roomStr);
+    const { subType, subjectCode, spanPeriods } = resolveSlotTypeAndCode(e, subjCode, roomStr);
 
     return {
       id: String(e.id || `fac_${idx}`),
       day: e.day,
       period: Number(e.period),
       subjectCode,
+      subjectName: subjName,
       roomCode: roomStr,
       sectionName: secStr,
       subjectType: subType,

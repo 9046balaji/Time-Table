@@ -364,6 +364,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 s_name = sec_obj.name
                 sub_code = sub_row.code.strip().upper()
                 stype = getattr(sub_row, "slot_type", "L") or "L"
+                sub_full_name = getattr(sub_row, "full_name", None) or getattr(sub_row, "name", None) or sub_code
 
                 # HC-14: 3rd and 4th years receive exactly 0 library slots
                 if sec_obj and sec_obj.year_level in (3, 4) and any(k in sub_code for k in ("LIB", "LIBRARY", "22LB")):
@@ -394,6 +395,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     )
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
+                        "subject_name": sub_full_name,
                         "subject_type": "IDP" if is_idp else (self_d_type if is_self_d else "L"),
                         "slots_needed": l_needed,
                         "faculty_name": l_fac,
@@ -407,6 +409,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     t_fac = get_balanced_faculty(raw_t_fac, s_name, sub_code, "T", t_needed)
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": f"{sub_code}(T)",
+                        "subject_name": f"{sub_full_name} (Tutorial)",
                         "subject_type": "T",
                         "slots_needed": t_needed,
                         "faculty_name": t_fac,
@@ -426,6 +429,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 co_facs.append(cname)
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": f"{sub_code}(P)",
+                        "subject_name": f"{sub_full_name} (Lab)",
                         "subject_type": "P",
                         "slots_needed": p_needed,
                         "faculty_name": p_fac,
@@ -438,6 +442,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     p_fac = get_balanced_faculty(raw_p_fac, s_name, sub_code, "P", 2)
                     sec_db_subjects.setdefault(s_name, []).append({
                         "subject_code": sub_code,
+                        "subject_name": f"{sub_full_name} (Project)",
                         "subject_type": "IDP",
                         "slots_needed": 2,
                         "faculty_name": p_fac,
@@ -559,6 +564,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     "section_id": sec,
                     "subject_id": sub_id,
                     "subject_code": assign.subject_code,
+                    "subject_name": getattr(assign, "subject_name", None) or getattr(assign, "name", None) or assign.subject_code,
                     "subject_type": "IDP" if is_idp else assign.subject_type,
                     "total_slots_needed": needed_slots,
                     "faculty_name": fac_name,
@@ -723,6 +729,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     "section_id": sec,
                     "subject_id": sub_id,
                     "subject_code": c_item["subject_code"],
+                    "subject_name": c_item.get("subject_name") or c_item.get("name") or c_item["subject_code"],
                     "subject_type": "IDP" if is_idp else c_item["subject_type"],
                     "total_slots_needed": needed_slots,
                     "faculty_name": fac_name,
@@ -750,6 +757,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     "section_id": sec,
                     "subject_id": sub_id,
                     "subject_code": assign.subject_code,
+                    "subject_name": getattr(assign, "subject_name", None) or getattr(assign, "name", None) or assign.subject_code,
                     "subject_type": "IDP" if is_idp else assign.subject_type,
                     "total_slots_needed": needed_slots,
                     "faculty_name": fac_name,
@@ -1362,6 +1370,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 sub_map[c_raw] = sid
                                 sub_map[c_up] = sid
                                 sub_map["".join(ch for ch in c_up if ch.isalnum())] = sid
+                                if s.name:
+                                    s_n = str(s.name).strip()
+                                    sub_map[s_n] = sid
+                                    sub_map[s_n.upper()] = sid
+                                    sub_map["".join(ch for ch in s_n.upper() if ch.isalnum())] = sid
+                                if getattr(s, "full_name", None):
+                                    s_fn = str(s.full_name).strip()
+                                    sub_map[s_fn] = sid
+                                    sub_map[s_fn.upper()] = sid
+                                    sub_map["".join(ch for ch in s_fn.upper() if ch.isalnum())] = sid
                                 if "22SL" in c_up or "SELF LEARNING" in str(s.name or "").upper():
                                     sub_map["SL"] = sid
                                     sub_map["SL_EL"] = sid
@@ -1453,7 +1471,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             ts_id = ts_map.get((day, period))
 
                             if sec_id and ts_id:
-                                sub_code = e.get("subject")
+                                sub_code = e.get("subject_code") or e.get("subjectCode") or e.get("subject")
+                                sub_name = e.get("subject_name") or e.get("subjectName") or e.get("subject") or sub_code
                                 room_code = e.get("room")
                                 fac_val = e.get("faculty")
                                 fac_names = fac_val if isinstance(fac_val, list) else [f.strip() for f in str(fac_val or "").split(",") if f.strip()]
@@ -1473,7 +1492,19 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                         matched_ids.append(fac_map_clean[norm_fn])
 
                                 sub_clean = (sub_code or "").split("(")[0].strip().upper()
-                                matched_sub_id = sub_map.get(sub_code) or sub_map.get(str(sub_code).strip().upper()) or sub_map.get(sub_clean)
+                                sub_clean_alnum = "".join(ch for ch in sub_clean if ch.isalnum())
+                                sub_name_clean = (sub_name or "").split("(")[0].strip().upper()
+                                sub_name_alnum = "".join(ch for ch in sub_name_clean if ch.isalnum())
+                                matched_sub_id = (
+                                    sub_map.get(sub_code)
+                                    or sub_map.get(str(sub_code).strip().upper())
+                                    or sub_map.get(sub_clean)
+                                    or sub_map.get(sub_clean_alnum)
+                                    or sub_map.get(sub_name)
+                                    or sub_map.get(str(sub_name).strip().upper())
+                                    or sub_map.get(sub_name_clean)
+                                    or sub_map.get(sub_name_alnum)
+                                )
 
                                 clean_rc = "".join(ch for ch in str(room_code or "").upper() if ch.isalnum())
                                 matched_room_id = (

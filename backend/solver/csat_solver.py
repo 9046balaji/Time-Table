@@ -1829,6 +1829,7 @@ class CPSATSolver:
 
                     sec_name = sec.get("name") or s_id
                     sub_code = ss.get("subject_code") or ss.get("subject_id") or sub_id
+                    sub_name = ss.get("subject_name") or ss.get("name") or sub_code
                     room_code = r.get("code") or r.get("id") or r_id
                     fac_name = ss.get("faculty_name") or ""
                     if fac_name:
@@ -1865,11 +1866,11 @@ class CPSATSolver:
                         "section": sec_name,
                         "sectionName": sec_name,
                         "subject_id": sub_id,
-                        "subject": sub_code,
+                        "subject": sub_name,
                         "subject_code": sub_code,
                         "subjectCode": sub_code,
-                        "subject_name": ss.get("subject_name") or ss.get("name") or "",
-                        "subjectName": ss.get("subject_name") or ss.get("name") or "",
+                        "subject_name": sub_name,
+                        "subjectName": sub_name,
                         "room_id": r_id,
                         "room": room_code,
                         "room_code": room_code,
@@ -2586,9 +2587,10 @@ class CPSATSolver:
                                         "entry_type": e.get("entry_type") or e.get("type") or ("P" if is_lab_entry else "L"),
                                     }
                                     combined_locked_by_sec[partner_u].append(lock_entry)
+                                    s_sub = lock_entry.get("subject_name") or lock_entry.get("subject_code")
                                     logger.info(
                                         "[Hierarchical Solver] Synchronized combined slot: %s -> %s for %s at %s (%s P%s)",
-                                        s_u, partner_u, e.get("subject_code"), lock_entry["room_id"], lock_entry["day"], lock_entry["period"]
+                                        s_u, partner_u, s_sub, lock_entry["room_id"], lock_entry["day"], lock_entry["period"]
                                     )
 
             # Accumulate assigned room and faculty slots to guarantee inter-cohort exclusivity
