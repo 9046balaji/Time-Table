@@ -49,6 +49,7 @@ export interface Subject {
   id: number;
   code: string;
   full_name: string;
+  name?: string;
   lecture_hours: number;
   tutorial_hours: number;
   lab_hours: number;

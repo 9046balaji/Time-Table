@@ -57,6 +57,7 @@ export interface CompareViewProps {
   onExportICal?: () => void;
   onDownloadPdf?: () => void;
   onPrint?: () => void;
+  subjectList?: any[];
 }
 
 export function CompareView({
@@ -84,6 +85,7 @@ export function CompareView({
   onExportICal,
   onDownloadPdf,
   onPrint,
+  subjectList,
 }: CompareViewProps) {
   const [localSearchQuery, setLocalSearchQuery] = useState<string>('');
   const activeSearchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
@@ -372,6 +374,7 @@ export function CompareView({
               hideRoster={true}
               compact={true}
               searchQuery={activeSearchQuery}
+              subjectList={subjectList}
             />
           </div>
 
@@ -394,6 +397,7 @@ export function CompareView({
               hideRoster={true}
               compact={true}
               searchQuery={activeSearchQuery}
+              subjectList={subjectList}
             />
           </div>
         </div>

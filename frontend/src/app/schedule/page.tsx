@@ -50,8 +50,10 @@ import {
   computeComparisonInsights,
   computeFreeRoomsAndFaculty,
   exportICalFeed,
+  updateRoomsRuntimeCache,
 } from "@/components/schedule/scheduleUtils";
 
+import { initializeSubjectCatalog } from "@/lib/constants/curriculumCatalog";
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from "@/lib/persistence";
 
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
@@ -283,11 +285,13 @@ export default function SchedulePage() {
     timetableApi.getRooms().then(res => {
       const rms = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setRoomList(rms);
+      updateRoomsRuntimeCache(rms);
     }).catch(() => setRoomList([]));
 
     timetableApi.getSubjects().then(res => {
       const subs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setSubjectList(subs);
+      initializeSubjectCatalog();
     }).catch(() => setSubjectList([]));
   }, [urlVersionId]);
 
@@ -1116,6 +1120,7 @@ export default function SchedulePage() {
                 onSearchQueryChange={setGridSearchQuery}
                 onOpenInspector={() => setMode('inspector')}
                 onExportICal={handleExportICalFeed}
+                subjectList={subjectList}
               />
             )}
           </div>
@@ -1149,6 +1154,7 @@ export default function SchedulePage() {
           onExportICal={handleExportICalFeed}
           onDownloadPdf={handleDownloadSinglePdf}
           onPrint={() => window.print()}
+          subjectList={subjectList}
         />
       )}
 
@@ -1188,6 +1194,7 @@ export default function SchedulePage() {
           onSelectVersionId={setSelectedVersionId}
           onOpenInspector={() => setMode('inspector')}
           onExportICal={handleExportICalFeed}
+          subjectList={subjectList}
         />
       )}
 

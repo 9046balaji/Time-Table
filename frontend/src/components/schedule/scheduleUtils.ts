@@ -31,21 +31,48 @@ export interface FreeVenueResult {
 }
 
 
-const KNOWN_LAB_ROOMS = new Set([
-  "604", "606", "611", "612", "622", "G04", "G05", "G06",
-  "AFTF-01", "AFTF-02", "AFTF-03", "AFTF-04", "AFTF-05", "AFTF-06",
-  "AFTF-12", "AFTF-13", "AFTF-14", "AFTF-15", "AFTF-16", "AFTF-17",
-  "AFTF01", "AFTF02", "AFTF03", "AFTF04", "AFTF05", "AFTF06",
-  "AFTF12", "AFTF13", "AFTF14", "AFTF15", "AFTF16", "AFTF17",
-  "NBL-1", "NBL-2", "NBL-3", "NBL-4", "NBL-5", "NBL-6",
-  "NBL1", "NBL2", "NBL3", "NBL4", "NBL5", "NBL6",
-]);
+// Runtime cache for PostgreSQL rooms
+let runtimeRoomsCache: Map<string, { isLab: boolean }> | null = null;
 
-export function isLabVenue(roomStr: string): boolean {
+export function updateRoomsRuntimeCache(rooms: any[]) {
+  if (!rooms || rooms.length === 0) return;
+  const map = new Map<string, { isLab: boolean }>();
+  for (const r of rooms) {
+    const code = String(r.code || r.room_number || r.name || "").trim().toUpperCase();
+    const rType = String(r.room_type || r.type || "").toUpperCase();
+    const isLab = Boolean(r.is_lab || rType.includes("LAB") || rType.includes("GPU"));
+    map.set(code, { isLab });
+    map.set(code.replace(/[\s\-]/g, ""), { isLab });
+  }
+  runtimeRoomsCache = map;
+}
+
+export function isLabVenue(roomStr: string, roomList?: any[]): boolean {
   if (!roomStr) return false;
-  const norm = roomStr.trim().toUpperCase().replace(/[\s\-]/g, "");
-  if (KNOWN_LAB_ROOMS.has(roomStr.trim().toUpperCase()) || KNOWN_LAB_ROOMS.has(norm)) return true;
-  return norm.includes("AFTF") || norm.includes("NBL") || norm.includes("LAB");
+  const clean = roomStr.trim().toUpperCase();
+  const norm = clean.replace(/[\s\-]/g, "");
+
+  // 1. Dynamic database room type check from explicit roomList argument
+  if (roomList && roomList.length > 0) {
+    const found = roomList.find((r: any) => {
+      const code = String(r.code || r.room_number || r.name || "").trim().toUpperCase();
+      return code === clean || code.replace(/[\s\-]/g, "") === norm;
+    });
+    if (found) {
+      if (found.is_lab !== undefined) return Boolean(found.is_lab);
+      const rType = String(found.room_type || found.type || "").toUpperCase();
+      return rType.includes("LAB") || rType.includes("GPU");
+    }
+  }
+
+  // 2. Runtime rooms cache populated from PostgreSQL
+  if (runtimeRoomsCache && runtimeRoomsCache.size > 0) {
+    if (runtimeRoomsCache.has(clean)) return runtimeRoomsCache.get(clean)!.isLab;
+    if (runtimeRoomsCache.has(norm)) return runtimeRoomsCache.get(norm)!.isLab;
+  }
+
+  // 3. Fallback name-based indicator
+  return clean.includes("LAB") || clean.includes("GPU");
 }
 
 /**

@@ -30,6 +30,7 @@ export interface FacultyScheduleViewProps {
   onSelectVersionId?: (id: number) => void;
   onOpenInspector?: () => void;
   onExportICal?: () => void;
+  subjectList?: any[];
 }
 
 export function FacultyScheduleView({
@@ -55,6 +56,7 @@ export function FacultyScheduleView({
   onSelectVersionId,
   onOpenInspector,
   onExportICal,
+  subjectList,
 }: FacultyScheduleViewProps) {
   const activeVersion = versions?.find((v) => v.id === selectedVersionId);
   const versionLabel = activeVersion?.version_label ? `V-${activeVersion.version_label}` : `V#${selectedVersionId || ''}`;
@@ -101,6 +103,7 @@ export function FacultyScheduleView({
             onSearchQueryChange={setFacultySearchQuery}
             onOpenInspector={onOpenInspector}
             onExportICal={onExportICal}
+            subjectList={subjectList}
           />
         </div>
       ) : (

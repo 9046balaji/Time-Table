@@ -38,6 +38,9 @@ import { VfstrLogo } from "@/components/ui/VfstrLogo";
 import { formatIndian12Hour } from "@/lib/dateUtils";
 import { TimetableToolbar } from "./TimetableToolbar";
 import { TimetableRoster, SubjectEntry } from "./TimetableRoster";
+import { PERIODS, DAYS, PERIOD_GROUPS } from "@/lib/constants/schedule";
+import { resolveSubjectTitle } from "@/lib/constants/curriculumCatalog";
+import { Subject } from "@/lib/types";
 export type { SubjectEntry };
 
 export interface SlotEntry {
@@ -99,168 +102,8 @@ interface TimetableGridProps {
   onSearchQueryChange?: (val: string) => void;
   facultyDesignation?: string;
   facultyEmployeeId?: string;
+  subjectList?: Subject[];
 }
-
-const PERIODS = [
-  { id: 1,    label: "1", time: "08:15 - 09:05", start: "08:15", end: "09:05" },
-  { id: 2,    label: "2", time: "09:05 - 09:55", start: "09:05", end: "09:55" },
-  { id: null, label: "BREAK", time: "09:55 - 10:10", isBreak: true },
-  { id: 3,    label: "3", time: "10:10 - 11:00", start: "10:10", end: "11:00" },
-  { id: 4,    label: "4", time: "11:00 - 11:50", start: "11:00", end: "11:50" },
-  { id: 5,    label: "5", time: "11:50 - 12:40", start: "11:50", end: "12:40" },
-  { id: null, label: "LUNCH", time: "12:40 - 01:40", isBreak: true },
-  { id: 6,    label: "6", time: "01:40 - 02:30", start: "13:40", end: "14:30" },
-  { id: 7,    label: "7", time: "02:30 - 03:20", start: "14:30", end: "15:20" },
-  { id: 8,    label: "8", time: "03:20 - 04:05", start: "15:20", end: "16:05" },
-] as const;
-
-const DAYS = [
-  { code: "MON", name: "Monday", num: 1 },
-  { code: "TUE", name: "Tuesday", num: 2 },
-  { code: "WED", name: "Wednesday", num: 3 },
-  { code: "THU", name: "Thursday", num: 4 },
-  { code: "FRI", name: "Friday", num: 5 },
-  { code: "SAT", name: "Saturday", num: 6 },
-] as const;
-
-const SUBJECT_NAMES: Record<string, string> = {
-  // Common Abbreviations
-  DS:          "Data Structures",
-  DBMS:        "Database Management Systems",
-  AI:          "Artificial Intelligence",
-  OOPS:        "Object Oriented Programming",
-  SFCDS:       "Statistical Foundation for Computing and Data Science",
-  DMS:         "Discrete Mathematical Structures",
-  DEF:         "Data Engineering Foundations",
-  DL:          "Deep Learning",
-  WT:          "Web Technologies",
-  CV:          "Computer Vision",
-  ADS:         "Advanced Data Structures",
-  MLOP:        "MLOps",
-  IDP:         "Interdisciplinary Project",
-  CNS:         "Cryptography & Network Security",
-  TM:          "Text Mining",
-  GENAI:       "Generative AI & LLMs",
-  IOT:         "Internet of Things",
-  QALR:        "Quantitative Aptitude & Logical Reasoning",
-  KRR:         "Knowledge Representation & Reasoning",
-  "Ethics-AI": "Ethics in Artificial Intelligence",
-  OE:          "Open Elective",
-  CRT:         "Campus Recruitment Training",
-  SL:          "Self Learning / Experiential Learning",
-  LIB:         "Library Reading Slot",
-  COUNSELLING: "Student Mentoring & Counselling",
-
-  // Institutional Subject Codes
-  "22AM201": "Artificial Intelligence Search Methods",
-  "22AM202": "Digital Logic and Computer Organization",
-  "22AM203": "Design and Analysis of Algorithms",
-  "22AM204": "Machine Learning",
-  "22AM205": "Data Engineering Foundations",
-  "22AM301": "Deep Learning",
-  "22AM302": "Inter-Disciplinary Project – Phase I",
-  "22AM303": "Industry Interface Course",
-  "22AM304": "Fundamentals of Image Processing",
-  "22AM305": "Reinforcement Learning",
-  "22AM306": "Inter-Disciplinary Project – Phase II",
-  "22AM401": "Knowledge Representation and Reasoning",
-  "22AM402": "Text Mining",
-  "22AM403": "Internship / Project Work",
-  "22AM404": "Ethics in Computing and AI",
-  "22AM801": "Cloud Computing",
-  "22AM802": "Compiler Design",
-  "22AM803": "Computer Vision",
-  "22AM804": "Cryptography and Network Security",
-  "22AM805": "Data Science using Python",
-  "22AM806": "Data Warehousing and Data Mining",
-  "22AM807": "Nature Inspired Computing Methods",
-  "22AM808": "Soft Computing",
-  "22AM809": "Introduction to Software Engineering",
-  "22AM810": "Internet of Things",
-  "22AM811": "Generative AI and Agentic Systems",
-  "22AM812": "Machine Learning Operations",
-  "22AM951": "Optimization Techniques",
-  "22AM952": "Evolutionary Computing",
-  "22AM953": "Kernel Methods for Pattern Analysis",
-  "22AM954": "Parallel and Distributed Computing",
-  "22AM956": "Capstone Project",
-  "22BD102": "Design Thinking & Orientation",
-  "22BD201": "Data Handling and Visualization",
-  "22BD202": "Foundations for Machine Learning",
-  "22BD301": "Machine Learning - II",
-  "22CB305": "Usability Design and Software Apps",
-  "22CB801": "Innovation & IP Management",
-  "22CB802": "IT Project Management",
-  "22CN001": "Student Mentoring & Counselling",
-  "22CS103": "IT Workshop and Tools",
-  "22CS104": "Python Programming",
-  "22CS201": "Database Management Systems",
-  "22CS203": "Object-Oriented Programming (JAVA)",
-  "22CS204": "Computer Networks",
-  "22CS207": "Operating Systems",
-  "22CS208": "Foundations of Information Security",
-  "22CS209": "Mathematical Foundations for Security",
-  "22CS303": "Web Technologies",
-  "22CS310": "Computing Ethics",
-  "22CS402": "Big Data Analytics",
-  "22CS406": "Privacy & Intrusion Detection",
-  "22CS801": "Advanced Data Structures",
-  "22CS802": "Advanced JAVA Programming",
-  "22CS803": "Computer Graphics",
-  "22CS808": "Mobile Application Development",
-  "22CS811": "Cloud Security",
-  "22CS812": "Data Wrangling and Visualization",
-  "22CS813": "Ethical Hacking",
-  "22CS816": "Web and Database Security",
-  "22CS958": "Penetration Testing & Assessment",
-  "22CT201": "Environmental Studies",
-  "22DS201": "Foundations of Data Science & EDA",
-  "22DS203": "Formal Languages & Automata Theory",
-  "22DS801": "Applied Time Series & Forecasting",
-  "22EE101": "Basics of Electrical & Electronics",
-  "22EN102": "English Proficiency & Communication",
-  "22EN104": "Technical English Communication",
-  "22EN105": "Business English Communication",
-  "22IK101": "Indian Knowledge Systems",
-  "22IT201": "Microprocessor & Microcontrollers",
-  "22IT301": "Full Stack Development for AI",
-  "22IT801": "AI Integrated Embedded Systems",
-  "22LB001": "Departmental Library Reading Slot",
-  "22ME101": "Engineering Graphics",
-  "22MH301": "Global Minors / Honours Slot",
-  "22MS201": "Management Science",
-  "22MT101": "Elementary Mathematics",
-  "22MT103": "Linear Algebra & Differential Equations",
-  "22MT105": "Advanced Engineering Mathematics",
-  "22MT107": "Discrete Mathematical Structures",
-  "22MT503": "Cloud and Edge AI",
-  "22MT504": "Data Engineering Pipelines",
-  "22MT506": "Mathematics for AI & Data Science",
-  "22OE301": "Open Elective (NPTEL / MOOCs)",
-  "22PY105": "Semiconductor Physics",
-  "22PY201": "Physics for Quantum Computing",
-  "22SA101": "Physical Fitness, Sports & Games-I",
-  "22SA102": "Orientation Session",
-  "22SA103": "Physical Fitness, Sports & Games-II",
-  "22SA201": "Life Skills-I",
-  "22SA202": "Life Skills-II",
-  "22SL401": "Self Learning / Experiential Learning",
-  "22ST101": "Statistics for Data Science - 1",
-  "22ST203": "Probability & Statistics for ML",
-  "22TP101": "Constitution of India",
-  "22TP103": "Programming in C",
-  "22TP104": "Basic Coding Competency",
-  "22TP202": "Data Structures using Python",
-  "22TP203": "Advanced Coding Competency",
-  "22TP204": "Professional Communication",
-  "22TP301": "Soft Skills Laboratory",
-  "22TP302": "Quantitative Aptitude & Reasoning",
-  "22TP303": "CRT: Full Stack Development",
-  AAI:         "Applied Artificial Intelligence",
-  "CAL/AL/P":  "Computer Aided Learning Lab",
-  "CC & A":    "Cloud Computing & Applications",
-  "CC&CL":     "Cloud Computing & Cloud Lab"
-};
 
 // Course vibrant color palette for "Colors / Course Hue" mode
 const COURSE_PALETTE: Record<string, { bg: string; border: string; text: string; badge: string }> = {
@@ -371,6 +214,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
   onSearchQueryChange,
   facultyDesignation,
   facultyEmployeeId,
+  subjectList,
 }) => {
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
@@ -569,7 +413,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       const type: SubjectEntry["type"] = hasTaP ? "T&P" : hasP ? "P" : hasT ? "T" : "L";
       const key = `${rawCode}__${type}`;
       const facs = fullFacultyNames(e);
-      const fullName = e.subjectName || (rawCode ? SUBJECT_NAMES[rawCode] : "") || rawCode;
+      const fullName = (rawCode ? resolveSubjectTitle(rawCode, e.subjectName, subjectList) : "") || rawCode;
 
       const existing = map.get(key);
       if (!existing) {
@@ -625,7 +469,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       (activeFilter === "LIBRARY" && (entry.subjectType === "LIBRARY" || entry.subjectCode?.includes("LIBRARY")));
 
     const q = activeSearchQuery.toLowerCase().trim();
-    const fullNameFromMap = SUBJECT_NAMES[cleanSubject]?.toLowerCase() || "";
+    const fullNameFromMap = resolveSubjectTitle(cleanSubject, entry.subjectName, subjectList).toLowerCase();
     const matchesSearch =
       !q ||
       entry.subjectCode.toLowerCase().includes(q) ||
@@ -947,7 +791,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
                     const facShort = entry ? shortFacultyName(entry) : "";
                     const facFull  = entry ? fullFacultyNames(entry) : "";
                     const cleanCode = entry?.subjectCode ? entry.subjectCode.replace("(P)", "").replace("(T&P)", "").replace("(T)", "").trim() : "";
-                    const subjFull = entry?.subjectName || (cleanCode ? SUBJECT_NAMES[cleanCode] : "") || entry?.subjectCode || "";
+                    const subjFull = (cleanCode ? resolveSubjectTitle(cleanCode, entry?.subjectName, subjectList) : "") || entry?.subjectCode || "";
 
                     const isSelected = selectedSlot?.id && entry?.id && selectedSlot.id === entry.id;
 
@@ -1079,9 +923,9 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                  {selectedSlot.subjectName || (selectedSlot.subjectCode
-                    ? SUBJECT_NAMES[selectedSlot.subjectCode.replace("(P)", "").replace("(T&P)", "").replace("(T)", "").trim()] || selectedSlot.subjectCode
-                    : "Unassigned Time Slot")}
+                  {selectedSlot.subjectCode
+                    ? resolveSubjectTitle(selectedSlot.subjectCode, selectedSlot.subjectName, subjectList)
+                    : "Unassigned Time Slot"}
                 </h4>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-200 dark:bg-indigo-900 text-indigo-900 dark:text-indigo-200 font-bold">
                   {selectedSlot.day} • Period {selectedSlot.period}
