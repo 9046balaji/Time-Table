@@ -97,6 +97,8 @@ interface TimetableGridProps {
   onSelectFacultySortBy?: (val: string) => void;
   searchQuery?: string;
   onSearchQueryChange?: (val: string) => void;
+  facultyDesignation?: string;
+  facultyEmployeeId?: string;
 }
 
 const PERIODS = [
@@ -367,6 +369,8 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
   onSelectFacultySortBy,
   searchQuery: externalSearchQuery,
   onSearchQueryChange,
+  facultyDesignation,
+  facultyEmployeeId,
 }) => {
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
@@ -703,6 +707,16 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
                 <h1 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-2">
                   {sectionName}
                 </h1>
+                {facultyDesignation && (
+                  <span className="text-[11px] font-bold text-slate-200 bg-white/10 px-2 py-0.5 rounded-md border border-white/15">
+                    {facultyDesignation}
+                  </span>
+                )}
+                {facultyEmployeeId && (
+                  <span className="text-[10px] font-mono font-bold text-indigo-300 bg-indigo-950/70 px-2 py-0.5 rounded-md border border-indigo-700/60">
+                    {facultyEmployeeId}
+                  </span>
+                )}
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5 shadow-2xs">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                   ACTIVE
@@ -719,6 +733,14 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
 
           {/* Right: High-Visibility Summary KPI Chips */}
           <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto relative z-10">
+            {mode === 'faculty' && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
+                <Clock className="w-3 h-3 text-amber-300" />
+                <span className="text-slate-400 text-[10px] uppercase font-bold">Total:</span>
+                <span className="font-black text-white text-xs">{stats.totalHours}h</span>
+              </div>
+            )}
+
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
               <BookOpen className="w-3 h-3 text-blue-300" />
               <span className="text-slate-400 text-[10px] uppercase font-bold">Lec:</span>
