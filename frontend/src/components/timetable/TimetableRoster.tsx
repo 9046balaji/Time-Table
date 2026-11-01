@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { GraduationCap, ChevronUp, ChevronDown } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { GraduationCap, ChevronUp, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 
 export interface SubjectEntry {
   code: string;
@@ -17,12 +17,57 @@ interface TimetableRosterProps {
   setShowRoster: (show: boolean) => void;
 }
 
+type SortColumn = 'index' | 'code' | 'title' | 'type' | 'faculty';
+type SortDirection = 'asc' | 'desc';
+
 export const TimetableRoster = React.memo(function TimetableRoster({
   sectionName,
   allocationRows,
   showRoster,
   setShowRoster,
 }: TimetableRosterProps) {
+  const [sortColumn, setSortColumn] = useState<SortColumn>('index');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+
+  const handleSort = (col: SortColumn) => {
+    if (sortColumn === col) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortColumn(col);
+      setSortDirection('asc');
+    }
+  };
+
+  const sortedRows = useMemo(() => {
+    const rows = [...allocationRows];
+    const typeOrder: Record<string, number> = { L: 0, T: 1, P: 2, 'T&P': 3 };
+
+    return rows.sort((a, b) => {
+      let cmp = 0;
+      if (sortColumn === 'code') {
+        cmp = a.code.localeCompare(b.code, undefined, { numeric: true });
+      } else if (sortColumn === 'title') {
+        cmp = a.fullName.localeCompare(b.fullName, undefined, { numeric: true });
+      } else if (sortColumn === 'type') {
+        cmp = (typeOrder[a.type] ?? 99) - (typeOrder[b.type] ?? 99);
+      } else if (sortColumn === 'faculty') {
+        cmp = a.faculty.localeCompare(b.faculty);
+      }
+      return sortDirection === 'desc' ? -cmp : cmp;
+    });
+  }, [allocationRows, sortColumn, sortDirection]);
+
+  const renderSortIndicator = (col: SortColumn) => {
+    if (sortColumn !== col) {
+      return <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 inline ml-1 shrink-0" />;
+    }
+    return sortDirection === 'asc' ? (
+      <ArrowUp className="w-3 h-3 text-indigo-600 dark:text-indigo-400 inline ml-1 shrink-0" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-indigo-600 dark:text-indigo-400 inline ml-1 shrink-0" />
+    );
+  };
+
   return (
     <div className="border-t border-slate-300 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60">
       <div
@@ -38,13 +83,13 @@ export const TimetableRoster = React.memo(function TimetableRoster({
               Faculty &amp; Course Allocation Matrix — {sectionName}
             </h4>
             <span className="text-[10px] text-slate-500 dark:text-slate-400">
-              Institutional Instructor Assignments ({allocationRows.length} Courses Registered)
+              Institutional Instructor Assignments ({allocationRows.length} Courses Registered) • Click column headers to sort
             </span>
           </div>
         </div>
         <button
           aria-label={showRoster ? 'Collapse roster' : 'Expand roster'}
-          className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
+          className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg cursor-pointer"
         >
           {showRoster ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
         </button>
@@ -59,16 +104,51 @@ export const TimetableRoster = React.memo(function TimetableRoster({
           ) : (
             <table className="w-full text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-[10.5px]">
-                  <th className="text-left py-2.5 pr-4 font-black w-10">#</th>
-                  <th className="text-left py-2.5 pr-4 font-black w-24">Course Code</th>
-                  <th className="text-left py-2.5 pr-4 font-black">Course Title</th>
-                  <th className="text-center py-2.5 pr-4 font-black w-24">Category</th>
-                  <th className="text-left py-2.5 font-black">Faculty In-Charge</th>
+                <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-[10.5px] select-none">
+                  <th
+                    onClick={() => handleSort('index')}
+                    className="text-left py-2.5 pr-4 font-black w-12 cursor-pointer hover:text-indigo-600 transition-colors"
+                    title="Sort by Number"
+                  >
+                    <span>#</span>
+                    {renderSortIndicator('index')}
+                  </th>
+                  <th
+                    onClick={() => handleSort('code')}
+                    className="text-left py-2.5 pr-4 font-black w-28 cursor-pointer hover:text-indigo-600 transition-colors"
+                    title="Sort by Course Code"
+                  >
+                    <span>Course Code</span>
+                    {renderSortIndicator('code')}
+                  </th>
+                  <th
+                    onClick={() => handleSort('title')}
+                    className="text-left py-2.5 pr-4 font-black cursor-pointer hover:text-indigo-600 transition-colors"
+                    title="Sort by Course Title"
+                  >
+                    <span>Course Title</span>
+                    {renderSortIndicator('title')}
+                  </th>
+                  <th
+                    onClick={() => handleSort('type')}
+                    className="text-center py-2.5 pr-4 font-black w-28 cursor-pointer hover:text-indigo-600 transition-colors"
+                    title="Sort by Category (L, T, P)"
+                  >
+                    <span>Category</span>
+                    {renderSortIndicator('type')}
+                  </th>
+                  <th
+                    onClick={() => handleSort('faculty')}
+                    className="text-left py-2.5 font-black cursor-pointer hover:text-indigo-600 transition-colors"
+                    title="Sort by Faculty In-Charge"
+                  >
+                    <span>Faculty In-Charge</span>
+                    {renderSortIndicator('faculty')}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                {allocationRows.map((row, i) => {
+                {sortedRows.map((row, i) => {
                   const badgeClass: Record<string, string> = {
                     L: 'bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300 border-blue-200 dark:border-blue-800',
                     T: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',

@@ -386,6 +386,35 @@ export default function SchedulePage() {
     });
   }, [dbSectionsList, sectionYearFilter, sectionBranchFilter, sectionSortBy, gridSearchQuery]);
 
+  // Active Section Sort handler that updates sort order AND auto-focuses the top section of the new order
+  const handleSelectSectionSortBy = (newSort: string) => {
+    setSectionSortBy(newSort);
+    if (filteredAndSortedSections.length > 0) {
+      const sorted = [...filteredAndSortedSections].sort((a, b) => {
+        const nameA = typeof a === 'string' ? a : (a.name || a.section_name || String(a));
+        const nameB = typeof b === 'string' ? b : (b.name || b.section_name || String(b));
+        const yearA = getSectionYearLevel(a);
+        const yearB = getSectionYearLevel(b);
+        const rankA = ROMAN_YEAR_RANK[yearA] || 2;
+        const rankB = ROMAN_YEAR_RANK[yearB] || 2;
+
+        if (newSort === "NAME_ASC") return nameA.localeCompare(nameB, undefined, { numeric: true });
+        if (newSort === "NAME_DESC") return nameB.localeCompare(nameA, undefined, { numeric: true });
+        if (newSort === "YEAR_ASC") return (rankA - rankB) || nameA.localeCompare(nameB, undefined, { numeric: true });
+        if (newSort === "YEAR_DESC") return (rankB - rankA) || nameA.localeCompare(nameB, undefined, { numeric: true });
+        return 0;
+      });
+      const topSec = typeof sorted[0] === 'string' ? sorted[0] : (sorted[0].name || sorted[0].section_name || String(sorted[0]));
+      if (topSec) {
+        setSelectedSection(topSec);
+        if (sorted.length > 1) {
+          const secondSec = typeof sorted[1] === 'string' ? sorted[1] : (sorted[1].name || sorted[1].section_name || String(sorted[1]));
+          setCompareSection(secondSec);
+        }
+      }
+    }
+  };
+
   // Auto-sync selectedSection & compareSection if current selection is filtered out
   useEffect(() => {
     if (filteredAndSortedSections.length > 0) {
@@ -717,6 +746,24 @@ export default function SchedulePage() {
       }
     }
   }, [processedFacultyList, selectedFacultyId]);
+
+  // Active Faculty Sort handler that updates sort order AND auto-focuses the top faculty of the new order
+  const handleSelectFacultySortBy = (newSort: string) => {
+    setFacultySortBy(newSort);
+    if (processedFacultyList.length > 0) {
+      const sorted = [...processedFacultyList].sort((a, b) => {
+        if (newSort === "NAME_ASC") return a.name.localeCompare(b.name);
+        if (newSort === "NAME_DESC") return b.name.localeCompare(a.name);
+        if (newSort === "HOURS_DESC") return b.hours - a.hours;
+        if (newSort === "HOURS_ASC") return a.hours - b.hours;
+        if (b.hours !== a.hours) return b.hours - a.hours;
+        return a.name.localeCompare(b.name);
+      });
+      if (sorted[0] && sorted[0].id !== selectedFacultyId) {
+        setSelectedFacultyId(sorted[0].id);
+      }
+    }
+  };
   // Active entries filtered strictly to selectedSection with instant fallback to allVersionSlots
   const activeEntries = useMemo(() => {
     if (!selectedSection) return [];
@@ -947,7 +994,7 @@ export default function SchedulePage() {
         sectionBranchFilter={sectionBranchFilter}
         setSectionBranchFilter={setSectionBranchFilter}
         sectionSortBy={sectionSortBy}
-        setSectionSortBy={setSectionSortBy}
+        setSectionSortBy={handleSelectSectionSortBy}
         selectedSection={selectedSection}
         setSelectedSection={setSelectedSection}
         compareSection={compareSection}
@@ -957,6 +1004,15 @@ export default function SchedulePage() {
         setGridSearchQuery={setGridSearchQuery}
         isSidePanelCollapsed={isSidePanelCollapsed}
         setIsSidePanelCollapsed={setIsSidePanelCollapsed}
+        facultyCadreFilter={facultyCadreFilter}
+        setFacultyCadreFilter={setFacultyCadreFilter}
+        facultyDeptFilter={facultyDeptFilter}
+        setFacultyDeptFilter={setFacultyDeptFilter}
+        facultySortBy={facultySortBy}
+        setFacultySortBy={handleSelectFacultySortBy}
+        selectedFacultyId={selectedFacultyId}
+        setSelectedFacultyId={setSelectedFacultyId}
+        processedFacultyList={processedFacultyList}
       />
 
       {/* MODE 1: SINGLE SECTION MATRIX GRID — FULL 100% WIDTH */}
@@ -989,7 +1045,7 @@ export default function SchedulePage() {
                 sectionBranchFilter={sectionBranchFilter}
                 onSelectBranchFilter={setSectionBranchFilter}
                 sectionSortBy={sectionSortBy}
-                onSelectSortBy={setSectionSortBy}
+                onSelectSortBy={handleSelectSectionSortBy}
                 selectedSection={selectedSection}
                 onSelectSection={setSelectedSection}
                 filteredAndSortedSections={filteredAndSortedSections}
@@ -1022,7 +1078,7 @@ export default function SchedulePage() {
           sectionBranchFilter={sectionBranchFilter}
           onSelectBranchFilter={setSectionBranchFilter}
           sectionSortBy={sectionSortBy}
-          onSelectSortBy={setSectionSortBy}
+          onSelectSortBy={handleSelectSectionSortBy}
           filteredAndSortedSections={filteredAndSortedSections}
           searchQuery={gridSearchQuery}
           setSearchQuery={setGridSearchQuery}
@@ -1054,7 +1110,7 @@ export default function SchedulePage() {
           facultySearchQuery={facultySearchQuery}
           setFacultySearchQuery={setFacultySearchQuery}
           facultySortBy={facultySortBy}
-          setFacultySortBy={setFacultySortBy}
+          setFacultySortBy={handleSelectFacultySortBy}
           facultyCadreFilter={facultyCadreFilter}
           setFacultyCadreFilter={setFacultyCadreFilter}
           facultyDeptFilter={facultyDeptFilter}

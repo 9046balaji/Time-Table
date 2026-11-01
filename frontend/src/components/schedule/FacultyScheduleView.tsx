@@ -164,6 +164,23 @@ export function FacultyScheduleView({
                 </div>
               )}
 
+              {/* Faculty Sort Select in Banner */}
+              {setFacultySortBy && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <select
+                    value={facultySortBy || "NAME_ASC"}
+                    onChange={(e) => setFacultySortBy(e.target.value)}
+                    className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
+                    title="Sort Faculty Order"
+                  >
+                    <option value="NAME_ASC">Sort A-Z</option>
+                    <option value="NAME_DESC">Sort Z-A</option>
+                    <option value="HOURS_DESC">Hours (High→Low)</option>
+                    <option value="HOURS_ASC">Hours (Low→High)</option>
+                  </select>
+                </div>
+              )}
+
               {/* Workload Metric Pills */}
               <div className="flex items-center gap-1.5 shrink-0">
                 <div className="px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center gap-1 text-[11px]">
