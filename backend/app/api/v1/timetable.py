@@ -138,6 +138,19 @@ async def restore_timetable_version(
     return await VersionLifecycleService.restore_version(db, backup_id)
 
 
+@router.post("/versions/archived/batch-permanent-delete")
+async def batch_permanently_delete_archived_versions(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Permanently purges multiple backup records from timetable_versions_backup.
+    """
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    backup_ids = payload.get("backup_ids", [])
+    return await VersionLifecycleService.batch_permanent_delete_archived(db, backup_ids)
+
+
 @router.delete("/versions/archived/{backup_id}/permanent")
 async def permanently_delete_archived_version(
     backup_id: int,

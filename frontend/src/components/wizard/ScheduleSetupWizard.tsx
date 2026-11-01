@@ -12,7 +12,8 @@ import {
   CourseAssignmentInput,
   TimetableGenerationRequest,
   WizardGenerationResponse,
-  WorkingVersionSummary
+  WorkingVersionSummary,
+  TimetableVersionInfo
 } from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
 import { getSavedState, saveState, saveActiveVersion } from "@/lib/persistence";
@@ -70,6 +71,15 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   // Working Timetable & Incremental state
   const [workingVersion, setWorkingVersion] = useState<WorkingVersionSummary | null>(null);
   const [loadingWorkingVersion, setLoadingWorkingVersion] = useState(false);
+  const [versionsList, setVersionsList] = useState<TimetableVersionInfo[]>([]);
+  const [selectedVersionId, setSelectedVersionIdState] = useState<number | null>(() => {
+    const saved = getSavedState<string>("vfstr_wizard_base_version", "vid", "");
+    return saved ? Number(saved) : null;
+  });
+  const setSelectedVersionId = (vid: number | null) => {
+    setSelectedVersionIdState(vid);
+    saveState("vfstr_wizard_base_version", vid !== null ? String(vid) : "", "vid");
+  };
   const [showScheduledList, setShowScheduledList] = useState(false);
   const [generationMode, setGenerationModeState] = useState<"incremental" | "fresh">(() =>
     getSavedState<"incremental" | "fresh">("vfstr_wizard_gen_mode", "mode", "incremental")
@@ -116,12 +126,16 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   const [isRecovering, setIsRecovering] = useState(false);
   const [recoveryMessage, setRecoveryMessage] = useState("");
 
-  // Load working version summary
-  const fetchWorkingVersion = async () => {
+  // Load working version summary for specific or default version
+  const fetchWorkingVersion = async (targetId?: number | null) => {
     setLoadingWorkingVersion(true);
     try {
-      const res = await timetableApi.getWorkingVersionSummary();
+      const vid = targetId !== undefined ? targetId : selectedVersionId;
+      const res = await timetableApi.getWorkingVersionSummary(vid || undefined);
       setWorkingVersion(res.data);
+      if (res.data?.version_id && selectedVersionId === null && targetId === undefined) {
+        setSelectedVersionId(res.data.version_id);
+      }
     } catch (e) {
       console.error("Failed to load working version summary", e);
     } finally {
@@ -129,10 +143,17 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     }
   };
 
+  const handleVersionChange = (newVid: number) => {
+    setSelectedVersionId(newVid);
+    fetchWorkingVersion(newVid);
+    setResult(null);
+    setError(null);
+  };
+
   const checkWorkingVersionManually = async () => {
     setLoadingWorkingVersion(true);
     try {
-      const res = await timetableApi.getWorkingVersionSummary();
+      const res = await timetableApi.getWorkingVersionSummary(selectedVersionId || undefined);
       setWorkingVersion(res.data);
       if (res.data?.version_id && res.data.total_entries > 0) {
         setError(null);
@@ -171,6 +192,13 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       .catch(console.error)
       .finally(() => setLoadingDefaults(false));
 
+    timetableApi.getVersions()
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
+        setVersionsList(list);
+      })
+      .catch(console.error);
+
     fetchWorkingVersion();
   }, []);
 
@@ -202,14 +230,14 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   // Map of scheduled sections to slot counts from active working timetable
   const scheduledMap = useMemo(() => {
     const map = new Map<string, number>();
-    if (!workingVersion?.scheduled_sections) return map;
+    if (generationMode === "fresh" || !workingVersion?.scheduled_sections) return map;
     for (const item of workingVersion.scheduled_sections) {
       const norm = item.name.toUpperCase().replace(/[\s\-]/g, "");
       const count = item.slots_count ?? item.slots ?? 0;
       map.set(norm, count);
     }
     return map;
-  }, [workingVersion]);
+  }, [workingVersion, generationMode]);
 
   const scheduledCount = workingVersion?.scheduled_sections?.length || 0;
   const totalSectionsCount = workingVersion?.available_sections?.length || availableSections.length || 0;
@@ -301,11 +329,11 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       assignments,
       generation_mode: generationMode,
       is_incremental: generationMode === "incremental",
-      target_version_id: workingVersion?.version_id,
+      target_version_id: selectedVersionId ?? workingVersion?.version_id,
       branch_new_version: branchNewVersion,
     };
 
-    const initialVersionId = workingVersion?.version_id;
+    const initialVersionId = selectedVersionId ?? workingVersion?.version_id;
     const initialEntries = workingVersion?.total_entries || 0;
     const targetSectionsSnapshot = [...selectedSections];
 
@@ -325,9 +353,14 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             res.data.version_label,
             res.data.created_at_ist || (res.data as any).version_created_at_ist
           );
+          setSelectedVersionId(res.data.version_id);
         }
         onSuccess?.(res.data);
-        fetchWorkingVersion();
+        fetchWorkingVersion(res.data.version_id || selectedVersionId);
+        timetableApi.getVersions().then((vRes) => {
+          const list = Array.isArray(vRes.data) ? vRes.data : (Array.isArray(vRes) ? vRes : []);
+          setVersionsList(list);
+        }).catch(console.error);
         triggerExcelDownload(res.data.version_id);
         const scheduledSecs = res.data.newly_scheduled_sections?.length
           ? res.data.newly_scheduled_sections
@@ -568,6 +601,45 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             </div>
           </div>
 
+          {/* Base Timetable Version Selector Bar */}
+          <div className="px-5 py-2.5 bg-gradient-to-r from-slate-50 via-blue-50/40 to-indigo-50/20 dark:from-slate-800/60 dark:via-blue-950/30 dark:to-indigo-950/10 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2.5">
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-blue-600 text-white shrink-0 shadow-xs">
+                <Layers className="w-3.5 h-3.5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-black text-slate-900 dark:text-white">
+                    Base Timetable Version:
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    (Lock and generate incremental versions upon)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                id="wizard-base-version-select"
+                value={selectedVersionId ?? workingVersion?.version_id ?? ""}
+                onChange={(e) => handleVersionChange(Number(e.target.value))}
+                className="text-xs font-bold px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 shadow-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden cursor-pointer"
+              >
+                {versionsList.map((ver) => (
+                  <option key={ver.id} value={ver.id}>
+                    {ver.version_label || `Version #${ver.id}`}
+                    {ver.is_current ? " ★ (Current Active)" : ""}
+                    {ver.slots_count ? ` · ${ver.slots_count} slots` : ""}
+                  </option>
+                ))}
+              </select>
+              {loadingWorkingVersion && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />
+              )}
+            </div>
+          </div>
+
           <div className="p-4 sm:p-5 space-y-3.5">
             {/* Filter Toolbar: Search + Year + Branch */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
@@ -629,6 +701,29 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               ))}
             </div>
 
+            {/* Visual Legend: Completed in green vs Selected (no green) */}
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/60 dark:border-slate-800/60 flex-wrap gap-2">
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" />
+                  <span className="text-emerald-800 dark:text-emerald-300 font-bold">
+                    Completed in V#{selectedVersionId ?? workingVersion?.version_id ?? ''} ({scheduledCount})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600 shadow-xs" />
+                  <span className="text-blue-700 dark:text-blue-300 font-bold">
+                    Selected for Generation ({selectedSections.length})
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-normal">(no green)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600 shadow-xs" />
+                  <span>Pending ({Math.max(0, availableSections.length - scheduledCount)})</span>
+                </div>
+              </div>
+            </div>
+
             {/* Section Grid */}
             {visibleSections.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-400 dark:text-slate-600 font-medium bg-slate-50/50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
@@ -640,7 +735,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   const isSelected = selectedSections.includes(sec);
                   const up = sec.toUpperCase();
                   const secNorm = sec.toUpperCase().replace(/[\s\-]/g, "");
-                  const isScheduled = scheduledMap.has(secNorm);
+                  const isScheduled = generationMode === "incremental" && scheduledMap.has(secNorm);
                   const slotsCount = scheduledMap.get(secNorm) || 0;
                   const coreCount = sectionCoreCounts[sec] || (() => {
                     const cur = sectionCurriculaMap[sec] || curriculaMap[sec];
@@ -660,31 +755,37 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                       key={sec}
                       onClick={() => toggleSection(sec)}
                       title={
-                        isScheduled
-                          ? `${sec} is already scheduled (${slotsCount} slots). Click to ${isSelected ? "deselect" : "re-optimize in current version"}`
-                          : `${sec} is pending (${coreCount} core subjects). Click to ${isSelected ? "deselect" : "select"}`
+                        isSelected
+                          ? `${sec} is selected for generation`
+                          : isScheduled
+                          ? `${sec} is completed in V#${selectedVersionId ?? workingVersion?.version_id ?? ''} (${slotsCount} slots). Click to select for re-generation`
+                          : `${sec} is pending (${coreCount} core subjects). Click to select`
                       }
                       className={`relative flex flex-col items-start justify-between p-2.5 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer group ${
                         isSelected
                           ? "border-blue-500 bg-blue-50/90 dark:bg-blue-950/70 text-blue-900 dark:text-blue-100 shadow-xs ring-2 ring-blue-500/20"
                           : isScheduled
-                          ? "border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/20 text-slate-800 dark:text-slate-200 hover:border-emerald-400"
+                          ? "border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-950 dark:text-emerald-100 hover:border-emerald-500 shadow-xs"
                           : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/30 dark:hover:bg-blue-950/20"
                       }`}
                     >
                       <div className="flex items-center justify-between w-full gap-1">
                         <span className="truncate text-xs font-black">{sec}</span>
                         {isSelected ? (
-                          <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 shadow-xs shrink-0" />
+                          <span className="w-2.5 h-2.5 rounded-full bg-blue-600 dark:bg-blue-400 shadow-xs shrink-0" />
                         ) : isScheduled ? (
-                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 font-bold" />
                         ) : null}
                       </div>
 
                       <div className="mt-1.5 flex items-center justify-between w-full text-[10px] font-semibold gap-1">
-                        {isScheduled ? (
-                          <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-900/50 px-1.5 py-0.5 rounded-md shrink-0">
-                            {slotsCount} slots
+                        {isSelected ? (
+                          <span className="text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-900/60 px-1.5 py-0.5 rounded-md shrink-0 font-bold">
+                            {isScheduled ? `${slotsCount}s (Selected)` : "Selected"}
+                          </span>
+                        ) : isScheduled ? (
+                          <span className="inline-flex items-center gap-0.5 text-emerald-800 dark:text-emerald-300 bg-emerald-100/90 dark:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 px-1.5 py-0.5 rounded-md shrink-0 font-bold">
+                            {slotsCount} slots · Completed
                           </span>
                         ) : (
                           <span className="text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-700/50 px-1.5 py-0.5 rounded-md shrink-0">
@@ -693,7 +794,13 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                         )}
 
                         {coreCount > 0 && (
-                          <span className={`truncate text-right ${isSelected ? "text-blue-600 dark:text-blue-400" : "text-slate-400 dark:text-slate-500"}`}>
+                          <span className={`truncate text-right ${
+                            isSelected
+                              ? "text-blue-600 dark:text-blue-400 font-bold"
+                              : isScheduled
+                              ? "text-emerald-700 dark:text-emerald-400 font-bold"
+                              : "text-slate-400 dark:text-slate-500"
+                          }`}>
                             {coreCount} subj
                           </span>
                         )}
@@ -915,22 +1022,26 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 Pipeline Context
               </span>
             </div>
-            {workingVersion?.version_id ? (
-              <div className="flex flex-col items-end gap-0.5">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  <Check className="w-2.5 h-2.5" />
-                  V#{workingVersion.version_id} ({workingVersion.version_label || "Draft"})
+            <div className="flex flex-col items-end gap-1">
+              <select
+                id="wizard-rail-base-version-select"
+                value={selectedVersionId ?? workingVersion?.version_id ?? ""}
+                onChange={(e) => handleVersionChange(Number(e.target.value))}
+                className="text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 shadow-xs focus:ring-1 focus:ring-blue-500 cursor-pointer max-w-[170px] truncate"
+              >
+                {versionsList.map((ver) => (
+                  <option key={ver.id} value={ver.id}>
+                    {ver.version_label || `V#${ver.id}`} {ver.is_current ? "★ (Active)" : ""}
+                  </option>
+                ))}
+              </select>
+              {workingVersion?.created_at_ist && (
+                <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                  <Clock className="w-2.5 h-2.5 text-blue-500 shrink-0" />
+                  {formatIndian12Hour(workingVersion.created_at_ist, false)}
                 </span>
-                {workingVersion.created_at_ist && (
-                  <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                    <Clock className="w-2.5 h-2.5 text-blue-500 shrink-0" />
-                    {formatIndian12Hour(workingVersion.created_at_ist, false)}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <span className="text-[10px] text-slate-400">No active version</span>
-            )}
+              )}
+            </div>
           </div>
 
           {/* Progress bar */}
@@ -994,7 +1105,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           <div className="flex items-center justify-between pt-1 text-[11px]">
             <button
               type="button"
-              onClick={fetchWorkingVersion}
+              onClick={() => fetchWorkingVersion()}
               disabled={loadingWorkingVersion}
               className="inline-flex items-center gap-1 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 font-semibold cursor-pointer"
             >

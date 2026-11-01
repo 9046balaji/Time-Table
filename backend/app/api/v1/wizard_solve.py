@@ -2,7 +2,7 @@ import json
 import time
 import asyncio
 import logging
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Query
 from collections import defaultdict
 from typing import Dict, Any, List, Optional, Tuple, Set
 
@@ -58,9 +58,11 @@ async def _determine_next_version_label(db_session) -> str:
 
 
 @router.get("/working-version-summary", response_model=WorkingVersionSummary)
-async def get_working_version_summary():
+async def get_working_version_summary(
+    version_id: Optional[int] = Query(None, description="Specific timetable version ID to inspect")
+):
     """
-    Returns summary of the current working timetable version, showing which sections
+    Returns summary of the specified or current working timetable version, showing which sections
     are already scheduled, which are pending, and conflict tracking metadata.
     """
     async with async_session_factory() as db_session:
@@ -69,23 +71,30 @@ async def get_working_version_summary():
         )
         all_sections = [sn.strip() for sn in sec_q.scalars().all() if sn]
 
-        ver_q = await db_session.execute(
-            select(TimetableVersion)
-            .order_by(TimetableVersion.is_current.desc(), TimetableVersion.id.desc())
-            .limit(10)
-        )
-        versions = ver_q.scalars().all()
         working_ver = None
-        for v in versions:
-            ec_q = await db_session.execute(
-                select(func.count(TimetableEntry.id)).where(TimetableEntry.timetable_version_id == v.id)
+        if version_id is not None:
+            ver_q = await db_session.execute(
+                select(TimetableVersion).where(TimetableVersion.id == version_id)
             )
-            if (ec_q.scalar() or 0) > 0:
-                working_ver = v
-                break
+            working_ver = ver_q.scalars().first()
 
-        if not working_ver and versions:
-            working_ver = versions[0]
+        if not working_ver:
+            ver_q = await db_session.execute(
+                select(TimetableVersion)
+                .order_by(TimetableVersion.is_current.desc(), TimetableVersion.id.desc())
+                .limit(10)
+            )
+            versions = ver_q.scalars().all()
+            for v in versions:
+                ec_q = await db_session.execute(
+                    select(func.count(TimetableEntry.id)).where(TimetableEntry.timetable_version_id == v.id)
+                )
+                if (ec_q.scalar() or 0) > 0:
+                    working_ver = v
+                    break
+
+            if not working_ver and versions:
+                working_ver = versions[0]
 
         if not working_ver:
             return WorkingVersionSummary(

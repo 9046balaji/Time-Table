@@ -339,6 +339,35 @@ class VersionLifecycleService:
         }
 
     @staticmethod
+    async def batch_permanent_delete_archived(
+        db: AsyncSession,
+        backup_ids: List[int]
+    ) -> Dict[str, Any]:
+        """
+        Permanently purges multiple archived backup records from timetable_versions_backup.
+        """
+        if not backup_ids:
+            raise HTTPException(status_code=400, detail="No backup IDs provided for permanent deletion.")
+
+        deleted_labels = []
+        for bid in backup_ids:
+            stmt = select(TimetableVersionBackup).where(TimetableVersionBackup.id == bid)
+            res = await db.execute(stmt)
+            backup = res.scalar_one_or_none()
+            if backup:
+                deleted_labels.append(backup.version_label)
+                await db.delete(backup)
+
+        await db.commit()
+
+        return {
+            "success": True,
+            "purged_count": len(deleted_labels),
+            "purged_labels": deleted_labels,
+            "message": f"Permanently deleted {len(deleted_labels)} archived version(s) from backup storage."
+        }
+
+    @staticmethod
     async def create_dummy_versions(
         db: AsyncSession,
         names: List[str]

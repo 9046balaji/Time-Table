@@ -291,6 +291,9 @@ export const timetableApi = {
   permanentlyDeleteArchivedVersion: (backupId: number | string) => {
     return api.delete(`/api/v1/timetable/versions/archived/${backupId}/permanent`);
   },
+  batchPermanentlyDeleteArchived: (backupIds: (number | string)[]) => {
+    return api.post('/api/v1/timetable/versions/archived/batch-permanent-delete', { backup_ids: backupIds });
+  },
   createDummyVersions: (names?: string[]) => {
     invalidateApiCache('/api/v1/timetable');
     return api.post<any[]>('/api/v1/timetable/versions/create-dummy', { names: names || ['DUMMY-TEST-V1', 'DUMMY-TEST-V2', 'DUMMY-TEST-V3'] });
@@ -309,8 +312,8 @@ export const timetableApi = {
     invalidateApiCache();
     return res;
   },
-  getWorkingVersionSummary: () =>
-    cachedGet<WorkingVersionSummary>('/api/v1/solve/working-version-summary', 3000),
+  getWorkingVersionSummary: (versionId?: number | string) =>
+    cachedGet<WorkingVersionSummary>(`/api/v1/solve/working-version-summary${versionId ? `?version_id=${versionId}` : ''}`, 3000),
   exportExcel: (versionId?: number | string) => {
     const vid = resolveVid(versionId);
     return api.post(`/api/v1/export/excel${vid ? `?version_id=${vid}` : ''}`, {}, { responseType: 'blob' });

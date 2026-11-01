@@ -86,6 +86,7 @@ export default function SettingsPage() {
   // Multi-Step Modal State
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deleteModalStep, setDeleteModalStep] = useState<1 | 2>(1);
+  const [deleteActionType, setDeleteActionType] = useState<'archive' | 'permanent'>('archive');
   const [versionsToProcess, setVersionsToProcess] = useState<any[]>([]);
   const [confirmInput, setConfirmInput] = useState('');
   const [deletingVersions, setDeletingVersions] = useState(false);
@@ -128,7 +129,18 @@ export default function SettingsPage() {
   const handleOpenDeleteModal = (targetVersions?: any[]) => {
     const toDelete = targetVersions || versionsList.filter((v) => selectedVersionIds.includes(v.id));
     if (toDelete.length === 0) return;
+    setDeleteActionType('archive');
     setVersionsToProcess(toDelete);
+    setDeleteModalStep(1);
+    setConfirmInput('');
+    setIsDeleteModalOpen(true);
+  };
+
+  const handleOpenPermanentDeleteModal = (targetBackups?: any[]) => {
+    const toPurge = targetBackups || archivedList.filter((b) => selectedArchivedIds.includes(b.backup_id));
+    if (toPurge.length === 0) return;
+    setDeleteActionType('permanent');
+    setVersionsToProcess(toPurge);
     setDeleteModalStep(1);
     setConfirmInput('');
     setIsDeleteModalOpen(true);
@@ -138,17 +150,24 @@ export default function SettingsPage() {
     if (confirmInput.trim().toLowerCase() !== 'confirm') return;
     setDeletingVersions(true);
     try {
-      const ids = versionsToProcess.map((v) => v.id);
-      await timetableApi.batchDeleteVersions(ids, 'Coordinator');
-      showToast(`✅ Successfully moved ${ids.length} version(s) to secure backup storage!`);
+      if (deleteActionType === 'archive') {
+        const ids = versionsToProcess.map((v) => v.id);
+        await timetableApi.batchDeleteVersions(ids, 'Coordinator');
+        showToast(`✅ Successfully moved ${ids.length} version(s) to secure backup storage!`);
+        setSelectedVersionIds([]);
+      } else {
+        const backupIds = versionsToProcess.map((b) => b.backup_id);
+        await timetableApi.batchPermanentlyDeleteArchived(backupIds);
+        showToast(`🗑️ Permanently purged ${backupIds.length} backup record(s) from database!`);
+        setSelectedArchivedIds([]);
+      }
       setIsDeleteModalOpen(false);
-      setSelectedVersionIds([]);
       setVersionsToProcess([]);
       setConfirmInput('');
       fetchVersions();
       fetchArchivedVersions();
     } catch (err: any) {
-      showToast(`❌ Failed to delete versions: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+      showToast(`❌ Failed to ${deleteActionType === 'archive' ? 'archive' : 'permanently purge'}: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
     } finally {
       setDeletingVersions(false);
     }
@@ -178,17 +197,6 @@ export default function SettingsPage() {
       fetchArchivedVersions();
     } catch (err: any) {
       showToast(`❌ Failed to batch restore: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
-    }
-  };
-
-  const handlePermanentDeleteArchived = async (backupId: number, label: string) => {
-    if (!window.confirm(`Permanently purge backup '${label}'? This cannot be undone.`)) return;
-    try {
-      await timetableApi.permanentlyDeleteArchivedVersion(backupId);
-      showToast(`🗑️ Backup '${label}' permanently purged.`);
-      fetchArchivedVersions();
-    } catch (err: any) {
-      showToast(`❌ Failed to purge backup: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
     }
   };
 
@@ -852,13 +860,13 @@ export default function SettingsPage() {
             <div className="space-y-4">
               {/* Batch Action Bar for Archived */}
               {selectedArchivedIds.length > 0 && (
-                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/40 border border-emerald-200 dark:border-emerald-800/80 flex items-center justify-between gap-3 shadow-xs animate-in fade-in">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50 to-red-50 dark:from-emerald-950/40 dark:via-teal-950/40 dark:to-red-950/40 border border-emerald-200 dark:border-emerald-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
                   <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
                     <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     <span>{selectedArchivedIds.length} archived version(s) selected</span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={() => setSelectedArchivedIds([])}
@@ -874,7 +882,42 @@ export default function SettingsPage() {
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Restore Selected ({selectedArchivedIds.length})</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPermanentDeleteModal()}
+                      className="px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Permanently Delete Selected ({selectedArchivedIds.length})</span>
+                    </button>
                   </div>
+                </div>
+              )}
+
+              {/* Master Select All Row for Archived */}
+              {archivedList.length > 0 && (
+                <div className="flex items-center justify-between px-3 py-2 bg-slate-50/70 dark:bg-slate-800/30 rounded-xl border border-slate-200/60 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+                  <label className="flex items-center gap-2 cursor-pointer font-bold select-none">
+                    <input
+                      type="checkbox"
+                      checked={
+                        selectedArchivedIds.length > 0 &&
+                        selectedArchivedIds.length === archivedList.length
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedArchivedIds(archivedList.map((b) => b.backup_id));
+                        } else {
+                          setSelectedArchivedIds([]);
+                        }
+                      }}
+                      className="rounded border-slate-300 text-red-600 focus:ring-red-500 w-4 h-4 cursor-pointer"
+                    />
+                    <span>Select All Archived Backups</span>
+                  </label>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {selectedArchivedIds.length} of {archivedList.length} selected
+                  </span>
                 </div>
               )}
 
@@ -961,7 +1004,7 @@ export default function SettingsPage() {
 
                           <button
                             type="button"
-                            onClick={() => handlePermanentDeleteArchived(backup.backup_id, backup.version_label)}
+                            onClick={() => handleOpenPermanentDeleteModal([backup])}
                             className="p-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-all cursor-pointer"
                             title="Permanently Delete (Cannot be undone)"
                           >
@@ -978,24 +1021,34 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* MULTI-STEP CONFIRMATION MODAL FOR VERSION DELETION */}
+      {/* MULTI-STEP CONFIRMATION MODAL FOR VERSION DELETION / PERMANENT PURGING */}
       {isDeleteModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 rounded-xl">
+                <div className={`p-2 rounded-xl ${
+                  deleteActionType === 'permanent'
+                    ? 'bg-red-100 dark:bg-red-950/80 text-red-600 dark:text-red-400'
+                    : 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                }`}>
                   <AlertTriangle className="w-5 h-5 shrink-0" />
                 </div>
                 <div>
                   <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
-                    {deleteModalStep === 1 ? 'Step 1: Review Selected Versions' : 'Step 2: Authorize Archival Deletion'}
+                    {deleteActionType === 'permanent'
+                      ? (deleteModalStep === 1 ? 'Step 1: Review Backups to Permanently Purge' : 'Step 2: Authorize Permanent Purge')
+                      : (deleteModalStep === 1 ? 'Step 1: Review Selected Versions' : 'Step 2: Authorize Archival Deletion')}
                   </h3>
                   <span className="text-[11px] font-semibold text-slate-400 block">
-                    {deleteModalStep === 1
-                      ? `Review the ${versionsToProcess.length} version(s) targeted for deletion`
-                      : 'High-stakes authorization phrase required'}
+                    {deleteActionType === 'permanent'
+                      ? (deleteModalStep === 1
+                          ? `Review the ${versionsToProcess.length} backup record(s) targeted for permanent destruction`
+                          : `High-stakes confirmation phrase required to permanently destroy records`)
+                      : (deleteModalStep === 1
+                          ? `Review the ${versionsToProcess.length} version(s) targeted for deletion`
+                          : 'High-stakes authorization phrase required')}
                   </span>
                 </div>
               </div>
@@ -1014,49 +1067,75 @@ export default function SettingsPage() {
               <div className="space-y-4">
                 <div className="text-xs text-slate-600 dark:text-slate-300">
                   <p className="font-medium">
-                    You have selected <strong className="text-slate-900 dark:text-white font-black">{versionsToProcess.length} timetable version(s)</strong>.
-                    Please review the list below before continuing:
+                    {deleteActionType === 'permanent' ? (
+                      <>You have selected <strong className="text-red-600 dark:text-red-400 font-black">{versionsToProcess.length} backup record(s)</strong> for permanent deletion. Please review the items below:</>
+                    ) : (
+                      <>You have selected <strong className="text-slate-900 dark:text-white font-black">{versionsToProcess.length} timetable version(s)</strong>. Please review the list below before continuing:</>
+                    )}
                   </p>
                 </div>
 
                 {/* Selected Versions Scrollable List */}
                 <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
-                  {versionsToProcess.map((ver) => (
-                    <div
-                      key={`modal-ver-${ver.id}`}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-xs"
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-extrabold text-slate-900 dark:text-white">
-                            {ver.version_label || `Version #${ver.id}`}
-                          </span>
-                          <span className="px-1.5 py-0.2 rounded font-mono text-[9px] bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                            ID #{ver.id}
+                  {versionsToProcess.map((ver, idx) => {
+                    const isBackup = Boolean(ver.backup_id);
+                    return (
+                      <div
+                        key={`modal-item-${ver.backup_id || ver.id}-${idx}`}
+                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-xs"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-extrabold text-slate-900 dark:text-white">
+                              {ver.version_label || `Version #${ver.id || ver.backup_id}`}
+                            </span>
+                            {isBackup ? (
+                              <span className="px-1.5 py-0.2 rounded font-mono text-[9px] bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                                Backup #{ver.backup_id} (Orig #{ver.original_version_id})
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.2 rounded font-mono text-[9px] bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                                ID #{ver.id}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-slate-400 block">
+                            {isBackup
+                              ? `Archived: ${ver.deleted_at_ist || 'N/A'} (by ${ver.deleted_by || 'Coordinator'})`
+                              : `Created: ${ver.created_at_ist || ver.effective_date || 'N/A'}`}
                           </span>
                         </div>
-                        <span className="text-[10px] text-slate-400 block">
-                          Created: {ver.created_at_ist || ver.effective_date || 'N/A'}
+
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold text-[10px] border border-indigo-200 dark:border-indigo-800 shrink-0">
+                          {ver.slots_count || 0} Slots
                         </span>
                       </div>
+                    );
+                  })}
+                </div>
 
-                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold text-[10px] border border-indigo-200 dark:border-indigo-800 shrink-0">
-                        {ver.slots_count || 0} Slots
-                      </span>
+                {/* Notice Box */}
+                {deleteActionType === 'permanent' ? (
+                  <div className="p-3.5 rounded-2xl bg-red-50/90 dark:bg-red-950/40 border border-red-300 dark:border-red-800/80 text-red-900 dark:text-red-200 space-y-1">
+                    <div className="flex items-center gap-1.5 font-black text-xs text-red-700 dark:text-red-300">
+                      <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400" />
+                      <span>CRITICAL PERMANENT DELETION WARNING</span>
                     </div>
-                  ))}
-                </div>
-
-                {/* Zero-Loss Safety Guarantee Notice */}
-                <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 space-y-1">
-                  <div className="flex items-center gap-1.5 font-black text-xs text-emerald-800 dark:text-emerald-300">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span>PostgreSQL Safe Backup Guarantee</span>
+                    <p className="text-[11px] leading-relaxed text-red-700 dark:text-red-300/90 font-medium">
+                      These backup records and all their associated slot allocations will be <strong>permanently destroyed</strong> from the PostgreSQL database. This action is <strong>irreversible</strong> and the schedules cannot be restored.
+                    </p>
                   </div>
-                  <p className="text-[11px] leading-relaxed text-emerald-700 dark:text-emerald-300/90 font-medium">
-                    These versions are <strong>NOT</strong> permanently destroyed. All slots, section schedules, and faculty mappings will be copied to the <strong>PostgreSQL backup table</strong>. You can restore any version at any time from the <em>Backup Storage &amp; Recycle Bin</em> tab.
-                  </p>
-                </div>
+                ) : (
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 space-y-1">
+                    <div className="flex items-center gap-1.5 font-black text-xs text-emerald-800 dark:text-emerald-300">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>PostgreSQL Safe Backup Guarantee</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-emerald-700 dark:text-emerald-300/90 font-medium">
+                      These versions are <strong>NOT</strong> permanently destroyed. All slots, section schedules, and faculty mappings will be copied to the <strong>PostgreSQL backup table</strong>. You can restore any version at any time from the <em>Backup Storage &amp; Recycle Bin</em> tab.
+                    </p>
+                  </div>
+                )}
 
                 {/* Modal Footer Step 1 */}
                 <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -1083,10 +1162,20 @@ export default function SettingsPage() {
             {/* STEP 2: AUTHORIZATION BY TYPING 'confirm' */}
             {deleteModalStep === 2 && (
               <div className="space-y-4">
-                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 text-xs space-y-1">
-                  <span className="font-extrabold block">Confirm Archival of {versionsToProcess.length} Version(s)</span>
-                  <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                    To prevent accidental modifications, please type <span className="font-mono font-black uppercase text-red-600 dark:text-red-400">confirm</span> in the field below (case-insensitive: &apos;confirm&apos; or &apos;CONFIRM&apos;).
+                <div className={`p-3.5 rounded-2xl text-xs space-y-1 ${
+                  deleteActionType === 'permanent'
+                    ? 'bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800/80 text-red-900 dark:text-red-200'
+                    : 'bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200'
+                }`}>
+                  <span className="font-extrabold block">
+                    {deleteActionType === 'permanent'
+                      ? `Authorize Permanent Destruction of ${versionsToProcess.length} Backup Record(s)`
+                      : `Confirm Archival of ${versionsToProcess.length} Version(s)`}
+                  </span>
+                  <p className={`text-[11px] font-medium ${
+                    deleteActionType === 'permanent' ? 'text-red-800 dark:text-red-300' : 'text-amber-800 dark:text-amber-300'
+                  }`}>
+                    To prevent accidental actions, please type <span className="font-mono font-black uppercase text-red-600 dark:text-red-400">confirm</span> in the field below (case-insensitive: &apos;confirm&apos; or &apos;CONFIRM&apos;).
                   </p>
                 </div>
 
@@ -1145,12 +1234,16 @@ export default function SettingsPage() {
                       {deletingVersions ? (
                         <>
                           <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          <span>Archiving to Backup...</span>
+                          <span>{deleteActionType === 'permanent' ? 'Permanently Deleting...' : 'Archiving to Backup...'}</span>
                         </>
                       ) : (
                         <>
                           <Trash2 className="w-3.5 h-3.5" />
-                          <span>Confirm &amp; Archive {versionsToProcess.length} Version(s)</span>
+                          <span>
+                            {deleteActionType === 'permanent'
+                              ? `Confirm & Permanently Delete ${versionsToProcess.length} Backup(s)`
+                              : `Confirm & Archive ${versionsToProcess.length} Version(s)`}
+                          </span>
                         </>
                       )}
                     </button>
