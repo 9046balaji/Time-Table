@@ -267,6 +267,34 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/analytics');
     return api.delete(`/api/v1/timetable/versions/${versionId}`);
   },
+  batchDeleteVersions: (versionIds: (number | string)[], deletedBy: string = 'Coordinator') => {
+    invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
+    return api.post('/api/v1/timetable/versions/batch-delete', { version_ids: versionIds, deleted_by: deletedBy });
+  },
+  getArchivedVersions: () => {
+    return api.get<any[]>('/api/v1/timetable/versions/archived?nocache=1');
+  },
+  restoreVersion: (backupId: number | string) => {
+    invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
+    return api.post(`/api/v1/timetable/versions/${backupId}/restore`);
+  },
+  batchRestoreVersions: (backupIds: (number | string)[]) => {
+    invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
+    return api.post('/api/v1/timetable/versions/batch-restore', { backup_ids: backupIds });
+  },
+  permanentlyDeleteArchivedVersion: (backupId: number | string) => {
+    return api.delete(`/api/v1/timetable/versions/archived/${backupId}/permanent`);
+  },
+  createDummyVersions: (names?: string[]) => {
+    invalidateApiCache('/api/v1/timetable');
+    return api.post<any[]>('/api/v1/timetable/versions/create-dummy', { names: names || ['DUMMY-TEST-V1', 'DUMMY-TEST-V2', 'DUMMY-TEST-V3'] });
+  },
   importExcel: (file: File) => {
     invalidateApiCache();
     const formData = new FormData();

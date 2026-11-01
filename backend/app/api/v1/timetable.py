@@ -75,53 +75,92 @@ async def list_timetable_versions(
     return result
 
 
+@router.get("/versions/archived")
+async def list_archived_timetable_versions(
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Retrieves all archived timetable versions stored in the backup table.
+    """
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    return await VersionLifecycleService.list_archived_versions(db)
+
+
+@router.post("/versions/batch-delete")
+async def batch_delete_timetable_versions(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Atomically moves multiple timetable versions to backup storage and purges from active tables.
+    """
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    version_ids = payload.get("version_ids", [])
+    deleted_by = payload.get("deleted_by", "Coordinator")
+    return await VersionLifecycleService.batch_archive_versions(db, version_ids, deleted_by=deleted_by)
+
+
+@router.post("/versions/batch-restore")
+async def batch_restore_timetable_versions(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Batch restores multiple archived versions from backup storage back into active timetable.
+    """
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    backup_ids = payload.get("backup_ids", [])
+    return await VersionLifecycleService.batch_restore_versions(db, backup_ids)
+
+
+@router.post("/versions/create-dummy")
+async def create_dummy_timetable_versions(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Creates dummy test versions with given names for rapid batch deletion and restoration testing.
+    """
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    names = payload.get("names", ["DUMMY-TEST-V1", "DUMMY-TEST-V2", "DUMMY-TEST-V3"])
+    return await VersionLifecycleService.create_dummy_versions(db, names)
+
+
+@router.post("/versions/{backup_id}/restore")
+async def restore_timetable_version(
+    backup_id: int,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Restores an archived timetable version from backup storage back into primary active tables.
+    """
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    return await VersionLifecycleService.restore_version(db, backup_id)
+
+
+@router.delete("/versions/archived/{backup_id}/permanent")
+async def permanently_delete_archived_version(
+    backup_id: int,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Permanently purges a backup record from timetable_versions_backup.
+    """
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    return await VersionLifecycleService.permanent_delete_archived(db, backup_id)
+
+
 @router.delete("/versions/{version_id}")
 async def delete_timetable_version(
     version_id: int,
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Deletes a specific timetable version, all its entries, and associated faculty mappings.
+    Safely archives a specific timetable version, all its entries, and faculty mappings
+    to the PostgreSQL backup table. Data is not permanently lost and can be restored.
     """
-    from sqlalchemy import select, delete
-    from app.models.timetable import TimetableVersion, TimetableEntry
-    from app.models.timetable_entry_faculty import TimetableEntryFaculty
-    from app.core.redis_cache import RedisCacheManager
-
-    ver_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
-    res = await db.execute(ver_stmt)
-    version = res.scalar_one_or_none()
-    if not version:
-        raise HTTPException(status_code=404, detail=f"Version {version_id} not found.")
-
-    # 1. Fetch entries for this version
-    entries_stmt = select(TimetableEntry.id).where(TimetableEntry.timetable_version_id == version_id)
-    entries_res = await db.execute(entries_stmt)
-    entry_ids = entries_res.scalars().all()
-
-    # 2. Delete faculty mappings
-    if entry_ids:
-        await db.execute(
-            delete(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id.in_(entry_ids))
-        )
-
-    # 3. Delete entries
-    await db.execute(
-        delete(TimetableEntry).where(TimetableEntry.timetable_version_id == version_id)
-    )
-
-    # 4. Delete version record
-    await db.delete(version)
-    await db.commit()
-
-    # Clear cache
-    try:
-        await RedisCacheManager.invalidate_version_cache(version_id)
-        await RedisCacheManager.clear_pattern("cache:timetable:*")
-    except Exception:
-        pass
-
-    return {"success": True, "message": f"Timetable Version #{version_id} deleted successfully."}
+    from app.services.version_lifecycle_service import VersionLifecycleService
+    return await VersionLifecycleService.archive_version(db, version_id)
 
 
 @router.get("", response_model=Dict[str, Any])

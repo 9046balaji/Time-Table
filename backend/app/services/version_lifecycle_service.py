@@ -1,0 +1,383 @@
+import logging
+from typing import List, Dict, Any, Optional
+from datetime import datetime
+from sqlalchemy import select, delete, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import HTTPException
+
+from app.models.timetable import TimetableVersion, TimetableEntry
+from app.models.timetable_entry_faculty import TimetableEntryFaculty
+from app.models.timetable_backup import TimetableVersionBackup, TimetableEntryBackup
+from app.core.redis_cache import RedisCacheManager
+from app.core.datetime_utils import format_indian_12h
+
+logger = logging.getLogger("vfstr.version_lifecycle")
+
+
+class VersionLifecycleService:
+    @staticmethod
+    async def archive_version(
+        db: AsyncSession,
+        version_id: int,
+        deleted_by: str = "Coordinator"
+    ) -> Dict[str, Any]:
+        """
+        Safely archives a timetable version, all its entries, and faculty mappings
+        into PostgreSQL backup tables (timetable_versions_backup & timetable_entries_backup).
+        """
+        # 1. Fetch version record
+        ver_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
+        ver_res = await db.execute(ver_stmt)
+        version = ver_res.scalar_one_or_none()
+        if not version:
+            raise HTTPException(status_code=404, detail=f"Timetable version #{version_id} not found.")
+
+        if version.is_current:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot delete active version #{version_id} ('{version.version_label}'). Please activate another version first."
+            )
+
+        # 2. Fetch all entries for this version
+        entries_stmt = select(TimetableEntry).where(TimetableEntry.timetable_version_id == version_id)
+        entries_res = await db.execute(entries_stmt)
+        entries = entries_res.scalars().all()
+        entry_ids = [e.id for e in entries]
+
+        # 3. Fetch all faculty mappings
+        faculty_mappings_by_entry: Dict[int, List[Dict[str, Any]]] = {}
+        if entry_ids:
+            fac_stmt = select(TimetableEntryFaculty).where(
+                TimetableEntryFaculty.timetable_entry_id.in_(entry_ids)
+            )
+            fac_res = await db.execute(fac_stmt)
+            for fm in fac_res.scalars().all():
+                faculty_mappings_by_entry.setdefault(fm.timetable_entry_id, []).append({
+                    "faculty_id": fm.faculty_id,
+                    "role": fm.role
+                })
+
+        # 4. Construct snapshot JSON for complete zero-loss restoration
+        entries_snapshot = []
+        for e in entries:
+            entries_snapshot.append({
+                "original_entry_id": e.id,
+                "section_id": e.section_id,
+                "subject_id": e.subject_id,
+                "room_id": e.room_id,
+                "time_slot_id": e.time_slot_id,
+                "faculty_ids": e.faculty_ids,
+                "entry_type": e.entry_type,
+                "is_global_sync": e.is_global_sync,
+                "span_periods": e.span_periods,
+                "raw_subject_text": e.raw_subject_text,
+                "raw_room_text": e.raw_room_text,
+                "version_token": e.version_token,
+                "faculty_mappings": faculty_mappings_by_entry.get(e.id, [])
+            })
+
+        # 5. Insert into timetable_versions_backup
+        backup_ver = TimetableVersionBackup(
+            original_version_id=version.id,
+            version_label=version.version_label,
+            academic_year_id=version.academic_year_id,
+            valid_from=version.valid_from,
+            source=version.source,
+            notes=version.notes,
+            slots_count=len(entries),
+            deleted_by=deleted_by,
+            snapshot_data=entries_snapshot
+        )
+        db.add(backup_ver)
+        await db.flush()  # Populates backup_ver.id
+
+        # 6. Insert relational entries into timetable_entries_backup
+        for item in entries_snapshot:
+            backup_entry = TimetableEntryBackup(
+                backup_version_id=backup_ver.id,
+                original_entry_id=item["original_entry_id"],
+                section_id=item["section_id"],
+                subject_id=item["subject_id"],
+                room_id=item["room_id"],
+                time_slot_id=item["time_slot_id"],
+                faculty_ids=item["faculty_ids"],
+                entry_type=item["entry_type"],
+                is_global_sync=item["is_global_sync"],
+                span_periods=item["span_periods"],
+                raw_subject_text=item["raw_subject_text"],
+                raw_room_text=item["raw_room_text"],
+                faculty_mappings=item["faculty_mappings"]
+            )
+            db.add(backup_entry)
+
+        # 7. Purge from primary tables
+        if entry_ids:
+            await db.execute(
+                delete(TimetableEntryFaculty).where(
+                    TimetableEntryFaculty.timetable_entry_id.in_(entry_ids)
+                )
+            )
+        await db.execute(
+            delete(TimetableEntry).where(TimetableEntry.timetable_version_id == version_id)
+        )
+        await db.delete(version)
+        await db.commit()
+
+        # 8. Invalidate Redis Cache
+        try:
+            await RedisCacheManager.invalidate_version_cache(version_id)
+            await RedisCacheManager.clear_pattern("cache:timetable:*")
+        except Exception as e:
+            logger.warning(f"Cache invalidation failed: {e}")
+
+        logger.info(
+            f"Successfully backed up and archived version #{version_id} ('{version.version_label}') "
+            f"with {len(entries)} entries to backup #{backup_ver.id}."
+        )
+
+        return {
+            "success": True,
+            "backup_id": backup_ver.id,
+            "original_version_id": version_id,
+            "version_label": version.version_label,
+            "slots_archived": len(entries),
+            "message": f"Version '{version.version_label}' (#{version_id}) safely archived to backup table."
+        }
+
+    @staticmethod
+    async def batch_archive_versions(
+        db: AsyncSession,
+        version_ids: List[int],
+        deleted_by: str = "Coordinator"
+    ) -> Dict[str, Any]:
+        """
+        Batch archives multiple timetable versions into backup tables.
+        """
+        if not version_ids:
+            raise HTTPException(status_code=400, detail="No version IDs provided for deletion.")
+
+        results = []
+        for vid in version_ids:
+            res = await VersionLifecycleService.archive_version(db, vid, deleted_by=deleted_by)
+            results.append(res)
+
+        return {
+            "success": True,
+            "archived_count": len(results),
+            "results": results,
+            "message": f"Successfully archived {len(results)} timetable version(s) to secure backup storage."
+        }
+
+    @staticmethod
+    async def list_archived_versions(db: AsyncSession) -> List[Dict[str, Any]]:
+        """
+        Lists all archived timetable versions stored in timetable_versions_backup.
+        """
+        stmt = (
+            select(TimetableVersionBackup)
+            .order_by(TimetableVersionBackup.deleted_at.desc())
+        )
+        res = await db.execute(stmt)
+        backups = res.scalars().all()
+
+        results = []
+        for b in backups:
+            deleted_at_val = b.deleted_at or getattr(b, "created_at", None)
+            results.append({
+                "backup_id": b.id,
+                "id": b.id,
+                "original_version_id": b.original_version_id,
+                "version_label": b.version_label,
+                "academic_year_id": b.academic_year_id,
+                "source": b.source,
+                "notes": b.notes,
+                "slots_count": b.slots_count,
+                "deleted_at": deleted_at_val.isoformat() if deleted_at_val else None,
+                "deleted_at_ist": format_indian_12h(deleted_at_val) if deleted_at_val else "N/A",
+                "deleted_by": b.deleted_by
+            })
+        return results
+
+    @staticmethod
+    async def restore_version(
+        db: AsyncSession,
+        backup_id: int
+    ) -> Dict[str, Any]:
+        """
+        Restores an archived timetable version from timetable_versions_backup back into primary tables.
+        """
+        stmt = select(TimetableVersionBackup).where(TimetableVersionBackup.id == backup_id)
+        res = await db.execute(stmt)
+        backup = res.scalar_one_or_none()
+        if not backup:
+            raise HTTPException(status_code=404, detail=f"Archived version backup #{backup_id} not found.")
+
+        # Check for label uniqueness in active versions
+        existing_lbl_stmt = select(TimetableVersion).where(
+            TimetableVersion.version_label == backup.version_label
+        )
+        existing_res = await db.execute(existing_lbl_stmt)
+        existing_ver = existing_res.scalar_one_or_none()
+
+        new_label = backup.version_label
+        if existing_ver:
+            # Suffix with RESTORED timestamp to guarantee zero clash with active version names
+            ts_str = datetime.now().strftime("%m%d%H%M")
+            new_label = f"{backup.version_label}_RESTORED_{ts_str}"
+
+        # 1. Recreate TimetableVersion
+        new_version = TimetableVersion(
+            academic_year_id=backup.academic_year_id,
+            version_label=new_label,
+            valid_from=backup.valid_from,
+            is_current=False,
+            source=f"RESTORED({backup.source})",
+            notes=f"Restored from backup #{backup.id} (originally #{backup.original_version_id}): {backup.notes or ''}".strip()
+        )
+        db.add(new_version)
+        await db.flush()  # Populates new_version.id
+
+        # 2. Recreate TimetableEntries and faculty assignments from snapshot_data
+        slots_restored = 0
+        snapshot_entries = backup.snapshot_data or []
+        for item in snapshot_entries:
+            new_entry = TimetableEntry(
+                timetable_version_id=new_version.id,
+                section_id=item["section_id"],
+                subject_id=item.get("subject_id"),
+                room_id=item.get("room_id"),
+                time_slot_id=item["time_slot_id"],
+                faculty_ids=item.get("faculty_ids"),
+                entry_type=item.get("entry_type", "L"),
+                is_global_sync=item.get("is_global_sync", False),
+                span_periods=item.get("span_periods", 1),
+                raw_subject_text=item.get("raw_subject_text"),
+                raw_room_text=item.get("raw_room_text"),
+                version_token=1
+            )
+            db.add(new_entry)
+            await db.flush()
+
+            # Restore faculty mappings
+            for fm in item.get("faculty_mappings", []):
+                new_fm = TimetableEntryFaculty(
+                    timetable_entry_id=new_entry.id,
+                    faculty_id=fm["faculty_id"],
+                    role=fm.get("role", "PRIMARY")
+                )
+                db.add(new_fm)
+
+            slots_restored += 1
+
+        # 3. Remove from timetable_versions_backup (cascades to timetable_entries_backup)
+        await db.delete(backup)
+        await db.commit()
+
+        # 4. Invalidate Redis Cache
+        try:
+            await RedisCacheManager.clear_pattern("cache:timetable:*")
+        except Exception as e:
+            logger.warning(f"Cache invalidation failed: {e}")
+
+        logger.info(
+            f"Successfully restored backup #{backup_id} as version #{new_version.id} ('{new_label}') "
+            f"with {slots_restored} slots."
+        )
+
+        return {
+            "success": True,
+            "restored_version_id": new_version.id,
+            "version_label": new_label,
+            "slots_restored": slots_restored,
+            "message": f"Version '{new_label}' successfully restored from backup with {slots_restored} scheduled slots."
+        }
+
+    @staticmethod
+    async def batch_restore_versions(
+        db: AsyncSession,
+        backup_ids: List[int]
+    ) -> Dict[str, Any]:
+        """
+        Batch restores multiple archived versions from backup storage.
+        """
+        if not backup_ids:
+            raise HTTPException(status_code=400, detail="No backup IDs provided for restoration.")
+
+        results = []
+        for bid in backup_ids:
+            res = await VersionLifecycleService.restore_version(db, bid)
+            results.append(res)
+
+        return {
+            "success": True,
+            "restored_count": len(results),
+            "results": results,
+            "message": f"Successfully restored {len(results)} version(s) from backup storage."
+        }
+
+    @staticmethod
+    async def permanent_delete_archived(
+        db: AsyncSession,
+        backup_id: int
+    ) -> Dict[str, Any]:
+        """
+        Permanently purges an archived backup record from timetable_versions_backup.
+        """
+        stmt = select(TimetableVersionBackup).where(TimetableVersionBackup.id == backup_id)
+        res = await db.execute(stmt)
+        backup = res.scalar_one_or_none()
+        if not backup:
+            raise HTTPException(status_code=404, detail=f"Backup #{backup_id} not found.")
+
+        lbl = backup.version_label
+        await db.delete(backup)
+        await db.commit()
+
+        return {
+            "success": True,
+            "message": f"Archived version backup '{lbl}' permanently deleted."
+        }
+
+    @staticmethod
+    async def create_dummy_versions(
+        db: AsyncSession,
+        names: List[str]
+    ) -> List[Dict[str, Any]]:
+        """
+        Creates dummy timetable versions for testing batch delete and restore workflows.
+        """
+        # Get active academic year ID
+        from app.models.academic_year import AcademicYear
+        ay_stmt = select(AcademicYear).limit(1)
+        ay_res = await db.execute(ay_stmt)
+        ay = ay_res.scalar_one_or_none()
+        ay_id = ay.id if ay else 1
+
+        created = []
+        for name in names:
+            clean_name = name.strip()
+            if not clean_name:
+                continue
+            ver = TimetableVersion(
+                academic_year_id=ay_id,
+                version_label=clean_name,
+                is_current=False,
+                source="DUMMY_TEST",
+                notes=f"Dummy test version created for batch deletion verification at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            )
+            db.add(ver)
+            await db.flush()
+            created.append({
+                "id": ver.id,
+                "version_label": ver.version_label,
+                "is_current": ver.is_current,
+                "notes": ver.notes
+            })
+
+        await db.commit()
+        try:
+            await RedisCacheManager.clear_pattern("cache:timetable:*")
+        except Exception:
+            pass
+
+        return created

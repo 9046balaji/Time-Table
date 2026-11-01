@@ -34,7 +34,17 @@ import {
   AlertTriangle,
   QrCode,
   Smartphone,
-  Send
+  Send,
+  RotateCcw,
+  CheckSquare,
+  Square,
+  Archive,
+  Plus,
+  ChevronRight,
+  ArrowLeft,
+  History,
+  ShieldCheck,
+  CheckCheck
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { useTelemetryStore } from '@/lib/telemetryStore';
@@ -62,12 +72,25 @@ export default function SettingsPage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Timetable Versions Deletion State
+  // Timetable Versions Deletion & Archival State
+  const [versionsSubTab, setVersionsSubTab] = useState<'active' | 'archived'>('active');
   const [versionsList, setVersionsList] = useState<any[]>([]);
+  const [archivedList, setArchivedList] = useState<any[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
-  const [versionToDelete, setVersionToDelete] = useState<any | null>(null);
+  const [loadingArchived, setLoadingArchived] = useState(false);
+
+  // Batch Selection State
+  const [selectedVersionIds, setSelectedVersionIds] = useState<number[]>([]);
+  const [selectedArchivedIds, setSelectedArchivedIds] = useState<number[]>([]);
+
+  // Multi-Step Modal State
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deleteModalStep, setDeleteModalStep] = useState<1 | 2>(1);
+  const [versionsToProcess, setVersionsToProcess] = useState<any[]>([]);
   const [confirmInput, setConfirmInput] = useState('');
-  const [deletingVersion, setDeletingVersion] = useState(false);
+  const [deletingVersions, setDeletingVersions] = useState(false);
+  const [restoringId, setRestoringId] = useState<number | null>(null);
+  const [creatingDummies, setCreatingDummies] = useState(false);
 
   const fetchVersions = async () => {
     setLoadingVersions(true);
@@ -82,25 +105,109 @@ export default function SettingsPage() {
     }
   };
 
+  const fetchArchivedVersions = async () => {
+    setLoadingArchived(true);
+    try {
+      const res = await timetableApi.getArchivedVersions();
+      const list = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
+      setArchivedList(list);
+    } catch {
+      setArchivedList([]);
+    } finally {
+      setLoadingArchived(false);
+    }
+  };
+
   useEffect(() => {
     if (activeTab === 'versions') {
       fetchVersions();
+      fetchArchivedVersions();
     }
   }, [activeTab]);
 
-  const handleDeleteVersion = async () => {
-    if (!versionToDelete || confirmInput.trim().toLowerCase() !== 'confirm') return;
-    setDeletingVersion(true);
+  const handleOpenDeleteModal = (targetVersions?: any[]) => {
+    const toDelete = targetVersions || versionsList.filter((v) => selectedVersionIds.includes(v.id));
+    if (toDelete.length === 0) return;
+    setVersionsToProcess(toDelete);
+    setDeleteModalStep(1);
+    setConfirmInput('');
+    setIsDeleteModalOpen(true);
+  };
+
+  const handleExecuteBatchDelete = async () => {
+    if (confirmInput.trim().toLowerCase() !== 'confirm') return;
+    setDeletingVersions(true);
     try {
-      await timetableApi.deleteVersion(versionToDelete.id);
-      showToast(`✅ Version ${versionToDelete.version_label || '#' + versionToDelete.id} deleted successfully!`);
-      setVersionToDelete(null);
+      const ids = versionsToProcess.map((v) => v.id);
+      await timetableApi.batchDeleteVersions(ids, 'Coordinator');
+      showToast(`✅ Successfully moved ${ids.length} version(s) to secure backup storage!`);
+      setIsDeleteModalOpen(false);
+      setSelectedVersionIds([]);
+      setVersionsToProcess([]);
       setConfirmInput('');
       fetchVersions();
+      fetchArchivedVersions();
     } catch (err: any) {
-      showToast(`❌ Failed to delete version: ${err?.response?.data?.detail || 'Unknown error'}`);
+      showToast(`❌ Failed to delete versions: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
     } finally {
-      setDeletingVersion(false);
+      setDeletingVersions(false);
+    }
+  };
+
+  const handleRestoreVersion = async (backupId: number, versionLabel: string) => {
+    setRestoringId(backupId);
+    try {
+      await timetableApi.restoreVersion(backupId);
+      showToast(`✅ Version '${versionLabel}' successfully restored from backup!`);
+      fetchVersions();
+      fetchArchivedVersions();
+    } catch (err: any) {
+      showToast(`❌ Failed to restore version: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+    } finally {
+      setRestoringId(null);
+    }
+  };
+
+  const handleBatchRestore = async () => {
+    if (selectedArchivedIds.length === 0) return;
+    try {
+      await timetableApi.batchRestoreVersions(selectedArchivedIds);
+      showToast(`✅ Successfully restored ${selectedArchivedIds.length} version(s) from backup storage!`);
+      setSelectedArchivedIds([]);
+      fetchVersions();
+      fetchArchivedVersions();
+    } catch (err: any) {
+      showToast(`❌ Failed to batch restore: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handlePermanentDeleteArchived = async (backupId: number, label: string) => {
+    if (!window.confirm(`Permanently purge backup '${label}'? This cannot be undone.`)) return;
+    try {
+      await timetableApi.permanentlyDeleteArchivedVersion(backupId);
+      showToast(`🗑️ Backup '${label}' permanently purged.`);
+      fetchArchivedVersions();
+    } catch (err: any) {
+      showToast(`❌ Failed to purge backup: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleCreateDummies = async () => {
+    setCreatingDummies(true);
+    try {
+      const ts = Date.now().toString().slice(-4);
+      const names = [
+        `DUMMY-TEST-V${ts}-A`,
+        `DUMMY-TEST-V${ts}-B`,
+        `DUMMY-TEST-V${ts}-C`
+      ];
+      await timetableApi.createDummyVersions(names);
+      showToast(`✨ Created 3 dummy test versions for batch testing!`);
+      fetchVersions();
+    } catch (err: any) {
+      showToast(`❌ Failed to create dummy versions: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+    } finally {
+      setCreatingDummies(false);
     }
   };
 
@@ -507,156 +614,550 @@ export default function SettingsPage() {
         </form>
       )}
 
-      {/* TAB 2: TIMETABLE VERSIONS & DELETION */}
+      {/* TAB 2: TIMETABLE VERSIONS & ARCHIVE MANAGEMENT */}
       {activeTab === 'versions' && (
         <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+          {/* Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
             <div className="flex items-center gap-3">
               <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/60 rounded-2xl text-indigo-600 dark:text-indigo-400">
                 <Layers className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Timetable Versions &amp; Archive Management</h3>
-                <p className="text-xs text-slate-500">Manage, inspect, and safely remove obsolete timetable versions from the database</p>
+                <p className="text-xs text-slate-500">Inspect, batch delete, archive to secure backup, and restore timetable versions</p>
               </div>
             </div>
 
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={handleCreateDummies}
+                disabled={creatingDummies}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all cursor-pointer"
+                title="Quickly create 3 dummy versions for testing batch delete and restore"
+              >
+                <Sparkles className={`w-3.5 h-3.5 ${creatingDummies ? 'animate-spin' : ''}`} />
+                <span>+ Create Dummy Versions (3)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  fetchVersions();
+                  fetchArchivedVersions();
+                }}
+                disabled={loadingVersions || loadingArchived}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition-all cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingVersions || loadingArchived ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Sub-Tab Navigation: Active Versions vs Backup & Recycle Bin */}
+          <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
             <button
               type="button"
-              onClick={fetchVersions}
-              disabled={loadingVersions}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition-all cursor-pointer"
+              onClick={() => setVersionsSubTab('active')}
+              className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer ${
+                versionsSubTab === 'active'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingVersions ? 'animate-spin' : ''}`} />
-              <span>Refresh List</span>
+              <Layers className="w-3.5 h-3.5" />
+              <span>Active Versions</span>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                versionsSubTab === 'active' ? 'bg-indigo-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}>
+                {versionsList.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setVersionsSubTab('archived')}
+              className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer ${
+                versionsSubTab === 'archived'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>Backup Storage &amp; Recycle Bin</span>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                versionsSubTab === 'archived' ? 'bg-indigo-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}>
+                {archivedList.length}
+              </span>
             </button>
           </div>
 
-          {loadingVersions ? (
-            <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
-              <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
-              <span>Loading saved timetable versions...</span>
-            </div>
-          ) : versionsList.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 text-xs">
-              No saved timetable versions found in database.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3">
-              {versionsList.map((ver) => (
-                <div
-                  key={ver.id}
-                  className="p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-all"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-extrabold text-slate-900 dark:text-white text-sm">
-                        {ver.version_label || `Version #${ver.id}`}
-                      </span>
-                      {ver.is_active && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[10px] border border-emerald-200 dark:border-emerald-800">
-                          Active Version
-                        </span>
-                      )}
-                      <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
-                        ID #{ver.id}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                      <span><strong>Slots:</strong> {ver.slots_count || 0} scheduled</span>
-                      <span><strong>Created:</strong> {ver.created_at_ist || ver.effective_date || 'N/A'}</span>
-                      {ver.notes && <span><strong>Notes:</strong> {ver.notes}</span>}
-                    </div>
+          {/* VIEW A: ACTIVE VERSIONS */}
+          {versionsSubTab === 'active' && (
+            <div className="space-y-4">
+              {/* Batch Action Bar (Sticky / Prominent when items selected) */}
+              {selectedVersionIds.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-red-50 to-amber-50 dark:from-red-950/40 dark:to-amber-950/40 border border-red-200 dark:border-red-800/80 flex items-center justify-between gap-3 shadow-xs animate-in fade-in">
+                  <div className="flex items-center gap-2 text-xs font-bold text-red-900 dark:text-red-200">
+                    <CheckSquare className="w-4 h-4 text-red-600 dark:text-red-400" />
+                    <span>{selectedVersionIds.length} version(s) selected for deletion</span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVersionToDelete(ver);
-                      setConfirmInput('');
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 font-bold text-xs border border-red-200 dark:border-red-800 transition-all cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Version</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedVersionIds([])}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Clear Selection
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDeleteModal()}
+                      className="px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Selected ({selectedVersionIds.length})</span>
+                    </button>
+                  </div>
                 </div>
-              ))}
+              )}
+
+              {/* Master Select All Row */}
+              {versionsList.length > 0 && (
+                <div className="flex items-center justify-between px-3 py-2 bg-slate-50/70 dark:bg-slate-800/30 rounded-xl border border-slate-200/60 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+                  <label className="flex items-center gap-2 cursor-pointer font-bold select-none">
+                    <input
+                      type="checkbox"
+                      checked={
+                        selectedVersionIds.length > 0 &&
+                        selectedVersionIds.length === versionsList.filter((v) => !v.is_active && !v.is_current).length
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          // Select all non-active versions
+                          const deletable = versionsList
+                            .filter((v) => !v.is_active && !v.is_current)
+                            .map((v) => v.id);
+                          setSelectedVersionIds(deletable);
+                        } else {
+                          setSelectedVersionIds([]);
+                        }
+                      }}
+                      className="rounded border-slate-300 text-red-600 focus:ring-red-500 w-4 h-4 cursor-pointer"
+                    />
+                    <span>Select All Deletable Versions</span>
+                  </label>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    Active production version is protected from deletion
+                  </span>
+                </div>
+              )}
+
+              {loadingVersions ? (
+                <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                  <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
+                  <span>Loading saved timetable versions...</span>
+                </div>
+              ) : versionsList.length === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-xs">
+                  No saved timetable versions found in database.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5">
+                  {versionsList.map((ver) => {
+                    const isProtected = Boolean(ver.is_active || ver.is_current);
+                    const isChecked = selectedVersionIds.includes(ver.id);
+
+                    return (
+                      <div
+                        key={ver.id}
+                        className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isChecked
+                            ? 'bg-red-50/40 dark:bg-red-950/20 border-red-300 dark:border-red-800/80 shadow-2xs'
+                            : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          {/* Checkbox */}
+                          <div className="pt-0.5">
+                            <input
+                              type="checkbox"
+                              disabled={isProtected}
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (isProtected) return;
+                                if (e.target.checked) {
+                                  setSelectedVersionIds([...selectedVersionIds, ver.id]);
+                                } else {
+                                  setSelectedVersionIds(selectedVersionIds.filter((id) => id !== ver.id));
+                                }
+                              }}
+                              title={isProtected ? 'Active version cannot be deleted' : 'Select for deletion'}
+                              className="rounded border-slate-300 text-red-600 focus:ring-red-500 w-4 h-4 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-extrabold text-slate-900 dark:text-white text-sm">
+                                {ver.version_label || `Version #${ver.id}`}
+                              </span>
+                              {isProtected && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[10px] border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
+                                  <Check className="w-2.5 h-2.5" /> Active Version
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
+                                ID #{ver.id}
+                              </span>
+                              {ver.source && (
+                                <span className="px-2 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-mono text-[9px] uppercase border border-indigo-100 dark:border-indigo-900">
+                                  {ver.source}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                              <span><strong>Slots:</strong> {ver.slots_count || 0} scheduled</span>
+                              <span><strong>Created:</strong> {ver.created_at_ist || ver.effective_date || 'N/A'}</span>
+                              {ver.notes && <span className="truncate max-w-md"><strong>Notes:</strong> {ver.notes}</span>}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isProtected}
+                          onClick={() => handleOpenDeleteModal([ver])}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 font-bold text-xs border border-red-200 dark:border-red-800 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
+                          title={isProtected ? 'Active version cannot be deleted' : 'Archive / Delete this version'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* VIEW B: BACKUP STORAGE & RECYCLE BIN */}
+          {versionsSubTab === 'archived' && (
+            <div className="space-y-4">
+              {/* Batch Action Bar for Archived */}
+              {selectedArchivedIds.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/40 border border-emerald-200 dark:border-emerald-800/80 flex items-center justify-between gap-3 shadow-xs animate-in fade-in">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                    <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>{selectedArchivedIds.length} archived version(s) selected</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedArchivedIds([])}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Clear Selection
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBatchRestore}
+                      className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Restore Selected ({selectedArchivedIds.length})</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {loadingArchived ? (
+                <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                  <RefreshCw className="w-6 h-6 animate-spin text-emerald-500" />
+                  <span>Loading backup storage records...</span>
+                </div>
+              ) : archivedList.length === 0 ? (
+                <div className="py-16 text-center space-y-2 bg-slate-50/50 dark:bg-slate-800/30 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8">
+                  <Archive className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
+                  <h4 className="font-bold text-sm text-slate-700 dark:text-slate-300">
+                    Backup Storage is Empty
+                  </h4>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    When versions are deleted, they are securely preserved in the PostgreSQL backup table and will appear here so you can restore them at any time.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5">
+                  {archivedList.map((backup) => {
+                    const isChecked = selectedArchivedIds.includes(backup.backup_id);
+                    const isRestoring = restoringId === backup.backup_id;
+
+                    return (
+                      <div
+                        key={`backup-${backup.backup_id}`}
+                        className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isChecked
+                            ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800/80 shadow-2xs'
+                            : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="pt-0.5">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedArchivedIds([...selectedArchivedIds, backup.backup_id]);
+                                } else {
+                                  setSelectedArchivedIds(selectedArchivedIds.filter((id) => id !== backup.backup_id));
+                                }
+                              }}
+                              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-extrabold text-slate-900 dark:text-white text-sm">
+                                {backup.version_label}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-bold text-[10px] border border-amber-200 dark:border-amber-800">
+                                Archived Backup
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
+                                Orig ID #{backup.original_version_id}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
+                                {backup.slots_count || 0} Slots Backed Up
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                              <span><strong>Archived On:</strong> {backup.deleted_at_ist || 'N/A'}</span>
+                              <span><strong>Archived By:</strong> {backup.deleted_by || 'Coordinator'}</span>
+                              {backup.notes && <span className="truncate max-w-md"><strong>Original Notes:</strong> {backup.notes}</span>}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isRestoring}
+                            onClick={() => handleRestoreVersion(backup.backup_id, backup.version_label)}
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs border border-emerald-200 dark:border-emerald-800 shadow-2xs transition-all cursor-pointer"
+                          >
+                            <RotateCcw className={`w-3.5 h-3.5 ${isRestoring ? 'animate-spin' : ''}`} />
+                            <span>{isRestoring ? 'Restoring...' : 'Restore Version'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handlePermanentDeleteArchived(backup.backup_id, backup.version_label)}
+                            className="p-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-all cursor-pointer"
+                            title="Permanently Delete (Cannot be undone)"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* Confirmation Modal for Version Deletion */}
-      {versionToDelete && (
+      {/* MULTI-STEP CONFIRMATION MODAL FOR VERSION DELETION */}
+      {isDeleteModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+            {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
-                <AlertTriangle className="w-5 h-5 shrink-0" />
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
-                  Confirm Version Deletion
-                </h3>
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 rounded-xl">
+                  <AlertTriangle className="w-5 h-5 shrink-0" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
+                    {deleteModalStep === 1 ? 'Step 1: Review Selected Versions' : 'Step 2: Authorize Archival Deletion'}
+                  </h3>
+                  <span className="text-[11px] font-semibold text-slate-400 block">
+                    {deleteModalStep === 1
+                      ? `Review the ${versionsToProcess.length} version(s) targeted for deletion`
+                      : 'High-stakes authorization phrase required'}
+                  </span>
+                </div>
               </div>
+
               <button
                 type="button"
-                onClick={() => setVersionToDelete(null)}
+                onClick={() => setIsDeleteModalOpen(false)}
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs text-slate-600 dark:text-slate-300">
-              <p>
-                You are about to permanently delete <strong className="text-slate-900 dark:text-white font-bold">{versionToDelete.version_label || `Version #${versionToDelete.id}`}</strong> ({versionToDelete.slots_count || 0} scheduled slots).
-              </p>
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 font-medium text-[11px]">
-                ⚠️ This will purge all section schedules, room assignments, and faculty workload mappings tied to this version. This action cannot be undone.
+            {/* STEP 1: REVIEW SELECTION */}
+            {deleteModalStep === 1 && (
+              <div className="space-y-4">
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  <p className="font-medium">
+                    You have selected <strong className="text-slate-900 dark:text-white font-black">{versionsToProcess.length} timetable version(s)</strong>.
+                    Please review the list below before continuing:
+                  </p>
+                </div>
+
+                {/* Selected Versions Scrollable List */}
+                <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                  {versionsToProcess.map((ver) => (
+                    <div
+                      key={`modal-ver-${ver.id}`}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-slate-900 dark:text-white">
+                            {ver.version_label || `Version #${ver.id}`}
+                          </span>
+                          <span className="px-1.5 py-0.2 rounded font-mono text-[9px] bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                            ID #{ver.id}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 block">
+                          Created: {ver.created_at_ist || ver.effective_date || 'N/A'}
+                        </span>
+                      </div>
+
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold text-[10px] border border-indigo-200 dark:border-indigo-800 shrink-0">
+                        {ver.slots_count || 0} Slots
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Zero-Loss Safety Guarantee Notice */}
+                <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 space-y-1">
+                  <div className="flex items-center gap-1.5 font-black text-xs text-emerald-800 dark:text-emerald-300">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>PostgreSQL Safe Backup Guarantee</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-emerald-700 dark:text-emerald-300/90 font-medium">
+                    These versions are <strong>NOT</strong> permanently destroyed. All slots, section schedules, and faculty mappings will be copied to the <strong>PostgreSQL backup table</strong>. You can restore any version at any time from the <em>Backup Storage &amp; Recycle Bin</em> tab.
+                  </p>
+                </div>
+
+                {/* Modal Footer Step 1 */}
+                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsDeleteModalOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteModalStep(2)}
+                    className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-extrabold text-xs shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Continue to Authorization</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
+            )}
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Type <span className="font-mono text-red-600 dark:text-red-400 font-black uppercase">confirm</span> to authorize deletion:
-                </label>
-                <input
-                  type="text"
-                  value={confirmInput}
-                  onChange={(e) => setConfirmInput(e.target.value)}
-                  placeholder="Type 'confirm' here..."
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-red-500"
-                />
+            {/* STEP 2: AUTHORIZATION BY TYPING 'confirm' */}
+            {deleteModalStep === 2 && (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 text-xs space-y-1">
+                  <span className="font-extrabold block">Confirm Archival of {versionsToProcess.length} Version(s)</span>
+                  <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                    To prevent accidental modifications, please type <span className="font-mono font-black uppercase text-red-600 dark:text-red-400">confirm</span> in the field below (case-insensitive: &apos;confirm&apos; or &apos;CONFIRM&apos;).
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-extrabold text-slate-700 dark:text-slate-300">
+                      Type authorization word:
+                    </label>
+                    {confirmInput.trim().toLowerCase() === 'confirm' ? (
+                      <span className="text-emerald-600 dark:text-emerald-400 font-black text-[10px] flex items-center gap-1">
+                        <CheckCheck className="w-3.5 h-3.5" /> Authorization Phrase Verified
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 font-medium text-[10px]">
+                        Must type: &apos;confirm&apos;
+                      </span>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    autoFocus
+                    value={confirmInput}
+                    onChange={(e) => setConfirmInput(e.target.value)}
+                    placeholder="Type 'confirm' here..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-red-500 shadow-inner"
+                  />
+                </div>
+
+                {/* Modal Footer Step 2 */}
+                <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteModalStep(1)}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs hover:bg-slate-100 dark:hover:bg-slate-800 transition-all flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to Review</span>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsDeleteModalOpen(false)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={confirmInput.trim().toLowerCase() !== 'confirm' || deletingVersions}
+                      onClick={handleExecuteBatchDelete}
+                      className="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {deletingVersions ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Archiving to Backup...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Confirm &amp; Archive {versionsToProcess.length} Version(s)</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setVersionToDelete(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={confirmInput.trim().toLowerCase() !== 'confirm' || deletingVersion}
-                onClick={handleDeleteVersion}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                {deletingVersion ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Deleting...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Version</span>
-                  </>
-                )}
-              </button>
-            </div>
+            )}
           </div>
         </div>
       )}

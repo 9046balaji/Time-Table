@@ -22,6 +22,7 @@ try:
     from app.models.time_slot import TimeSlot
     from app.models.timetable import TimetableVersion, TimetableEntry
     from app.models.timetable_entry_faculty import TimetableEntryFaculty
+    from app.models.timetable_backup import TimetableVersionBackup, TimetableEntryBackup
     from app.models.solver_run import SolverRun
     from app.models.clash_report import ClashReport
     from app.models.audit_log import AuditLog
@@ -36,6 +37,7 @@ except ImportError:
     Department = AcademicYear = Branch = Section = Faculty = None  # type: ignore[assignment,misc]
     Subject = SectionSubject = Room = TimeSlot = None  # type: ignore[assignment,misc]
     TimetableVersion = TimetableEntry = TimetableEntryFaculty = None  # type: ignore[assignment,misc]
+    TimetableVersionBackup = TimetableEntryBackup = None  # type: ignore[assignment,misc]
     SolverRun = ClashReport = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
     AgentSession = AgentEvent = AgentAction = AgentDecision = None  # type: ignore[assignment,misc]
     ApprovalRequest = AgentRun = None  # type: ignore[assignment,misc]
@@ -56,6 +58,8 @@ __all__ = [
     "TimetableVersion",
     "TimetableEntry",
     "TimetableEntryFaculty",
+    "TimetableVersionBackup",
+    "TimetableEntryBackup",
     "SolverRun",
     "ClashReport",
     "AuditLog",
