@@ -144,7 +144,7 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
               mode === 'inspector' ? 'bg-emerald-600 text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
             }`}
           >
-            <Building2 className="w-4 h-4" /> Free Venues &amp; Resources
+            <Building2 className="w-4 h-4" /> Free Venues Inspector
           </button>
         </div>
       </div>

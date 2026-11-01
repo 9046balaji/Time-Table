@@ -28,6 +28,8 @@ export interface FreeVenueResult {
   vacantRooms: any[];
   availableFaculty: Faculty[];
   occupiedRoomsCount: number;
+  totalRoomsCount?: number;
+  allPhysicalRooms?: any[];
 }
 
 
@@ -419,7 +421,12 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
     }
   });
 
-  const sourceRooms = roomList;
+  // Exclude virtual/non-physical rooms (e.g. VIRTUAL_LIBRARY)
+  const sourceRooms = (roomList || []).filter((rm: any) => {
+    const code = String(rm.code || rm.room_code || rm).trim().toUpperCase();
+    const type = String(rm.room_type || rm.type || '').toUpperCase();
+    return code && code !== 'VIRTUAL_LIBRARY' && type !== 'VIRTUAL_ROOM' && rm.is_available !== false;
+  });
 
   let baseVacant = sourceRooms.filter((rm: any) => {
     const code = String(rm.code || rm.room_code || rm).trim();
@@ -441,7 +448,8 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
       const codeStr = String(rm.code || rm.room_code || "").toUpperCase();
       if (inspectorRoomTypeFilter === 'LAB') return typeStr.includes("LAB") || codeStr.includes("LAB");
       if (inspectorRoomTypeFilter === 'GPU') return typeStr.includes("GPU") || codeStr.includes("AFTF") || Boolean(rm.gpu_capable);
-      if (inspectorRoomTypeFilter === 'CLASSROOM') return typeStr.includes("CLASS") || (!typeStr.includes("LAB") && !codeStr.includes("AFTF"));
+      if (inspectorRoomTypeFilter === 'PROJECT') return typeStr.includes("PROJECT") || codeStr.includes("AFF");
+      if (inspectorRoomTypeFilter === 'CLASSROOM') return typeStr.includes("CLASS") || (!typeStr.includes("LAB") && !codeStr.includes("AFTF") && !typeStr.includes("PROJECT"));
       return true;
     });
   }
@@ -464,7 +472,13 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
     filteredFaculty = filteredFaculty.filter((f: Faculty) => f.name.toLowerCase().includes(q) || (f.employee_id || "").toLowerCase().includes(q));
   }
 
-  return { vacantRooms: filteredVacant, availableFaculty: filteredFaculty, occupiedRoomsCount: occupiedRooms.size };
+  return {
+    vacantRooms: filteredVacant,
+    availableFaculty: filteredFaculty,
+    occupiedRoomsCount: occupiedRooms.size,
+    totalRoomsCount: sourceRooms.length,
+    allPhysicalRooms: sourceRooms,
+  };
 }
 
 /**

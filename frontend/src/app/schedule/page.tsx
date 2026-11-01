@@ -1225,7 +1225,7 @@ export default function SchedulePage() {
         />
       )}
 
-      {/* SLIDE-OVER FREE VENUE & FACULTY INSPECTOR DRAWER */}
+      {/* SLIDE-OVER FREE VENUE INSPECTOR DRAWER */}
       <FreeVenueInspector
         isOpen={isInspectorOpen}
         onClose={() => setIsInspectorOpen(false)}
