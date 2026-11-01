@@ -599,13 +599,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 # 1. Filter out phantom junior courses or dummy locks that might linger in DB (e.g. 22AM201 or unassigned 22MH301)
                 clean_c_items = [
                     it for it in clean_c_items
-                    if not (
-                        str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
-                        or (str(it.get("subject_code", "")).strip().upper().startswith("22MH301") and is_pseudo_or_section_faculty(it.get("faculty_name")))
-                    )
+                    if not str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
                 ]
                 # 2. SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, 2 continuous slots per day).
-                # 3. Core academic subjects must sum to <= 27 slots/week.
+                # 3. Core academic subjects must sum to <= 25 slots/week (excluding 4h Minors/Honors and 12h SL_EL).
                 sl_c = next((it for it in clean_c_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))), None)
                 if sl_c:
                     sl_c["slots_needed"] = 12
@@ -621,10 +618,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         "faculty_name": f"MENTOR ({sec})",
                         "co_faculty": []
                     })
-                core_c = [it for it in clean_c_items if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))]
+                core_c = [
+                    it for it in clean_c_items
+                    if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))
+                    and not CPSATSolver.is_minors_subject(it.get("subject_code", ""), it.get("subject_type", ""), it.get("subject_name", ""))
+                ]
                 tot_core = sum(it.get("slots_needed", 0) for it in core_c)
-                if tot_core > 27:
-                    excess_core = tot_core - 27
+                max_core_allowed = 25 if "DS" in sec.upper() else 24
+                if tot_core > max_core_allowed:
+                    excess_core = tot_core - max_core_allowed
                     # 1. Trim from non-lab courses with >3 slots down to 3
                     for it in core_c:
                         if excess_core <= 0:
@@ -786,23 +788,17 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         is_fourth = any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str
 
         if is_fourth:
-            target_quota = 39
-            # Filter out phantom junior courses or unassigned dummy locks in 4th year
+            target_quota = 40 if "IV DS" in sec_str else 39
+            # Filter out phantom junior courses in 4th year (22AM201)
             sec_items = [
                 it for it in sec_items
-                if not (
-                    str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
-                    or (str(it.get("subject_code", "")).strip().upper().startswith("22MH301") and is_pseudo_or_section_faculty(it.get("faculty_name")))
-                )
+                if not str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
             ]
             section_subjects[:] = [
                 it for it in section_subjects
                 if not (
                     (str(it.get("section_id", "")).strip().upper() == sec_str or str(it.get("section_name", "")).strip().upper() == sec_str)
-                    and (
-                        str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
-                        or (str(it.get("subject_code", "")).strip().upper().startswith("22MH301") and is_pseudo_or_section_faculty(it.get("faculty_name")))
-                    )
+                    and str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
                 )
             ]
             # In 4th Year, SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, HC-10)
@@ -835,11 +831,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 if mentor_name not in faculty_map:
                     faculty_map[mentor_name] = ["SL_EL"]
 
-            # Check core non-SL subjects: must sum to <= 27 slots
-            core_items = [it for it in sec_items if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))]
+            # Check core non-SL, non-Minors subjects: up to 25 slots
+            core_items = [
+                it for it in sec_items
+                if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))
+                and not CPSATSolver.is_minors_subject(it.get("subject_code", ""), it.get("subject_type", ""), it.get("subject_name", ""))
+            ]
             core_total = sum(int(it.get("total_slots_needed") or 0) for it in core_items)
-            if core_total > 27:
-                excess_core = core_total - 27
+            max_core_allowed = 25 if "IV DS" in sec_str else 24
+            if core_total > max_core_allowed:
+                excess_core = core_total - max_core_allowed
                 # 1. Trim non-lab courses with >3 slots down to 3
                 for it in core_items:
                     if excess_core <= 0:

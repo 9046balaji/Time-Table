@@ -2219,8 +2219,8 @@ class CPSATSolver:
             cohorts[_get_year(sec)].append(sec)
 
         # FIX #1 (P0 CRITICAL): Partition and schedule stages in constraint order:
-        # Yr2 (Sophomores - 19 sections, 12 AIML sharing massive faculty) -> Yr3 (Juniors - 45h peak labs) -> Yr4 (Seniors - morning SL/EL locks) -> Yr1 (NB602 anchor) -> Yr5 (Postgraduates)
-        active_years = [yr for yr in [2, 3, 4, 1, 5] if cohorts[yr]]
+        # Yr2 (Sophomores - 19 sections, 12 AIML sharing massive faculty) -> Yr1 (I BS(DS)) -> Yr4 (Seniors - morning SL/EL locks, tightest 28-period window) -> Yr3 (Juniors - 45h peak labs across full day) -> Yr5 (Postgraduates)
+        active_years = [yr for yr in [2, 1, 4, 3, 5] if cohorts[yr]]
         cohort_stages: List[List[Dict[str, Any]]] = []
         target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
 
@@ -2244,28 +2244,40 @@ class CPSATSolver:
                     sec_subjs_map[s_name].update(sec_subjs_map[s_id])
 
             # Cohort Hierarchy: Schedule Year 2 first (largest cohort with 19 sections sharing faculty),
-            # then Year 3 (13 sections), then Year 4 (8 senior sections), then Year 1 (I BS(DS)), then Postgraduate (Yr 5).
-            for yr in [2, 3, 4, 1, 5]:
+            # then Year 1 (I BS(DS)), then Year 4 (8 senior sections with tight morning locks), then Year 3 (13 sections), then Postgraduate (Yr 5).
+            for yr in [2, 1, 4, 3, 5]:
                 yr_secs = cohorts[yr]
                 if not yr_secs:
                     continue
 
-                # Sort yr_secs so that non-AIML sections (CS, DS, CSBS, IOT, BS)
-                # are prioritized before the massive 12-section AIML cohort
-                sorted_yr_secs = sorted(
-                    yr_secs,
-                    key=lambda s: (
-                        1 if "AIML" in str(s.get("name") or s.get("id") or "").upper() else 0,
-                        str(s.get("name") or s.get("id") or "")
-                    )
-                )
+                if yr == 4:
+                    # Year 4: Partition non-AIML individually, and group AIML sections into pairs
+                    # ([IV AIML-A, IV AIML-B], [IV AIML-C, IV AIML-D], [IV AIML-E])
+                    # so shared faculty (Mr Sattwik Barua, Abdul Rehman, Dr Fathimabi)
+                    # are balanced jointly by CP-SAT without stage timeout or starvation.
+                    non_aiml = [s for s in yr_secs if "AIML" not in str(s.get("name") or s.get("id") or "").upper()]
+                    aiml = [s for s in yr_secs if "AIML" in str(s.get("name") or s.get("id") or "").upper()]
 
-                # Schedule each section as a focused 1-section sequential stage.
-                # Cross-section exclusivity is guaranteed via occupied_room_slots and occupied_faculty_slots.
-                # Combined cohort bundling (HC-13) is synchronized via combined_locked_by_sec.
-                yr_grouped: List[List[Dict[str, Any]]] = [[s] for s in sorted_yr_secs]
-                for stg in yr_grouped:
-                    cohort_stages.append(stg)
+                    for s in sorted(non_aiml, key=lambda x: str(x.get("name") or x.get("id") or "")):
+                        cohort_stages.append([s])
+
+                    aiml_sorted = sorted(aiml, key=lambda x: str(x.get("name") or x.get("id") or ""))
+                    for i in range(0, len(aiml_sorted), 2):
+                        cohort_stages.append(aiml_sorted[i:i+2])
+                else:
+                    sorted_yr_secs = sorted(
+                        yr_secs,
+                        key=lambda s: (
+                            1 if "AIML" in str(s.get("name") or s.get("id") or "").upper() else 0,
+                            str(s.get("name") or s.get("id") or "")
+                        )
+                    )
+
+                    # Schedule each section as a focused sequential stage.
+                    # Cross-section exclusivity is guaranteed via occupied_room_slots and occupied_faculty_slots.
+                    yr_grouped: List[List[Dict[str, Any]]] = [[s] for s in sorted_yr_secs]
+                    for stg in yr_grouped:
+                        cohort_stages.append(stg)
 
         except Exception as ex_dsu:
             logger.warning("[Hierarchical Solver] Partitioning Warning: %s", ex_dsu)
@@ -2333,10 +2345,10 @@ class CPSATSolver:
             _n_total_secs = len(sections)
             if _n_total_secs >= 30:  # Large batch: 30-44 sections
                 min_floor = 22 if is_multi else 12
-                max_ceiling = 45 if is_multi else 25
+                max_ceiling = 65 if is_multi else 30
             elif _n_total_secs >= 10:  # Medium run: 10-29 sections
                 min_floor = 25 if is_multi else 18
-                max_ceiling = 60 if is_multi else 35
+                max_ceiling = 65 if is_multi else 35
             else:  # Small run: < 10 sections
                 min_floor = 30 if is_multi else 20
                 max_ceiling = max(120, int(total_time * 0.50)) if is_multi else max(60, int(total_time * 0.25))
