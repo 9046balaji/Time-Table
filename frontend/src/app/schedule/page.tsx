@@ -317,21 +317,39 @@ export default function SchedulePage() {
   // Roman numeral rank mapping for robust cohort sorting
   const ROMAN_YEAR_RANK: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4 };
 
-  // Helper to extract true academic year cohort without Roman numeral substring collisions
+  // Helper to extract true academic year cohort from section name or properties
   const getSectionYearLevel = (s: any): string => {
+    const sName = typeof s === 'string' ? s : (s?.name || s?.section_name || s?.sectionName || '');
+    const cleanName = sName.trim().toUpperCase();
+    if (cleanName.startsWith('IV') && (cleanName.length === 2 || /[\s\-_]/.test(cleanName[2]))) return 'IV';
+    if (cleanName.startsWith('III') && (cleanName.length === 3 || /[\s\-_]/.test(cleanName[3]))) return 'III';
+    if (cleanName.startsWith('II') && (cleanName.length === 2 || /[\s\-_]/.test(cleanName[2]))) return 'II';
+    if (cleanName.startsWith('I') && (cleanName.length === 1 || /[\s\-_]/.test(cleanName[1]))) return 'I';
+
     if (typeof s === 'object' && s !== null) {
-      const rawLevel = s.year_level !== undefined && s.year_level !== null ? String(s.year_level) : "";
-      const rawYear = s.year !== undefined && s.year !== null ? String(s.year) : "";
-      if (rawYear === "1" || rawLevel.includes("1")) return "I";
-      if (rawYear === "2" || rawLevel.includes("2")) return "II";
-      if (rawYear === "3" || rawLevel.includes("3")) return "III";
-      if (rawYear === "4" || rawLevel.includes("4")) return "IV";
+      const rawYear = String(s.year ?? '');
+      const rawLevel = String(s.year_level ?? '');
+      if (rawYear === '4' || rawLevel.includes('4')) return 'IV';
+      if (rawYear === '3' || rawLevel.includes('3')) return 'III';
+      if (rawYear === '2' || rawLevel.includes('2')) return 'II';
+      if (rawYear === '1' || rawLevel.includes('1')) return 'I';
     }
-    const sName = typeof s === 'string' ? s : (s.name || s.section_name || "");
-    // Check descending length order: IV -> III -> II -> I to prevent substring overlap
-    const match = sName.trim().match(/^(IV|III|II|I)\b/i);
-    if (match) return match[1].toUpperCase();
-    return "II";
+    return 'II';
+  };
+
+  // Helper to extract true branch specialization from section name or properties
+  const getSectionBranch = (s: any): string => {
+    const sName = typeof s === 'string' ? s : (s?.name || s?.section_name || s?.sectionName || '');
+    const cleanName = sName.trim().toUpperCase().replace(/\s+/g, '');
+    if (cleanName.includes('BS(DS)')) return 'BS(DS)';
+    if (cleanName.includes('MSC(DS)')) return 'MSC(DS)';
+    if (cleanName.includes('MTECH') || cleanName.includes('M.TECH')) return 'M.TECH';
+    if (cleanName.includes('CSBS')) return 'CSBS';
+    if (cleanName.includes('AIML')) return 'AIML';
+    if (cleanName.includes('IOT')) return 'IOT';
+    if (cleanName.includes('DS')) return 'DS';
+    if (cleanName.includes('CS')) return 'CS';
+    return typeof s === 'object' && s?.branch ? String(s.branch).toUpperCase() : 'OTHER';
   };
 
   // Filtered & Sorted Sections List — 100% DB driven with strict cohort equality
@@ -341,23 +359,20 @@ export default function SchedulePage() {
     const filtered = rawList.filter((s) => {
       const sName = typeof s === 'string' ? s : (s.name || s.section_name || String(s));
       const sYear = getSectionYearLevel(s);
-
-      let sBranch = typeof s === 'object' && s.branch ? String(s.branch).toUpperCase() : "";
-      if (!sBranch || sBranch === "UNDEFINED") {
-        if (sName.includes("AIML")) sBranch = "AIML";
-        else if (sName.includes("CSBS")) sBranch = "CSBS";
-        else if (sName.includes("BS(DS)") || sName.includes("BS (DS)")) sBranch = "BS(DS)";
-        else if (sName.includes("MSC(DS)") || sName.includes("MSC (DS)")) sBranch = "MSC(DS)";
-        else if (sName.includes("MTECH") || sName.includes("M.TECH")) sBranch = "M.TECH";
-        else if (sName.includes("DS")) sBranch = "DS";
-        else if (sName.includes("IOT")) sBranch = "IOT";
-        else if (sName.includes("CS")) sBranch = "CS";
-        else sBranch = "AIML";
-      }
+      const sBranch = getSectionBranch(s);
 
       // Strict equality comparison for Academic Year filter (prevents "I" matching "II", "III", "IV")
       if (sectionYearFilter !== "ALL" && sYear !== sectionYearFilter) return false;
-      if (sectionBranchFilter !== "ALL" && !sBranch.includes(sectionBranchFilter) && !sName.includes(sectionBranchFilter)) return false;
+
+      // Branch filter matching
+      if (sectionBranchFilter !== "ALL") {
+        const cleanSName = sName.toUpperCase().replace(/\s+/g, '');
+        const cleanFilter = sectionBranchFilter.toUpperCase().replace(/\s+/g, '');
+        const matchesBranch = sBranch === sectionBranchFilter ||
+                              cleanSName.includes(cleanFilter) ||
+                              (sectionBranchFilter === "DS" && (sBranch === "DS" || sBranch === "BS(DS)" || sBranch === "MSC(DS)"));
+        if (!matchesBranch) return false;
+      }
 
       // Filter by global gridSearchQuery across section name and branch
       if (gridSearchQuery && gridSearchQuery.trim()) {
@@ -385,6 +400,54 @@ export default function SchedulePage() {
       return 0;
     });
   }, [dbSectionsList, sectionYearFilter, sectionBranchFilter, sectionSortBy, gridSearchQuery]);
+
+  // Active Section Year Filter handler that updates year filter AND auto-focuses the top section of that year
+  const handleSelectYearFilter = (val: string) => {
+    setSectionYearFilter(val);
+    const newFiltered = dbSectionsList.filter((s) => {
+      const sYear = getSectionYearLevel(s);
+      if (val !== "ALL" && sYear !== val) return false;
+      if (sectionBranchFilter !== "ALL") {
+        const sBranch = getSectionBranch(s);
+        const sName = (typeof s === 'string' ? s : (s.name || s.section_name || "")).toUpperCase().replace(/\s+/g, '');
+        const cleanFilter = sectionBranchFilter.toUpperCase().replace(/\s+/g, '');
+        if (sBranch !== sectionBranchFilter && !sName.includes(cleanFilter) && !(sectionBranchFilter === "DS" && (sBranch === "BS(DS)" || sBranch === "MSC(DS)"))) {
+          return false;
+        }
+      }
+      return true;
+    });
+    if (newFiltered.length > 0) {
+      const secNames = newFiltered.map((s) => typeof s === 'string' ? s : (s.name || s.section_name || String(s)));
+      if (!secNames.includes(selectedSection)) {
+        setSelectedSection(secNames[0]);
+      }
+    }
+  };
+
+  // Active Section Branch Filter handler that updates branch filter AND auto-focuses the top section of that branch
+  const handleSelectBranchFilter = (val: string) => {
+    setSectionBranchFilter(val);
+    const newFiltered = dbSectionsList.filter((s) => {
+      const sYear = getSectionYearLevel(s);
+      if (sectionYearFilter !== "ALL" && sYear !== sectionYearFilter) return false;
+      if (val !== "ALL") {
+        const sBranch = getSectionBranch(s);
+        const sName = (typeof s === 'string' ? s : (s.name || s.section_name || "")).toUpperCase().replace(/\s+/g, '');
+        const cleanFilter = val.toUpperCase().replace(/\s+/g, '');
+        if (sBranch !== val && !sName.includes(cleanFilter) && !(val === "DS" && (sBranch === "BS(DS)" || sBranch === "MSC(DS)"))) {
+          return false;
+        }
+      }
+      return true;
+    });
+    if (newFiltered.length > 0) {
+      const secNames = newFiltered.map((s) => typeof s === 'string' ? s : (s.name || s.section_name || String(s)));
+      if (!secNames.includes(selectedSection)) {
+        setSelectedSection(secNames[0]);
+      }
+    }
+  };
 
   // Active Section Sort handler that updates sort order AND auto-focuses the top section of the new order
   const handleSelectSectionSortBy = (newSort: string) => {
@@ -990,9 +1053,9 @@ export default function SchedulePage() {
         onOpenInspector={() => setMode('inspector')}
         onExportICal={handleExportICalFeed}
         sectionYearFilter={sectionYearFilter}
-        setSectionYearFilter={setSectionYearFilter}
+        setSectionYearFilter={handleSelectYearFilter}
         sectionBranchFilter={sectionBranchFilter}
-        setSectionBranchFilter={setSectionBranchFilter}
+        setSectionBranchFilter={handleSelectBranchFilter}
         sectionSortBy={sectionSortBy}
         setSectionSortBy={handleSelectSectionSortBy}
         selectedSection={selectedSection}
@@ -1041,9 +1104,9 @@ export default function SchedulePage() {
                 selectedVersionId={selectedVersionId}
                 onSelectVersionId={setSelectedVersionId}
                 sectionYearFilter={sectionYearFilter}
-                onSelectYearFilter={setSectionYearFilter}
+                onSelectYearFilter={handleSelectYearFilter}
                 sectionBranchFilter={sectionBranchFilter}
-                onSelectBranchFilter={setSectionBranchFilter}
+                onSelectBranchFilter={handleSelectBranchFilter}
                 sectionSortBy={sectionSortBy}
                 onSelectSortBy={handleSelectSectionSortBy}
                 selectedSection={selectedSection}
@@ -1074,9 +1137,9 @@ export default function SchedulePage() {
           selectedVersionId={selectedVersionId}
           onSelectVersionId={setSelectedVersionId}
           sectionYearFilter={sectionYearFilter}
-          onSelectYearFilter={setSectionYearFilter}
+          onSelectYearFilter={handleSelectYearFilter}
           sectionBranchFilter={sectionBranchFilter}
-          onSelectBranchFilter={setSectionBranchFilter}
+          onSelectBranchFilter={handleSelectBranchFilter}
           sectionSortBy={sectionSortBy}
           onSelectSortBy={handleSelectSectionSortBy}
           filteredAndSortedSections={filteredAndSortedSections}

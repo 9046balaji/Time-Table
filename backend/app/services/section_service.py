@@ -19,8 +19,37 @@ class SectionService:
             res = []
             for idx, s in enumerate(sec_list, start=1):
                 sname = str(s.get("name") or s.get("id"))
-                y_val = int(s.get("year_level", 2))
-                bcode = "CSBS" if "CSBS" in sname else ("IOT" if "IOT" in sname else ("DS" if "DS" in sname else ("CS" if "CS" in sname else "AIML")))
+                clean_name = sname.replace(" ", "").upper()
+                if clean_name.startswith("IV"):
+                    y_val = 4
+                elif clean_name.startswith("III"):
+                    y_val = 3
+                elif clean_name.startswith("II"):
+                    y_val = 2
+                elif clean_name.startswith("I"):
+                    y_val = 1
+                else:
+                    y_val = int(s.get("year_level", 2))
+
+                if "BS(DS)" in clean_name:
+                    bcode = "BS(DS)"
+                elif "MSC(DS)" in clean_name:
+                    bcode = "MSC(DS)"
+                elif "MTECH" in clean_name or "M.TECH" in clean_name:
+                    bcode = "M.TECH"
+                elif "CSBS" in clean_name:
+                    bcode = "CSBS"
+                elif "AIML" in clean_name:
+                    bcode = "AIML"
+                elif "IOT" in clean_name:
+                    bcode = "IOT"
+                elif "DS" in clean_name:
+                    bcode = "DS"
+                elif "CS" in clean_name:
+                    bcode = "CS"
+                else:
+                    bcode = "OTHER"
+
                 res.append({
                     "id": s.get("id", idx),
                     "name": sname,
@@ -65,8 +94,38 @@ class SectionService:
                     db_sections = res.scalars().all()
                     for s in db_sections:
                         s_name = s.name or ""
-                        b_code = s.branch.code if s.branch else ("CSBS" if "CSBS" in s_name else ("IOT" if "IOT" in s_name else ("DS" if "DS" in s_name else ("CS" if "CS" in s_name else "AIML"))))
-                        y_num = getattr(s, "year_level", 2) or 2
+                        clean_name = s_name.replace(" ", "").upper()
+                        if "BS(DS)" in clean_name:
+                            b_code = "BS(DS)"
+                        elif "MSC(DS)" in clean_name:
+                            b_code = "MSC(DS)"
+                        elif "MTECH" in clean_name or "M.TECH" in clean_name:
+                            b_code = "M.TECH"
+                        elif s.branch and s.branch.code:
+                            b_code = s.branch.code
+                        elif "CSBS" in clean_name:
+                            b_code = "CSBS"
+                        elif "AIML" in clean_name:
+                            b_code = "AIML"
+                        elif "IOT" in clean_name:
+                            b_code = "IOT"
+                        elif "DS" in clean_name:
+                            b_code = "DS"
+                        elif "CS" in clean_name:
+                            b_code = "CS"
+                        else:
+                            b_code = "OTHER"
+
+                        if clean_name.startswith("IV"):
+                            y_num = 4
+                        elif clean_name.startswith("III"):
+                            y_num = 3
+                        elif clean_name.startswith("II"):
+                            y_num = 2
+                        elif clean_name.startswith("I"):
+                            y_num = 1
+                        else:
+                            y_num = getattr(s, "year_level", 2) or 2
 
                         items.append({
                             "id": s.id,
