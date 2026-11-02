@@ -195,7 +195,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         db_secs = sec_q.scalars().all()
         for s in db_secs:
             section_db_map[str(s.name)] = s
-            sections_list.append({"id": s.name, "student_count": s.strength or 60})
+            sections_list.append({
+                "id": s.name,
+                "name": s.name,
+                "year_level": s.year_level,
+                "student_count": s.strength or 60,
+                "strength": s.strength or 60,
+                "anchor_room_id": s.anchor_room_id,
+                "anchor_room_code": s.anchor_room_code,
+            })
 
         sec_ids = [s.id for s in db_secs]
 

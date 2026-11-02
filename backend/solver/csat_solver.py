@@ -552,6 +552,8 @@ class CPSATSolver:
                     s_norm = str(s_key).strip().upper()
                     if s_norm in sec_name_to_id:
                         s_ids.append(sec_name_to_id[s_norm])
+                    elif s_norm.replace("-A", "") in sec_name_to_id:
+                        s_ids.append(sec_name_to_id[s_norm.replace("-A", "")])
                     elif s_key in sec_subjs_by_sec:
                         s_ids.append(s_key)
 
@@ -1620,9 +1622,14 @@ class CPSATSolver:
             anchor_room = get_section_anchor_room(sec_name)
             if anchor_room and sub_type in ("L", "LECTURE", "T", "TUTORIAL"):
                 if self.is_room_code_match(r_code, anchor_room):
-                    cost -= 150  # Strong bonus for staying in section's assigned home classroom
+                    cost -= 350  # Strong bonus for staying in section's assigned home classroom
                 else:
-                    cost += 150  # Strong penalty for roaming to foreign classrooms
+                    cost += 350  # Strong penalty for roaming to foreign classrooms
+                    # SC-07: Campus Block Locality Guard: Heavily penalize cross-building theory roaming
+                    r_blk = ConstraintRules.get_room_block(r_code)
+                    anc_blk = ConstraintRules.get_room_block(anchor_room)
+                    if r_blk != "UNKNOWN" and anc_blk != "UNKNOWN" and r_blk != anc_blk:
+                        cost += 600  # Strict penalty: do not drag students across campus for theory lectures
 
             # SC-07: Afternoon Room Load Balancing
             if sub_type in ("P", "LAB") and p_num in (6, 7):

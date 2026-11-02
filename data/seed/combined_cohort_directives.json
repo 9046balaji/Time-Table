@@ -1,7 +1,7 @@
 [
   {
     "id": "COMB_01",
-    "primary_section": "II CSBS-A",
+    "primary_section": "II CSBS",
     "secondary_sections": [
       "II DS-A"
     ],
@@ -12,7 +12,7 @@
   },
   {
     "id": "COMB_02",
-    "primary_section": "II CSBS-A",
+    "primary_section": "II CSBS",
     "secondary_sections": [
       "II CS-A"
     ],
@@ -23,7 +23,7 @@
   },
   {
     "id": "COMB_03",
-    "primary_section": "II CSBS-A",
+    "primary_section": "II CSBS",
     "secondary_sections": [
       "II DS-A"
     ],
@@ -34,7 +34,7 @@
   },
   {
     "id": "COMB_04",
-    "primary_section": "II CSBS-A",
+    "primary_section": "II CSBS",
     "secondary_sections": [
       "II DS-B"
     ],
@@ -45,7 +45,7 @@
   },
   {
     "id": "COMB_05",
-    "primary_section": "II CSBS-A",
+    "primary_section": "II CSBS",
     "secondary_sections": [
       "III BS(DS)"
     ],
@@ -56,7 +56,7 @@
   },
   {
     "id": "COMB_06",
-    "primary_section": "II IOT-A",
+    "primary_section": "II IOT",
     "secondary_sections": [
       "II CS-B"
     ],
@@ -67,7 +67,7 @@
   },
   {
     "id": "COMB_07",
-    "primary_section": "II IOT-A",
+    "primary_section": "II IOT",
     "secondary_sections": [
       "II DS-B"
     ],
@@ -80,7 +80,7 @@
     "id": "COMB_08",
     "primary_section": "III AIML-F",
     "secondary_sections": [
-      "II MSC"
+      "II MSC(DS)"
     ],
     "subject_name": "Deep Learning",
     "subject_code": "22AM301",
@@ -91,7 +91,7 @@
     "id": "COMB_09",
     "primary_section": "III AIML-F",
     "secondary_sections": [
-      "II MSC"
+      "II MSC(DS)"
     ],
     "subject_name": "Fundamentals of Image Processing",
     "subject_code": "22AM304",
@@ -100,9 +100,9 @@
   },
   {
     "id": "COMB_10",
-    "primary_section": "III IOT-A",
+    "primary_section": "III IOT",
     "secondary_sections": [
-      "II MSC"
+      "II MSC(DS)"
     ],
     "subject_name": "Mobile Application Development",
     "subject_code": "22CS808",
@@ -111,9 +111,9 @@
   },
   {
     "id": "COMB_11",
-    "primary_section": "III CSBS-A",
+    "primary_section": "III CSBS",
     "secondary_sections": [
-      "IV CSBS-A"
+      "IV CSBS"
     ],
     "subject_name": "Artificial Intelligence Search Methods",
     "subject_code": "22AM201",
@@ -122,9 +122,9 @@
   },
   {
     "id": "COMB_12",
-    "primary_section": "IV CSBS-A",
+    "primary_section": "IV CSBS",
     "secondary_sections": [
-      "II MSC"
+      "II MSC(DS)"
     ],
     "subject_name": "Big Data Analytics",
     "subject_code": "22CS402",
@@ -135,7 +135,7 @@
     "id": "COMB_13",
     "primary_section": "I BS(DS)",
     "secondary_sections": [
-      "I MSC"
+      "I MSC(DS)"
     ],
     "subject_name": "Statistics for Data Science - 1",
     "subject_code": "22ST101",
@@ -146,7 +146,7 @@
     "id": "COMB_14",
     "primary_section": "I BS(DS)",
     "secondary_sections": [
-      "I MSC"
+      "I MSC(DS)"
     ],
     "subject_name": "Industry Interface Course (Agentic Tools)",
     "subject_code": "22AM303",
@@ -157,7 +157,7 @@
     "id": "COMB_15",
     "primary_section": "III BS(DS)",
     "secondary_sections": [
-      "II MSC"
+      "II MSC(DS)"
     ],
     "subject_name": "Fundamentals of Image Processing",
     "subject_code": "22AM304",
@@ -168,7 +168,7 @@
     "id": "COMB_16",
     "primary_section": "III BS(DS)",
     "secondary_sections": [
-      "II CSBS-A"
+      "II CSBS"
     ],
     "subject_name": "Operating Systems",
     "subject_code": "22CS207",
@@ -199,7 +199,7 @@
   },
   {
     "id": "COMB_19",
-    "primary_section": "III CS-A",
+    "primary_section": "III CS",
     "secondary_sections": [
       "III DS-A"
     ],
@@ -210,7 +210,7 @@
   },
   {
     "id": "COMB_20",
-    "primary_section": "III CS-A",
+    "primary_section": "III CS",
     "secondary_sections": [
       "III DS-B"
     ],
@@ -221,9 +221,9 @@
   },
   {
     "id": "COMB_21",
-    "primary_section": "IV CS-A",
+    "primary_section": "IV CS",
     "secondary_sections": [
-      "IV DS-A"
+      "IV DS"
     ],
     "subject_name": "Cloud Computing",
     "subject_code": "22AM801",
@@ -234,7 +234,7 @@
     "id": "COMB_22",
     "primary_section": "II BS(DS)",
     "secondary_sections": [
-      "II MSC"
+      "II MSC(DS)"
     ],
     "subject_name": "Database Management Systems",
     "subject_code": "22CS201",
@@ -243,9 +243,9 @@
   },
   {
     "id": "COMB_23",
-    "primary_section": "I MTECH",
+    "primary_section": "I MTECH(DS)",
     "secondary_sections": [
-      "II MTECH"
+      "I MTECH(DS)"
     ],
     "subject_name": "Introduction to Innovation, IP Management and Entrepreneurship",
     "subject_code": "22CB801",
