@@ -1483,14 +1483,17 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 sub_code = e.get("subject_code") or e.get("subjectCode") or e.get("subject")
                                 sub_name = e.get("subject_name") or e.get("subjectName") or e.get("subject") or sub_code
                                 room_code = e.get("room")
-                                fac_val = e.get("faculty")
-                                fac_names = fac_val if isinstance(fac_val, list) else [f.strip() for f in str(fac_val or "").split(",") if f.strip()]
-                                
-                                cf_candidates = co_fac_map.get((str(s_name).strip(), str(sub_code).strip())) or co_fac_map.get((str(s_name).strip().upper(), str(sub_code).strip().upper())) or []
-                                for cf in cf_candidates:
-                                    cf_str = cf.strip()
-                                    if cf_str and cf_str not in fac_names:
-                                        fac_names.append(cf_str)
+                                fac_names_val = e.get("facultyNames")
+                                if isinstance(fac_names_val, list) and fac_names_val:
+                                    fac_names = [str(f).strip() for f in fac_names_val if f and str(f).strip()]
+                                else:
+                                    fac_val = e.get("faculty")
+                                    fac_names = fac_val if isinstance(fac_val, list) else [f.strip() for f in str(fac_val or "").split(",") if f.strip()]
+                                    cf_candidates = co_fac_map.get((str(s_name).strip(), str(sub_code).strip())) or co_fac_map.get((str(s_name).strip().upper(), str(sub_code).strip().upper())) or []
+                                    for cf in cf_candidates:
+                                        cf_str = cf.strip()
+                                        if cf_str and cf_str not in fac_names:
+                                            fac_names.append(cf_str)
 
                                 matched_ids = []
                                 for fn in fac_names:

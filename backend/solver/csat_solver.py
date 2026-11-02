@@ -757,7 +757,18 @@ class CPSATSolver:
                             lead_fac = f_name
                             break
 
-                ss_facs: Set[str] = {lead_fac} if lead_fac else set()
+                ss_facs: Set[str] = set()
+                if lead_fac:
+                    ss_facs.add(lead_fac)
+                for ta in ta_facs:
+                    if ta and ta.strip():
+                        ss_facs.add(ta.strip())
+                for co in (ss.get("co_faculty") or []):
+                    if co and str(co).strip():
+                        ss_facs.add(str(co).strip())
+                for co in (ss.get("facultyNames") or []):
+                    if co and str(co).strip():
+                        ss_facs.add(str(co).strip())
 
                 for t in usable_slots:
                     t_id = t["id"]
@@ -908,21 +919,17 @@ class CPSATSolver:
                             fac_blocked = False
                             is_combined_secondary = True
                         else:
-                            # Multi-Period Span Calculation (Labs & IDP span >= 2 continuous periods)
-                            c_slots_needed = 2 if is_idp else min(3, max(1, int(getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or (2 if is_lab else 1))))
-
                             # Check whether room is blocked at this slot
                             is_r_blocked = False
-                            chk_day_p = f"{t_day}_{t_p}".upper()
                             if norm_blocked_rooms:
                                 canon_r = ConstraintRules.canonical_room_code(r_code_u)
                                 if (
-                                    (r_u, chk_day_p) in norm_blocked_rooms
-                                    or (r_code_u, chk_day_p) in norm_blocked_rooms
-                                    or (canon_r, chk_day_p) in norm_blocked_rooms
-                                    or (r_u, t_u) in norm_blocked_rooms
+                                    (r_u, t_u) in norm_blocked_rooms
                                     or (r_code_u, t_u) in norm_blocked_rooms
                                     or (canon_r, t_u) in norm_blocked_rooms
+                                    or (r_u, slot_day_p) in norm_blocked_rooms
+                                    or (r_code_u, slot_day_p) in norm_blocked_rooms
+                                    or (canon_r, slot_day_p) in norm_blocked_rooms
                                 ):
                                     is_r_blocked = True
 
@@ -943,35 +950,32 @@ class CPSATSolver:
                                         continue
                                     fc_norm = ConstraintRules.normalize_string(fc_str)
                                     fc_canon = re.sub(r'[^A-Z0-9]', '', fc_str)
-
                                     if (
-                                        (fc_str, chk_day_p) in norm_blocked_facs
-                                        or (fc_norm, chk_day_p) in norm_blocked_facs
-                                        or (fc_canon, chk_day_p) in norm_blocked_facs
-                                        or (fc_str, t_u) in norm_blocked_facs
+                                        (fc_str, t_u) in norm_blocked_facs
+                                        or (fc_str, slot_day_p) in norm_blocked_facs
                                         or (fc_norm, t_u) in norm_blocked_facs
+                                        or (fc_norm, slot_day_p) in norm_blocked_facs
                                         or (fc_canon, t_u) in norm_blocked_facs
+                                        or (fc_canon, slot_day_p) in norm_blocked_facs
                                     ):
                                         fac_blocked = True
                                         break
 
                             if fac_blocked:
                                 continue
+
                         var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
                         if is_locked_match:
                             model.add(var == 1)
 
-                        # Index into fast-lookup buckets
-                        # Secondary sections in a combined cohort share the physical room & faculty with primary,
-                        # so they do NOT add an extra occupancy to vars_by_room_slot or vars_by_fac_slot!
                         if not is_self_directed and not is_combined_secondary:
                             vars_by_room_slot.setdefault((r_id, t_id), []).append(var)
                         vars_by_sec_slot.setdefault((s_id, t_id), []).append(var)
+
                         vars_by_sec_sub.setdefault((s_id, sub_id), []).append(var)
 
                         # Micro-Pattern 3: Theory Day Spreading (at most 1 lecture/tutorial per day)
-                        # Rule G2: IDP must NOT be added to vars_by_sec_sub_day (which caps daily slots at 1)!
                         if not is_lab and not is_idp and not is_self_directed:
                             vars_by_sec_sub_day.setdefault((s_id, sub_id, t_day), []).append(var)
                             base_c = self.get_base_subject_code(sub_code)
@@ -981,9 +985,6 @@ class CPSATSolver:
                             vars_by_sec_self_directed_day.setdefault((s_id, sub_id, t_day), []).append(var)
 
                         # G05 FIX & Rule G2: Practical labs and IDP are strictly 2 continuous periods (HC-08, G01, G02, G04)
-                        # Valid start periods for 2-hour sessions: P1, P3, P4, P6, P7
-                        _c_slots_raw = ss.get("continuous_slots", 2)
-                        _c_slots = 2 if is_idp else min(2, int(_c_slots_raw) if _c_slots_raw else 2)
                         _valid_starts = (1, 3, 4, 6, 7)
                         if (is_lab or is_idp) and t_p in _valid_starts:
                             vars_by_sec_sub_start.setdefault((s_id, sub_id), []).append(var)
@@ -993,17 +994,17 @@ class CPSATSolver:
 
                         if not is_self_directed and not is_combined_secondary:
                             for fname in ss_facs:
-                                vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
                                 vars_by_fac_day.setdefault((fname, t_day), []).append(var)
                                 vars_by_fac_week.setdefault(fname, []).append(var)
-                                f_canon = re.sub(r'[^A-Z0-9]', '', fname.upper())
+                                vars_by_fac_slot.setdefault((fname, t_id), []).append(var)
                                 vars_by_fac_day_period.setdefault((fname, t_day, t_p), []).append(var)
+                                f_canon = re.sub(r'[^A-Z0-9]', '', fname.upper())
                                 if f_canon:
+                                    vars_by_fac_canon_day.setdefault((f_canon, t_day), []).append(var)
+                                    vars_by_fac_canon_slot.setdefault((f_canon, t_id), []).append(var)
                                     vars_by_fac_canon_day_period.setdefault((f_canon, t_day, t_p), []).append(var)
                                     if not is_lab and not is_idp:
                                         vars_by_fac_canon_theory_day_period.setdefault((f_canon, t_day, t_p), []).append(var)
-                                    vars_by_fac_canon_slot.setdefault((f_canon, t_id), []).append(var)
-                                    vars_by_fac_canon_day.setdefault((f_canon, t_day), []).append(var)
 
 
         # -----------------------------------------------------------------------
