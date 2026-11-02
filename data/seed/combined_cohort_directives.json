@@ -79,9 +79,7 @@
   {
     "id": "COMB_08",
     "primary_section": "III AIML-F",
-    "secondary_sections": [
-      "II MSC(DS)"
-    ],
+    "secondary_sections": [],
     "subject_name": "Deep Learning",
     "subject_code": "22AM301",
     "designated_room": "AFTF-12",
@@ -90,9 +88,7 @@
   {
     "id": "COMB_09",
     "primary_section": "III AIML-F",
-    "secondary_sections": [
-      "II MSC(DS)"
-    ],
+    "secondary_sections": [],
     "subject_name": "Fundamentals of Image Processing",
     "subject_code": "22AM304",
     "designated_room": "AFTF-12",
@@ -101,9 +97,7 @@
   {
     "id": "COMB_10",
     "primary_section": "III IOT",
-    "secondary_sections": [
-      "II MSC(DS)"
-    ],
+    "secondary_sections": [],
     "subject_name": "Mobile Application Development",
     "subject_code": "22CS808",
     "designated_room": "402",
@@ -123,9 +117,7 @@
   {
     "id": "COMB_12",
     "primary_section": "IV CSBS",
-    "secondary_sections": [
-      "II MSC(DS)"
-    ],
+    "secondary_sections": [],
     "subject_name": "Big Data Analytics",
     "subject_code": "22CS402",
     "designated_room": "502",
@@ -156,9 +148,7 @@
   {
     "id": "COMB_15",
     "primary_section": "III BS(DS)",
-    "secondary_sections": [
-      "II MSC(DS)"
-    ],
+    "secondary_sections": [],
     "subject_name": "Fundamentals of Image Processing",
     "subject_code": "22AM304",
     "designated_room": "602",
@@ -233,9 +223,7 @@
   {
     "id": "COMB_22",
     "primary_section": "II BS(DS)",
-    "secondary_sections": [
-      "II MSC(DS)"
-    ],
+    "secondary_sections": [],
     "subject_name": "Database Management Systems",
     "subject_code": "22CS201",
     "designated_room": "501",

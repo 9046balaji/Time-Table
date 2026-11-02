@@ -1520,15 +1520,13 @@ class CPSATSolver:
                         pref_theory_periods = (3, 4, 5)
 
                     if p_num in pref_theory_periods:
-                        period_cost = -10
-                    elif p_num in (1, 2, 3, 4):
-                        period_cost = 0  # Morning core theory is preferred
-                    elif p_num == 5:
-                        period_cost = 5  # Pre-lunch theory is acceptable
+                        period_cost = -15
+                    elif p_num in (1, 2, 3, 4, 5):
+                        period_cost = 0  # Morning core theory is preferred across all P1-P5
                     elif p_num in (6, 7):
-                        period_cost = 15 # Afternoon theory is acceptable but less preferred
+                        period_cost = 25 # Afternoon theory is acceptable but less preferred
                     elif p_num == 8:
-                        period_cost = 35 # Period 8 quiet hour penalty
+                        period_cost = 50 # Period 8 quiet hour penalty
                     else:
                         period_cost = 10
                 elif sub_type == "T":
@@ -1545,12 +1543,18 @@ class CPSATSolver:
                         period_cost = 15
 
                 elif any(k in sub_code for k in ("LIB", "LIBRARY")):
+                    # HC-14 Mid-Week Library Placement: strictly mid-day (Periods 3, 4, 5), Wednesday or Thursday
                     if p_num in (3, 4, 5):
-                        period_cost = 0
+                        period_cost = -60  # Strong bonus for proper mid-day library placement
+                    elif p_num == 6:
+                        period_cost = 20   # Period 6 acceptable as fallback
                     else:
-                        period_cost = 25
+                        period_cost = 800  # Banned / heavily penalized for Period 1, Period 2, Period 7, Period 8
+
                     if t_day == "WED":
-                        day_cost = 0
+                        day_cost = -30     # Wednesday preferred (institutional ground truth 39.3%)
+                    elif t_day == "THU":
+                        day_cost = -15     # Thursday second preferred (30.0%)
                     else:
                         day_cost = 15
                 else:
@@ -1668,21 +1672,86 @@ class CPSATSolver:
             obj_terms.append(var * cost)
 
         # GAP 13 & Micro-Pattern 8: Student Schedule Compactness / Swiss-Cheese Prevention (SC-11)
+        # Formulate complete daily prefix/suffix active indicators so EVERY internal idle hole is penalized.
+        w_sc11_base = max(w_sc11, 250)  # Strong dominant weight to prevent holes
         for sec in sections:
             s_id = sec["id"]
+            sec_info_name = str(sec.get("name") or s_id)
             for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
-                for (p_start, p_end, p_hole) in ((1, 3, 2), (2, 4, 3), (3, 5, 4), (6, 8, 7)):
-                    t_start_id = slot_by_day_p.get((day, p_start), f"{day}_{p_start}")
-                    t_end_id = slot_by_day_p.get((day, p_end), f"{day}_{p_end}")
-                    t_hole_id = slot_by_day_p.get((day, p_hole), f"{day}_{p_hole}")
-                    v_start_list = vars_by_sec_slot.get((s_id, t_start_id), [])
-                    v_end_list = vars_by_sec_slot.get((s_id, t_end_id), [])
-                    v_hole_list = vars_by_sec_slot.get((s_id, t_hole_id), [])
+                # Collect active indicator per period y_p
+                y_vars: Dict[int, Any] = {}
+                for p in range(1, 9):
+                    t_id = slot_by_day_p.get((day, p), f"{day}_{p}")
+                    v_list = vars_by_sec_slot.get((s_id, t_id), [])
+                    if v_list:
+                        y_p = model.new_bool_var(f"act_{s_id}_{day}_p{p}")
+                        model.add(y_p == sum(v_list))
+                        y_vars[p] = y_p
+                    else:
+                        y_vars[p] = None
 
-                    if v_start_list and v_end_list and v_hole_list:
-                        hole_active = model.new_bool_var(f"swiss_hole_{s_id}_{day}_{p_hole}")
-                        model.add(hole_active >= sum(v_start_list) + sum(v_end_list) - sum(v_hole_list) - 1)
-                        obj_terms.append(hole_active * w_sc11)
+                # Prefix active indicators: u_p = 1 iff student started on or before period p
+                u_vars: Dict[int, Any] = {}
+                for p in range(1, 9):
+                    if p == 1:
+                        if y_vars[1] is not None:
+                            u_vars[1] = y_vars[1]
+                        else:
+                            u_vars[1] = None
+                    else:
+                        prev_u = u_vars.get(p - 1)
+                        curr_y = y_vars.get(p)
+                        if prev_u is not None and curr_y is not None:
+                            u_p = model.new_bool_var(f"u_{s_id}_{day}_p{p}")
+                            model.add_max_equality(u_p, [prev_u, curr_y])
+                            u_vars[p] = u_p
+                        elif prev_u is not None:
+                            u_vars[p] = prev_u
+                        elif curr_y is not None:
+                            u_vars[p] = curr_y
+                        else:
+                            u_vars[p] = None
+
+                # Suffix active indicators: v_p = 1 iff student has class on or after period p
+                v_vars: Dict[int, Any] = {}
+                for p in range(8, 0, -1):
+                    if p == 8:
+                        if y_vars[8] is not None:
+                            v_vars[8] = y_vars[8]
+                        else:
+                            v_vars[8] = None
+                    else:
+                        next_v = v_vars.get(p + 1)
+                        curr_y = y_vars.get(p)
+                        if next_v is not None and curr_y is not None:
+                            v_p = model.new_bool_var(f"v_{s_id}_{day}_p{p}")
+                            model.add_max_equality(v_p, [next_v, curr_y])
+                            v_vars[p] = v_p
+                        elif next_v is not None:
+                            v_vars[p] = next_v
+                        elif curr_y is not None:
+                            v_vars[p] = curr_y
+                        else:
+                            v_vars[p] = None
+
+                # Detect and penalize every internal hole at p in 2..7:
+                # A hole exists if student started earlier (u_{p-1} == 1) AND has class later (v_{p+1} == 1) AND curr is empty (y_p == 0)
+                for p in range(2, 8):
+                    u_prev = u_vars.get(p - 1)
+                    v_next = v_vars.get(p + 1)
+                    curr_y = y_vars.get(p)
+                    if u_prev is not None and v_next is not None:
+                        is_hole = model.new_bool_var(f"hole_{s_id}_{day}_p{p}")
+                        if curr_y is not None:
+                            model.add(is_hole >= u_prev + v_next - curr_y - 1)
+                        else:
+                            model.add(is_hole >= u_prev + v_next - 1)
+
+                        # Heavily penalize midday holes (P4, P5) that bridge morning and afternoon across lunch
+                        if p in (4, 5):
+                            obj_terms.append(is_hole * int(w_sc11_base * 1.5))
+                        else:
+                            obj_terms.append(is_hole * w_sc11_base)
 
                 # Rule: First Hours (Period 1) Must NOT Be Empty on Active Days
                 # Penalize empty Period 1 whenever subsequent periods (P2..P5) are active

@@ -1,11 +1,35 @@
+# Reduce language-server memory usage
+skip-lsp-config-indexing = true
+
+# Restrict project analysis to backend Python code
+project-includes = [
+    "backend"
+]
+
+# Exclude unnecessary project directories
+project-excludes = [
+    "**/node_modules/**",
+    "**/.next/**",
+    "**/build/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/uploads/**",
+    "**/processed/**",
+    "**/.venv/**",
+    "**/venv/**",
+    "**/__pycache__/**",
+    "**/.git/**"
+]
+
 search-path = [
     "backend",
-    "backend/app",
+    "backend/app"
 ]
+
 python-interpreter-path = "C:\\ProgramData\\anaconda3\\envs\\heart\\python.exe"
-site-package-path = [
-    "C:\\ProgramData\\anaconda3\\envs\\heart\\Lib\\site-packages",
-]
+
+# Do not explicitly set site-package-path.
+# Pyrefly will discover dependencies through the interpreter.
 
 [errors]
 missing-import = "ignore"
