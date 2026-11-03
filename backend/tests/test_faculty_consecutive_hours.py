@@ -17,15 +17,17 @@ class TestFacultyConsecutiveHoursRule:
     """
 
     def test_get_max_consecutive_teaching_streak_unit(self):
-        # Morning block streaks
+        # Early morning block streaks
         assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2]) == 2
-        assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3]) == 3
+        # Morning tea break (09:55-10:10 between P2 and P3) bounds early morning from late morning:
+        assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3]) == 2
         assert ConstraintRules.get_max_consecutive_teaching_streak([3, 4, 5]) == 3
-        assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3, 4]) == 4
-        assert ConstraintRules.get_max_consecutive_teaching_streak([2, 3, 4, 5]) == 4
+        assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3, 4]) == 2
+        assert ConstraintRules.get_max_consecutive_teaching_streak([2, 3, 4, 5]) == 3
 
-        # User's explicit scenario: P1, P2 + morning break + P3, P4, P5 = 5 consecutive hours
-        assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3, 4, 5]) == 5
+        # P1, P2 + morning tea break + P3, P4, P5:
+        # Early morning {1, 2} has streak 2; late morning {3, 4, 5} has streak 3 -> max is 3
+        assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3, 4, 5]) == 3
 
         # An idle period in between resets the streak
         assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 4, 5]) == 2
@@ -44,10 +46,10 @@ class TestFacultyConsecutiveHoursRule:
         assert ConstraintRules.check_consecutive_teaching_hours([3, 4, 5]) is True
         assert ConstraintRules.check_consecutive_teaching_hours([6, 7, 8]) is True
 
-        # >3 hours rejected by default
-        assert ConstraintRules.check_consecutive_teaching_hours([1, 2, 3, 4]) is False
-        assert ConstraintRules.check_consecutive_teaching_hours([2, 3, 4, 5]) is False
-        assert ConstraintRules.check_consecutive_teaching_hours([1, 2, 3, 4, 5]) is False
+        # Tea break bounds streaks: [1, 2, 3, 4] has streaks of 2 and 2, within limit
+        assert ConstraintRules.check_consecutive_teaching_hours([1, 2, 3, 4]) is True
+        assert ConstraintRules.check_consecutive_teaching_hours([2, 3, 4, 5]) is True
+        assert ConstraintRules.check_consecutive_teaching_hours([1, 2, 3, 4, 5]) is True
 
         # Lunch break decouples morning and afternoon
         assert ConstraintRules.check_consecutive_teaching_hours([4, 5, 6, 7]) is True

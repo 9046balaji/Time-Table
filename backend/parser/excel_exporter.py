@@ -180,15 +180,23 @@ class ExcelTimetableExporter:
                         or m.get("subject_type") == "IDP"
                     )
                     span = 1
-                    if is_lab_session and p_num not in (2, 5, 8) and p_idx + 1 < len(period_mapping):
-                        next_p_num, _ = period_mapping[p_idx + 1]
-                        next_matching = [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name) and s.get("day") == day and s.get("period") == next_p_num]
-                        if next_matching:
-                            next_m = next_matching[0]
-                            next_subj = next_m.get("subject") or next_m.get("subjectCode") or next_m.get("subject_code") or ""
-                            next_room = next_m.get("room") or next_m.get("roomCode") or next_m.get("room_id") or ""
-                            if subj and next_subj == subj and room and next_room == room:
-                                span = 2
+                    if is_lab_session and p_num not in (2, 5, 8):
+                        for test_offset in (1, 2):
+                            if p_idx + test_offset < len(period_mapping):
+                                chk_p, _ = period_mapping[p_idx + test_offset]
+                                if chk_p in (3, 6) and test_offset > 0:
+                                    break
+                                chk_matching = [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name) and s.get("day") == day and s.get("period") == chk_p]
+                                if chk_matching:
+                                    chk_m = chk_matching[0]
+                                    chk_subj = chk_m.get("subject") or chk_m.get("subjectCode") or chk_m.get("subject_code") or ""
+                                    chk_room = chk_m.get("room") or chk_m.get("roomCode") or chk_m.get("room_id") or ""
+                                    if subj and chk_subj == subj and room and chk_room == room:
+                                        span = test_offset + 1
+                                    else:
+                                        break
+                                else:
+                                    break
 
                     if span > 1 and (p_idx + span - 1) < len(period_mapping):
                         _, end_col_idx = period_mapping[p_idx + span - 1]
@@ -217,6 +225,20 @@ class ExcelTimetableExporter:
                     else:
                         cell.value = f"{subj}\n{room}" if room else subj
                     cell.font = subj_font
+
+                    # Explicitly format Tutorial classes with (T) suffix
+                    if (
+                        m.get("entry_type") == "T"
+                        and "(T)" not in subj
+                        and "(P)" not in subj
+                        and "(T&P)" not in subj
+                        and not any(k in subj_upper for k in ["LIBRARY", "SL", "MINORS", "HONORS", "COUNSELL", "MENTOR"])
+                    ):
+                        subj = f"{subj}(T)"
+                        if is_virtual_room:
+                            cell.value = subj
+                        else:
+                            cell.value = f"{subj}\n{room}" if room else subj
 
                     if subj:
                         clean_code = subj.replace("(P)", "").replace("(T&P)", "").replace("(T)", "").strip()

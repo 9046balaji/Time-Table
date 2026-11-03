@@ -188,3 +188,41 @@ def test_oe_sl_never_in_first_period():
     assert report_sl.special_slot_clashes >= 1, "Expected special slot clash for SL in Period 1"
 
 
+def test_hc09_minors_honors_code_recognition_22mh():
+    """Verify that '22MH' and 'MH' prefixes/substrings are properly recognized by HC-09 Minors/Honors rules."""
+    # Minors slots are Wed P7-P8 and Thu P7-P8
+    assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "22MH301") is True
+    assert ConstraintRules.check_minors_honors_slot_protection("WED", 8, "22MH301") is True
+    assert ConstraintRules.check_minors_honors_slot_protection("THU", 7, "MH101") is True
+    assert ConstraintRules.check_minors_honors_slot_protection("THU", 8, "MH_TEST") is True
+
+    # 22MH / MH course in non-minors slot must be rejected
+    assert ConstraintRules.check_minors_honors_slot_protection("MON", 1, "22MH301") is False
+    assert ConstraintRules.check_minors_honors_slot_protection("WED", 3, "22MH301") is False
+    assert ConstraintRules.check_minors_honors_slot_protection("FRI", 7, "MH101") is False
+
+    # Regular course (e.g. 22CS201) in Minors slot must be rejected
+    assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "22CS201") is False
+    assert ConstraintRules.check_minors_honors_slot_protection("THU", 8, "22AM301") is False
+
+
+def test_sc04_morning_tea_break_teaching_streak_boundary():
+    """Verify that morning tea break (09:55-10:10 between P2 and P3) acts as a boundary for faculty streak calculations."""
+    # P1, P2, P3: bounded by tea break between P2 and P3 -> max streak is 2, not 3
+    assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3]) == 2
+    assert ConstraintRules.check_consecutive_teaching_hours([1, 2, 3], max_consecutive=2) is True
+
+    # P1, P2, P3, P4: early morning {1, 2} (streak 2), late morning {3, 4} (streak 2) -> max streak 2
+    assert ConstraintRules.get_max_consecutive_teaching_streak([1, 2, 3, 4]) == 2
+
+    # Late morning contiguous block: P3, P4, P5 -> streak 3
+    assert ConstraintRules.get_max_consecutive_teaching_streak([3, 4, 5]) == 3
+
+    # Lunch break splits P5 and P6: P3, P4, P5, P6 -> max(3, 1) = 3
+    assert ConstraintRules.get_max_consecutive_teaching_streak([3, 4, 5, 6]) == 3
+
+    # Afternoon contiguous block: P6, P7, P8 -> streak 3
+    assert ConstraintRules.get_max_consecutive_teaching_streak([6, 7, 8]) == 3
+
+
+

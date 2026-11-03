@@ -503,9 +503,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
             # B. Check total demanded hours against institutional year quota (HC-12)
             y_lvl = getattr(sec_match, "year_level", 2) or 2
-            # Yr 2 quota allows up to 43 available slots to preserve accredited syllabus (CC, SFCDS, tutorials)
-            sec_quota = 43 if y_lvl == 2 else (45 if y_lvl == 3 else (40 if y_lvl == 4 else 45))
+            # Harmonized Section Quota (HC-12): Yr 2 = 43, Yr 3 = 45, Yr 4 = 39-41
             is_fourth_sec = (y_lvl == 4) or any(sec.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.upper()
+            is_cs_ds = any(k in sec.upper() for k in ("CS", "DS")) and "CSBS" not in sec.upper()
+            sec_quota = 43 if y_lvl == 2 else (45 if y_lvl == 3 else ((41 if is_cs_ds else 39) if is_fourth_sec else 45))
             assign_needed_map = {}
             for idx_a, assign in enumerate(clean_assigns):
                 is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
@@ -516,15 +517,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
             if is_fourth_sec:
                 # 4th Year Architecture (HC-10 & HC-12):
-                # Core non-SL courses allow up to 28-31 slots (including Minors) to preserve accredited syllabus
+                # Core non-SL courses allow up to 29-31 slots (including Minors) to preserve accredited syllabus
                 core_indices = [
                     idx_a for idx_a, assign in enumerate(clean_assigns)
                     if not is_pure_sl(str(getattr(assign, "subject_code", "")), str(getattr(assign, "subject_type", "")))
                 ]
                 tot_core = sum(assign_needed_map[i] for i in core_indices)
-                max_core_allowed = 31 if any(k in sec.upper() for k in ("CS", "DS")) else 28
+                max_core_allowed = 31 if is_cs_ds else 29
                 if tot_core > max_core_allowed:
                     excess_core = tot_core - max_core_allowed
+                    # 1. Trim non-lab courses with >3 slots down to 3
                     for i in core_indices:
                         if excess_core <= 0:
                             break
@@ -534,16 +536,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             trim_amt = min(excess_core, assign_needed_map[i] - 3)
                             assign_needed_map[i] -= trim_amt
                             excess_core -= trim_amt
-                    if excess_core > 0:
-                        for i in core_indices:
-                            if excess_core <= 0:
-                                break
-                            assign = clean_assigns[i]
-                            st = str(getattr(assign, "subject_type", "")).upper()
-                            if st not in ("P", "LAB") and assign_needed_map[i] > 2:
-                                trim_amt = min(excess_core, assign_needed_map[i] - 2)
-                                assign_needed_map[i] -= trim_amt
-                                excess_core -= trim_amt
+                    # 2. Trim tutorials with >1 slot down to 1
                     if excess_core > 0:
                         for i in core_indices:
                             if excess_core <= 0:
@@ -613,10 +606,11 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 clean_c_items.append(dict(it))
 
             # B. Check total demanded hours against institutional year quota (HC-12)
-            # Yr 2: up to 43 slots/wk (respecting accredited contact hours); Yr 3: 45 slots/wk; Yr 4: 43 slots/wk; Yr 1: 36 slots/wk
+            # Harmonized Section Quota (HC-12): Yr 2 = 43, Yr 3 = 45, Yr 4 = 39-41
             y_lvl = getattr(sec_match, "year_level", 2) or 2
-            sec_quota = 43 if y_lvl == 2 else (45 if y_lvl == 3 else (40 if y_lvl == 4 else 36))
             is_fourth_sec = (y_lvl == 4) or any(sec.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.upper()
+            is_cs_ds = any(k in sec.upper() for k in ("CS", "DS")) and "CSBS" not in sec.upper()
+            sec_quota = 43 if y_lvl == 2 else (45 if y_lvl == 3 else ((41 if is_cs_ds else 39) if is_fourth_sec else 45))
 
             if is_fourth_sec:
                 # 4th Year Architecture (HC-10 & HC-12):
@@ -626,7 +620,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     if not str(it.get("subject_code", "")).strip().upper().startswith("22AM201")
                 ]
                 # 2. SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, 2 continuous slots per day).
-                # 3. Core academic subjects allow up to 27-28 slots/week (excluding 4h Minors/Honors and 12h SL_EL).
+                # 3. Core academic subjects allow up to 25-27 slots/week (excluding 4h Minors/Honors and 12h SL_EL).
                 sl_c = next((it for it in clean_c_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))), None)
                 if sl_c:
                     sl_c["slots_needed"] = 12
@@ -648,10 +642,10 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     and not CPSATSolver.is_minors_subject(it.get("subject_code", ""), it.get("subject_type", ""), it.get("subject_name", ""))
                 ]
                 tot_core = sum(it.get("slots_needed", 0) for it in core_c)
-                max_core_allowed = 28 if any(k in sec.upper() for k in ("DS", "CS")) else 27
+                max_core_allowed = 27 if is_cs_ds else 25
                 if tot_core > max_core_allowed:
                     excess_core = tot_core - max_core_allowed
-                    # 1. Trim from non-lab courses with >3 slots down to 3
+                    # 1. Trim non-lab courses with >3 slots down to 3
                     for it in core_c:
                         if excess_core <= 0:
                             break
@@ -660,33 +654,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             trim_amt = min(excess_core, it["slots_needed"] - 3)
                             it["slots_needed"] -= trim_amt
                             excess_core -= trim_amt
-                    # 2. Trim from non-lab courses with >2 slots down to 2
-                    if excess_core > 0:
-                        for it in core_c:
-                            if excess_core <= 0:
-                                break
-                            st = str(it.get("subject_type", "")).upper()
-                            if st not in ("P", "LAB") and it.get("slots_needed", 0) > 2:
-                                trim_amt = min(excess_core, it["slots_needed"] - 2)
-                                it["slots_needed"] -= trim_amt
-                                excess_core -= trim_amt
-                    # 3. Trim tutorials with >1 slot down to 1
+                    # 2. Trim tutorials with >1 slot down to 1
                     if excess_core > 0:
                         for it in core_c:
                             if excess_core <= 0:
                                 break
                             st = str(it.get("subject_type", "")).upper()
                             if st == "T" and it.get("slots_needed", 0) > 1:
-                                trim_amt = min(excess_core, it["slots_needed"] - 1)
-                                it["slots_needed"] -= trim_amt
-                                excess_core -= trim_amt
-                    # 4. If still excess, trim non-lab with >1 slot down to 1
-                    if excess_core > 0:
-                        for it in core_c:
-                            if excess_core <= 0:
-                                break
-                            st = str(it.get("subject_type", "")).upper()
-                            if st not in ("P", "LAB") and it.get("slots_needed", 0) > 1:
                                 trim_amt = min(excess_core, it["slots_needed"] - 1)
                                 it["slots_needed"] -= trim_amt
                                 excess_core -= trim_amt
@@ -814,7 +788,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         is_fourth = any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec_str
 
         if is_fourth:
-            target_quota = 41 if any(k in sec_str for k in ("IV DS", "IV CS")) else 39
+            is_cs_ds = any(k in sec_str for k in ("IV DS", "IV CS")) and "CSBS" not in sec_str
+            target_quota = 41 if is_cs_ds else 39
             # Filter out phantom junior courses in 4th year (22AM201)
             sec_items = [
                 it for it in sec_items
@@ -857,14 +832,14 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 if mentor_name not in faculty_map:
                     faculty_map[mentor_name] = ["SL_EL"]
 
-            # Check core non-SL, non-Minors subjects: up to 28 slots
+            # Check core non-SL, non-Minors subjects: up to 25-27 slots
             core_items = [
                 it for it in sec_items
                 if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))
                 and not CPSATSolver.is_minors_subject(it.get("subject_code", ""), it.get("subject_type", ""), it.get("subject_name", ""))
             ]
             core_total = sum(int(it.get("total_slots_needed") or 0) for it in core_items)
-            max_core_allowed = 28 if any(k in sec_str for k in ("IV DS", "IV CS")) else 27
+            max_core_allowed = 27 if is_cs_ds else 25
             if core_total > max_core_allowed:
                 excess_core = core_total - max_core_allowed
                 # 1. Trim non-lab courses with >3 slots down to 3
@@ -878,37 +853,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             can_trim = min(cur_val - 3, excess_core)
                             it["total_slots_needed"] = cur_val - can_trim
                             excess_core -= can_trim
-                # 2. Trim non-lab courses with >2 slots down to 2
-                if excess_core > 0:
-                    for it in core_items:
-                        if excess_core <= 0:
-                            break
-                        st = str(it.get("subject_type", "")).upper()
-                        if st not in ("P", "LAB"):
-                            cur_val = int(it.get("total_slots_needed") or 0)
-                            if cur_val > 2:
-                                can_trim = min(cur_val - 2, excess_core)
-                                it["total_slots_needed"] = cur_val - can_trim
-                                excess_core -= can_trim
-                # 3. Trim tutorials with >1 slot down to 1
+                # 2. Trim tutorials with >1 slot down to 1
                 if excess_core > 0:
                     for it in core_items:
                         if excess_core <= 0:
                             break
                         st = str(it.get("subject_type", "")).upper()
                         if st == "T":
-                            cur_val = int(it.get("total_slots_needed") or 0)
-                            if cur_val > 1:
-                                can_trim = min(cur_val - 1, excess_core)
-                                it["total_slots_needed"] = cur_val - can_trim
-                                excess_core -= can_trim
-                # 4. If still excess, trim non-lab with >1 slot down to 1
-                if excess_core > 0:
-                    for it in core_items:
-                        if excess_core <= 0:
-                            break
-                        st = str(it.get("subject_type", "")).upper()
-                        if st not in ("P", "LAB"):
                             cur_val = int(it.get("total_slots_needed") or 0)
                             if cur_val > 1:
                                 can_trim = min(cur_val - 1, excess_core)
@@ -1535,6 +1486,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                     or room_map.get(clean_rc)
                                 )
 
+                                is_entry_sync = bool(e.get("is_global_sync") or e.get("is_joint") or e.get("isGlobalSync"))
                                 entry_row = TimetableEntry(
                                     timetable_version_id=db_version_id,
                                     section_id=sec_id,
@@ -1545,12 +1497,23 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                     span_periods=e.get("span_periods") or e.get("spanPeriods") or 1,
                                     raw_subject_text=sub_code,
                                     raw_room_text=room_code,
-                                    faculty_ids=matched_ids if matched_ids else None
+                                    faculty_ids=matched_ids if matched_ids else None,
+                                    is_global_sync=is_entry_sync
                                 )
                                 entry_fac_pairs.append((entry_row, matched_ids))
 
-                        # Deadlock-free monotonic order: sort entries by (section_id, time_slot_id)
+                        # Automatically flag shared joint rooms as is_global_sync = True
                         if entry_fac_pairs:
+                            rs_counts = {}
+                            for er, _ in entry_fac_pairs:
+                                if er.room_id:
+                                    k_rs = (er.room_id, er.time_slot_id)
+                                    rs_counts[k_rs] = rs_counts.get(k_rs, 0) + 1
+                            for er, _ in entry_fac_pairs:
+                                if er.room_id and rs_counts.get((er.room_id, er.time_slot_id), 0) > 1:
+                                    er.is_global_sync = True
+
+                            # Deadlock-free monotonic order: sort entries by (section_id, time_slot_id)
                             entry_fac_pairs.sort(key=lambda pair: (pair[0].section_id, pair[0].time_slot_id))
                             entries_to_add = [pair[0] for pair in entry_fac_pairs]
                             db_session.add_all(entries_to_add)

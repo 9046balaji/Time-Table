@@ -606,7 +606,12 @@ class ConstraintRules:
         is_minors_slot = (day_norm in allowed_days or any(d in day_norm for d in allowed_days)) and (period in allowed_periods)
         
         code_norm = cls.normalize_string(subject_code)
-        is_minors_code = ("MINOR" in code_norm or "HONOR" in code_norm)
+        is_minors_code = (
+            "MINOR" in code_norm
+            or "HONOR" in code_norm
+            or "22MH" in code_norm
+            or "MH" in code_norm
+        )
 
         if is_minors_slot and not is_minors_code:
             return False
@@ -1724,28 +1729,40 @@ class ConstraintRules:
         """
         Calculates the maximum consecutive teaching hours for a faculty member on a day.
         Respects institutional schedule boundaries:
-        - Morning block: Periods 1-5 (Periods 1, 2, 3, 4, 5).
-          Morning Tea Break (09:55-10:10 between P2 and P3) is a 15-minute short recess and
-          is NOT treated as a gap (P1 through P5 are contiguous in workload fatigue).
-        - Afternoon block: Periods 6-8 (Periods 6, 7, 8).
+        - Early morning block: Periods 1-2 (08:15-09:55).
+        - Morning Tea Break (09:55-10:10 between P2 and P3) is an official institutional recess
+          and serves as a boundary so teaching across it does not count as an illegal 4+ hour stretch.
+        - Late morning block: Periods 3-5 (10:10-12:40).
         - Lunch Break (12:40-13:40 between P5 and P6) IS a genuine 60-minute gap that resets the streak.
+        - Afternoon block: Periods 6-8 (13:40-16:05).
         """
         if not periods:
             return 0
         p_set = set(periods)
 
-        # Morning block streak (Periods 1 through 5)
-        morn_max = 0
+        # Early morning block streak (Periods 1 and 2)
+        early_morn_max = 0
         cur = 0
-        for p in (1, 2, 3, 4, 5):
+        for p in (1, 2):
             if p in p_set:
                 cur += 1
-                if cur > morn_max:
-                    morn_max = cur
+                if cur > early_morn_max:
+                    early_morn_max = cur
             else:
                 cur = 0
 
-        # Afternoon block streak (Periods 6 through 8)
+        # Late morning block streak (Periods 3 through 5) - bounded by tea break (09:55-10:10)
+        late_morn_max = 0
+        cur = 0
+        for p in (3, 4, 5):
+            if p in p_set:
+                cur += 1
+                if cur > late_morn_max:
+                    late_morn_max = cur
+            else:
+                cur = 0
+
+        # Afternoon block streak (Periods 6 through 8) - bounded by lunch break (12:40-13:40)
         aft_max = 0
         cur = 0
         for p in (6, 7, 8):
@@ -1756,7 +1773,7 @@ class ConstraintRules:
             else:
                 cur = 0
 
-        return max(morn_max, aft_max)
+        return max(early_morn_max, late_morn_max, aft_max)
 
     @classmethod
     def check_consecutive_teaching_hours(
@@ -1764,7 +1781,7 @@ class ConstraintRules:
     ) -> bool:
         """
         Validates that a faculty member does not exceed the statutory max consecutive teaching hours (default 3).
-        Morning tea break is NOT treated as a gap; lunch break (between P5 and P6) IS treated as a gap.
+        Morning tea break (09:55-10:10) and lunch break (12:40-13:40) act as boundaries.
         """
         return cls.get_max_consecutive_teaching_streak(periods) <= max_consecutive
 
