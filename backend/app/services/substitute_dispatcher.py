@@ -8,6 +8,9 @@ from sqlalchemy.orm import selectinload
 
 from app.models.agent import AgentSession, AgentEvent, AgentAction, AgentDecision
 from app.models.faculty import Faculty
+from app.models.subject import Subject
+from app.models.section_subject import SectionSubject
+from app.services.subject_competency import match_subject, normalize_subject
 from app.models.timetable import TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.timetable_service import TimetableService
@@ -141,6 +144,7 @@ class SubstituteDispatcher:
         faculty_daily_hours: Optional[Dict[Tuple[str, str], int]] = None,
         faculty_busy_slots: Optional[Set[Tuple[str, str, int]]] = None,
         faculty_taught_subjects: Optional[Dict[str, Set[str]]] = None,
+        target_span: int = 1,
     ) -> List[Dict[str, Any]]:
         """
         Ranks substitute faculty candidates against workload and daily caps.
@@ -166,7 +170,7 @@ class SubstituteDispatcher:
                 continue
 
             rank = str(member.get("designation") or "Assistant Professor")
-            max_weekly = ConstraintRules.get_max_faculty_hours(rank)
+            max_weekly = max(0, int(member["max_hours_per_week"] if member.get("max_hours_per_week") is not None else ConstraintRules.get_max_faculty_hours(rank)) - int(member.get("relief_hours") or 0))
             cur_weekly = faculty_weekly_hours.get(cand_key, 0)
             if cand_key not in faculty_weekly_hours:
                 for k in (cand_name, cand_name.lower(), cand_name.replace("Dr.", "").strip().lower()):
@@ -187,12 +191,15 @@ class SubstituteDispatcher:
             # Constraint Checks
             is_busy_at_slot = False
             if norm_day and target_period:
-                is_busy_at_slot = (cand_key, norm_day, target_period) in faculty_busy_slots
+                is_busy_at_slot = any((cand_key, norm_day, p) in faculty_busy_slots for p in range(target_period, target_period + target_span))
 
-            has_weekly_capacity = (cur_weekly + 1) <= max_weekly
-            has_daily_capacity = (cur_daily + 1) <= ConstraintRules.get_faculty_daily_cap()
+            has_weekly_capacity = (cur_weekly + target_span) <= max_weekly
+            has_daily_capacity = (cur_daily + target_span) <= int(member["max_daily_classes"] if member.get("max_daily_classes") is not None else ConstraintRules.get_faculty_daily_cap())
 
-            is_eligible = (not is_busy_at_slot) and has_weekly_capacity and has_daily_capacity
+            availability = member.get("availability") or {}
+            allowed = availability.get(norm_day) if norm_day else None
+            is_available = allowed is None or not target_period or all(p in allowed for p in range(target_period, target_period + target_span))
+            is_eligible = (not is_busy_at_slot) and has_weekly_capacity and has_daily_capacity and is_available
 
             # Suitability Scoring (0-100)
             score = 50.0
@@ -201,7 +208,12 @@ class SubstituteDispatcher:
 
             # Subject Match Boost
             taught = faculty_taught_subjects.get(cand_key, set())
-            has_exact_subject = any(norm_subj in s for s in taught) if norm_subj else False
+            match_tier, matched_subjects = match_subject(norm_subj, taught)
+            has_exact_subject = match_tier == "EXACT"
+            if match_tier == "NONE":
+                continue
+            if match_tier == "RELATED":
+                score += 10.0
             if has_exact_subject:
                 score += 25.0
 
@@ -220,6 +232,8 @@ class SubstituteDispatcher:
             suitability_label = "RECOMMENDED" if (is_eligible and has_exact_subject) else ("ELIGIBLE" if is_eligible else "INELIGIBLE")
 
             rejection_reasons = []
+            if not is_available:
+                rejection_reasons.append("Outside recorded faculty availability")
             if is_busy_at_slot:
                 rejection_reasons.append(f"Busy on {norm_day} P{target_period}")
             if not has_weekly_capacity:
@@ -235,6 +249,9 @@ class SubstituteDispatcher:
                 "max_weekly_hours": max_weekly,
                 "daily_hours_at_target_day": cur_daily,
                 "teaches_subject": has_exact_subject,
+                "match_tier": match_tier,
+                "matched_subjects": matched_subjects,
+                "competency_evidence": "Recorded course teaching assignment",
                 "is_eligible": is_eligible,
                 "suitability_score": round(max(0.0, min(100.0, score)), 1),
                 "status": suitability_label,
@@ -242,7 +259,7 @@ class SubstituteDispatcher:
             })
 
         # Rank candidates: eligible candidates first by suitability_score descending, then ineligible
-        candidates.sort(key=lambda c: (1 if c.get("is_eligible") else 0, float(c.get("suitability_score", 0.0))), reverse=True)
+        candidates.sort(key=lambda c: (not c["is_eligible"], c["match_tier"] != "EXACT", -c["suitability_score"], c["name"]))
         return candidates
 
     @staticmethod
@@ -288,8 +305,9 @@ class SubstituteDispatcher:
                 k = faculty_identity_key(fac)
                 if not k:
                     continue
-                faculty_weekly_hours[k] = faculty_weekly_hours.get(k, 0) + 1
-                faculty_daily_hours[(k, d)] = faculty_daily_hours.get((k, d), 0) + 1
+                if (k, d, p) not in faculty_busy_slots:
+                    faculty_weekly_hours[k] = faculty_weekly_hours.get(k, 0) + 1
+                    faculty_daily_hours[(k, d)] = faculty_daily_hours.get((k, d), 0) + 1
                 faculty_busy_slots.add((k, d, p))
                 if subj:
                     faculty_taught_subjects.setdefault(k, set()).add(subj)
@@ -300,6 +318,44 @@ class SubstituteDispatcher:
         target_period = period if period is not None else None
         norm_subj = subject_code.strip().upper() if subject_code else ""
 
+        if not norm_subj:
+            for e in all_entries:
+                names = e.get("faculty") or e.get("facultyNames") or []
+                names = names if isinstance(names, list) else str(names).split(",")
+                if any(faculty_identity_key(f) == f_key for f in names) and (not norm_day or str(e.get("day", "")).upper()[:3] == norm_day[:3]) and (not target_period or int(e.get("period", 0)) == target_period):
+                    norm_subj = str(e.get("subjectCode") or e.get("subject") or "")
+                    break
+
+        # Canonical titles and aliases reconcile code/title requests and mixed lab labels.
+        subjects = (await db.execute(select(Subject))).scalars().all()
+        aliases = {}
+        for sub in subjects:
+            for alias in [sub.code, sub.full_name, *(sub.title_aliases or [])]:
+                aliases[normalize_subject(alias)] = sub.full_name
+        norm_subj = aliases.get(normalize_subject(norm_subj), norm_subj)
+        for key, taught in faculty_taught_subjects.items():
+            faculty_taught_subjects[key] = {aliases.get(normalize_subject(t), t) for t in taught}
+        faculty_by_id = {int(f["id"]): f for f in all_faculty}
+        curriculum = (await db.execute(select(SectionSubject))).scalars().all()
+        titles = {s.id: s.full_name for s in subjects}
+        for row in curriculum:
+            ids = [row.lecture_faculty_id, row.tutorial_faculty_id, row.lab_lead_faculty_id, *(row.lab_co_faculty_ids or [])]
+            for fid in ids:
+                member = faculty_by_id.get(int(fid)) if fid else None
+                if member and row.subject_id in titles:
+                    faculty_taught_subjects.setdefault(faculty_identity_key(member["name"]), set()).add(titles[row.subject_id])
+
+        from app.services.studio_qualifications import read_qualifications
+        approvals = await read_qualifications(db)
+        approved_ids = {r["faculty_id"] for r in approvals
+                        if normalize_subject(aliases.get(normalize_subject(r["subject"]), r["subject"])) == normalize_subject(norm_subj)}
+        for fid in approved_ids:
+            if fid in faculty_by_id:
+                faculty_taught_subjects.setdefault(faculty_identity_key(faculty_by_id[fid]["name"]), set()).add(norm_subj)
+
+        target_span = max([int(e.get("span_periods") or e.get("span") or 1) for e in all_entries
+                           if str(e.get("day", "")).upper()[:3] == str(norm_day)[:3] and int(e.get("period", 0)) == target_period
+                           and any(faculty_identity_key(f) == f_key for f in (e.get("faculty") if isinstance(e.get("faculty"), list) else str(e.get("faculty") or "").split(",")))] or [1])
         candidates = SubstituteDispatcher.rank_substitute_candidates(
             all_faculty=all_faculty,
             impacted_faculty_name=faculty_name,
@@ -310,7 +366,40 @@ class SubstituteDispatcher:
             faculty_daily_hours=faculty_daily_hours,
             faculty_busy_slots=faculty_busy_slots,
             faculty_taught_subjects=faculty_taught_subjects,
+            target_span=target_span,
         )
+
+        target_entry_ids = {e.get("id") for e in all_entries if
+            str(e.get("day", "")).upper()[:3] == str(norm_day)[:3] and int(e.get("period", 0)) == target_period
+            and any(faculty_identity_key(f) == f_key for f in (e.get("faculty") if isinstance(e.get("faculty"), list) else str(e.get("faculty") or "").split(",")))}
+        rejected_ids = {r.get("substitute_faculty_id") for r in SubstituteDispatcher._pending_requests.values()
+                        if r.get("entry_id") in target_entry_ids and r.get("status") == "REJECTED"
+                        and time.time() - float(r.get("created_at", 0)) < 86400}
+        for candidate in candidates:
+            if candidate["id"] in rejected_ids:
+                candidate["is_eligible"] = False
+                candidate["status"] = "INELIGIBLE"
+                candidate["rejection_reasons"].append("Declined the current coverage request")
+
+        affected_sections = {e.get("section") for e in all_entries if e.get("id") in target_entry_ids}
+        familiar = set()
+        for entry in all_entries:
+            if entry.get("section") not in affected_sections:
+                continue
+            names = entry.get("facultyNames") or entry.get("faculty") or []
+            familiar.update(faculty_identity_key(name) for name in (names if isinstance(names, list) else str(names).split(",")))
+        for candidate in candidates:
+            candidate["knows_class"] = faculty_identity_key(candidate["name"]) in familiar
+            if candidate["id"] in approved_ids:
+                candidate["competency_evidence"] = "Coordinator-approved for this course"
+        candidates.sort(key=lambda c: (not c["is_eligible"], c["match_tier"] != "EXACT",
+                                       not c["knows_class"], -c["suitability_score"], c["name"]))
+
+        blocked_candidates = [c for c in candidates if not c["is_eligible"]]
+        eligible = [c for c in candidates if c["is_eligible"]]
+        best_tier = "EXACT" if any(c["match_tier"] == "EXACT" for c in eligible) else "RELATED"
+        fallback_candidates = [c for c in eligible if c["match_tier"] != best_tier]
+        candidates = [c for c in eligible if c["match_tier"] == best_tier]
 
         # --- Laya System 1: Contextual Final Candidate Selection (Laya_System1 §3) ---
         # Mathematical pre-filtering above produces a ranked list; Laya selects the
@@ -348,7 +437,7 @@ class SubstituteDispatcher:
                 if norm_day and d == norm_day[:3] and target_period and p == target_period:
                     impacted_slot = e
                     break
-                elif not impacted_slot:
+                elif not norm_day and not target_period and not impacted_slot:
                     impacted_slot = e
 
         elapsed_ms = int((time.time() - start_time) * 1000)
@@ -359,6 +448,10 @@ class SubstituteDispatcher:
             "subject": norm_subj,
             "impacted_slot": impacted_slot,
             "total_candidates": len(candidates),
+            "recommendation_tier": best_tier if candidates else "NONE",
+            "blocked_candidates": blocked_candidates,
+            "related_fallback_candidates": fallback_candidates,
+            "faculty_evaluated": len(all_faculty),
             "eligible_candidates_count": sum(1 for c in candidates if c.get("is_eligible")),
             "candidates": candidates,
             "laya_selection": laya_selection,
@@ -402,6 +495,14 @@ class SubstituteDispatcher:
         substitute = sub_res.scalar_one_or_none()
         if not substitute:
             raise ValueError(f"Substitute faculty ID {substitute_faculty_id} not found")
+
+        eligibility = await SubstituteDispatcher.find_candidate_substitutes(
+            db, original_faculty_name or "Unknown Faculty", entry.time_slot.day,
+            entry.time_slot.period, entry.subject.code if entry.subject else entry.raw_subject_text,
+            entry.timetable_version_id,
+        )
+        if not any(c["id"] == substitute_faculty_id for c in eligibility["candidates"]):
+            raise ValueError("Substitute is no longer eligible in the best available subject competency tier")
 
         # 3. Pre-validation: ensure substitute has no double-booking at that time slot in the SAME timetable version
         slot_id = entry.time_slot_id
@@ -636,6 +737,9 @@ class SubstituteDispatcher:
                 if c.get("is_eligible") and c.get("id") and int(c["id"]) != substitute_faculty_id
             ]
 
+        if not any(int(c["id"]) == substitute_faculty_id and c.get("is_eligible") for c in cand_res.get("candidates", [])):
+            raise ValueError("Selected faculty is not eligible in the best available subject competency tier")
+
         # Fetch substitute entity
         sub_res = await db.execute(select(Faculty).where(Faculty.id == substitute_faculty_id))
         substitute = sub_res.scalar_one_or_none()
@@ -643,7 +747,9 @@ class SubstituteDispatcher:
             raise ValueError(f"Substitute faculty ID {substitute_faculty_id} not found")
 
         # Determine target phone number
-        target_phone = phone_number or f"+919800{substitute.id:06d}"
+        target_phone = phone_number or substitute.phone
+        if not target_phone or len(re.sub(r"\D", "", target_phone)) < 10:
+            raise ValueError("No registered phone number for this faculty; provide a verified recipient number")
 
         # 3. Generate secure verification token
         token = uuid.uuid4().hex[:8].upper()
@@ -842,7 +948,6 @@ class SubstituteDispatcher:
 
         # 3. Handle ACCEPT
         if action == "ACCEPT":
-            req["status"] = "ACCEPTED"
             dispatch_result = await cls.dispatch_substitute(
                 db=db,
                 session_id=req["session_id"],
@@ -852,6 +957,7 @@ class SubstituteDispatcher:
                 reason=f"Accepted via WhatsApp (Token: {target_token})"
             )
 
+            req["status"] = "ACCEPTED"
             # Send confirmation back to substitute
             await gateway.send_dispatch_confirmation(
                 to_phone=req["phone_number"],
@@ -882,7 +988,12 @@ class SubstituteDispatcher:
             # Automatic cascading to next ranked candidate
             next_cand = candidate_queue[0]
             remaining_queue = candidate_queue[1:]
-            next_phone = f"+919800{int(next_cand['id']):06d}"
+            next_member = (await db.execute(select(Faculty).where(Faculty.id == int(next_cand["id"])))).scalar_one_or_none()
+            next_phone = next_member.phone if next_member else None
+            fresh = await cls.find_candidate_substitutes(db, req.get("original_faculty_name") or "Unknown Faculty",
+                req["slot_info"]["day"], req["slot_info"]["period"], req["slot_info"]["subject"], req["slot_info"]["version_id"])
+            if not next_phone or len(re.sub(r"\D", "", next_phone)) < 10 or not any(c["id"] == next_cand["id"] for c in fresh["candidates"]):
+                return {"status": "REJECTED_EXHAUSTED", "message": "Next candidate is unavailable or has no verified phone. Refresh recommendations."}
             next_token = uuid.uuid4().hex[:8].upper()
 
             # Dispatch request to candidate #2

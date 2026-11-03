@@ -171,7 +171,9 @@ class MissionSimulator:
             session_id=session_id,
             room_code=code_key if ("room" in scenario or "lab" in scenario or scenario == "capacity_surge") else None,
             faculty_name=code_key if scenario == "faculty_absence" else None,
-            affected_sections=sections
+            affected_sections=sections,
+            version_id=extra.get("version_id"),
+            disruption_options=extra
         )
 
         session.iteration = (session.iteration or 1) + 1
