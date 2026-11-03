@@ -794,6 +794,11 @@ class CPSATSolver:
                         # Non-minors cannot displace global Minors cohort slots
                         continue
 
+                    # Period 8 Protection (User Invariant: "no last period only up to 7 periods and only minors are at up to 8 periods")
+                    # Regular teaching subjects are strictly forbidden from Period 8!
+                    if t_p == 8 and not is_minors_sub:
+                        continue
+
                     # Domain Pruning 3: Open Elective (OE) Never First Rule & SL/EL Invariants
                     is_oe = self.is_oe_subject(sub_code, sub_type, ss.get("name", ""))
                     is_slel = self.is_sl_subject(sub_code, sub_type, ss.get("name", ""))
@@ -809,9 +814,14 @@ class CPSATSolver:
                         pass  # Exception whitelist (e.g. IV DS Thursday Period 1 TSAF): allowed
                     elif is_senior:
                         if is_slel:
-                            # Senior SL/EL: Locked strictly to P1-P2 MON-SAT (HC-10) or SAT P6-P8
-                            if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
-                                continue
+                            # Senior SL/EL: Locked strictly to P1-P2 MON-SAT (HC-10)
+                            # In 4th year, 12 slots = 6 days x 2 periods (P1-P2 Monday to Saturday)
+                            if is_fourth_year:
+                                if t_p not in (1, 2):
+                                    continue
+                            else:
+                                if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
+                                    continue
                         else:
                             # HC-10: Senior Morning Blank / SL Protection
                             # Regular subjects are strictly banned from P1-P2 for 4th year
@@ -1270,10 +1280,20 @@ class CPSATSolver:
                 if not self.is_self_directed_subject(ss.get("subject_type", "L"), ss.get("subject_code", ""))
             )
             min_needed_per_day = (sec_needed + 5) // 6 if sec_needed > 0 else 6
-            effective_cap = min(8, max(daily_cap, min_needed_per_day))
+            is_fourth_sec_inst = (y_lvl == 4 or "IV" in s_name.split())
+            cap_limit = 7 if (is_fourth_sec_inst and day not in ("WED", "THU")) else 8
+            effective_cap = min(cap_limit, max(daily_cap, min_needed_per_day))
             sec_day_slack = model.new_int_var(0, len(sec_daily_teaching_vars), f"sec_day_slack_{s_id}_{day}")
             model.add(sum(sec_daily_teaching_vars) <= effective_cap + sec_day_slack)
             obj_terms.append(sec_day_slack * 80)
+
+            # Minimum daily teaching load on regular instructional days (MON-FRI):
+            # Prevents "orphan days" where a student comes in for only 1 or 2 isolated periods
+            if day in ("MON", "TUE", "WED", "THU", "FRI") and sec_needed >= 18:
+                min_daily_target = 3
+                day_under_var = model.new_int_var(0, min_daily_target, f"sec_day_under_{s_id}_{day}")
+                model.add(sum(sec_daily_teaching_vars) + day_under_var >= min_daily_target)
+                obj_terms.append(day_under_var * 1000)
 
         # -----------------------------------------------------------------------
         # 5. HC-03: Section Conflict (At most 1 class per section per slot)
@@ -1490,7 +1510,14 @@ class CPSATSolver:
                 # Prevents uniform repetitive schedules where all weekdays have the same lab timing!
                 day_order = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                 day_idx = day_order.index(t_day) if t_day in day_order else 0
-                LAB_ROTATION_CYCLE = [1, 3, 6, 4, 1, 3, 6]
+                sec_raw_name = str(sec.get("name") or s_id).upper()
+                is_4th_cohort = ("IV" in sec_raw_name.split() or "IV " in sec_raw_name or "YEAR_4" in sec_raw_name)
+                if is_4th_cohort:
+                    # 4th year has P1-P2 locked for Self-Learning (SL/EL)
+                    # Labs can ONLY start at Period 3 (P3-P4 morning), Period 4 (P4-P5 morning), or Period 6 (afternoon)!
+                    LAB_ROTATION_CYCLE = [3, 4, 6, 3, 4, 6]
+                else:
+                    LAB_ROTATION_CYCLE = [1, 3, 6, 4, 1, 3, 6]
                 preferred_start = LAB_ROTATION_CYCLE[(sec_idx * 2 + day_idx) % len(LAB_ROTATION_CYCLE)]
                 if p_num in (preferred_start, preferred_start + 1):
                     cost = -int(w_sc08 * 0.9)  # Strong bonus matching dynamic (section, day) rotation
@@ -1499,7 +1526,7 @@ class CPSATSolver:
                 elif p_num in (3, 4, 5):
                     cost = 4
                 elif p_num in (1, 2):
-                    cost = 6
+                    cost = 60 if is_4th_cohort else 6  # 4th year labs banned from P1-P2!
                 else:
                     cost = 80
             else:
@@ -1673,7 +1700,7 @@ class CPSATSolver:
 
         # GAP 13 & Micro-Pattern 8: Student Schedule Compactness / Swiss-Cheese Prevention (SC-11)
         # Formulate complete daily prefix/suffix active indicators so EVERY internal idle hole is penalized.
-        w_sc11_base = max(w_sc11, 250)  # Strong dominant weight to prevent holes
+        w_sc11_base = max(w_sc11, 450)  # Strong dominant weight to prevent holes
         for sec in sections:
             s_id = sec["id"]
             sec_info_name = str(sec.get("name") or s_id)
@@ -1747,16 +1774,16 @@ class CPSATSolver:
                         else:
                             model.add(is_hole >= u_prev + v_next - 1)
 
-                        # Heavily penalize midday holes (P4, P5) that bridge morning and afternoon across lunch
-                        if p in (4, 5):
-                            obj_terms.append(is_hole * int(w_sc11_base * 1.5))
-                        else:
-                            obj_terms.append(is_hole * w_sc11_base)
+                        # Heavily penalize all internal idle holes
+                        obj_terms.append(is_hole * 500)
 
                 # Rule: First Hours (Period 1) Must NOT Be Empty on Active Days
                 # Penalize empty Period 1 whenever subsequent periods (P2..P5) are active
                 # GUARD (Fix F1 / Conflict R2): Skip this penalty for PG, BS(DS), and senior sections where P1 is intentionally blank
                 sec_info_name = str(sec.get("name") or s_id)
+                sec_info_upper = sec_info_name.upper().strip()
+                is_4th_cohort = ("IV" in sec_info_upper.split() or "IV " in sec_info_upper or "YEAR_4" in sec_info_upper)
+
                 if not ConstraintRules.is_blank_morning_cohort(sec_info_name):
                     t_1_id = slot_by_day_p.get((day, 1), f"{day}_1")
                     v_p1_list = vars_by_sec_slot.get((s_id, t_1_id), [])
@@ -1766,7 +1793,64 @@ class CPSATSolver:
                         if v_p1_list and v_other_list:
                             empty_p1_var = model.new_bool_var(f"empty_first_hour_{s_id}_{day}_p{p_other}")
                             model.add(empty_p1_var >= sum(v_other_list) - sum(v_p1_list))
-                            obj_terms.append(empty_p1_var * 350)
+                            obj_terms.append(empty_p1_var * 400)
+                elif is_4th_cohort:
+                    # 4th-Year Anchor: Period 3 is the de-facto first instructional period (10:10 AM)
+                    # Period 3 MUST NOT be empty whenever later classes (P4..P8) are active on that day!
+                    t_3_id = slot_by_day_p.get((day, 3), f"{day}_3")
+                    t_4_id = slot_by_day_p.get((day, 4), f"{day}_4")
+                    t_5_id = slot_by_day_p.get((day, 5), f"{day}_5")
+                    v_p3_list = vars_by_sec_slot.get((s_id, t_3_id), [])
+                    v_p4_list = vars_by_sec_slot.get((s_id, t_4_id), [])
+                    v_p5_list = vars_by_sec_slot.get((s_id, t_5_id), [])
+
+                    for p_other in (4, 5, 6, 7, 8):
+                        t_other_id = slot_by_day_p.get((day, p_other), f"{day}_{p_other}")
+                        v_other_list = vars_by_sec_slot.get((s_id, t_other_id), [])
+                        if v_p3_list and v_other_list:
+                            empty_p3_var = model.new_bool_var(f"empty_p3_anchor_{s_id}_{day}_p{p_other}")
+                            model.add(empty_p3_var >= sum(v_other_list) - sum(v_p3_list))
+                            obj_terms.append(empty_p3_var * 1500)
+
+                    # 4th-Year Solid Morning Core: Unbroken continuity across Periods 3, 4, 5
+                    # Whenever any afternoon class (P6, P7, P8) is active, Periods 3, 4, and 5 MUST all be active!
+                    for p_aft in (6, 7, 8):
+                        t_aft_id = slot_by_day_p.get((day, p_aft), f"{day}_{p_aft}")
+                        v_paft = vars_by_sec_slot.get((s_id, t_aft_id), [])
+                        if v_paft:
+                            if v_p3_list:
+                                gap3 = model.new_bool_var(f"hole_4th_p3_{s_id}_{day}_p{p_aft}")
+                                model.add(gap3 >= sum(v_paft) - sum(v_p3_list))
+                                obj_terms.append(gap3 * 1500)
+                            if v_p4_list:
+                                gap4 = model.new_bool_var(f"hole_4th_p4_{s_id}_{day}_p{p_aft}")
+                                model.add(gap4 >= sum(v_paft) - sum(v_p4_list))
+                                obj_terms.append(gap4 * 1500)
+                            if v_p5_list:
+                                gap5 = model.new_bool_var(f"hole_4th_p5_{s_id}_{day}_p{p_aft}")
+                                model.add(gap5 >= sum(v_paft) - sum(v_p5_list))
+                                obj_terms.append(gap5 * 1500)
+
+                    # Morning contiguity: if P4 active -> P3 active; if P5 active -> P4 active
+                    if v_p3_list and v_p4_list:
+                        gap_p3 = model.new_bool_var(f"morning_contig_p3_{s_id}_{day}")
+                        model.add(gap_p3 >= sum(v_p4_list) - sum(v_p3_list))
+                        obj_terms.append(gap_p3 * 1500)
+                    if v_p4_list and v_p5_list:
+                        gap_p4 = model.new_bool_var(f"morning_contig_p4_{s_id}_{day}")
+                        model.add(gap_p4 >= sum(v_p5_list) - sum(v_p4_list))
+                        obj_terms.append(gap_p4 * 1500)
+
+                    # Period 6 Bridge: If P5 is active AND Minors/P8 is active (P7 or P8), Period 6 must not be empty!
+                    t_6_id = slot_by_day_p.get((day, 6), f"{day}_6")
+                    v_p6_list = vars_by_sec_slot.get((s_id, t_6_id), [])
+                    for p_aft in (7, 8):
+                        t_aft_id = slot_by_day_p.get((day, p_aft), f"{day}_{p_aft}")
+                        v_paft = vars_by_sec_slot.get((s_id, t_aft_id), [])
+                        if v_p5_list and v_p6_list and v_paft:
+                            p6_gap = model.new_bool_var(f"hole_4th_p6_{s_id}_{day}_p{p_aft}")
+                            model.add(p6_gap >= sum(v_p5_list) + sum(v_paft) - sum(v_p6_list) - 1)
+                            obj_terms.append(p6_gap * 1500)
 
         if obj_terms:
             model.minimize(sum(obj_terms))
