@@ -4,6 +4,23 @@ from app.services.exam_scheduler_agent import ExamSchedulerAgent
 
 @pytest.mark.asyncio
 async def test_generate_exam_schedule(async_db_session):
+    # A schedule requires recorded curriculum; it must not invent papers from
+    # unrelated sections when a fresh database has no assignments.
+    from app.models.section import Section
+    from app.models.subject import Subject
+    from app.models.section_subject import SectionSubject
+    from app.models.room import Room
+    from app.models.faculty import Faculty
+    sections = [Section(branch_id=1, year_level=2, academic_year_id=1, label=str(i), name=name, strength=30)
+                for i, name in enumerate(["II AIML-A", "II AIML-B", "III AIML-A"])]
+    subject = Subject(code="EX101", full_name="Recorded Theory Paper", dept_id=1)
+    room = Room(dept_id=1, code="EX601", capacity=60, room_type="classroom", is_available=True)
+    invigilator = Faculty(dept_id=1, employee_id="EX1", name="Independent Exam Faculty", designation="Assistant Professor")
+    async_db_session.add_all([*sections, subject, room, invigilator])
+    await async_db_session.flush()
+    async_db_session.add_all([SectionSubject(section_id=sec.id, subject_id=subject.id,
+        lecture_slots_needed=3, tutorial_slots_needed=0, lab_slots_needed=0) for sec in sections])
+    await async_db_session.commit()
     result = await ExamSchedulerAgent.generate_exam_schedule(
         db=async_db_session,
         exam_type="MID_TERM_1",

@@ -3,6 +3,7 @@ import datetime
 from sqlalchemy import select
 
 from app.models.section import Section
+from app.models.section_subject import SectionSubject
 from app.models.room import Room
 from app.models.subject import Subject
 from app.models.time_slot import TimeSlot
@@ -38,8 +39,8 @@ async def sample_timetable_data(async_db_session):
     subj = Subject(code="DS", full_name="Data Structures", slot_type="L")
     slot = TimeSlot(day="MON", period=3, start_time=datetime.time(10, 10), end_time=datetime.time(11, 0))
     f1 = Faculty(name="Dr. S. Srikantha Reddy", designation="Professor", max_hours_per_week=12)
-    f2 = Faculty(name="Dr. P. Kalpana", designation="Associate Professor", max_hours_per_week=14)
-    f3 = Faculty(name="Mr. K. V. Suresh", designation="Assistant Professor", max_hours_per_week=16)
+    f2 = Faculty(name="Dr. P. Kalpana", designation="Associate Professor", max_hours_per_week=14, phone="+19995550102")
+    f3 = Faculty(name="Mr. K. V. Suresh", designation="Assistant Professor", max_hours_per_week=16, phone="+19995550103")
     ver = TimetableVersion(academic_year_id=1, version_label="TEST-V5", is_current=True)
 
     async_db_session.add_all([sec, rm, subj, slot, f1, f2, f3, ver])
@@ -65,6 +66,8 @@ async def sample_timetable_data(async_db_session):
         role_type="LEAD"
     ))
 
+    async_db_session.add(SectionSubject(section_id=sec.id,subject_id=subj.id,
+        lecture_faculty_id=f1.id,tutorial_faculty_id=f2.id,lab_lead_faculty_id=f3.id))
     sess = AgentSession(goal="Test WhatsApp Dispatch", status="active")
     async_db_session.add(sess)
     await async_db_session.commit()
@@ -286,7 +289,7 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
 
 
 @pytest.mark.asyncio
-async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_timetable_data):
+async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_timetable_data, async_db_session):
     from httpx import AsyncClient, ASGITransport
     from main import app
 
@@ -295,6 +298,10 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
     f2 = sample_timetable_data["f2"]
     sess = sample_timetable_data["session"]
 
+    from app.core.database import get_db
+    async def fixture_db():
+        yield async_db_session
+    app.dependency_overrides[get_db] = fixture_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. Request via REST API
         req_resp = await client.post(
@@ -332,3 +339,27 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
         hook_data = hook_resp.json()
         assert hook_data["status"] == "CONFIRMED"
         assert hook_data["action"] == "ACCEPT"
+
+
+@pytest.mark.asyncio
+async def test_unqualified_manual_recipient_is_rejected_without_sending(async_db_session, setup_notification_adapter, sample_timetable_data):
+    unrelated = Faculty(name="Unrelated instructor", designation="Assistant Professor", phone="+19995550109")
+    async_db_session.add(unrelated)
+    await async_db_session.commit()
+    with pytest.raises(ValueError, match="subject competency"):
+        await SubstituteDispatcher.request_substitute_via_whatsapp(async_db_session,
+            sample_timetable_data["session"].id, sample_timetable_data["entry"].id,
+            unrelated.id, original_faculty_name=sample_timetable_data["f1"].name)
+    assert setup_notification_adapter.dispatched_messages == []
+
+
+@pytest.mark.asyncio
+async def test_missing_registered_phone_never_fabricates_a_number(async_db_session, setup_notification_adapter, sample_timetable_data):
+    substitute = sample_timetable_data["f2"]
+    substitute.phone = "N/A"
+    await async_db_session.commit()
+    with pytest.raises(ValueError, match="registered phone"):
+        await SubstituteDispatcher.request_substitute_via_whatsapp(async_db_session,
+            sample_timetable_data["session"].id, sample_timetable_data["entry"].id,
+            substitute.id, original_faculty_name=sample_timetable_data["f1"].name)
+    assert setup_notification_adapter.dispatched_messages == []

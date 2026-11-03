@@ -4,12 +4,15 @@ from main import app
 
 
 @pytest.mark.asyncio
-async def test_e2e_advanced_agents_api():
+async def test_e2e_advanced_agents_api(monkeypatch):
+    from types import SimpleNamespace
+    from backend.tasks.exam_tasks import run_exam_task
+    monkeypatch.setattr(run_exam_task, "delay", lambda payload: SimpleNamespace(id="00000000-0000-4000-8000-000000000001"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. Substitute candidates API
         sub_res = await client.post(
             "/api/v1/agent/substitute/find-candidates",
-            json={"faculty_name": "Dr. S. Srikantha Reddy", "day": "MON", "period": 1, "version_id": 5}
+            json={"faculty_name": "Dr. S. Srikantha Reddy", "day": "MON", "period": 1, "subject": "DS", "version_id": 5}
         )
         assert sub_res.status_code == 200
         sub_data = sub_res.json()
@@ -23,8 +26,8 @@ async def test_e2e_advanced_agents_api():
         )
         assert exam_res.status_code == 200
         exam_data = exam_res.json()
-        assert exam_data["status"] == "COMPLETED"
-        assert exam_data["total_exams_scheduled"] > 0
+        assert exam_data["status"] == "QUEUED"
+        assert exam_data["job_id"] == "00000000-0000-4000-8000-000000000001"
 
         # 3. Pareto evaluation API
         pareto_res = await client.post(

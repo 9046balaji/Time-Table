@@ -218,8 +218,9 @@ async def test_exam_scheduler_with_session_id(async_db_session):
         num_days=4,
         session_id=sess.id
     )
-    assert exam_res["status"] in ("COMPLETED", "WARNING")
-    assert exam_res["total_exams_scheduled"] > 0
+    # Empty curriculum is an explicit failure, never invented examination papers.
+    assert exam_res["status"] == "INFEASIBLE"
+    assert exam_res["total_exams_scheduled"] == 0
 
     # Verify session context updated
     updated_sess = (await async_db_session.execute(

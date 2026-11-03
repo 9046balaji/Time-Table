@@ -24,7 +24,7 @@ from sqlalchemy.pool import StaticPool
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture(scope="function")
 async def shared_test_engine():
     engine = create_async_engine(
         TEST_DATABASE_URL,
@@ -50,27 +50,41 @@ async def async_db_session(async_test_engine) -> AsyncGenerator[AsyncSession, No
     async with async_session() as session:
         yield session
 
-@pytest_asyncio.fixture(autouse=True)
-async def setup_test_db_overrides(async_test_engine):
+@pytest.fixture(autouse=True)
+def setup_test_db_overrides():
     """Automatically patch FastAPI database engine and get_db dependency override to use SQLite in-memory."""
+    import asyncio
+    import app.models  # Register all SQLAlchemy models on BaseModel.metadata
     import app.core.database as db_mod
-    session_factory = async_sessionmaker(async_test_engine, expire_on_commit=False, class_=AsyncSession)
+    test_engine = create_async_engine(
+        TEST_DATABASE_URL,
+        echo=False,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    session_factory = async_sessionmaker(test_engine, expire_on_commit=False, class_=AsyncSession)
     
     orig_engine = db_mod.engine
     orig_maker = db_mod._CURRENT_SESSION_MAKER
+    orig_ensure = db_mod.ensure_database
     
-    db_mod.engine = async_test_engine
+    db_mod.engine = test_engine
     db_mod._CURRENT_SESSION_MAKER = session_factory
+
+    async def _init_tables():
+        async with test_engine.begin() as conn:
+            await conn.run_sync(BaseModel.metadata.create_all)
+
+    asyncio.run(_init_tables())
 
     async def _mock_get_db():
         async with session_factory() as session:
             yield session
 
     async def _mock_ensure_db():
-        async with async_test_engine.begin() as conn:
+        async with test_engine.begin() as conn:
             await conn.run_sync(BaseModel.metadata.create_all)
 
-    orig_ensure = db_mod.ensure_database
     db_mod.ensure_database = _mock_ensure_db
     fastapi_app.dependency_overrides[get_db] = _mock_get_db
 
@@ -96,6 +110,11 @@ async def setup_test_db_overrides(async_test_engine):
     db_mod.engine = orig_engine
     db_mod._CURRENT_SESSION_MAKER = orig_maker
     db_mod.ensure_database = orig_ensure
+    try:
+        asyncio.run(test_engine.dispose())
+    except Exception:
+        pass
+    test_engine.sync_engine.dispose()
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
