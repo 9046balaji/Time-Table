@@ -105,6 +105,8 @@ class ToolRegistry:
                 "code": r.code,
                 "room_type": r.room_type,
                 "capacity": r.capacity,
+                "gpu_capable": r.gpu_capable,
+                "is_available": r.is_available,
                 "building_block": getattr(r, "block", getattr(r, "building_block", "U-Block"))
             }
             for r in rooms
@@ -141,7 +143,10 @@ class ToolRegistry:
                 "id": f.id,
                 "name": f.name,
                 "designation": f.designation,
-                "max_hours_per_week": f.max_hours_per_week
+                "max_hours_per_week": f.max_hours_per_week,
+                "max_daily_classes": f.max_daily_classes,
+                "relief_hours": f.relief_hours,
+                "availability": f.availability
             }
             for f in facs
         ]
@@ -555,7 +560,8 @@ class ToolRegistry:
         room_code: Optional[str] = None,
         faculty_name: Optional[str] = None,
         affected_sections: Optional[List[str]] = None,
-        version_id: Optional[int] = None
+        version_id: Optional[int] = None,
+        disruption_options: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Runs minimal-disruption local repair using CP-SAT constraint logic."""
         start_time = time.time()
@@ -565,6 +571,14 @@ class ToolRegistry:
         rooms = await ToolRegistry.get_rooms(db)
 
         repair_res = None
+        if room_code and disruption_options and "scope" in disruption_options:
+            from app.services.studio_room_relocation import relocate_rooms
+            repair_res = relocate_rooms(original_entries, rooms, await ToolRegistry.get_sections(db),
+                                         room_code, disruption_options)
+        if faculty_name and disruption_options and "strategy" in disruption_options:
+            from app.services.studio_faculty_cover import preview_faculty_cover
+            repair_res = await preview_faculty_cover(db, original_entries, await ToolRegistry.get_faculty(db),
+                                                     faculty_name, disruption_options, resolved_vid)
         # Try bounded LNS repair with AgentNegotiatedLNS first (Enhancement 2 & Upgrade 3)
         try:
             from app.services.agent_lns_negotiator import AgentNegotiatedLNS
@@ -577,7 +591,7 @@ class ToolRegistry:
                 if faculty_name and (faculty_name in str(e.get("faculty", ""))):
                     target_slot = e
                     break
-            if target_slot:
+            if target_slot and repair_res is None:
                 unfrozen_ids = AgentNegotiatedLNS.negotiate_lns_neighborhood(
                     disrupted_slot=target_slot,
                     all_entries=original_entries,

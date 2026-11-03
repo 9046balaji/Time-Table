@@ -7,7 +7,7 @@ celery_app = Celery(
     "vfstr_timetable_tasks",
     broker=REDIS_URL,
     backend=REDIS_URL,
-    include=["backend.tasks.solver_tasks"]
+    include=["backend.tasks.solver_tasks", "backend.tasks.exam_tasks"]
 )
 
 celery_app.conf.update(

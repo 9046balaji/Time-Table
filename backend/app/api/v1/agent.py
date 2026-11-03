@@ -494,6 +494,7 @@ async def get_multi_agent_sections(
 @router.api_route("/multi-agent/audit", methods=["GET", "POST"], response_model=Dict[str, Any])
 async def run_multi_agent_audit(
     version_id: Optional[int] = Query(None),
+    payload: Optional[Dict[str, Any]] = None,
     db: AsyncSession = Depends(get_db)
 ):
     """Instant 7-agent audit across curriculum, faculty, venue/blocks, temporal flow, student welfare, lab infra, and validator."""
@@ -507,7 +508,11 @@ async def run_multi_agent_audit(
     resolved_vid = await TimetableService._resolve_version_id(db, version_id)
     vid = resolved_vid if resolved_vid is not None else 12
     tt = await TimetableService.get_version_timetable(db, version_id=vid, section_name="ALL")
-    slots = tt.get("entries", [])
+    # POST can audit an unsaved UI draft with the same seven integrity checks.
+    # GET retains the existing saved-version behavior; this never persists entries.
+    slots = payload["entries"] if payload is not None and "entries" in payload else tt.get("entries", [])
+    if not isinstance(slots, list) or not slots:
+        raise HTTPException(status_code=400, detail="No timetable entries available to validate")
 
     vote_c = SectionCurriculumAgent.cast_vote(slots)
     vote_f = FacultyWorkloadAgent.cast_vote(slots)
@@ -529,12 +534,12 @@ async def run_multi_agent_audit(
     }
 
     votes = [
-        {"agent": vote_c.agent_name, "vote": vote_c.vote, "violations": vote_c.violations_detected, "rationale": vote_c.rationale, "metrics": vote_c.metrics},
-        {"agent": vote_f.agent_name, "vote": vote_f.vote, "violations": vote_f.violations_detected, "rationale": vote_f.rationale, "metrics": vote_f.metrics},
-        {"agent": vote_v.agent_name, "vote": vote_v.vote, "violations": vote_v.violations_detected, "rationale": vote_v.rationale, "metrics": vote_v.metrics},
-        {"agent": vote_t.agent_name, "vote": vote_t.vote, "violations": vote_t.violations_detected, "rationale": vote_t.rationale, "metrics": vote_t.metrics},
-        {"agent": vote_w.agent_name, "vote": vote_w.vote, "violations": vote_w.violations_detected, "rationale": vote_w.rationale, "metrics": vote_w.metrics},
-        {"agent": vote_i.agent_name, "vote": vote_i.vote, "violations": vote_i.violations_detected, "rationale": vote_i.rationale, "metrics": vote_i.metrics},
+        {"agent": vote_c.agent_name, "vote": vote_c.vote, "violations": vote_c.violations_detected, "has_veto_power": getattr(vote_c, "has_veto_power", True), "rationale": vote_c.rationale, "metrics": vote_c.metrics},
+        {"agent": vote_f.agent_name, "vote": vote_f.vote, "violations": vote_f.violations_detected, "has_veto_power": getattr(vote_f, "has_veto_power", True), "rationale": vote_f.rationale, "metrics": vote_f.metrics},
+        {"agent": vote_v.agent_name, "vote": vote_v.vote, "violations": vote_v.violations_detected, "has_veto_power": getattr(vote_v, "has_veto_power", True), "rationale": vote_v.rationale, "metrics": vote_v.metrics},
+        {"agent": vote_t.agent_name, "vote": vote_t.vote, "violations": vote_t.violations_detected, "has_veto_power": getattr(vote_t, "has_veto_power", False), "rationale": vote_t.rationale, "metrics": vote_t.metrics},
+        {"agent": vote_w.agent_name, "vote": vote_w.vote, "violations": vote_w.violations_detected, "has_veto_power": getattr(vote_w, "has_veto_power", False), "rationale": vote_w.rationale, "metrics": vote_w.metrics},
+        {"agent": vote_i.agent_name, "vote": vote_i.vote, "violations": vote_i.violations_detected, "has_veto_power": getattr(vote_i, "has_veto_power", False), "rationale": vote_i.rationale, "metrics": vote_i.metrics},
         vote_val
     ]
     unanimous = all(v["vote"] == "APPROVE" for v in votes)
@@ -706,7 +711,8 @@ async def get_pending_substitute_requests():
     from app.services.substitute_dispatcher import SubstituteDispatcher
     reqs = SubstituteDispatcher.get_pending_requests()
     return {
-        "total_pending": len(reqs),
+        "total_pending": sum(r.get("status") == "PENDING" for r in reqs),
+        "total_requests": len(reqs),
         "requests": reqs
     }
 
@@ -726,21 +732,35 @@ async def get_exam_overview_metadata(
 
 
 @router.post("/exam/generate", response_model=Dict[str, Any])
-async def generate_exam_schedule(
-    payload: Optional[Dict[str, Any]] = None,
-    db: AsyncSession = Depends(get_db)
-):
+@router.post("/exam/jobs", response_model=Dict[str, Any])
+async def generate_exam_schedule(payload: Optional[Dict[str, Any]] = None):
+    """Validate and enqueue; optimization never runs in the API event loop."""
+    from app.services.exam_planner import validate_options
+    from backend.tasks.exam_tasks import run_exam_task
     p = payload or {}
-    from app.services.exam_scheduler_agent import ExamSchedulerAgent
-    return await ExamSchedulerAgent.generate_exam_schedule(
-        db=db,
-        exam_type=str(p.get("exam_type", "MID_TERM_1")),
-        start_date=str(p.get("start_date", "2026-10-12")),
-        num_days=int(p.get("num_days", 6)),
-        spacing_factor=float(p.get("spacing_factor", 0.5)),
-        target_sections=p.get("target_sections") or p.get("sections"),
-        session_id=p.get("session_id")
-    )
+    try:
+        validate_options(p)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    job = run_exam_task.delay(p)
+    return {"status": "QUEUED", "job_id": job.id}
+
+
+@router.get("/exam/jobs/{job_id}", response_model=Dict[str, Any])
+async def get_exam_job(job_id: str):
+    from uuid import UUID
+    from backend.tasks.celery_app import celery_app
+    from celery.result import AsyncResult
+    try:
+        UUID(job_id)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid exam job ID")
+    job = AsyncResult(job_id, app=celery_app)
+    if job.successful():
+        return {"status": "SUCCESS", "result": job.result}
+    if job.failed():
+        return {"status": "FAILURE", "error": "Exam generation failed. Check selected curriculum and resource availability."}
+    return {"status": job.state}
 
 
 @router.post("/pareto/evaluate", response_model=Dict[str, Any])
@@ -1036,54 +1056,9 @@ async def commit_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = De
 #   POST /api/v1/agent/substitute/webhook           → Twilio / manual callback
 # ---------------------------------------------------------------------------
 
-@router.post("/substitute/request-whatsapp", response_model=Dict[str, Any])
-async def request_substitute_via_whatsapp(
-    payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Initiates an interactive WhatsApp substitute request for a timetable entry.
-    Optionally picks the top-ranked eligible substitute automatically if
-    substitute_faculty_id is omitted. Stores a cascading fallback queue so that
-    automatic re-dispatch fires on rejection.
-    """
-    from app.services.substitute_dispatcher import SubstituteDispatcher
-
-    session_id = payload.get("session_id")
-    entry_id = payload.get("entry_id")
-    if not session_id or not entry_id:
-        raise HTTPException(status_code=400, detail="session_id and entry_id are required")
-
-    try:
-        result = await SubstituteDispatcher.request_substitute_via_whatsapp(
-            db=db,
-            session_id=int(session_id),
-            entry_id=int(entry_id),
-            substitute_faculty_id=int(payload["substitute_faculty_id"]) if payload.get("substitute_faculty_id") else None,
-            phone_number=str(payload.get("phone_number") or ""),
-            original_faculty_name=str(payload.get("original_faculty_name") or ""),
-            reason=str(payload.get("reason") or "Faculty medical / emergency leave"),
-        )
-        return result
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@router.get("/substitute/pending-requests", response_model=Dict[str, Any])
-async def list_pending_substitute_requests():
-    """
-    Returns all in-flight or historical substitute requests tracked in the
-    current process (in-memory store — survives only until process restart).
-    """
-    from app.services.substitute_dispatcher import SubstituteDispatcher
-
-    requests = SubstituteDispatcher.get_pending_requests()
-    pending = [r for r in requests if r.get("status") == "PENDING"]
-    return {
-        "total_requests": len(requests),
-        "total_pending": len(pending),
-        "requests": requests,
-    }
+# Compatibility names share the authoritative route handlers above.
+request_substitute_via_whatsapp = request_substitute_whatsapp
+list_pending_substitute_requests = get_pending_substitute_requests
 
 
 @router.get("/whatsapp/status", response_model=Dict[str, Any])
@@ -1276,3 +1251,147 @@ async def send_whatsapp_test_file(
 
 
 
+
+
+@router.post("/reports/export")
+async def export_studio_report(payload: Dict[str, Any]):
+    """Render reviewed result rows, including draft data that is not persisted."""
+    import re
+    from starlette.concurrency import run_in_threadpool
+    from fastapi.responses import StreamingResponse
+    from app.services.studio_report import render_report
+    title = str(payload.get("title") or "Timetable report")[:120]
+    headers, rows = payload.get("headers"), payload.get("rows")
+    format = str(payload.get("format", "xlsx"))
+    if not isinstance(headers, list) or not isinstance(rows, list) or any(not isinstance(row, list) for row in rows):
+        raise HTTPException(status_code=422, detail="Report headers and rows must be arrays")
+    if any(not isinstance(cell, (str, int, float)) for row in [headers, *rows] for cell in row):
+        raise HTTPException(status_code=422, detail="Report cells must be text or numbers")
+    try:
+        stream, mime = await run_in_threadpool(render_report, title, headers, rows, format)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    filename = re.sub(r"[^A-Za-z0-9_-]", "_", title)[:80] or "Timetable_report"
+    return StreamingResponse(stream, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{filename}.{format}"'})
+
+@router.get("/reports/operations")
+async def get_studio_operations_report(
+    kind: str,
+    version_id: int,
+    scope: Optional[str] = None,
+    compare_id: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.studio_operations import operational_report
+    try:
+        return {"rows": await operational_report(db, kind, version_id, scope, compare_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+@router.post("/exam/preflight")
+async def preflight_studio_exam(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    from app.services.exam_planner import exam_preflight, validate_options
+    from app.services.exam_scheduler_agent import ExamSchedulerAgent
+    from app.services.tool_registry import ToolRegistry
+    try:
+        validate_options(payload)
+        tasks, sections, mapped, _ = await ExamSchedulerAgent.prepare_papers(
+            db, payload.get("target_sections"), payload.get("exam_mode", "THEORY"),
+            payload.get("papers_per_section", 0), payload.get("selected_subjects"))
+        from app.services.exam_inputs import attach_exam_inputs
+        tasks, rooms = attach_exam_inputs(tasks, await ToolRegistry.get_rooms(db), payload.get("exam_inputs"))
+        result = exam_preflight(tasks, rooms, payload)
+        for paper in result["papers"]:
+            paper.pop("roster", None)
+        result["sections_without_papers"] = [s["name"] for s in sections if s["name"] not in mapped]
+        return result
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+from app.core.auth import require_roles as _studio_roles
+
+
+@router.get("/substitute/qualifications")
+async def get_studio_qualifications(db: AsyncSession = Depends(get_db)):
+    from app.services.studio_qualifications import read_qualifications
+    return {"records": await read_qualifications(db)}
+
+
+@router.put("/substitute/qualifications")
+async def put_studio_qualifications(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+    coordinator=Depends(_studio_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
+    from app.services.studio_qualifications import save_qualifications
+    try:
+        return {"records": await save_qualifications(db, payload.get("records"))}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+@router.post("/reports/package")
+async def export_studio_package(payload: Dict[str, Any]):
+    import csv
+    import re
+    from io import BytesIO, StringIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+    from fastapi.responses import StreamingResponse
+    from app.services.studio_report import safe_cell
+
+    sheets = payload.get("reports")
+    if not isinstance(sheets, list) or not 1 <= len(sheets) <= 8:
+        raise HTTPException(status_code=422, detail="Select 1 to 8 reports")
+    out = BytesIO()
+    with ZipFile(out, "w", ZIP_DEFLATED) as archive:
+        for i, report in enumerate(sheets, 1):
+            if not isinstance(report, dict):
+                raise HTTPException(status_code=422, detail="Invalid report")
+            headers, rows = report.get("headers"), report.get("rows")
+            if (not isinstance(headers, list) or not 1 <= len(headers) <= 20
+                    or not isinstance(rows, list) or len(rows) > 5000
+                    or any(not isinstance(row, list) or len(row) != len(headers) for row in rows)
+                    or any(not isinstance(cell, (str, int, float)) or len(str(cell)) > 4000
+                           for row in [headers, *rows] for cell in row)):
+                raise HTTPException(status_code=422, detail="A report exceeds the supported row, column or cell limits")
+            filename = re.sub(r"[^A-Za-z0-9_-]", "_", str(report.get("title") or "report")[:70])
+            csv_buffer = StringIO(newline="")
+            writer = csv.writer(csv_buffer)
+            writer.writerows([safe_cell(cell) for cell in row] for row in [headers, *rows])
+            archive.writestr(f"{i:02d}_{filename}.csv", csv_buffer.getvalue().encode("utf-8-sig"))
+    out.seek(0)
+    return StreamingResponse(out, media_type="application/zip",
+                             headers={"Content-Disposition": 'attachment; filename="VFSTR_reports.zip"'})
+
+@router.get("/reports/policy-audit")
+async def audit_studio_protected_periods(
+    version_id: int,
+    counselling: bool = True,
+    minors: bool = True,
+    self_learning: bool = True,
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.timetable import TimetableVersion
+    from app.services.timetable_service import TimetableService
+    if not await db.get(TimetableVersion, version_id):
+        raise HTTPException(status_code=404, detail="Timetable version not found")
+    snapshot = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+    findings = []
+    for entry in snapshot.get("entries", []):
+        section, day = entry["section"], entry["day"]
+        start = int(entry["period"])
+        span = int(entry.get("span_periods") or 1)
+        periods = set(range(start, start + span))
+        kind = str(entry.get("entry_type") or entry.get("type") or "").upper()
+        subject = str(entry.get("subject") or "").upper()
+        rules = []
+        if kind in {"P", "LAB", "PRACTICAL"} and ((min(periods) <= 5 < max(periods)) or (span == 3 and start not in (3, 6))):
+            rules.append("Lab continuity and lunch protection")
+        if counselling and day == "WED" and 5 in periods and "COUNSELL" not in kind + subject:
+            rules.append("Wednesday counselling period")
+        if minors and day in {"WED", "THU"} and periods & {7, 8} and not any(t in kind + subject for t in ("MINOR", "HONOR", "M_H")):
+            rules.append("Minors and honors period")
+        if self_learning and section.upper().startswith("IV ") and periods & {1, 2} and not any(t in kind + subject for t in ("SL_EL", "SELF-LEARNING", "SELF LEARNING", "EXPERIENTIAL")):
+            rules.append("Year 4 self-learning period")
+        findings.extend({"rule": rule, "section": section, "day": day, "period": start, "subject": entry.get("subject") or ""}
+                        for rule in rules)
+    return {"findings": findings}

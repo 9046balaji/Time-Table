@@ -80,7 +80,7 @@ class LearnedLNSRepairSolver:
         for e in frozen_entries:
             d = str(e.get("day", "")).upper()
             p = int(e.get("period", 1))
-            r = str(e.get("room") or e.get("roomCode") or "").upper()
+            r = ConstraintRules.canonical_room_code(str(e.get("room") or e.get("roomCode") or ""))
             sec = str(e.get("section") or e.get("sectionName") or "")
             fac = str(e.get("faculty") or e.get("facultyName") or "").strip()
 
@@ -112,7 +112,7 @@ class LearnedLNSRepairSolver:
             e_id = str(e.get("id") or f"active_{idx}").strip()
             orig_d = str(e.get("day", "MON")).upper()
             orig_p = int(e.get("period", 1))
-            orig_r = str(e.get("room") or e.get("roomCode") or "").upper()
+            orig_r = ConstraintRules.canonical_room_code(str(e.get("room") or e.get("roomCode") or ""))
             sec = str(e.get("section") or e.get("sectionName") or "")
             fac = str(e.get("faculty") or e.get("facultyName") or "").strip()
             sub_type = str(e.get("type") or e.get("subjectType") or "L").upper()
@@ -144,7 +144,7 @@ class LearnedLNSRepairSolver:
                         continue
 
                     for r in available_rooms:
-                        r_code = str(r.get("code") or r.get("id") or "").upper()
+                        r_code = ConstraintRules.canonical_room_code(str(r.get("code") or r.get("id") or ""))
                         r_type = str(r.get("room_type", "classroom")).lower()
 
                         # Room type match (HC-06)
@@ -177,8 +177,17 @@ class LearnedLNSRepairSolver:
 
                         displacement_penalties.append(var * disp_cost)
 
-            if candidate_vars:
-                model.add_exactly_one(candidate_vars)
+            if not candidate_vars:
+                runtime = round(time.time() - start_time, 3)
+                return {
+                    "status": "INFEASIBLE",
+                    "runtime_seconds": runtime,
+                    "moved_count": 0,
+                    "total_entries": len(all_entries),
+                    "entries": all_entries,
+                }
+
+            model.add_exactly_one(candidate_vars)
 
         # 4. Enforce exclusivity between active entries
         for r_vars in active_room_vars.values():
@@ -226,6 +235,15 @@ class LearnedLNSRepairSolver:
                         updated_e["room"] = r_code
                         updated_e["roomCode"] = r_code
                         repaired.append(updated_e)
+
+            if len(repaired) != len(all_entries):
+                return {
+                    "status": "INFEASIBLE",
+                    "runtime_seconds": runtime,
+                    "moved_count": 0,
+                    "total_entries": len(all_entries),
+                    "entries": all_entries,
+                }
 
             return {
                 "status": "OPTIMAL" if status == cp_model.OPTIMAL else "FEASIBLE",

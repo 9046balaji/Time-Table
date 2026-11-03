@@ -2259,3 +2259,11 @@ class ConstraintRules:
 
 
 
+
+
+class ExamRules:
+    """Exam-specific policy authorized in the 2026-11-03 curriculum/daily-limit ADR."""
+    MID_TERM_TYPES = frozenset({"MID_TERM_1", "MID_TERM_2"})
+    THEORY_ROOM_TYPES = frozenset({"classroom", "seminar_hall", "external"})
+    NON_ASSESSMENT_TYPES = frozenset({"COUNSELLING", "LIBRARY", "SL_EL", "MINORS", "M_H", "IIC", "CRT", "IDP"})
+    SEATING_FACTORS = (.5, .65, 1.0)

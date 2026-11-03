@@ -167,13 +167,19 @@ class ConflictChecker:
             # 0. Check Break / Lunch Conflicts (HC-07)
             # ---------------------------------------------------------
             if ConstraintRules.is_constraint_active("HC-07"):
-                slot_label = (
-                    self._get_attr(slot, "subject_type", "")
-                    or self._get_attr(slot, "type", "")
-                    or self._get_attr(slot, "slot_label", "")
-                    or ""
+                candidate_labels = [
+                    self._get_attr(slot, "slot_label", ""),
+                    self._get_attr(slot, "subject_type", ""),
+                    self._get_attr(slot, "type", ""),
+                    self._get_attr(slot, "subject_code", ""),
+                    self._get_attr(slot, "subject", ""),
+                ]
+                is_break = any(
+                    ConstraintRules.is_break_slot(period, str(lbl))
+                    for lbl in candidate_labels
+                    if lbl
                 )
-                if ConstraintRules.is_break_slot(period, slot_label):
+                if is_break:
                     report.break_clashes += 1
                     report.details.append(
                         ClashDetail(
@@ -193,7 +199,7 @@ class ConflictChecker:
             # Extended Rule Checking (HC-05, HC-06, HC-09, HC-10)
             # ---------------------------------------------------------
             if check_extended_rules:
-                room_code = ConstraintRules.normalize_string(self._get_attr(slot, "room", ""))
+                room_code = ConstraintRules.canonical_room_code(str(self._get_attr(slot, "room", "") or ""))
                 if ConstraintRules.is_constraint_active("HC-06"):
                     is_idp = subject_type == "IDP" or code_norm in ("22AM302", "22AM306") or "IDP" in code_norm or "INTERDISCIPLINARY" in code_norm
                     is_lab = ConstraintRules.is_lab_subject(subject_code, subject_type)
@@ -266,7 +272,7 @@ class ConflictChecker:
             # ---------------------------------------------------------
             # 1. Bucket Room Occupancy (HC-01)
             # ---------------------------------------------------------
-            room = ConstraintRules.normalize_string(self._get_attr(slot, "room", ""))
+            room = ConstraintRules.canonical_room_code(str(self._get_attr(slot, "room", "") or ""))
             is_minors = (
                 subject_type in ("MINORHONOR", "M_H", "MINORS", "HONORS", "MINORS/HONORS")
                 or "MINOR" in code_norm
