@@ -18,9 +18,12 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
-import { DrillScenarioId, RoomEntity, DisruptionScope, RelocationPolicy } from './types';
+import { EntitySelect } from '../StudioUI';
+import { downloadRows } from '../StudioResultsTable';
+import { DrillScenarioId, RoomEntity, DisruptionScope, RelocationPolicy, TimetableSlot } from './types';
 
 interface VenueIncidentPanelProps {
+  assignments?: TimetableSlot[];
   rooms: RoomEntity[];
   selectedClassroom: string;
   setSelectedClassroom: (val: string) => void;
@@ -37,6 +40,7 @@ interface VenueIncidentPanelProps {
 }
 
 export function VenueIncidentPanel({
+  assignments = [],
   rooms,
   selectedClassroom,
   setSelectedClassroom,
@@ -53,6 +57,10 @@ export function VenueIncidentPanel({
 
   // Table search & filters (Full screen data table)
   const [searchQuery, setSearchQuery] = useState('');
+  const [freeOnly,setFreeOnly] = useState(false);
+  const [availabilityDay,setAvailabilityDay] = useState('MON');
+  const [availabilityPeriod,setAvailabilityPeriod] = useState('3');
+  const [minimumCapacity,setMinimumCapacity] = useState(0);
   const [buildingFilter, setBuildingFilter] = useState<'ALL' | 'NB' | 'AF'>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'CLASSROOM' | 'LAB' | 'GPU'>('ALL');
   const [sortBy, setSortBy] = useState<'code' | 'capacity_desc' | 'capacity_asc'>('code');
@@ -68,6 +76,8 @@ export function VenueIncidentPanel({
       .filter((r) => {
         const type = (r.room_type || '').toLowerCase();
         const code = r.code.toUpperCase();
+        if ((r.capacity || 0) < minimumCapacity) return false;
+        if (freeOnly && assignments.some(e=>e.room.toUpperCase()===code && e.day===availabilityDay && Number(e.period)<=Number(availabilityPeriod) && Number(e.period)+Number((e as TimetableSlot & {span_periods?:number}).span_periods || 1)>Number(availabilityPeriod))) return false;
 
         if (buildingFilter === 'NB' && (code.includes('AFTF') || r.building === 'Applied Facilities')) return false;
         if (buildingFilter === 'AF' && !code.includes('AFTF') && r.building !== 'Applied Facilities') return false;
@@ -93,12 +103,13 @@ export function VenueIncidentPanel({
         if (sortBy === 'capacity_asc') return (a.capacity || 60) - (b.capacity || 60);
         return a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' });
       });
-  }, [rooms, buildingFilter, typeFilter, searchQuery, sortBy]);
+  }, [rooms, buildingFilter, typeFilter, searchQuery, sortBy, minimumCapacity, freeOnly, assignments, availabilityDay, availabilityPeriod]);
 
   const isSimulatingThis = (id: string) => activeScenarioId === id && loading;
 
   return (
-    <div className="space-y-4 font-sans text-xs w-full max-w-full">
+    <div className="studio-operations space-y-4 font-sans text-xs w-full max-w-full">
+      <div className="studio-panel studio-stack"><div className="studio-workspace-heading"><div><h3>Venue availability</h3><p className="studio-muted">Check the selected timetable version before choosing an incident or replacement venue.</p></div><button className="studio-button" onClick={()=>downloadRows('VFSTR_filtered_venues',filteredRooms,[{key:'code',label:'Room',value:r=>r.code},{key:'type',label:'Type',value:r=>r.room_type || ''},{key:'capacity',label:'Seats',value:r=>r.capacity || 0},{key:'building',label:'Building',value:r=>r.building || ''}])}>Export filtered venues CSV</button></div><div className="studio-toolbar"><EntitySelect label="Availability day" value={availabilityDay} onChange={setAvailabilityDay} options={['MON','TUE','WED','THU','FRI','SAT'].map(d=>({value:d,label:d}))}/><EntitySelect label="Availability period" value={availabilityPeriod} onChange={setAvailabilityPeriod} options={Array.from({length:8},(_,i)=>({value:String(i+1),label:`Period ${i+1}`}))}/><label className="studio-field">Minimum seats<input type="number" min="0" value={minimumCapacity} onChange={e=>setMinimumCapacity(Math.max(0,Number(e.target.value)))}/></label><label><input type="checkbox" checked={freeOnly} onChange={e=>setFreeOnly(e.target.checked)}/> Show unbooked rooms only</label></div><p className="studio-muted">{filteredRooms.length} matching venues</p></div>
       {/* ── TOP FULL-WIDTH OPERATIONS & DISRUPTION CONTROL BAR ── */}
       <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Left: Disruption Scope */}
@@ -114,8 +125,8 @@ export function VenueIncidentPanel({
           >
             {(
               [
-                { id: 'IMMEDIATE', label: '1 Period (Next 50m)' },
-                { id: 'TODAY', label: "Today's Remainder" },
+                { id: 'IMMEDIATE', label: 'Selected period' },
+                { id: 'TODAY', label: "Selected day remainder" },
                 { id: 'REST_OF_WEEK', label: 'Rest of Week' },
                 { id: 'FULL_WEEK', label: 'Full 6-Day Timetable' },
               ] as const
@@ -205,7 +216,7 @@ export function VenueIncidentPanel({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  {b === 'ALL' ? 'All (39)' : b === 'NB' ? 'New Block (24)' : 'Applied Fac (15)'}
+                  {b === 'ALL' ? `All (${rooms.length})` : b === 'NB' ? 'New Block' : 'Applied Facilities'}
                 </button>
               ))}
             </div>
@@ -255,8 +266,8 @@ export function VenueIncidentPanel({
                 <th className="py-2.5 px-3">Building &amp; Floor</th>
                 <th className="py-2.5 px-3">Type &amp; Hardware</th>
                 <th className="py-2.5 px-3">Capacity</th>
-                <th className="py-2.5 px-3">Status Today</th>
-                <th className="py-2.5 px-3">Booked Cohorts</th>
+                <th className="py-2.5 px-3">Scheduled periods</th>
+                <th className="py-2.5 px-3">Assigned classes</th>
                 <th className="py-2.5 px-3 text-right">Drill Actions</th>
               </tr>
             </thead>
@@ -328,19 +339,14 @@ export function VenueIncidentPanel({
                       <td className="py-2.5 px-3">
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Operational
+                          {assignments.filter(entry => entry.room === room.code).length} periods / week
                         </span>
                       </td>
 
                       {/* Booked Cohorts Today */}
                       <td className="py-2.5 px-3">
                         <div className="flex flex-wrap gap-1 max-w-xs">
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            II CS-A (P1)
-                          </span>
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            III AIML (P3-P5)
-                          </span>
+                          {assignments.filter(entry => entry.room === room.code).slice(0,3).map((entry,index) => <span key={index} className="text-xs">{entry.day} P{entry.period} · {entry.section}</span>)}
                         </div>
                       </td>
 
@@ -355,7 +361,7 @@ export function VenueIncidentPanel({
                                 setSelectedGpuLab(room.code);
                                 onTriggerScenario('gpu_lab_failure', room.code, [], {
                                   reason: 'Hardware GPU Thermal Throttling / Outage',
-                                  scope,
+                                  day:availabilityDay, period:Number(availabilityPeriod), scope,
                                   policy,
                                   broadcast: broadcastEdge,
                                 });
@@ -372,7 +378,7 @@ export function VenueIncidentPanel({
                                 setSelectedClassroom(room.code);
                                 onTriggerScenario('room_failure', room.code, [], {
                                   reason: 'AC & Ventilation Emergency Failure',
-                                  scope,
+                                  day:availabilityDay, period:Number(availabilityPeriod), scope,
                                   policy,
                                   broadcast: broadcastEdge,
                                 });
@@ -388,8 +394,8 @@ export function VenueIncidentPanel({
                             disabled={loading}
                             onClick={() => {
                               onTriggerScenario('capacity_surge', room.code, [], {
-                                student_count: 95,
-                                scope,
+                                new_student_count: surgeStudents,
+                                day:availabilityDay, period:Number(availabilityPeriod), scope,
                                 policy,
                               });
                             }}

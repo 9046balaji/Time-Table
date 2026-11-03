@@ -1,39 +1,27 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  Building2,
-  UserX,
-  Sunrise,
-  BarChart3,
-  Radio,
-  Zap,
-  CheckCircle2,
-  RotateCcw,
-  Sparkles,
-  Layers,
-  ArrowRight,
-  ShieldCheck,
-  AlertCircle,
-} from 'lucide-react';
+import { AdvancedDiagnostics, WorkspaceHeading } from '../StudioUI';
+import { DiffView } from '../DiffView';
+import { RelocatedSlotsTable } from './RelocatedSlotsTable';
 import { getApiBaseUrl } from '@/lib/api';
 import {
   DrillScenarioId,
-  DrillSubTab,
   TimetableSlot,
   DrillRepairMetrics,
   RoomEntity,
   FacultyEntity,
   SectionEntity,
+  AgentVoteRecord,
 } from './types';
 import { VenueIncidentPanel } from './VenueIncidentPanel';
 import { FacultyIncidentPanel } from './FacultyIncidentPanel';
 import { PedagogicalIncidentPanel } from './PedagogicalIncidentPanel';
-import { DrillResolutionHub } from './DrillResolutionHub';
 import { DrillTelemetryFeed } from './DrillTelemetryFeed';
 import { DecisionTraceEvent } from '../DecisionTrace';
 
 interface EmergencyDrillsContainerProps {
+  versionId?:number;
   onTriggerScenario: (
     scenarioType: string,
     targetCode?: string,
@@ -53,6 +41,7 @@ interface EmergencyDrillsContainerProps {
 
 export function EmergencyDrillsContainer({
   onTriggerScenario,
+  versionId,
   originalEntries,
   repairedEntries,
   repairMetrics,
@@ -63,8 +52,12 @@ export function EmergencyDrillsContainer({
   events = [],
   onNavigateToSubstituteTab,
 }: EmergencyDrillsContainerProps) {
-  // Active sub-section tab inside Emergency Drills
-  const [subTab, setSubTab] = useState<DrillSubTab | 'telemetry'>('venues');
+  const [validation, setValidation] = useState<{fingerprint: string; unanimous: boolean; votes: AgentVoteRecord[]} | null>(null);
+  const [repairView, setRepairView] = useState<'table' | 'comparison'>('table');
+  const [checking, setChecking] = useState(false);
+  const [validationError, setValidationError] = useState('');
+  // Active preset domain in Left Column: Venues, Faculty, or Policy
+  const [presetDomain, setPresetDomain] = useState<'venues' | 'faculty' | 'policy'>('venues');
 
   // Active scenario identifier for loading state
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
@@ -120,19 +113,12 @@ export function EmergencyDrillsContainer({
 
   // Format entities into rich schemas
   const roomEntities: RoomEntity[] = useMemo(() => {
-    if (rawRooms.length === 0) {
-      return [
-        { code: '215', capacity: 70, building: 'New Block', room_type: 'Classroom', floor: 2 },
-        { code: '601', capacity: 70, building: 'New Block', room_type: 'Classroom', floor: 6 },
-        { code: 'AFTF-12', capacity: 60, building: 'Applied Facilities', room_type: 'GPU Lab', is_gpu: true, floor: 1 },
-        { code: 'AFTF-13', capacity: 60, building: 'Applied Facilities', room_type: 'GPU Lab', is_gpu: true, floor: 1 },
-      ];
-    }
     return rawRooms
+      .filter(r=>r.is_available !== false && !String(r.room_type || '').includes('virtual'))
       .map((r) => {
         const code = String(r.code || r.room_code || '').trim();
-        const isGpu = code.includes('AFTF') || String(r.room_type || '').toLowerCase().includes('gpu');
-        const building = isGpu || code.includes('AFTF') ? 'Applied Facilities' : 'New Block';
+        const isGpu = Boolean(r.gpu_capable) || String(r.room_type || '').toLowerCase().includes('gpu');
+        const building = String(r.block || r.building_block || (code.includes('AFTF') ? 'Applied Facilities' : 'New Block'));
         const floor = code.startsWith('6') ? 6 : code.startsWith('2') ? 2 : code.startsWith('1') ? 1 : 3;
         return {
           code,
@@ -154,10 +140,12 @@ export function EmergencyDrillsContainer({
     return rawFaculty
       .map((f, i) => {
         const name = String(f.name || '').replace(/^[:\s\-\.]+/, '').trim();
-        const isDr = name.toLowerCase().includes('dr.');
-        const cadre = isDr ? (i % 3 === 0 ? 'Professor' : 'Associate Professor') : 'Assistant Professor';
-        const maxHours = cadre === 'Professor' ? 12 : cadre === 'Associate Professor' ? 14 : 16;
-        const assigned = Math.min(maxHours, 10 + (i % 5));
+        const cadre = String(f.designation || f.cadre || 'Faculty');
+        const maxHours = Number(f.max_hours_per_week || f.max_weekly_hours || f.max_hours || (cadre.toLowerCase().includes('assistant') ? 16 : cadre.toLowerCase().includes('associate') ? 14 : 12));
+        const assigned = new Set(originalEntries.filter(entry => {
+          const faculty = Array.isArray(entry.facultyNames) ? entry.facultyNames : Array.isArray(entry.faculty) ? entry.faculty : [entry.faculty || entry.facultyName || ''];
+          return faculty.includes(name);
+        }).map(entry=>`${entry.day}:${entry.period}`)).size;
         return {
           id: f.id || i,
           name,
@@ -169,16 +157,9 @@ export function EmergencyDrillsContainer({
         };
       })
       .filter((f) => f.name && f.name !== '--' && f.name !== 'None');
-  }, [rawFaculty]);
+  }, [rawFaculty, originalEntries]);
 
   const sectionEntities: SectionEntity[] = useMemo(() => {
-    if (rawSections.length === 0) {
-      return [
-        { name: 'II CS-A', year: 'II', student_count: 68, quota_hours: 36 },
-        { name: 'III AIML-A', year: 'III', student_count: 65, quota_hours: 45 },
-        { name: 'IV CS', year: 'IV', student_count: 62, quota_hours: 39 },
-      ];
-    }
     return rawSections
       .map((s, i) => {
         const name = String(s.name || '').trim();
@@ -188,14 +169,14 @@ export function EmergencyDrillsContainer({
           id: s.id || i,
           name,
           year,
-          student_count: s.capacity || 65,
+          student_count: s.strength || s.capacity || 0,
           quota_hours: quota,
         };
       })
       .filter((s) => s.name && s.name !== '--');
   }, [rawSections]);
 
-  // Handle Scenario trigger and automatically switch to results hub
+  // Handle Scenario trigger and update right view without disorienting left panel tabs
   const handleTrigger = async (
     scenarioType: DrillScenarioId,
     targetCode?: string,
@@ -205,151 +186,48 @@ export function EmergencyDrillsContainer({
     setActiveScenarioId(scenarioType);
     try {
       await onTriggerScenario(scenarioType, targetCode, affectedSections, extra);
-      setSubTab('results');
     } finally {
       setActiveScenarioId(null);
     }
   };
 
-  const hasActiveResults = repairedEntries && repairedEntries.length > 0;
+  const hasActiveResults = Boolean(repairedEntries && repairedEntries.length > 0);
 
-  return (
-    <div className="space-y-4 font-sans text-xs">
-      {/* ── Top-Level Sandbox Status Bar (Command Center Environment) ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-gradient-to-r from-indigo-50/80 via-white to-purple-50/80 dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border border-indigo-200/70 dark:border-slate-800 shadow-2xs">
-        <div className="flex items-center gap-2.5">
-          <div className="p-1.5 rounded-xl bg-indigo-600 text-white shadow-2xs">
-            <Radio className="w-3.5 h-3.5 animate-pulse" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-slate-900 dark:text-white text-xs">
-                Incident Drill Sandbox Active
-              </span>
-              <span className="text-[9.5px] font-mono font-bold px-2 py-0.2 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                Non-Destructive Simulation
-              </span>
-            </div>
-            <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-              Disruptions execute in memory. Live schedule remains locked until explicit 7-Agent multisig commitment.
-            </p>
-          </div>
-        </div>
+  const repairFingerprint = JSON.stringify(repairedEntries);
+  const repairValidated = validation?.fingerprint === repairFingerprint && validation.unanimous;
+  async function checkRepair() {
+    setChecking(true); setValidation(null); setValidationError('');
+    try {
+      const key = (slot: TimetableSlot) => String(slot.id || `${slot.section}|${slot.day}|${slot.period}`);
+      const candidate = new Map(originalEntries.map(slot => [key(slot), slot]));
+      repairedEntries.forEach(slot => candidate.set(key(slot), slot));
+      const response = await fetch(`${getApiBaseUrl()}/api/v1/agent/multi-agent/audit`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:Array.from(candidate.values())})});
+      if (!response.ok) throw new Error('Could not validate the proposed repair. Retry before applying.');
+      const result: {unanimous: boolean; votes: AgentVoteRecord[]} = await response.json();
+      setValidation({fingerprint:repairFingerprint, ...result});
+      if (!result.unanimous) setValidationError('The proposed repair has unresolved agent findings. Live application remains blocked.');
+    } catch(error) {setValidationError(error instanceof Error ? error.message : 'Validation failed.');} finally {setChecking(false);}
+  }
 
-        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-          <span className="text-[10px] font-mono text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-            {roomEntities.length} Venues • {facultyEntities.length} Faculty • {sectionEntities.length} Cohorts
-          </span>
-        </div>
-      </div>
-
-      {/* ── Apple HIG Segmented Control Sub-Navigation ── */}
-      <nav
-        role="tablist"
-        aria-label="Emergency drill sub-sections"
-        className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 p-1.5 bg-slate-200/60 dark:bg-slate-800/60 backdrop-blur-md rounded-2xl border border-slate-300/40 dark:border-slate-700/50 shadow-2xs"
-      >
-        <div className="flex flex-wrap items-center gap-1">
-          {[
-            { id: 'venues', label: '1. Venues & Infrastructure', Icon: Building2, color: 'text-rose-600 dark:text-rose-400' },
-            { id: 'faculty', label: '2. Faculty Leave', Icon: UserX, color: 'text-amber-600 dark:text-amber-400' },
-            { id: 'policy', label: '3. Diurnal & Policy', Icon: Sunrise, color: 'text-emerald-600 dark:text-emerald-400' },
-            { id: 'results', label: '4. Resolution Hub', Icon: BarChart3, color: 'text-indigo-600 dark:text-indigo-400' },
-            { id: 'telemetry', label: '5. Live Telemetry', Icon: Radio, color: 'text-purple-600 dark:text-purple-400' },
-          ].map(({ id, label, Icon, color }) => {
-            const isSelected = subTab === id;
-            return (
-              <button
-                key={id}
-                id={`drill-tab-${id}`}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                aria-controls={`drill-panel-${id}`}
-                tabIndex={isSelected ? 0 : -1}
-                onClick={() => setSubTab(id as any)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer relative ${
-                  isSelected
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold ring-1 ring-slate-900/5 dark:ring-white/10'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-slate-700/40'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${isSelected ? color : 'text-slate-500'}`} />
-                <span>{label}</span>
-                {id === 'results' && hasActiveResults && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-0.5" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {hasActiveResults && (
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-emerald-50/90 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300 shadow-2xs">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>Repair Ready ({repairedEntries.length} Slots Relocated)</span>
-          </div>
-        )}
-      </nav>
-
-      {/* ── SUB-PANEL CONTAINER ── */}
-      <div id={`drill-panel-${subTab}`} role="tabpanel" aria-labelledby={`drill-tab-${subTab}`}>
-        {/* SUB-PANEL 1: Venues & Computing Infrastructure */}
-        {subTab === 'venues' && (
-          <VenueIncidentPanel
-            rooms={roomEntities}
-            selectedClassroom={selectedClassroom}
-            setSelectedClassroom={setSelectedClassroom}
-            selectedGpuLab={selectedGpuLab}
-            setSelectedGpuLab={setSelectedGpuLab}
-            onTriggerScenario={handleTrigger}
-            loading={loading}
-            activeScenarioId={activeScenarioId}
-          />
-        )}
-
-        {/* SUB-PANEL 2: Faculty Leave & Staff Contingency */}
-        {subTab === 'faculty' && (
-          <FacultyIncidentPanel
-            facultyList={facultyEntities}
-            selectedFacultyName={selectedFacultyName}
-            setSelectedFacultyName={setSelectedFacultyName}
-            onTriggerScenario={handleTrigger}
-            loading={loading}
-            activeScenarioId={activeScenarioId}
-            onNavigateToSubstituteTab={onNavigateToSubstituteTab}
-          />
-        )}
-
-        {/* SUB-PANEL 3: Pedagogical & Diurnal Policy Drills */}
-        {subTab === 'policy' && (
-          <PedagogicalIncidentPanel
-            sections={sectionEntities}
-            selectedCohort={selectedCohort}
-            setSelectedCohort={setSelectedCohort}
-            onTriggerScenario={handleTrigger}
-            loading={loading}
-            activeScenarioId={activeScenarioId}
-          />
-        )}
-
-        {/* SUB-PANEL 4: Results & Resolution Hub */}
-        {subTab === 'results' && (
-          <DrillResolutionHub
-            originalEntries={originalEntries}
-            repairedEntries={repairedEntries}
-            repairMetrics={repairMetrics}
-            onApproveRepair={onApproveRepair}
-            onRollback={onRollback}
-            loading={loading}
-          />
-        )}
-
-        {/* SUB-PANEL 5: Live Telemetry Stream & Engine Logs */}
-        {subTab === 'telemetry' && (
-          <DrillTelemetryFeed events={events} session={session} />
-        )}
-      </div>
-    </div>
-  );
+  return <div className="studio-stack">
+    <section className="studio-panel studio-stack">
+      <WorkspaceHeading title="Manage disruptions" description="Choose a room, faculty member or policy scenario, then preview its repair." />
+      <div className="studio-toolbar"><div className="studio-segments" aria-label="Incident category">
+        {([{id:'venues',label:'Rooms & equipment'},{id:'faculty',label:'Faculty absence'},{id:'policy',label:'Academic policies'}] as const).map(category => <button type="button" key={category.id} aria-pressed={presetDomain === category.id} onClick={() => setPresetDomain(category.id)}>{category.label}</button>)}
+      </div><span className="studio-toolbar-spacer" /><span className="studio-badge">Simulation · Apply requires approval</span></div>
+      {presetDomain === 'venues' && <VenueIncidentPanel rooms={roomEntities} selectedClassroom={selectedClassroom} setSelectedClassroom={setSelectedClassroom} selectedGpuLab={selectedGpuLab} setSelectedGpuLab={setSelectedGpuLab} onTriggerScenario={handleTrigger} loading={loading} activeScenarioId={activeScenarioId} assignments={originalEntries} />}
+      {presetDomain === 'faculty' && <FacultyIncidentPanel facultyList={facultyEntities} selectedFacultyName={selectedFacultyName} setSelectedFacultyName={setSelectedFacultyName} onTriggerScenario={handleTrigger} loading={loading} activeScenarioId={activeScenarioId} onNavigateToSubstituteTab={onNavigateToSubstituteTab} assignments={originalEntries} />}
+      {presetDomain === 'policy' && <PedagogicalIncidentPanel versionId={versionId} sections={sectionEntities} selectedCohort={selectedCohort} setSelectedCohort={setSelectedCohort} onTriggerScenario={handleTrigger} loading={loading} activeScenarioId={activeScenarioId} />}
+    </section>
+    {loading && <div className="studio-panel" role="status">Preparing the repair preview. Your live timetable has not been changed.</div>}
+    {hasActiveResults && !loading && <section className="studio-panel studio-stack">
+      <WorkspaceHeading title="Repair preview" description="Review affected classes and compare the proposed assignments before applying." />
+      <div className="studio-segments" aria-label="Repair display"><button aria-pressed={repairView === 'table'} onClick={()=>setRepairView('table')}>Relocation table</button><button aria-pressed={repairView === 'comparison'} onClick={()=>setRepairView('comparison')}>Before / after comparison</button></div>
+      {repairView === 'table' ? <RelocatedSlotsTable originalEntries={originalEntries} repairedEntries={repairedEntries} /> : <DiffView originalEntries={originalEntries} repairedEntries={repairedEntries} stabilityScore={repairMetrics?.stability_score} movedCount={repairMetrics?.moved_count} displacedSections={repairMetrics?.displaced_sections} />}
+      {validationError && <div className="studio-error" role="alert">{validationError}</div>}
+      <div className="studio-toolbar"><button className="studio-button" disabled={checking} onClick={onRollback}>Discard repair</button><span className="studio-toolbar-spacer" /><button className="studio-button" disabled={checking} onClick={checkRepair}>{checking ? 'Validating…' : 'Validate repair'}</button><button className="studio-button studio-button-primary" disabled={checking || !repairValidated} onClick={() => {if (window.confirm('Apply this validated repair to the live timetable?')) onApproveRepair?.();}}>Approve & apply</button></div>
+      {validation && <AdvancedDiagnostics title="Repair validation details"><div className="studio-stack">{validation.votes.map(vote=><article key={vote.agent}><strong>{vote.label || vote.agent} · {vote.vote}</strong><p>{vote.rationale}</p></article>)}</div></AdvancedDiagnostics>}
+    </section>}
+    <AdvancedDiagnostics title="Solver trace & diagnostics"><DrillTelemetryFeed events={events} session={session} /></AdvancedDiagnostics>
+  </div>;
 }

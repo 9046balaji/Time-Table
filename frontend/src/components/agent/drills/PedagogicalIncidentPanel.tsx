@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { getApiBaseUrl } from '@/lib/api';
+import { StudioResultsTable, downloadRows } from '../StudioResultsTable';
 import {
   Sunrise,
   ShieldCheck,
@@ -19,6 +21,7 @@ import { DrillScenarioId, SectionEntity } from './types';
 
 interface PedagogicalIncidentPanelProps {
   sections: SectionEntity[];
+  versionId?:number;
   selectedCohort: string;
   setSelectedCohort: (val: string) => void;
   onTriggerScenario: (
@@ -33,6 +36,7 @@ interface PedagogicalIncidentPanelProps {
 
 export function PedagogicalIncidentPanel({
   sections,
+  versionId,
   selectedCohort,
   setSelectedCohort,
   onTriggerScenario,
@@ -48,6 +52,22 @@ export function PedagogicalIncidentPanel({
   const [lockWednesdayCounselling, setLockWednesdayCounselling] = useState(true);
   const [lockMinorsHonors, setLockMinorsHonors] = useState(true);
   const [lockFourthYearSL, setLockFourthYearSL] = useState(true);
+
+  const [audit,setAudit]=useState<{rule:string;section:string;day:string;period:number;subject:string}[]|null>(null);
+  const [auditError,setAuditError]=useState('');
+  const [auditing,setAuditing]=useState(false);
+  async function checkPolicies(){
+    if(!versionId)return;
+    setAuditing(true);setAudit(null);setAuditError('');
+    try {
+      const query=new URLSearchParams({version_id:String(versionId),counselling:String(lockWednesdayCounselling),minors:String(lockMinorsHonors),self_learning:String(lockFourthYearSL)});
+      const response=await fetch(getApiBaseUrl()+'/api/v1/agent/reports/policy-audit?'+query);
+      if(!response.ok)throw new Error('Could not audit the selected timetable.');
+      const data=await response.json();
+      setAudit(data.findings);
+    }catch(e){setAuditError(e instanceof Error?e.message:'Policy audit failed.');}
+    finally{setAuditing(false);}
+  }
 
   // Filter & sort all 44 sections
   const filteredSections = useMemo(() => {
@@ -74,12 +94,13 @@ export function PedagogicalIncidentPanel({
   const isSimulatingThis = (id: string) => activeScenarioId === id && loading;
 
   return (
-    <div className="space-y-4 font-sans text-xs w-full max-w-full">
+    <div className="studio-operations space-y-4 font-sans text-xs w-full max-w-full">
+      <div className="studio-workspace-heading"><p className="studio-muted">{filteredSections.length} matching sections</p><button className="studio-button" onClick={()=>downloadRows('VFSTR_section_policy_report',filteredSections,[{key:'name',label:'Section',value:r=>r.name},{key:'year',label:'Year',value:r=>r.year || ''},{key:'students',label:'Students',value:r=>r.student_count || 0},{key:'quota',label:'Weekly quota',value:r=>r.quota_hours || 0}])}>Export section policy report CSV</button></div>
       {/* ── TOP STATUTORY INVARIANT LOCKS & POLICY CONTROLS ── */}
       <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" /> Statutory Invariants:
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" /> Include in audit:
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-bold cursor-pointer">
@@ -116,14 +137,19 @@ export function PedagogicalIncidentPanel({
 
         <button
           type="button"
-          disabled={loading}
-          onClick={() => onTriggerScenario('constraint_adjustment')}
+          disabled={loading||auditing||!versionId}
+          onClick={()=>void checkPolicies()}
           className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold text-xs shadow-xs cursor-pointer transition-all disabled:opacity-50 flex items-center gap-1 self-start lg:self-auto"
         >
-          <Play className="w-3 h-3" /> Run University-Wide Lunch Guard Audit (HC-08)
+          <Play className="w-3 h-3" /> Audit protected periods
         </button>
       </div>
 
+      {auditError&&<p role="alert" className="studio-error">{auditError}</p>}
+      {audit&&<StudioResultsTable title="Protected period audit" rows={audit} filename="VFSTR_protected_periods" emptyMessage="No findings for the selected checks." columns={[
+        {key:'rule',label:'Rule',value:r=>r.rule},{key:'section',label:'Section',value:r=>r.section},
+        {key:'day',label:'Day',value:r=>r.day},{key:'period',label:'Period',value:r=>r.period},{key:'subject',label:'Subject',value:r=>r.subject}
+      ]}/>}
       {/* ── FULL-PAGE SECTION CURRICULUM COMMAND TABLE (All 44 Sections) ── */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden">
         {/* Table Search & Filter Toolbar */}

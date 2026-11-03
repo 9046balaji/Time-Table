@@ -113,7 +113,8 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
     <div className="px-3 sm:px-4 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-300 dark:border-slate-700 flex flex-col gap-1.5 text-xs">
       
       {/* 1. TIER 1: Scope Selectors (Left) & Search + Sort + Global Actions (Right) */}
-      {hasDropdowns && (
+      {(
+
         <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 pb-1 border-b border-slate-200/90 dark:border-slate-800">
           {/* Left: Scope Selectors */}
           <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">

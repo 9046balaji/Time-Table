@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { downloadRows } from '../StudioResultsTable';
 import {
   UserX,
   Users,
@@ -21,9 +22,11 @@ import {
   FacultyEntity,
   DisruptionScope,
   SubstitutionStrategy,
+  TimetableSlot,
 } from './types';
 
 interface FacultyIncidentPanelProps {
+  assignments?: TimetableSlot[];
   facultyList: FacultyEntity[];
   selectedFacultyName: string;
   setSelectedFacultyName: (val: string) => void;
@@ -39,6 +42,7 @@ interface FacultyIncidentPanelProps {
 }
 
 export function FacultyIncidentPanel({
+  assignments = [],
   facultyList,
   selectedFacultyName,
   setSelectedFacultyName,
@@ -83,8 +87,8 @@ export function FacultyIncidentPanel({
         return true;
       })
       .sort((a, b) => {
-        if (sortBy === 'headroom_desc') return (b.headroom || 4) - (a.headroom || 4);
-        if (sortBy === 'workload_desc') return (b.weekly_hours || 12) - (a.weekly_hours || 12);
+        if (sortBy === 'headroom_desc') return (b.headroom ?? 0) - (a.headroom ?? 0);
+        if (sortBy === 'workload_desc') return (b.weekly_hours ?? 0) - (a.weekly_hours ?? 0);
         return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
       });
   }, [facultyList, cadreFilter, searchQuery, sortBy]);
@@ -92,7 +96,8 @@ export function FacultyIncidentPanel({
   const isSimulatingThis = (id: string) => activeScenarioId === id && loading;
 
   return (
-    <div className="space-y-4 font-sans text-xs w-full max-w-full">
+    <div className="studio-operations space-y-4 font-sans text-xs w-full max-w-full">
+      <div className="studio-workspace-heading"><p className="studio-muted">{filteredFaculty.length} matching faculty</p><button className="studio-button" onClick={()=>downloadRows('VFSTR_filtered_faculty',filteredFaculty,[{key:'name',label:'Name',value:r=>r.name},{key:'cadre',label:'Cadre',value:r=>r.cadre || ''},{key:'hours',label:'Weekly hours',value:r=>r.weekly_hours || 0},{key:'headroom',label:'Hours available',value:r=>r.headroom || 0}])}>Export filtered faculty CSV</button></div>
       {/* ── TOP FULL-WIDTH OPERATIONS & LEAVE DISPATCH TOOLBAR ── */}
       <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Left: Absence Scope */}
@@ -145,8 +150,8 @@ export function FacultyIncidentPanel({
               className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-3 py-1.5 outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer shadow-2xs"
             >
               <option value="AUTO_SUBSTITUTE">Autonomous Substitute (AICTE Workload Fit)</option>
-              <option value="AMALGAMATE">Cohort Amalgamation (Merge Parallel Classes)</option>
-              <option value="RESCHEDULE">Temporal Reschedule (Quiet Hour Placement)</option>
+              <option value="AMALGAMATE" disabled>Cohort Amalgamation (Merge Parallel Classes)</option>
+              <option value="RESCHEDULE" disabled>Temporal Reschedule (Quiet Hour Placement)</option>
             </select>
           </div>
 
@@ -157,7 +162,7 @@ export function FacultyIncidentPanel({
               onChange={(e) => setSendWhatsAppAlert(e.target.checked)}
               className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
             />
-            <span>WhatsApp Dispatch Alert</span>
+            <span>Record notification preference (preview only)</span>
           </label>
 
           {onNavigateToSubstituteTab && (
@@ -234,7 +239,7 @@ export function FacultyIncidentPanel({
                 <th className="py-2.5 px-3">Academic Cadre</th>
                 <th className="py-2.5 px-3">Department</th>
                 <th className="py-2.5 px-3">AICTE Workload &amp; Headroom</th>
-                <th className="py-2.5 px-3">Today&apos;s Schedule</th>
+                <th className="py-2.5 px-3">Assigned classes</th>
                 <th className="py-2.5 px-3 text-right">Emergency Leave Action</th>
               </tr>
             </thead>
@@ -248,7 +253,7 @@ export function FacultyIncidentPanel({
               ) : (
                 filteredFaculty.map((fac) => {
                   const maxHours = fac.max_hours || 14;
-                  const assigned = fac.weekly_hours || 12;
+                  const assigned = fac.weekly_hours ?? 0;
                   const headroom = Math.max(0, maxHours - assigned);
                   const pct = Math.min(100, Math.round((assigned / maxHours) * 100));
 
@@ -298,12 +303,7 @@ export function FacultyIncidentPanel({
                             </span>
                           </div>
                           <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                pct >= 90 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
+                            <progress aria-label={`${fac.name} workload`} value={assigned} max={maxHours} className="w-full h-1.5" />
                           </div>
                         </div>
                       </td>
@@ -311,12 +311,7 @@ export function FacultyIncidentPanel({
                       {/* Schedule Today */}
                       <td className="py-2.5 px-3">
                         <div className="flex flex-wrap gap-1 max-w-xs">
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            P1: II CS-A
-                          </span>
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            P4: III AIML
-                          </span>
+                          {assignments.filter(entry => (Array.isArray(entry.facultyNames) ? entry.facultyNames : Array.isArray(entry.faculty) ? entry.faculty : [entry.faculty || entry.facultyName]).includes(fac.name)).slice(0,3).map((entry,index)=><span key={index} className="text-xs">{entry.day} P{entry.period} · {entry.section}</span>)}
                         </div>
                       </td>
 
@@ -336,7 +331,7 @@ export function FacultyIncidentPanel({
                           }}
                           className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white font-bold text-[10.5px] shadow-xs cursor-pointer transition-all disabled:opacity-50 flex items-center gap-1 ml-auto"
                         >
-                          <Play className="w-3 h-3" /> Declare Leave &amp; Reallocate
+                          <Play className="w-3 h-3" /> Preview qualified cover
                         </button>
                       </td>
                     </tr>

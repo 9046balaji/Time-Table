@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import { AdvancedDiagnostics, EntitySelect } from './StudioUI';
+import { TimetableExport, TimetableReportPackage, TimetableResults } from './TimetableResults';
 import {
   Users,
   Building2,
@@ -13,36 +15,29 @@ import {
   AlertTriangle,
   Play,
   RotateCw,
-  Send,
   Sparkles,
   ArrowRight,
   Sliders,
-  Cpu,
-  Coffee,
-  Check,
   HeartHandshake,
   Server,
   Layers,
-  Calendar,
   Grid,
   Search,
-  Filter,
-  Eye,
-  Info,
-  UserCheck,
-  Compass,
-  Radio,
-  Download,
+  Check,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Info,
+  Zap,
+  Filter,
+  CheckCircle
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
 import { SlotEditorModal } from '@/components/timetable/SlotEditorModal';
+import type { TimetableSlot } from './drills/types';
 import { Faculty, Room, Subject } from '@/lib/types';
 
-
-type AgentVoteInfo = {
+export type AgentVoteInfo = {
   agent: string;
   vote: 'APPROVE' | 'REJECT';
   violations: number;
@@ -60,29 +55,28 @@ type DialogueEvent = {
   payload?: Record<string, any>;
 };
 
-const PERIOD_TIMES: Record<number, string> = {
-  1: '08:15 – 09:05',
-  2: '09:05 – 09:55',
-  3: '10:10 – 11:00',
-  4: '11:00 – 11:50',
-  5: '11:50 – 12:40',
-  6: '13:40 – 14:30',
-  7: '14:30 – 15:20',
-  8: '15:20 – 16:05',
-};
-
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-
 export function MultiAgentSynthesisWorkspace({
   versionId,
   initialDirective,
   onSynthesisComplete,
+  onVersionChange,
+  initialEntries,
 }: {
   versionId?: number;
   initialDirective?: string;
+  initialEntries?: TimetableSlot[];
+  onVersionChange?: (versionId: number) => void;
   onSynthesisComplete?: (entries: any[]) => void;
 }) {
+  const [validatedDraft, setValidatedDraft] = useState<{fingerprint: string; votes: AgentVoteInfo[]; unanimous: boolean} | null>(null);
+  const [presentation, setPresentation] = useState<'grid'|'list'>('grid');
+  const [viewMode, setViewMode] = useState<'Class' | 'Faculty' | 'Room'>('Class');
+  const [entity, setEntity] = useState('');
+  const [isDraft, setIsDraft] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [scope, setScope] = useState<string>('ALL');
   const [availableSections, setAvailableSections] = useState<{
@@ -93,7 +87,9 @@ export function MultiAgentSynthesisWorkspace({
   const [sectionSearch, setSectionSearch] = useState<string>('');
   const [userDirective, setUserDirective] = useState<string>(initialDirective || '');
   const [activePreviewSection, setActivePreviewSection] = useState<string>('');
-  const [showAgentRules, setShowAgentRules] = useState<boolean>(false);
+  const [showValidationDetails, setShowValidationDetails] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [showLogFeed, setShowLogFeed] = useState<boolean>(false);
 
   useEffect(() => {
     if (initialDirective) {
@@ -107,7 +103,6 @@ export function MultiAgentSynthesisWorkspace({
   const [roomList, setRoomList] = useState<Room[]>([]);
   const [subjectList, setSubjectList] = useState<Subject[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
 
   const [auditData, setAuditData] = useState<{
     status: string;
@@ -135,6 +130,8 @@ export function MultiAgentSynthesisWorkspace({
   const [error, setError] = useState<string | null>(null);
 
   const apiBase = getApiBaseUrl();
+
+  useEffect(() => { if (versionId) setActiveVersionId(versionId); }, [versionId]);
 
   // Load available versions on mount
   useEffect(() => {
@@ -174,7 +171,6 @@ export function MultiAgentSynthesisWorkspace({
     }).catch(() => setSubjectList([]));
   }, []);
 
-
   // Load available sections when activeVersionId changes
   useEffect(() => {
     async function loadSections() {
@@ -184,41 +180,51 @@ export function MultiAgentSynthesisWorkspace({
           const data = await res.json();
           setAvailableSections(data);
           if (data.all_sections?.length > 0) {
-            setActivePreviewSection(data.all_sections[0]);
+            setActivePreviewSection((prev) => prev && data.all_sections.includes(prev) ? prev : data.all_sections[0]);
           }
         }
       } catch {}
     }
-    loadSections();
-  }, [activeVersionId, apiBase]);
-
-  // Load baseline preview entries when activeVersionId changes
-  useEffect(() => {
-    async function loadBaseline() {
-      try {
-        const res = await fetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`);
-        if (res.ok) {
-          const data = await res.json();
-          setPreviewEntries(data.entries || []);
-        }
-      } catch {}
+    if (activeVersionId) {
+      loadSections();
     }
-    loadBaseline();
   }, [activeVersionId, apiBase]);
 
-  const runAudit = async () => {
-    setLoading(true);
+  // Keep baseline requests independent of draft validation, and ignore stale version responses.
+  useEffect(() => {
+    if (!activeVersionId) return;
+    const controller = new AbortController();
+    setAuditLoading(true); setAuditData(null); setValidatedDraft(null); setSynthesisResult(null);
+    setIsDraft(false); setDirty(false); setReviewed(false); setPreviewEntries([]);
+    Promise.all([
+      fetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, {signal:controller.signal}),
+      fetch(`${apiBase}/api/v1/agent/multi-agent/audit?version_id=${activeVersionId}`, {signal:controller.signal}),
+    ]).then(async ([timetable, audit]) => {
+      if (!timetable.ok || !audit.ok) throw new Error('Could not load this timetable and its validation. Select a version or retry.');
+      const [data, report] = await Promise.all([timetable.json(), audit.json()]);
+      if (!controller.signal.aborted) {setPreviewEntries(initialEntries?.length ? initialEntries : data.entries || []);setIsDraft(Boolean(initialEntries?.length));setAuditData(report);}
+    }).catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load timetable.');}).finally(() => {if (!controller.signal.aborted) setAuditLoading(false);});
+    return () => controller.abort();
+  }, [activeVersionId, apiBase, initialEntries]);
+
+  const runAudit = async (verId?: number) => {
+    const targetVer = verId || activeVersionId;
+    if (!targetVer) return;
+    setAuditLoading(true);
+    setShowValidationDetails(true);
     setError(null);
     try {
       const scopeParam = scope ? `&scope=${encodeURIComponent(scope)}` : '';
-      const res = await fetch(`${apiBase}/api/v1/agent/multi-agent/audit?version_id=${activeVersionId}${scopeParam}`);
+      const fingerprint = JSON.stringify(previewEntries);
+      const res = await fetch(`${apiBase}/api/v1/agent/multi-agent/audit?version_id=${targetVer}${scopeParam}`, isDraft ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:previewEntries})} : undefined);
       if (!res.ok) throw new Error('Multi-Agent audit failed');
       const data = await res.json();
-      setAuditData(data);
+      if (isDraft) { setValidatedDraft({fingerprint, votes:data.votes, unanimous:data.unanimous}); setReviewed(false); }
+      else setAuditData(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Audit error');
     } finally {
-      setLoading(false);
+      setAuditLoading(false);
     }
   };
 
@@ -242,12 +248,15 @@ export function MultiAgentSynthesisWorkspace({
       if (!res.ok) throw new Error('Collaborative multi-agent synthesis failed');
       const data = await res.json();
       setSynthesisResult(data);
+      setIsDraft(true); setDirty(false); setReviewed(false);
       if (data.entries && data.entries.length > 0) {
         setPreviewEntries(data.entries);
         if (onSynthesisComplete) {
           onSynthesisComplete(data.entries);
         }
       }
+      setToastMessage('Schedule synthesis completed across all 7 agents!');
+      setTimeout(() => setToastMessage(null), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Synthesis error');
     } finally {
@@ -256,7 +265,7 @@ export function MultiAgentSynthesisWorkspace({
   };
 
   const publishTimetable = async () => {
-    if (!previewEntries.length) return;
+    if (!previewEntries.length || !isDraft || !reviewed || !draftIsValid) return;
     setPublishing(true);
     setError(null);
     try {
@@ -274,6 +283,10 @@ export function MultiAgentSynthesisWorkspace({
         text: `Successfully published as Master Version #${data.version_id} (${data.version_label || 'V-AUTO'})!`,
         versionId: data.version_id,
       });
+      setIsDraft(false); setReviewed(false);
+      setActiveVersionId(data.version_id);
+      onVersionChange?.(data.version_id);
+      runAudit(data.version_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Publish error');
     } finally {
@@ -281,29 +294,25 @@ export function MultiAgentSynthesisWorkspace({
     }
   };
 
-  // Keep activeVersionId synchronized if parent updates versionId
-  useEffect(() => {
-    if (versionId && versionId !== activeVersionId) {
-      setActiveVersionId(versionId);
-    }
-  }, [versionId, activeVersionId]);
-
   function str(val: any): string {
     return val ? String(val).trim() : '';
   }
 
   // Filter and map preview entries for the active section grid
   const mappedEntries = useMemo((): SlotEntry[] => {
-    if (!activePreviewSection) return [];
+
     const validTypes = new Set(['L', 'P', 'T', 'LIBRARY', 'IDP', 'MINORS_HONORS', 'SL_EL', 'OE', 'CRT', 'QALR', 'BREAK', 'LUNCH', 'COUNSELLING']);
     return previewEntries
       .filter((e) => {
         const sec = str(e.section || e.sectionName).toUpperCase();
-        return sec === activePreviewSection.toUpperCase();
+        if (viewMode === 'Class') return sec === activePreviewSection.toUpperCase();
+        if (viewMode === 'Room') return str(e.room || e.roomCode) === entity;
+        const names = Array.isArray(e.facultyNames) ? e.facultyNames : Array.isArray(e.faculty) ? e.faculty : [e.faculty || e.facultyName];
+        return names.some((name: unknown) => str(name) === entity);
       })
       .map((e, idx) => {
-        const subj = str(e.subject || e.subjectCode);
-        const rawType = str(e.type || e.subjectType || (subj.includes('(P)') ? 'P' : 'L')).toUpperCase();
+        const subj = str(e.subjectCode || e.subject_code || e.subject);
+        const rawType = str(e.entry_type || e.type || e.subjectType || (subj.includes('(P)') ? 'P' : 'L')).toUpperCase();
         const stype = validTypes.has(rawType) ? rawType : 'L';
         const d = str(e.day).toUpperCase();
         const validDays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
@@ -313,17 +322,18 @@ export function MultiAgentSynthesisWorkspace({
           day: safeDay,
           period: Number(e.period || 1),
           subjectCode: subj,
+          subjectName: str(e.subjectName || e.subject_name || e.subject),
           roomCode: str(e.room || e.roomCode),
           facultyName: str(e.faculty || e.facultyName),
-          facultyNames: Array.isArray(e.facultyNames) ? e.facultyNames : (e.faculty ? [e.faculty] : []),
+          facultyNames: Array.isArray(e.facultyNames) ? e.facultyNames : Array.isArray(e.faculty) ? e.faculty : (e.faculty ? [str(e.faculty)] : []),
           sectionName: str(e.section || e.sectionName || activePreviewSection),
           subjectType: stype as SlotEntry['subjectType'],
-          spanPeriods: Number(e.spanPeriods || e.span_periods || (stype === 'P' || subj.includes('(P)') ? 2 : 1)),
+          spanPeriods: Number(e.spanPeriods || e.span_periods || 1),
           hasClash: Boolean(e.hasClash),
           clashReason: e.clashReason || '',
         };
       });
-  }, [activePreviewSection, previewEntries]);
+  }, [activePreviewSection, previewEntries, viewMode, entity]);
 
   // Interactive Grid Editing Handlers
   const handleCellClick = (slot: SlotEntry) => {
@@ -332,14 +342,15 @@ export function MultiAgentSynthesisWorkspace({
   };
 
   const handleSaveSlotModal = (updatedData: any) => {
+    setIsDraft(true); setDirty(true); setReviewed(false);
     setPreviewEntries((prev) => {
       const cleanSection = (updatedData.section_name || activePreviewSection || '').replace(/[\s\-]/g, '').toUpperCase();
       let matched = false;
       const updated = prev.map((entry) => {
         const entrySec = (entry.section || entry.sectionName || '').replace(/[\s\-]/g, '').toUpperCase();
         const matchesId = entry.id && updatedData.entry_id && String(entry.id) === String(updatedData.entry_id);
-        const matchesCoord = (entrySec === cleanSection) && 
-          (String(entry.day).toUpperCase().slice(0, 3) === String(updatedData.day).toUpperCase().slice(0, 3)) && 
+        const matchesCoord = (entrySec === cleanSection) &&
+          (String(entry.day).toUpperCase().slice(0, 3) === String(updatedData.day).toUpperCase().slice(0, 3)) &&
           (Number(entry.period) === Number(updatedData.period));
         if (matchesId || matchesCoord) {
           matched = true;
@@ -381,21 +392,23 @@ export function MultiAgentSynthesisWorkspace({
       return updated;
     });
 
-    setToastMessage(`Updated slot for ${updatedData.section_name || activePreviewSection} on ${updatedData.day} Period ${updatedData.period}`);
+    setToastMessage(`Updated slot for ${updatedData.section_name || activePreviewSection}`);
     setTimeout(() => setToastMessage(null), 4000);
     setIsSlotEditorOpen(false);
     setEditingSlot(null);
   };
 
   const handleDeleteSlotModal = (entryId: string) => {
+    setIsDraft(true); setDirty(true); setReviewed(false);
     setPreviewEntries((prev) => prev.filter((e) => String(e.id) !== String(entryId)));
-    setToastMessage("Slot removed from synthesis preview.");
+    setToastMessage('Slot removed from schedule preview.');
     setTimeout(() => setToastMessage(null), 4000);
     setIsSlotEditorOpen(false);
     setEditingSlot(null);
   };
 
   const handleSlotSwap = (draggedEntryId: string, targetDay: string, targetPeriod: number) => {
+    setIsDraft(true); setDirty(true); setReviewed(false);
     setPreviewEntries((prev) => {
       const idx = prev.findIndex((e) => String(e.id) === String(draggedEntryId));
       if (idx === -1) return prev;
@@ -411,455 +424,352 @@ export function MultiAgentSynthesisWorkspace({
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // 7 Specialized Agent Definitions
+  // 7 Canonical Specialized Agents Configuration
   const agentCards = [
     {
       id: 'SectionCurriculumAgent',
       name: 'Curriculum & Hours',
-      role: 'Class hours, credits & section quotas',
-      rules: ['2nd Yr: 36h/wk', '3rd Yr: 45h/wk', '4th Yr: 39h/wk', 'Minors: Wed/Thu afternoon'],
+      role: 'Section quotas & credits',
+      ruleCode: 'HC-12 / HC-14',
+      rulesSummary: 'Yr 2: 36h, Yr 3: 45h, Yr 4: 39h/wk. Wed/Thu Minors.',
       icon: BookOpen,
-      badge: 'Curriculum',
+      hasVeto: true,
+      color: 'blue',
+      accentBg: 'bg-blue-50 dark:bg-blue-950/40',
+      accentText: 'text-blue-700 dark:text-blue-300',
+      accentBorder: 'border-blue-200 dark:border-blue-800',
     },
     {
       id: 'FacultyWorkloadAgent',
-      name: 'Teacher Workload',
-      role: 'Teaching hours & daily fatigue limits',
-      rules: ['Max 12-16h / week', 'Daily cap: <= 4 classes', 'Max 3 periods in a row', 'Zero double-booking'],
+      name: 'Faculty Workload',
+      role: 'AICTE rank caps & fatigue',
+      ruleCode: 'HC-02 / SC-01',
+      rulesSummary: '14-16h weekly caps, max 5h daily, zero double-booking.',
       icon: Users,
-      badge: 'Faculty Limits',
+      hasVeto: true,
+      color: 'amber',
+      accentBg: 'bg-amber-50 dark:bg-amber-950/40',
+      accentText: 'text-amber-700 dark:text-amber-300',
+      accentBorder: 'border-amber-200 dark:border-amber-800',
     },
     {
       id: 'VenueBlockAgent',
-      name: 'Rooms & Labs',
-      role: 'Classroom capacity & lab equipment',
-      rules: ['Zero room clashes', 'Practical labs in lab venues', 'AI/ML courses in GPU labs', 'Minimal campus walking'],
+      name: 'Rooms & GPU Labs',
+      role: 'Venues, capacity & transit',
+      ruleCode: 'HC-01 / HC-05',
+      rulesSummary: 'Zero room clashes, GPU labs for AI, seating capacity.',
       icon: Building2,
-      badge: 'Venues & Labs',
+      hasVeto: true,
+      color: 'purple',
+      accentBg: 'bg-purple-50 dark:bg-purple-950/40',
+      accentText: 'text-purple-700 dark:text-purple-300',
+      accentBorder: 'border-purple-200 dark:border-purple-800',
     },
     {
       id: 'TemporalFlowAgent',
       name: 'Daily Schedule Pacing',
-      role: 'Break timings & class distribution',
-      rules: ['Morning break protected', 'Lunch break protected', 'Labs 2-3 hours continuous', 'Even afternoon spread'],
+      role: 'Breaks & class rhythm',
+      ruleCode: 'HC-07 / HC-08',
+      rulesSummary: '12:40 lunch protected, 09:55 morning break, 2-3h labs.',
       icon: Clock,
-      badge: 'Time Pacing',
+      hasVeto: false,
+      color: 'rose',
+      accentBg: 'bg-rose-50 dark:bg-rose-950/40',
+      accentText: 'text-rose-700 dark:text-rose-300',
+      accentBorder: 'border-rose-200 dark:border-rose-800',
     },
     {
       id: 'StudentWelfareAgent',
-      name: 'Student Experience',
-      role: 'Balanced learning & no empty gaps',
-      rules: ['Max 7 classes per day', 'Spaced core subjects', 'Adequate lunch time', 'Zero isolated free periods'],
+      name: 'Student Welfare',
+      role: 'Fatigue & zero gaps',
+      ruleCode: 'SC-11 / Fatigue',
+      rulesSummary: 'Max 7 classes/day, zero Swiss-cheese gaps, lunch spacing.',
       icon: HeartHandshake,
-      badge: 'Student Welfare',
+      hasVeto: false,
+      color: 'emerald',
+      accentBg: 'bg-emerald-50 dark:bg-emerald-950/40',
+      accentText: 'text-emerald-700 dark:text-emerald-300',
+      accentBorder: 'border-emerald-200 dark:border-emerald-800',
     },
     {
       id: 'LabTechInfraAgent',
-      name: 'Lab Facilities',
-      role: 'Computer systems & maintenance',
-      rules: ['High-performance GPU labs', 'Saturday maintenance rest', 'Adequate turnaround buffer', 'System capacity fit'],
+      name: 'Lab Tech & Systems',
+      role: 'Hardware & maintenance',
+      ruleCode: 'SC-06 / Infra',
+      rulesSummary: 'Saturday P7-P8 GPU maintenance rest, turnaround buffers.',
       icon: Server,
-      badge: 'Lab Equipment',
+      hasVeto: false,
+      color: 'cyan',
+      accentBg: 'bg-cyan-50 dark:bg-cyan-950/40',
+      accentText: 'text-cyan-700 dark:text-cyan-300',
+      accentBorder: 'border-cyan-200 dark:border-cyan-800',
     },
     {
       id: 'ValidatorAgent',
-      name: 'Conflict Gate',
-      role: 'Zero clash verification & final approval',
-      rules: ['15 University rules enforced', 'Veto power over clashes', 'Zero teacher clashes', 'Zero room clashes'],
+      name: 'Zero-Clash Gatekeeper',
+      role: 'Mathematical clash gate',
+      ruleCode: 'HC-01..03 (0 Clashes)',
+      rulesSummary: '1,000 slots evaluated: exactly 0 room or teacher overlaps.',
       icon: ShieldCheck,
-      badge: 'Final Safety Gate',
+      hasVeto: true,
+      color: 'indigo',
+      accentBg: 'bg-indigo-50 dark:bg-indigo-950/40',
+      accentText: 'text-indigo-700 dark:text-indigo-300',
+      accentBorder: 'border-indigo-200 dark:border-indigo-800',
     },
   ];
 
-  const currentVotes = synthesisResult?.votes || auditData?.votes || [];
+  // Active votes source
+  const draftIsValid = Boolean(validatedDraft?.unanimous && validatedDraft.fingerprint === JSON.stringify(previewEntries));
+  const currentVotes = useMemo(() => isDraft ? (validatedDraft?.fingerprint === JSON.stringify(previewEntries) ? validatedDraft.votes : synthesisResult?.votes || []) : auditData?.votes || [], [isDraft, validatedDraft, previewEntries, synthesisResult, auditData]);
+  const votesByAgent = useMemo(() => {
+    const map: Record<string, AgentVoteInfo> = {};
+    for (const v of currentVotes) {
+      map[v.agent] = v;
+    }
+    return map;
+  }, [currentVotes]);
+
+  const totalViolations = useMemo(() => {
+    return currentVotes.reduce((sum, v) => sum + (v.violations || 0), 0);
+  }, [currentVotes]);
+
+  const isUnanimous = currentVotes.length === 7 && currentVotes.every((v) => v.vote === 'APPROVE');
+  const activeAgentInfo = selectedAgentId ? agentCards.find((a) => a.id === selectedAgentId) : null;
+  const activeAgentVote = selectedAgentId ? votesByAgent[selectedAgentId] : null;
 
   return (
-    <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
+    <div className="space-y-6 font-sans">
+      {/* ── Error Banner ── */}
       {error && (
-        <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
-          {error}
+        <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 flex items-center justify-between shadow-2xs">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="text-red-500 hover:text-red-700 font-bold ml-2">
+            ✕
+          </button>
         </div>
       )}
 
+      {/* ── Success Banner ── */}
       {publishSuccess && (
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-800 dark:text-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <span>{publishSuccess.text}</span>
           </div>
           <Link
             href={`/schedule?version_id=${publishSuccess.versionId}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors shrink-0"
           >
             Open in Schedule Workbench &rarr;
           </Link>
         </div>
       )}
 
-      {/* ── Sleek Directive & Generation Control Bar ── */}
-      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-xs">
-        {/* Top Bar: Target Scope & Version Selection */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-1">
-          {/* Apple HIG Scope Selector Segmented Control */}
-          <div
-            role="tablist"
-            aria-label="Target scheduling cohort scope"
-            className="flex flex-wrap items-center gap-1 bg-slate-200/60 dark:bg-slate-800/60 p-1 rounded-2xl border border-slate-300/40 dark:border-slate-700/50"
-          >
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 px-2.5 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>Target:</span>
-            </span>
-            {[
-              { id: 'ALL', label: 'All 44 Sections' },
-              { id: 'II_YEAR', label: '2nd Year' },
-              { id: 'III_YEAR', label: '3rd Year' },
-              { id: 'IV_YEAR', label: '4th Year' },
-              { id: 'CUSTOM', label: 'Pick Sections' },
-            ].map((sc) => {
-              const isSelected = scope === sc.id;
-              return (
-                <button
-                  key={sc.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => setScope(sc.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold ring-1 ring-slate-900/5 dark:ring-white/10'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-slate-700/40'
-                  }`}
-                >
-                  {sc.label}
-                </button>
-              );
-            })}
-          </div>
+      <div className="studio-panel studio-stack">
+        <div className="studio-workspace-heading"><div><h2>Timetable Builder</h2><p>Your weekly schedule, with protected breaks and academic rules.</p></div><span className="studio-badge">{publishSuccess ? 'Published' : isDraft ? 'Draft · Review required' : 'Source version'}</span></div>
+        <div className="studio-toolbar">
+          <div className="studio-segments" aria-label="Schedule view">{(['Class', 'Faculty', 'Room'] as const).map(mode => <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => { setViewMode(mode); setEntity(''); }}>{mode}</button>)}</div>
+          {viewMode === 'Class' ? <EntitySelect label="Section / class" value={activePreviewSection} onChange={setActivePreviewSection} options={availableSections.all_sections.map(section => ({value: section, label: section}))} /> : <EntitySelect label={viewMode} value={entity} onChange={setEntity} options={[{value: '', label: `Select a ${viewMode.toLowerCase()}`}, ...Array.from(new Set(previewEntries.flatMap(entry => viewMode === 'Room' ? [str(entry.room || entry.roomCode)] : (Array.isArray(entry.facultyNames) ? entry.facultyNames : Array.isArray(entry.faculty) ? entry.faculty : [str(entry.faculty || entry.facultyName)])))).filter(Boolean).sort().map(name => ({value: str(name), label: str(name)}))]} />}
+          <EntitySelect label="Version history" value={String(activeVersionId)} onChange={value => { if (!isDraft || window.confirm('Discard this draft and inspect the selected version?')) { setActiveVersionId(Number(value)); onVersionChange?.(Number(value)); } }} options={availableVersions.map(version => ({value: String(version.id), label: `${version.version_label || `V${version.id}`}${version.is_active ? ' · Active' : ''}`}))} />
+          <button className="studio-button" disabled={auditLoading || loading || !activeVersionId} onClick={() => runAudit()}>{auditLoading ? 'Validating…' : isDraft ? 'Validate draft' : 'Validate source'}</button>
+          <button className="studio-button studio-button-primary" disabled={!activeVersionId || loading || auditLoading} onClick={() => { if (!dirty || window.confirm('Generate from the saved source version and replace local edits?')) runSynthesis(); }}>{loading ? 'Generating draft…' : isDraft ? 'Auto-repair from source' : 'Generate timetable'}</button>
+        </div>
+        <AdvancedDiagnostics title="Generation preferences">
+          <div className="studio-toolbar"><EntitySelect label="Cohort scope" value={scope} onChange={setScope} options={[{value:'ALL',label:'All sections'}, {value:'II_YEAR',label:'2nd year'}, {value:'III_YEAR',label:'3rd year'}, {value:'IV_YEAR',label:'4th year'}]} />
+          <label className="studio-field"><span>Scheduling instructions</span><input value={userDirective} onChange={event => setUserDirective(event.target.value)} placeholder="For example, prefer morning theory classes" /></label></div>
+          {dirty && <p className="studio-notice">Validate your local edits before review and publication. Auto-repair generates a new candidate from the saved source version.</p>}
+        </AdvancedDiagnostics>
+        <div className="studio-toolbar"><div className="studio-segments" aria-label="Timetable presentation"><button aria-pressed={presentation==='grid'} onClick={()=>setPresentation('grid')}>Weekly timetable</button><button aria-pressed={presentation==='list'} onClick={()=>setPresentation('list')}>Assignment list</button></div><span className="studio-toolbar-spacer"/><TimetableExport entries={previewEntries} label="Export all sections CSV"/><TimetableReportPackage entries={previewEntries}/></div>
+        {presentation === 'grid' ? <TimetableGrid
+          sectionName={viewMode === 'Class' ? activePreviewSection : entity || `Select a ${viewMode.toLowerCase()}`}
+          entries={mappedEntries}
+          mode={viewMode === 'Class' ? 'section' : viewMode === 'Faculty' ? 'faculty' : 'room'}
+          onSlotSwap={handleSlotSwap}
+          onCellClick={handleCellClick}
+          subjectList={subjectList}
+          hideHeader={true}
+          responsiveDayView={true}
+          hideRoster={viewMode !== 'Class'}
+        /> : <TimetableResults entries={previewEntries.filter(entry=>viewMode==='Class'?entry.section===activePreviewSection:viewMode==='Room'?str(entry.room||entry.roomCode)===entity:(Array.isArray(entry.facultyNames)?entry.facultyNames:Array.isArray(entry.faculty)?entry.faculty:[str(entry.faculty)]).includes(entity))}/>}
+        <div className="studio-toolbar"><button className="studio-button" onClick={() => window.print()}>Print timetable / Save PDF</button><span className="studio-toolbar-spacer" /><button className="studio-button" aria-expanded={showValidationDetails} onClick={() => setShowValidationDetails(previous => !previous)}>Validation details</button></div>
+        {isDraft && <div className="studio-notice studio-toolbar"><div className="studio-toolbar-spacer"><strong>Review draft before publishing</strong><p>{!draftIsValid ? 'Validate this draft and resolve any findings before publication.' : draftIsValid ? 'All agents approved this generated candidate. Inspect the weekly timetable before publishing.' : 'This draft has unresolved findings. Repair and validate before publication.'}</p></div><button className="studio-button" disabled={!draftIsValid || auditLoading} onClick={() => setReviewed(true)}>{reviewed ? 'Draft reviewed' : 'Mark draft reviewed'}</button><button className="studio-button studio-button-primary" disabled={!reviewed || !draftIsValid || publishing} onClick={() => { if (window.confirm('Publish this reviewed draft as a new timetable version?')) publishTimetable(); }}>{publishing ? 'Publishing…' : 'Publish timetable'}</button></div>}
+      </div>
 
-          {/* Version Selector & Check Conflicts */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 shadow-2xs">
-              <Layers className="w-3.5 h-3.5 text-slate-400" />
-              <label htmlFor="version-select" className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
-                Ver:
-              </label>
-              <select
-                id="version-select"
-                aria-label="Active schedule version"
-                value={activeVersionId}
-                onChange={(e) => setActiveVersionId(Number(e.target.value))}
-                className="bg-transparent font-bold outline-none cursor-pointer max-w-[120px] truncate text-xs text-indigo-600 dark:text-indigo-400"
-              >
-                {availableVersions.length > 0 ? (
-                  availableVersions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.version_label || `V#${v.id}`}
-                    </option>
-                  ))
-                ) : (
-                  <option value={activeVersionId}>V#{activeVersionId}</option>
-                )}
-              </select>
-            </div>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={runAudit}
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-50 dark:hover:bg-slate-750 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
-            >
-              <RotateCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Check Conflicts</span>
-            </button>
+      {/* ══════════════════════════════════════════════════════════════════
+          2. THE 7 AGENT CARDS GRID (Prominent, High Craft, Click to Inspect)
+      ══════════════════════════════════════════════════════════════════ */}
+      {showValidationDetails && <section className="studio-panel" aria-label="Validation details">
+        <div className="flex items-center justify-between pb-3">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-indigo-600" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Domain Agent Consensus Board (7 Agents)
+            </h3>
           </div>
+          <span className="text-[11px] text-slate-500">
+            Click any agent card to inspect its exact findings &amp; rule metrics
+          </span>
         </div>
 
-        {/* Custom Section Multi-Select if scope === 'CUSTOM' */}
-        {scope === 'CUSTOM' && (
-          <div className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3">
+          {agentCards.map((agent) => {
+            const Icon = agent.icon;
+            const vote = votesByAgent[agent.id];
+            const isApproved = vote?.vote === 'APPROVE';
+            const isRejected = vote?.vote === 'REJECT';
+            const violationCount = vote?.violations || 0;
+            const isSelected = selectedAgentId === agent.id;
+
+            return (
+              <button
+                type="button"
+                aria-expanded={isSelected}
+                key={agent.id}
+                onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+                className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between gap-3 text-left ${
+                  isSelected
+                    ? 'ring-2 ring-indigo-500 bg-white dark:bg-slate-900 shadow-md border-indigo-400'
+                    : 'bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700 shadow-2xs border-slate-200/80 dark:border-slate-800'
+                }`}
+              >
+                {/* Agent Icon & Veto Badge */}
+                <div className="flex items-start justify-between">
+                  <div className={`p-2 rounded-xl ${agent.accentBg} ${agent.accentText} border ${agent.accentBorder}`}>
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  {agent.hasVeto ? (
+                    <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                      Veto Gate
+                    </span>
+                  ) : (
+                    <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+                      Advisory
+                    </span>
+                  )}
+                </div>
+
+                {/* Agent Name & Description */}
+                <div>
+                  <h4 className="font-bold text-xs text-slate-900 dark:text-white leading-tight">
+                    {agent.name}
+                  </h4>
+                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                    {agent.role}
+                  </p>
+                </div>
+
+                {/* Status Chip */}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-[10px] font-mono text-slate-400">{agent.ruleCode}</span>
+                  {auditLoading ? (
+                    <span className="text-[10px] text-slate-400 animate-pulse font-medium">Checking...</span>
+                  ) : isApproved ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Approved
+                    </span>
+                  ) : isRejected ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                      <AlertTriangle className="w-3 h-3" />
+                      {violationCount} Issue{violationCount !== 1 ? 's' : ''}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-medium text-slate-400">Ready</span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Agent Detail Drawer (Opens when an agent card is clicked) */}
+        {activeAgentInfo && (
+          <div className="mt-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 animate-in fade-in-50 duration-200 space-y-2">
+            <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-700/80 pb-2">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-800 dark:text-slate-200">Target Cohorts:</span>
-                <span className="text-xs text-indigo-600 dark:text-indigo-400 font-mono font-semibold">
-                  {selectedSections.length} of {availableSections.all_sections?.length || 0} selected
+                <activeAgentInfo.icon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <h4 className="font-bold text-xs text-slate-900 dark:text-white">
+                  {activeAgentInfo.name} &bull; Detailed Verdict
+                </h4>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-750 text-slate-700 dark:text-slate-300">
+                  Rule {activeAgentInfo.ruleCode}
                 </span>
               </div>
-
-              {/* Search Bar & Bulk Toggles */}
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    aria-label="Filter target sections"
-                    placeholder="Search cohorts..."
-                    value={sectionSearch}
-                    onChange={(e) => setSectionSearch(e.target.value)}
-                    className="w-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 pl-8 pr-3 py-1.5 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400 shadow-2xs"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const matches = (availableSections.all_sections || []).filter((s) =>
-                      s.toLowerCase().includes(sectionSearch.toLowerCase())
-                    );
-                    setSelectedSections((prev) => Array.from(new Set([...prev, ...matches])));
-                  }}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer shadow-2xs"
-                >
-                  Select All
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSections([])}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer shadow-2xs"
-                >
-                  Clear
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAgentId(null)}
+                className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold px-2 py-0.5 rounded cursor-pointer"
+              >
+                Close ✕
+              </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pt-0.5">
-              {(availableSections.all_sections || [])
-                .filter((sec) => !sectionSearch || sec.toLowerCase().includes(sectionSearch.toLowerCase()))
-                .map((sec) => {
-                  const isSelected = selectedSections.includes(sec);
-                  return (
-                    <button
-                      key={sec}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        setSelectedSections((prev) =>
-                          isSelected ? prev.filter((s) => s !== sec) : [...prev, sec]
-                        );
-                      }}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all border cursor-pointer ${
-                        isSelected
-                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
-                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                      }`}
-                    >
-                      {sec}
-                    </button>
-                  );
-                })}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
+              <div className="md:col-span-2 space-y-1">
+                <span className="font-bold text-slate-700 dark:text-slate-300">Agent Rationale:</span>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200/60 dark:border-slate-800">
+                  {activeAgentVote?.rationale || `${activeAgentInfo.name} checks: ${activeAgentInfo.rulesSummary}`}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <span className="font-bold text-slate-700 dark:text-slate-300">Rules Governed:</span>
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 space-y-1 text-[11px]">
+                  <p className="text-slate-600 dark:text-slate-400">{activeAgentInfo.rulesSummary}</p>
+                  <div className="pt-2 flex items-center justify-between text-slate-500">
+                    <span>Veto Authority:</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      {activeAgentInfo.hasVeto ? 'YES (Hard Constraint)' : 'NO (Soft Recommendation)'}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
+      </section>}
 
-        {/* Unified Apple HIG Liquid Glass Prompt Command Bar */}
-        <div className="flex items-center gap-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-2 rounded-2xl focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all shadow-2xs">
-          <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 ml-2" />
-          <input
-            type="text"
-            aria-label="Natural language timetable instructions"
-            value={userDirective}
-            onChange={(e) => setUserDirective(e.target.value)}
-            placeholder="Type instructions (e.g. 'Schedule 2nd Year with morning labs', 'Limit faculty to 14h weekly')..."
-            className="w-full bg-transparent text-xs text-slate-900 dark:text-white placeholder-slate-400 outline-none px-2 py-1"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                runSynthesis();
-              }
-            }}
-          />
-
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-750 text-xs font-medium text-slate-600 dark:text-slate-300 shadow-2xs">
-              <Sliders className="w-3.5 h-3.5 text-slate-400" />
-              <select
-                aria-label="Solver optimization depth passes"
-                value={rounds}
-                onChange={(e) => setRounds(Number(e.target.value))}
-                className="bg-transparent font-semibold outline-none cursor-pointer text-xs"
-              >
-                <option value={1}>Fast (1 Pass)</option>
-                <option value={3}>Balanced (3 Passes)</option>
-                <option value={5}>Deep (5 Passes)</option>
-              </select>
+      {/* ══════════════════════════════════════════════════════════════════
+          4. COLLAPSIBLE ACTIVITY & DIALOGUE LOG (Tucked Away, 0 Clutter)
+      ══════════════════════════════════════════════════════════════════ */}
+      {synthesisResult && synthesisResult.dialogue_history?.length > 0 && (
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowLogFeed((prev) => !prev)}
+            className="w-full flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <Info className="w-4 h-4 text-indigo-600" />
+              <span>Multi-Agent Negotiation History ({synthesisResult.dialogue_history.length} Events)</span>
             </div>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => runSynthesis()}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap active:scale-[0.98] disabled:opacity-50"
-            >
-              <Play className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Generate Timetable</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Quick Suggestion Chips */}
-        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
-          <span className="text-slate-400 font-bold text-[11px] uppercase tracking-wider">Quick Prompts:</span>
-          {[
-            '2nd Year: Morning Labs',
-            '3rd Year: AI & GPU Labs',
-            'Limit Teachers to 14h Weekly',
-            'Remove Free Gaps for Students',
-            'Keep Saturday Afternoon Free',
-          ].map((chip, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => {
-                setUserDirective(chip);
-                runSynthesis(chip);
-              }}
-              className="px-3 py-1 rounded-full bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800/80 dark:hover:bg-indigo-950/50 text-slate-700 hover:text-indigo-700 dark:text-slate-300 dark:hover:text-indigo-300 font-medium border border-slate-200/80 dark:border-slate-700/80 transition-all text-xs cursor-pointer shadow-2xs"
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* LIVE WORKING TIMETABLE GRID SECTION */}
-      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-2xl bg-indigo-600 text-white shadow-sm shadow-indigo-600/20">
-              <Grid className="w-5 h-5" />
+            <div className="flex items-center gap-1 text-slate-400 text-[11px]">
+              <span>{showLogFeed ? 'Hide Log' : 'Show Details'}</span>
+              {showLogFeed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
-                  Interactive Timetable View
-                </h3>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 font-mono flex items-center gap-1.5 border border-emerald-200 dark:border-emerald-800">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  LIVE SCHEDULE &bull; {mappedEntries.length} SLOTS
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Interactive schedule grid with merged lab blocks, room allocations, and teacher assignments.
-              </p>
-            </div>
-          </div>
+          </button>
 
-          {/* Section Picker & Quick Switcher for Grid View */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              Preview Section:
-            </span>
-            <select
-              aria-label="Select student section to view in grid"
-              value={activePreviewSection}
-              onChange={(e) => setActivePreviewSection(e.target.value)}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white shadow-2xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-            >
-              {(availableSections.all_sections || []).map((sec) => (
-                <option key={sec} value={sec}>
-                  {sec}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Embedded Canonical High-Visibility TimetableGrid */}
-        <TimetableGrid
-          sectionName={activePreviewSection || 'II AIML A'}
-          entries={mappedEntries}
-          onSlotSwap={handleSlotSwap}
-          onCellClick={handleCellClick}
-          showDownloadBtn={true}
-          hideHeader={true}
-        />
-      </div>
-
-      {/* Synthesis Results & Negotiation Dialogue Feed */}
-      {synthesisResult && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-2">
-          {/* Dialogue Log Feed */}
-          <div className="lg:col-span-2 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Send className="w-4 h-4 text-indigo-600" />
-                Schedule Generation Activity Log
-              </h3>
-              <span className="text-xs font-mono text-slate-400">
-                {synthesisResult.dialogue_history.length} logged events
-              </span>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-4 max-h-96 overflow-y-auto space-y-2.5 font-mono text-xs">
+          {showLogFeed && (
+            <div className="max-h-72 overflow-y-auto space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 font-mono text-[11px]">
               {synthesisResult.dialogue_history.map((d, i) => (
                 <div
                   key={i}
-                  className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm space-y-1"
+                  className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 space-y-0.5"
                 >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <div className="flex items-center gap-1.5 font-bold">
-                      <span className="text-indigo-600 dark:text-indigo-400">{d.from_agent}</span>
-                      <ArrowRight className="w-3 h-3 text-slate-400" />
-                      <span className="text-slate-700 dark:text-slate-300">{d.to_agent}</span>
-                    </div>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 font-semibold">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                      {d.from_agent} &rarr; {d.to_agent}
+                    </span>
+                    <span className="px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                       {d.message_type}
                     </span>
                   </div>
-                  <p className="text-slate-700 dark:text-slate-200 font-sans text-xs leading-relaxed">{d.content}</p>
+                  <p className="text-slate-700 dark:text-slate-200 font-sans text-xs">{d.content}</p>
                 </div>
               ))}
             </div>
-          </div>
-
-          {/* Synthesis Telemetry & Publish Gate */}
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                  Verification Status
-                </h4>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                    synthesisResult.unanimous_consensus
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                      : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
-                  }`}
-                >
-                  {synthesisResult.status}
-                </span>
-              </div>
-
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                  <span className="text-slate-500">All Checks Passed:</span>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    {synthesisResult.unanimous_consensus ? 'YES (All 7 Checks Passed)' : 'NEEDS REVIEW'}
-                  </span>
-                </div>
-                <div className="flex justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                  <span className="text-slate-500">Generation Time:</span>
-                  <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono">
-                    {synthesisResult.runtime_seconds}s
-                  </span>
-                </div>
-                <div className="flex justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                  <span className="text-slate-500">Total Timetable Slots:</span>
-                  <span className="font-bold text-slate-900 dark:text-white font-mono">
-                    {synthesisResult.total_slots}
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={publishing}
-                onClick={publishTimetable}
-                className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-all shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Check className={`w-4 h-4 ${publishing ? 'animate-spin' : ''}`} />
-                Save as Active Timetable
-              </button>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -887,6 +797,7 @@ export function MultiAgentSynthesisWorkspace({
         roomList={roomList}
         subjectList={subjectList}
         facultyList={facultyList}
+        cohortAllSlots={previewEntries}
         onSaveSlot={handleSaveSlotModal}
         onDeleteSlot={handleDeleteSlotModal}
       />

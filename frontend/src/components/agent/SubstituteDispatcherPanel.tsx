@@ -6,6 +6,9 @@ import {
   CheckCircle, ArrowRight, Smartphone, CheckCheck, Send, Search, 
   Calendar, MapPin, Sparkles, RefreshCw, ChevronDown, ChevronLeft, ChevronRight
 } from 'lucide-react';
+import { StudioQualifications } from './StudioQualifications';
+import { AdvancedDiagnostics, EntitySelect, WorkspaceHeading } from './StudioUI';
+import { downloadRows } from './StudioResultsTable';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { getActiveVersion, saveActiveVersion } from '@/lib/persistence';
 
@@ -15,7 +18,7 @@ type WhatsAppLogEvent = {
   timestamp: string;
   faculty_name: string;
   phone: string;
-  status: 'QUEUED' | 'SENT' | 'DELIVERED' | 'CONFIRMED' | 'DECLINED' | 'CASCADED';
+  status: 'SIMULATED' | 'QUEUED' | 'SENT' | 'DELIVERED' | 'CONFIRMED' | 'DECLINED' | 'CASCADED';
   payload: string;
 };
 
@@ -46,6 +49,8 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   const [facultyList, setFacultyList] = useState<any[]>([]);
   const [activeVersionId, setActiveVersionId] = useState<number>(versionId || 0);
   
+  const [absenceDate, setAbsenceDate] = useState(() => new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata'}).format(new Date()));
+  const [absenceScope, setAbsenceScope] = useState('FULL_DAY');
   const [day, setDay] = useState('MON');
   const [period, setPeriod] = useState(1);
   const [subject, setSubject] = useState('');
@@ -96,7 +101,8 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           return (b.current_weekly_hours || 0) - (a.current_weekly_hours || 0);
         }
         const statusScore = (s: string) => (s === 'RECOMMENDED' ? 2 : s === 'ELIGIBLE' ? 1 : 0);
-        const scoreDiff = statusScore(b.status) - statusScore(a.status);
+        if (Boolean(a.knows_class) !== Boolean(b.knows_class)) return Number(Boolean(b.knows_class)) - Number(Boolean(a.knows_class));
+        const scoreDiff = (b.suitability_score || 0) - (a.suitability_score || 0);
         if (scoreDiff !== 0) return scoreDiff;
         return (a.name || '').localeCompare(b.name || '');
       });
@@ -175,60 +181,57 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       }).catch(() => {});
     }
 
-    // 4. Fetch pending WhatsApp requests
-    fetch(`${apiBase}/api/v1/agent/substitute/pending-requests`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.requests && Array.isArray(data.requests)) {
-          const loaded: WhatsAppLogEvent[] = data.requests.map((r: any) => ({
-            id: r.message_id || `req_${r.token || Date.now()}`,
-            token: r.token,
-            timestamp: r.created_at ? new Date(r.created_at).toLocaleTimeString() : 'Recent',
-            faculty_name: r.substitute_name || 'Assigned Faculty',
-            phone: r.phone_number || 'Registered Phone',
-            status: r.status === 'ACCEPTED' ? 'CONFIRMED' : (r.status === 'REJECTED' ? 'DECLINED' : 'DELIVERED'),
-            payload: `VFSTR Emergency Substitution: Token ${r.token}. Status: ${r.status}. Entry #${r.entry_id}.`,
-          }));
-          if (loaded.length > 0) {
-            setWhatsappLogs(loaded);
-          }
-        }
-      })
-      .catch(() => {});
   }, [apiBase, versionId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function refreshRequests() {
+      try {
+        const response = await fetch(`${apiBase}/api/v1/agent/substitute/pending-requests`,{signal:controller.signal});
+        if (!response.ok) return;
+        const data: {requests?: {token: string; created_at?: number; substitute_name?: string; phone_number?: string; status: string; entry_id: number; dispatch_record?: {status?: string}}[]} = await response.json();
+        if (!data.requests || controller.signal.aborted) return;
+        setWhatsappLogs(data.requests.map(request => ({id:`req_${request.token}`,token:request.token,timestamp:request.created_at ? new Date(request.created_at*1000).toLocaleTimeString() : 'Recent',faculty_name:request.substitute_name || 'Assigned faculty',phone:request.phone_number || 'Registered phone',status:request.status === 'ACCEPTED' ? 'CONFIRMED' : request.status === 'REJECTED' ? 'DECLINED' : request.dispatch_record?.status?.includes('SIMULATED') ? 'SIMULATED' : 'SENT',payload:`Request for entry #${request.entry_id}. Response: ${request.status}. Delivery: ${request.dispatch_record?.status || 'Not reported'}.`})));
+      } catch { /* Retain the last known statuses if polling is interrupted. */ }
+    }
+    refreshRequests();
+    const timer = window.setInterval(refreshRequests,10000);
+    return () => {controller.abort();window.clearInterval(timer);};
+  }, [apiBase]);
 
   // When facultyName changes, fetch their actual teaching slots
   useEffect(() => {
     if (!facultyName) return;
+    const controller = new AbortController();
     setLoadingSchedule(true);
     setSelectedSlotId(null);
+    setFacultySchedule(null);
 
     const vParam = activeVersionId ? `&version_id=${activeVersionId}` : '';
-    fetch(`${apiBase}/api/v1/agent/substitute/faculty-slots?faculty_name=${encodeURIComponent(facultyName)}${vParam}`)
+    fetch(`${apiBase}/api/v1/agent/substitute/faculty-slots?faculty_name=${encodeURIComponent(facultyName)}${vParam}`, {signal:controller.signal})
       .then((r) => {
         if (!r.ok) throw new Error('Schedule not found');
         return r.json();
       })
       .then((data: FacultyScheduleSummary) => {
-        setFacultySchedule(data);
-        if (data.slots && data.slots.length > 0) {
-          // Auto-select the first slot
-          const firstSlot = data.slots[0];
-          setSelectedSlotId(firstSlot.entry_id);
-          setDay(firstSlot.day);
-          setPeriod(firstSlot.period);
-          if (firstSlot.subject) {
-            setSubject(firstSlot.subject);
-          }
-        }
+        if (!controller.signal.aborted) setFacultySchedule(data);
       })
       .catch(() => {
-        setFacultySchedule(null);
+        if (!controller.signal.aborted) setFacultySchedule(null);
       })
       .finally(() => {
-        setLoadingSchedule(false);
+        if (!controller.signal.aborted) setLoadingSchedule(false);
       });
+    return () => controller.abort();
   }, [facultyName, activeVersionId, apiBase]);
+
+  const absenceDay = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][new Date(`${absenceDate}T12:00:00+05:30`).getUTCDay()];
+  const selectedAbsencePeriod = absenceScope === 'PERIOD' ? period : undefined;
+  const impactedSlots = useMemo(() => (facultySchedule?.slots || []).filter(slot => slot.day === absenceDay && (selectedAbsencePeriod === undefined || slot.period === selectedAbsencePeriod)), [facultySchedule, absenceDay, selectedAbsencePeriod]);
+  useEffect(() => {
+    setCandidatesData(null); setSelectedSlotId(null);
+    if (impactedSlots[0]) { setSelectedSlotId(impactedSlots[0].entry_id); setDay(impactedSlots[0].day); setPeriod(impactedSlots[0].period); setSubject(impactedSlots[0].subject); }
+  }, [impactedSlots]);
 
   // Filtered faculty list for autocomplete / dropdown
   const filteredFaculty = useMemo(() => {
@@ -252,6 +255,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   }, [subjectList, subjectSearch]);
 
   const handleSlotClick = (slot: TeachingSlot) => {
+    setCandidatesData(null);
     setSelectedSlotId(slot.entry_id);
     setDay(slot.day);
     setPeriod(slot.period);
@@ -259,6 +263,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   };
 
   const handleSearch = async () => {
+    if (!selectedSlotId || !impactedSlots.some(slot => slot.entry_id === selectedSlotId)) { setError('Select an affected teaching assignment first.'); return; }
     setLoading(true);
     setError(null);
     setDispatchSuccess(null);
@@ -271,6 +276,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           day,
           period: Number(period),
           subject,
+          absence_date: absenceDate,
           version_id: activeVersionId || undefined
         })
       });
@@ -288,6 +294,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   };
 
   const handleDispatch = async (substituteId: number, substituteName: string) => {
+    if (!window.confirm(`Send a real WhatsApp substitution request to ${substituteName}?`)) return;
     setDispatching(substituteId);
     setError(null);
     setDispatchSuccess(null);
@@ -304,7 +311,8 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           entry_id: targetEntryId,
           substitute_faculty_id: substituteId,
           original_faculty_name: facultyName,
-          reason: `Emergency absence coverage for ${facultyName}`
+          absence_date: absenceDate,
+          reason: `Absence coverage for ${facultyName} on ${absenceDate}`
         })
       });
       if (!res.ok) {
@@ -312,7 +320,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
         throw new Error(errJson.detail || 'Dispatch failed');
       }
       const result = await res.json();
-      setDispatchSuccess(`Successfully dispatched WhatsApp substitution request to ${substituteName}!`);
+      setDispatchSuccess(result.dispatch_record?.status?.includes('SIMULATED') ? `Simulation recorded for ${substituteName}; no live delivery confirmed.` : `Request sent to ${substituteName}; awaiting response.`);
 
       const now = new Date().toLocaleTimeString();
       const newLog: WhatsAppLogEvent = {
@@ -320,8 +328,8 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
         token: result.token,
         timestamp: now,
         faculty_name: substituteName,
-        phone: result.phone_number || `Faculty #${substituteId}`,
-        status: 'DELIVERED',
+        phone: result.phone || result.phone_number || `Faculty #${substituteId}`,
+        status: result.dispatch_record?.status?.includes('SIMULATED') ? 'SIMULATED' : 'SENT',
         payload: result.dispatch_record?.payload || `VFSTR Emergency Substitution: Dear ${substituteName}, please cover ${subject} on ${day} Period ${period}. Verification Token: ${result.token}. Reply 1 to Confirm or 2 to Decline.`,
       };
       setWhatsappLogs((prev) => [newLog, ...prev]);
@@ -333,11 +341,13 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   };
 
   const handleSimulateWebhookResponse = async (logId: string, replyText: '1' | '2') => {
+    if (!window.confirm('This test calls the live response handler. Acceptance can update the timetable; decline can notify another candidate. Continue?')) return;
     const isAccepted = replyText === '1';
     const targetLog = whatsappLogs.find((l) => l.id === logId);
     const token = targetLog?.token;
 
     try {
+      if (!token) throw new Error('No request token is available. Refresh request status before retrying.');
       if (token) {
         const res = await fetch(`${apiBase}/api/v1/agent/substitute/webhook`, {
           method: 'POST',
@@ -349,8 +359,9 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           })
         });
         const webhookResult = await res.json().catch(() => ({}));
+        if (!res.ok || !['CONFIRMED','CASCADED','REJECTED_EXHAUSTED'].includes(webhookResult.status)) throw new Error(webhookResult.message || 'The response was not accepted; status has not changed.');
 
-        if (webhookResult.cascaded && webhookResult.next_candidate) {
+        if ((webhookResult.cascaded || webhookResult.status === 'CASCADED') && webhookResult.next_candidate) {
           const nextCand = webhookResult.next_candidate;
           const cascadeLog: WhatsAppLogEvent = {
             id: webhookResult.dispatch_record?.message_id || `wa_${Date.now()}`,
@@ -396,173 +407,15 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 rounded-xl shadow-2xs">
-            <UserCheck className="w-6 h-6" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              Substitute Faculty Dispatcher
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                Live Database Active
-              </span>
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Select an absent instructor to view scheduled teaching classes, inspect qualified replacement candidates, and dispatch WhatsApp substitution requests.
-            </p>
-          </div>
-        </div>
+      <WorkspaceHeading title="Faculty substitution" description="Choose an absence, review the affected classes and find eligible cover. Notifications are sent separately." />
+      <div className="studio-toolbar">
+        <EntitySelect label="Absent faculty" value={facultyName} onChange={value => {setFacultyName(value); setCandidatesData(null);}} options={facultyList.map(faculty => ({value:faculty.name,label:faculty.name}))} />
+        <label className="studio-field"><span>Absence date</span><input aria-label="Absence date" type="date" value={absenceDate} onChange={event => setAbsenceDate(event.target.value)} /></label>
+        <EntitySelect label="Duration" value={absenceScope} onChange={setAbsenceScope} options={[{value:'FULL_DAY',label:'Full day'}, {value:'PERIOD',label:'Selected period'}]} />
+        {absenceScope === 'PERIOD' && <EntitySelect label="Period" value={String(period)} onChange={value => {setPeriod(Number(value));setCandidatesData(null);setSelectedSlotId(null);}} options={Array.from({length:8},(_,index)=>({value:String(index+1),label:`Period ${index+1}`}))} />}
       </div>
-
-      {/* Main Selection & Form */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700">
-        {/* Absent Teacher Selector */}
-        <div className="space-y-1.5 md:col-span-1">
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-            <span>Absent Teacher</span>
-            <span className="text-[10px] text-slate-400">{facultyList.length} Teachers</span>
-          </label>
-          <div className="relative">
-            <select
-              className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
-              value={facultyName}
-              onChange={(e) => {
-                setFacultyName(e.target.value);
-                setFacultySearch('');
-              }}
-            >
-              {facultyList.map((f: any) => (
-                <option key={f.id || f.name} value={f.name}>
-                  {f.name} {f.designation ? `(${f.designation})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-          <input
-            type="text"
-            placeholder="Quick search teacher..."
-            value={facultySearch}
-            onChange={(e) => {
-              setFacultySearch(e.target.value);
-              const matched = facultyList.find((f) => 
-                (f.name || '').toLowerCase().includes(e.target.value.toLowerCase())
-              );
-              if (matched) {
-                setFacultyName(matched.name);
-              }
-            }}
-            className="w-full text-[11px] px-2.5 py-1.5 border rounded-md dark:bg-slate-850 dark:border-slate-700 text-slate-800 dark:text-slate-200 placeholder-slate-400"
-          />
-        </div>
-
-        {/* Day of Week */}
-        <div className="space-y-1.5">
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Day of Week
-          </label>
-          <select
-            className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
-            value={day}
-            onChange={(e) => {
-              setDay(e.target.value);
-              setSelectedSlotId(null);
-            }}
-          >
-            {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((d) => (
-              <option key={d} value={d}>{d}</option>
-            ))}
-          </select>
-          <span className="block text-[11px] text-slate-400">Class day</span>
-        </div>
-
-        {/* Period */}
-        <div className="space-y-1.5">
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Period Number
-          </label>
-          <select
-            className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
-            value={period}
-            onChange={(e) => {
-              setPeriod(Number(e.target.value));
-              setSelectedSlotId(null);
-            }}
-          >
-            {[
-              { p: 1, time: '08:15 – 09:05' },
-              { p: 2, time: '09:05 – 09:55' },
-              { p: 3, time: '10:10 – 11:00' },
-              { p: 4, time: '11:00 – 11:50' },
-              { p: 5, time: '11:50 – 12:40' },
-              { p: 6, time: '13:40 – 14:30' },
-              { p: 7, time: '14:30 – 15:20' },
-              { p: 8, time: '15:20 – 16:10' }
-            ].map(({ p, time }) => (
-              <option key={p} value={p}>
-                Period {p} ({time})
-              </option>
-            ))}
-          </select>
-          <span className="block text-[11px] text-slate-400">Class period window</span>
-        </div>
-
-        {/* Subject & Search Button */}
-        <div className="space-y-1.5">
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-            <span>Subject</span>
-            <span className="text-[10px] text-slate-400">{subjectList.length} Courses</span>
-          </label>
-          <div className="flex gap-2">
-            <select
-              className="w-full text-xs px-2.5 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-            >
-              {subjectList.map((s: any) => (
-                <option key={s.id || s.code} value={s.code}>
-                  {s.code} {s.full_name || s.name ? `— ${s.full_name || s.name}` : ''}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={handleSearch}
-              disabled={loading}
-              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap shadow-xs flex items-center gap-1.5"
-            >
-              {loading ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  Finding...
-                </>
-              ) : (
-                <>
-                  <Search className="w-3.5 h-3.5" />
-                  Find Substitutes
-                </>
-              )}
-            </button>
-          </div>
-          <input
-            type="text"
-            placeholder="Quick search subject code..."
-            value={subjectSearch}
-            onChange={(e) => {
-              setSubjectSearch(e.target.value);
-              const matched = subjectList.find((s) => 
-                (s.code || '').toLowerCase().includes(e.target.value.toLowerCase()) ||
-                (s.full_name || s.name || '').toLowerCase().includes(e.target.value.toLowerCase())
-              );
-              if (matched) {
-                setSubject(matched.code);
-              }
-            }}
-            className="w-full text-[11px] px-2.5 py-1.5 border rounded-md dark:bg-slate-850 dark:border-slate-700 text-slate-800 dark:text-slate-200 placeholder-slate-400"
-          />
-        </div>
-      </div>
-
+      <p className="studio-muted">Recommendations use the selected date’s weekday and the saved timetable. Review date-specific availability before sending an offer.</p>
+      <StudioQualifications/>
       {/* SCHEDULED TEACHING SLOTS FOR SELECTED TEACHER */}
       {facultyName && (
         <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 space-y-3">
@@ -570,13 +423,13 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
             <div className="flex items-center gap-2">
               <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                Assigned Teaching Slots for {facultyName}
+                Affected teaching assignments · {absenceDate}
               </h3>
             </div>
             {facultySchedule && (
               <div className="flex items-center gap-2 text-xs">
                 <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200 font-bold text-[11px]">
-                  {facultySchedule.total_slots} Weekly Classes
+                  {impactedSlots.length} affected classes
                 </span>
                 <span className="text-slate-500 dark:text-slate-400 text-[11px]">
                   Subjects: {facultySchedule.subjects_taught.join(', ') || 'N/A'}
@@ -590,18 +443,19 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
               <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-500" />
               Loading {facultyName}&apos;s timetable from database...
             </div>
-          ) : facultySchedule && facultySchedule.slots.length > 0 ? (
+          ) : facultySchedule && impactedSlots.length > 0 ? (
             <div className="space-y-2">
               <p className="text-[11px] text-slate-600 dark:text-slate-300">
                 Click any scheduled class below to automatically target that exact period, subject, section, and room:
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
-                {facultySchedule.slots.map((s) => {
+                {impactedSlots.map((s) => {
                   const isSelected = selectedSlotId === s.entry_id || (day === s.day && period === s.period && subject === s.subject);
                   return (
                     <button
                       key={s.entry_id}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => handleSlotClick(s)}
                       className={`p-2.5 rounded-lg border text-left text-xs transition-all cursor-pointer ${
                         isSelected
@@ -630,12 +484,13 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
             </div>
           ) : (
             <div className="py-3 px-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
-              No assigned classes found for {facultyName} in active Version #{activeVersionId}. You can still manually choose Day, Period, and Subject above.
+              No teaching assignments match this absence date and duration. Choose another date or period.
             </div>
           )}
         </div>
       )}
 
+      <button className="studio-button studio-button-primary" onClick={handleSearch} disabled={loading || loadingSchedule || !selectedSlotId || !impactedSlots.some(slot => slot.entry_id === selectedSlotId)}>{loading ? 'Checking eligibility…' : 'Find substitutes for selected class'}</button>
       {/* Error & Success Alerts */}
       {error && (
         <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm border border-red-200 dark:border-red-800 flex items-center gap-2">
@@ -675,7 +530,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           <div className="bg-slate-50 dark:bg-slate-850 p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                Qualified Substitute Candidates ({filteredCandidates.length} of {candidatesData.total_candidates} instructors evaluated)
+                Qualified substitutes ({filteredCandidates.length}) · {candidatesData.recommendation_tier === 'EXACT' ? 'Same subject first' : 'Related subject fallback'}
               </h3>
               <span className="text-xs text-slate-500 font-mono">
                 Solver Execution: {candidatesData.execution_time_ms}ms
@@ -809,7 +664,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                     <div className="flex justify-between">
                       <span>Subject Match:</span>
                       <span className={`font-semibold ${c.teaches_subject ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
-                        {c.teaches_subject ? 'Yes (Teaches course)' : 'General Faculty'}
+                        {c.teaches_subject ? 'Yes (Teaches course)' : 'Related course evidence'}
                       </span>
                     </div>
                     <div className="flex justify-between pt-1 border-t border-slate-100 dark:border-slate-700/60">
@@ -820,6 +675,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                     </div>
                   </div>
 
+                  {c.matched_subjects?.length > 0 && <p className="text-xs text-slate-600 dark:text-slate-300 mb-3">{c.match_tier === 'EXACT' ? 'Same subject' : 'Related subject'} · {c.competency_evidence || 'Recorded teaching'}: {c.matched_subjects.join('; ')}{c.knows_class ? ' · Already teaches this section' : ''}</p>}
                   {c.rejection_reasons.length > 0 && (
                     <p className="text-[11px] text-red-600 dark:text-red-400 mb-3 font-medium">
                       Constraint Block: {c.rejection_reasons.join(', ')}
@@ -850,6 +706,8 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
             </div>
           )}
 
+          <div className="studio-toolbar mt-4"><button className="studio-button" disabled={!filteredCandidates.length} onClick={()=>downloadRows('VFSTR_substitute_candidates',filteredCandidates,[{key:'name',label:'Faculty',value:c=>String(c.name)},{key:'tier',label:'Subject match',value:c=>String(c.match_tier || '')},{key:'evidence',label:'Recorded teaching',value:c=>String((c.matched_subjects || []).join('; '))},{key:'score',label:'Suitability',value:c=>Number(c.suitability_score)},{key:'hours',label:'Weekly teaching hours',value:c=>Number(c.current_weekly_hours)}])}>Export filtered candidates CSV</button></div>
+          {candidatesData.blocked_candidates?.length > 0 && <AdvancedDiagnostics title={`Unavailable subject matches (${candidatesData.blocked_candidates.length})`}><div className="studio-stack">{candidatesData.blocked_candidates.map((c: {id:number;name:string;matched_subjects:string[];rejection_reasons:string[]})=><p key={c.id}><strong>{c.name}</strong> · {c.matched_subjects.join('; ')} · {c.rejection_reasons.join('; ')}</p>)}</div></AdvancedDiagnostics>}
           {/* Pagination Footer */}
           {totalCandidatePages > 1 && (
             <div className="flex items-center justify-between pt-2">
@@ -875,6 +733,8 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
             </div>
           )}
 
+        </div>
+      )}
           {/* TWO-WAY WHATSAPP WEBHOOK STREAM */}
           <div className="mt-6 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/50 via-white to-teal-50/30 dark:from-emerald-950/20 dark:via-slate-900 dark:to-teal-950/20 shadow-xs space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-100 dark:border-emerald-900/40 pb-3">
@@ -884,7 +744,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                 </div>
                 <div>
                   <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                    Live WhatsApp Substitution Activity Stream
+                    Notification & response tracking
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                   </h4>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -934,23 +794,23 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                     </p>
                     <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
                       <span>Time: {log.timestamp}</span>
-                      {log.status === 'DELIVERED' && (
-                        <div className="flex items-center gap-1.5">
+                      {['SENT','SIMULATED','DELIVERED'].includes(log.status) && (
+                        <details><summary>Advanced response testing</summary><div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleSimulateWebhookResponse(log.id, '1')}
                             className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all cursor-pointer"
                           >
-                            Simulate Accept (Reply 1)
+                            Test accept · live handler
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSimulateWebhookResponse(log.id, '2')}
                             className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-bold transition-all cursor-pointer"
                           >
-                            Simulate Decline (Reply 2)
+                            Test decline · live handler
                           </button>
-                        </div>
+                        </div></details>
                       )}
                     </div>
                   </div>
@@ -958,8 +818,6 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
               )}
             </div>
           </div>
-        </div>
-      )}
     </div>
   );
 };

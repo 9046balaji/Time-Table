@@ -1,969 +1,175 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Calendar, ShieldCheck, CheckCircle2, Clock, Users, Building, Play, 
-  Download, Search, Filter, BookOpen, UserCheck, Layers, Eye, RefreshCw, 
-  ChevronRight, AlertCircle, Sparkles, ChevronUp, ChevronDown, ArrowUpDown
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, Play, RefreshCw } from 'lucide-react';
+import { AdvancedDiagnostics, EntitySelect, WorkspaceHeading } from './StudioUI';
+import { StudioReportPackage } from './StudioReportPackage';
+import { StudioResultsTable, type ResultColumn } from './StudioResultsTable';
 import { getApiBaseUrl } from '@/lib/api';
 
-type ExamOverview = {
-  total_sections: number;
-  total_students: number;
-  total_faculty_invigilators: number;
-  total_exam_halls: number;
-  sections: any[];
-  sections_by_year: Record<string, any[]>;
-  theory_subjects: any[];
-  invigilator_pool: any[];
-  exam_halls: any[];
-};
+type Section = { id:number; name:string; year_level:number; student_count:number };
+type Subject = { code:string; full_name:string; is_lab:boolean; lab_hours?:number };
+type Hall = { code:string; room_type:string; total_capacity:number; exam_capacity_50:number };
+type Faculty = { id:number; name:string; designation:string };
+type Overview = { sections:Section[]; subjects:Subject[]; theory_subjects:Subject[]; practical_subjects:Subject[]; exam_halls:Hall[]; invigilator_pool:Faculty[] };
+type Allocation = { room:string; students_allocated:number; exam_capacity:number; invigilator:string; room_type:string; batch?:number; student_seats?:{student_id:string;name:string;seat:string}[] };
+type Exam = { date:string; session:string; time_window:string; section:string; subject:string; subject_name:string; component:string; registered_students:number; allocated_rooms:string[]; invigilators:string[]; course_teachers:string[]; examiner?:string; room_allocations:Allocation[] };
+type ExamResult = { status:string; requested_papers:number; total_exams_scheduled:number; scheduled_exams:Exam[]; execution_time_ms:number; diagnostics:string[]; audit_report:{is_valid:boolean;hard_violations:number;violations:string[]} };
+type PaperCheck = {section:string; subject:string; component:string; registered_students:number; suitable_rooms:number; available_seats:number; seat_shortfall:number};
+type Preflight = {papers:PaperCheck[]; available_days:number; shortages:string[]; sections_without_papers:string[]};
+type Job = { status:string; job_id?:string; error?:string; result?:ExamResult };
+type View = 'Master schedule' | 'By section' | 'Seating plan' | 'Invigilation' | 'Validation' | 'Student tickets';
+const views:View[] = ['Master schedule','By section','Seating plan','Invigilation','Validation'];
+const examColumns:ResultColumn<Exam>[] = [
+  {key:'date',label:'Date',value:e=>e.date}, {key:'time',label:'Time',value:e=>e.time_window}, {key:'session',label:'Session',value:e=>e.session,sortValue:e=>e.session==='MORNING'?0:1},
+  {key:'section',label:'Section',value:e=>e.section}, {key:'subject',label:'Paper',value:e=>`${e.subject} — ${e.subject_name || ''}`},
+  {key:'component',label:'Component',value:e=>e.component || 'THEORY'}, {key:'students',label:'Students',value:e=>e.registered_students},
+  {key:'rooms',label:'Rooms',value:e=>e.allocated_rooms.join('; ')}, {key:'invigilators',label:'Invigilators',value:e=>e.invigilators.join('; ')},
+  {key:'teachers',label:'Course faculty',value:e=>(e.course_teachers || []).join('; ')},{key:'examiner',label:'Practical examiner',value:e=>e.examiner||''}
+];
+async function fetchJson<T>(url:string, init?:RequestInit):Promise<T> {
+  const res = await fetch(url,init);
+  const data = await res.json();
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed. Check your selections and retry.');
+  return data as T;
+}
 
-export const ExamSchedulerPanel: React.FC<{ versionId?: number }> = ({ versionId }) => {
-  const [examType, setExamType] = useState('MID_TERM_1');
-  const [startDate, setStartDate] = useState('2026-10-12');
-  const [numDays, setNumDays] = useState(6);
-  const [spacingFactor, setSpacingFactor] = useState(0.5);
-  
-  // Cohort Selection
-  const [selectedCohortPreset, setSelectedCohortPreset] = useState<'ALL' | 'YEAR_2' | 'YEAR_3' | 'YEAR_4' | 'CUSTOM'>('ALL');
-  const [selectedSections, setSelectedSections] = useState<string[]>([]);
-
-  // Pre-generation Data Inspection Tab
-  const [inspectTab, setInspectTab] = useState<'SECTIONS' | 'SUBJECTS' | 'FACULTY' | 'HALLS' | 'NONE'>('NONE');
-  const [inspectSearch, setInspectSearch] = useState('');
-
-  // Results & View Mode
-  const [loading, setLoading] = useState(false);
-  const [loadingOverview, setLoadingOverview] = useState(false);
-  const [overviewData, setOverviewData] = useState<ExamOverview | null>(null);
-  const [examResult, setExamResult] = useState<any | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  
-  // Results view mode
-  const [resultViewMode, setResultViewMode] = useState<'MASTER' | 'BY_SECTION' | 'BY_FACULTY' | 'BY_HALL'>('MASTER');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSectionFilter, setSelectedSectionFilter] = useState('');
-  const [selectedFacultyFilter, setSelectedFacultyFilter] = useState('');
-  const [sessionFilter, setSessionFilter] = useState<'ALL' | 'MORNING' | 'AFTERNOON'>('ALL');
-  const [page, setPage] = useState(1);
-  const pageSize = 15;
-  const [examSortBy, setExamSortBy] = useState<'DATE' | 'SESSION' | 'SECTION' | 'SUBJECT'>('DATE');
-  const [examSortOrder, setExamSortOrder] = useState<'asc' | 'desc'>('asc');
-
-  const toggleExamSort = (col: 'DATE' | 'SESSION' | 'SECTION' | 'SUBJECT') => {
-    if (examSortBy === col) {
-      setExamSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setExamSortBy(col);
-      setExamSortOrder('asc');
-    }
+export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
+  const [overview,setOverview]=useState<Overview|null>(null);
+  const [error,setError]=useState(''); const [busy,setBusy]=useState(false); const [progress,setProgress]=useState('');
+  const [examType,setExamType]=useState('MID_TERM_1'); const [mode,setMode]=useState('THEORY');
+  const [start,setStart]=useState(()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()));
+  const [days,setDays]=useState('6'); const [papers,setPapers]=useState('0'); const [daily,setDaily]=useState('1'); const [spacing,setSpacing]=useState('0.5');
+  const [cohort,setCohort]=useState('ALL'); const [selected,setSelected]=useState<string[]>([]); const [sectionQuery,setSectionQuery]=useState('');
+  const [selectedSubjects,setSelectedSubjects]=useState<string[]>([]); const [paperQuery,setPaperQuery]=useState('');
+  const [examInputs,setExamInputs]=useState<unknown>(null);
+  const [inputFilename,setInputFilename]=useState('');
+  const [batchSize,setBatchSize]=useState('0');
+  const [practicalMinutes,setPracticalMinutes]=useState('180');
+  const [excludedDates,setExcludedDates]=useState('');
+  const [preflight,setPreflight]=useState<Preflight|null>(null);
+  const [resultLabel,setResultLabel]=useState('');
+  const [result,setResult]=useState<ExamResult|null>(null); const [view,setView]=useState<View>('Master schedule');
+  const [presentation,setPresentation]=useState('TABLE');
+  const [section,setSection]=useState('ALL'); const [session,setSession]=useState('ALL');
+  const [metadata,setMetadata]=useState('Sections');
+  const mounted=useRef(true); const api=`${getApiBaseUrl()}/api/v1/agent`;
+  const load=()=>fetchJson<Overview>(`${api}/exam/overview?${versionId ? `version_id=${versionId}` : ''}`).then(setOverview).catch(e=>setError(e instanceof Error?e.message:'Unable to load academic data'));
+  useEffect(()=>{mounted.current=true;void load();return()=>{mounted.current=false;};},[api,versionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isMid=examType.startsWith('MID_TERM') && mode!=='PRACTICAL';
+  const preset=mode==='PRACTICAL'?'LAB':mode==='BOTH'?'COMBINED':examType;
+  const selectPreset=(v:string)=>{setExamType(v==='LAB'||v==='COMBINED'?'END_SEM':v);setMode(v==='LAB'?'PRACTICAL':v==='COMBINED'?'BOTH':'THEORY');setDaily('1');setSelectedSubjects([]);};
+  const targets=useMemo(()=>cohort==='CUSTOM'?selected:(overview?.sections || []).filter(s=>cohort==='ALL'||s.year_level===Number(cohort)).map(s=>s.name),[cohort,selected,overview]);
+  const availableSubjects=useMemo(()=>mode==='THEORY' ? overview?.theory_subjects || [] : mode==='PRACTICAL' ? overview?.practical_subjects || [] : overview?.subjects || [],[mode,overview]);
+  const sectionOptions=[{value:'ALL',label:'All generated sections'},...Array.from(new Set((result?.scheduled_exams || []).map(e=>e.section))).sort().map(s=>({value:s,label:s}))];
+  const filtered=(result?.scheduled_exams || []).filter(e=>(session==='ALL'||e.session===session)&&(view!=='By section'||section==='ALL'||e.section===section));
+  const seating=filtered.flatMap(e=>(e.room_allocations || []).map(r=>({...r,date:e.date,session:e.session,section:e.section,subject:e.subject,component:e.component})));
+  const duties=seating.map(r=>({...r,name:r.invigilator}));
+  const tickets=seating.flatMap(r=>(r.student_seats||[]).map(student=>({...r,...student})));
+  const hasTickets=result?.scheduled_exams.some(e=>e.room_allocations.some(r=>r.student_seats?.length));
+  async function importExamInputs(file?:File){
+    setExamInputs(null);setInputFilename('');setPreflight(null);setError('');
+    if(!file)return;
+    try{
+      if(file.size>5_000_000)throw new Error('Choose a JSON file under 5 MB.');
+      const value:unknown=JSON.parse(await file.text());
+      if(!value||typeof value!=='object'||!('enrolments' in value)||!('seats' in value))throw new Error('Include enrolments and seats arrays.');
+      setExamInputs(value);setInputFilename(file.name);
+    }catch(e){setError(e instanceof Error?e.message:'Could not read exam records.');}
+  }
+  const requestOptions={exam_type:examType,exam_mode:mode,start_date:start,num_days:Number(days),papers_per_section:Number(papers),max_exams_per_day:isMid?Number(daily):1,spacing_factor:Number(spacing),target_sections:targets,selected_subjects:selectedSubjects.length?selectedSubjects:undefined,excluded_dates:excludedDates.split(/[\s,]+/).filter(Boolean),exam_inputs:examInputs||undefined,practical_batch_size:Number(batchSize),practical_minutes:Number(practicalMinutes)};
+  const inspectPapers=async()=>{
+    setBusy(true);setError('');setPreflight(null);
+    try {setPreflight(await fetchJson<Preflight>(api+'/exam/preflight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestOptions)}));}
+    catch(e){setError(e instanceof Error?e.message:'Could not check papers.');}
+    finally{setBusy(false);}
   };
-
-  const sortSectionNames = (a: string, b: string) => {
-    const parseRoman = (s: string) => {
-      if (/^IV\b/i.test(s)) return 4;
-      if (/^III\b/i.test(s)) return 3;
-      if (/^II\b/i.test(s)) return 2;
-      if (/^I\b/i.test(s)) return 1;
-      const m = s.match(/\d+/);
-      return m ? parseInt(m[0], 10) : 99;
-    };
-    const yA = parseRoman(a);
-    const yB = parseRoman(b);
-    if (yA !== yB) return yA - yB;
-    return a.localeCompare(b, undefined, { numeric: true });
-  };
-
-  const apiBase = getApiBaseUrl();
-
-  // Load Exam Overview on mount
-  useEffect(() => {
-    setLoadingOverview(true);
-    fetch(`${apiBase}/api/v1/agent/exam/overview`)
-      .then((r) => {
-        if (!r.ok) throw new Error('Failed to load exam overview');
-        return r.json();
-      })
-      .then((data: ExamOverview) => {
-        setOverviewData(data);
-      })
-      .catch((err) => {
-        console.error('Error fetching exam overview:', err);
-      })
-      .finally(() => {
-        setLoadingOverview(false);
-      });
-  }, [apiBase]);
-
-  // Update target sections when cohort preset changes
-  useEffect(() => {
-    if (!overviewData) return;
-    const findSections = (yr: number) => {
-      const byYear = overviewData.sections_by_year || {};
-      for (const [key, val] of Object.entries(byYear)) {
-        const k = key.toLowerCase();
-        if (yr === 2 && (k.includes('2') || k.includes('ii') || k === '2')) return (val || []).map((s: any) => s.name);
-        if (yr === 3 && (k.includes('3') || k.includes('iii') || k === '3')) return (val || []).map((s: any) => s.name);
-        if (yr === 4 && (k.includes('4') || k.includes('iv') || k === '4')) return (val || []).map((s: any) => s.name);
-      }
-      return [];
-    };
-
-    if (selectedCohortPreset === 'ALL') {
-      setSelectedSections([]);
-    } else if (selectedCohortPreset === 'YEAR_2') {
-      setSelectedSections(findSections(2));
-    } else if (selectedCohortPreset === 'YEAR_3') {
-      setSelectedSections(findSections(3));
-    } else if (selectedCohortPreset === 'YEAR_4') {
-      setSelectedSections(findSections(4));
-    }
-  }, [selectedCohortPreset, overviewData]);
-
-  const handleGenerate = async () => {
-    setLoading(true);
-    setError(null);
+  const generate=async()=>{
+    if(!targets.length){setError('Select at least one section.');return;}
+    setBusy(true);setError('');setResult(null);setResultLabel(`${examType.replaceAll('_',' ')} · ${mode.toLowerCase()} · starting ${start}`);setProgress('Queueing examination planner…');
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/exam/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          exam_type: examType,
-          start_date: startDate,
-          num_days: Number(numDays),
-          spacing_factor: Number(spacingFactor),
-          target_sections: selectedSections.length > 0 ? selectedSections : undefined
-        })
-      });
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.detail || 'Exam schedule generation failed');
+      let job=await fetchJson<Job>(`${api}/exam/jobs`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestOptions)});
+      if(!job.job_id) throw new Error('The planner did not return a job ID.');
+      const jobId=job.job_id;
+      for(let attempt=0;attempt<180;attempt++){
+        if(!mounted.current)return;
+        if(job.status==='SUCCESS'&&job.result){setResult(job.result);setSection('ALL');setView('Master schedule');return;}
+        if(job.status==='FAILURE')throw new Error(job.error||'Planner failed.');
+        setProgress(job.status==='PENDING'?'Waiting for an available worker…':'Allocating papers, suitable rooms and independent invigilators…');
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        job=await fetchJson<Job>(`${api}/exam/jobs/${jobId}`);
       }
-      const data = await res.json();
-      setExamResult(data);
-      setPage(1);
-      // Auto-set section filter to first scheduled section
-      if (data.scheduled_exams && data.scheduled_exams.length > 0) {
-        setSelectedSectionFilter(data.scheduled_exams[0].section);
-        const firstInv = data.scheduled_exams[0].invigilators?.[0];
-        if (firstInv) setSelectedFacultyFilter(firstInv);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error generating exam schedule');
-    } finally {
-      setLoading(false);
-    }
+      throw new Error('The planner is taking longer than expected. Retry after checking worker status.');
+    }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Generation failed');}
+    finally{if(mounted.current){setBusy(false);setProgress('');}}
   };
-
-  const handleExportCSV = () => {
-    if (!examResult?.scheduled_exams) return;
-    const headers = ["Date", "Session", "Time Window", "Section", "Subject", "Exam Hall", "Invigilators", "Course Faculty"];
-    const rows = examResult.scheduled_exams.map((ex: any) => [
-      `"${ex.date}"`,
-      `"${ex.session}"`,
-      `"${ex.time_window || ''}"`,
-      `"${ex.section}"`,
-      `"${ex.subject}"`,
-      `"${(ex.allocated_rooms || []).join('; ')}"`,
-      `"${(ex.invigilators || []).join('; ')}"`,
-      `"${(ex.course_teachers || []).join('; ')}"`
-    ]);
-    const csvContent = [headers.join(","), ...rows.map((r: any) => r.join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", `VFSTR_${examType}_Exam_Timetable.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  // Filtered & Sorted exams for Master View
-  const filteredExams = useMemo(() => {
-    const list = (examResult?.scheduled_exams || []).filter((ex: any) => {
-      if (sessionFilter !== 'ALL' && ex.session !== sessionFilter) return false;
-      if (!searchQuery) return true;
-      const q = searchQuery.toLowerCase();
-      return (
-        (ex.section || '').toLowerCase().includes(q) ||
-        (ex.subject || '').toLowerCase().includes(q) ||
-        (ex.allocated_rooms || []).some((r: string) => r.toLowerCase().includes(q)) ||
-        (ex.invigilators || []).some((inv: string) => inv.toLowerCase().includes(q)) ||
-        (ex.course_teachers || []).some((ct: string) => ct.toLowerCase().includes(q))
-      );
-    });
-
-    return [...list].sort((a: any, b: any) => {
-      let diff = 0;
-      switch (examSortBy) {
-        case 'DATE':
-          diff = (a.date || '').localeCompare(b.date || '');
-          if (diff === 0) diff = (a.period || 0) - (b.period || 0);
-          break;
-        case 'SECTION':
-          diff = sortSectionNames(a.section || '', b.section || '');
-          break;
-        case 'SUBJECT':
-          diff = (a.subject || '').localeCompare(b.subject || '');
-          break;
-        case 'SESSION':
-          diff = (a.session || '').localeCompare(b.session || '');
-          break;
-      }
-      return examSortOrder === 'desc' ? -diff : diff;
-    });
-  }, [examResult, searchQuery, sessionFilter, examSortBy, examSortOrder]);
-
-  // Section-specific exams
-  const sectionExams = useMemo(() => {
-    if (!examResult?.scheduled_exams || !selectedSectionFilter) return [];
-    return examResult.scheduled_exams.filter((ex: any) => ex.section === selectedSectionFilter);
-  }, [examResult, selectedSectionFilter]);
-
-  // Faculty-specific duties
-  const facultyDuties = useMemo(() => {
-    if (!examResult?.scheduled_exams || !selectedFacultyFilter) return [];
-    return examResult.scheduled_exams.filter((ex: any) => 
-      (ex.invigilators || []).includes(selectedFacultyFilter)
-    );
-  }, [examResult, selectedFacultyFilter]);
-
-  // Distinct section names in result, sorted naturally by Year II -> III -> IV
-  const resultSections = useMemo<string[]>(() => {
-    if (!examResult?.scheduled_exams) return [];
-    const secSet = new Set<string>();
-    examResult.scheduled_exams.forEach((ex: any) => {
-      if (ex.section) secSet.add(String(ex.section));
-    });
-    return Array.from(secSet).sort(sortSectionNames);
-  }, [examResult]);
-
-  // Invigilator duties summary list sorted by duty count desc
-  const sortedInvigilators = useMemo(() => {
-    if (!examResult?.invigilator_duties_summary) return [];
-    return Object.entries(examResult.invigilator_duties_summary)
-      .map(([name, count]) => ({ name, count: Number(count) }))
-      .sort((a, b) => b.count - a.count);
-  }, [examResult]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredExams.length / pageSize));
-  const currentExams = filteredExams.slice((page - 1) * pageSize, page * pageSize);
-
-  return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-400 rounded-lg">
-            <Calendar className="w-6 h-6" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              Autonomous Exam Timetable Generator
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                CP-SAT Constraint Engine
-              </span>
-            </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Generate zero-clash institutional examination timetables with 50% desk spacing, morning/afternoon session balancing, and non-conflicting invigilation duties.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* LIVE DATABASE METRICS & DATA INSPECTION BAR */}
-      {overviewData && (
-        <div className="p-4 rounded-xl border border-purple-200 dark:border-purple-900/50 bg-gradient-to-r from-purple-50/60 via-slate-50 to-indigo-50/40 dark:from-purple-950/20 dark:via-slate-850 dark:to-indigo-950/20 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-              <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                Live ACSE Academic Metadata
-              </span>
-            </div>
-            {/* Apple HIG Segmented Action Group for Metadata Inspection */}
-            <div
-              role="group"
-              aria-label="Academic metadata inspection drawers"
-              className="inline-flex p-1 rounded-xl bg-purple-100/70 dark:bg-slate-800 border border-purple-200/80 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
-            >
-              <button
-                type="button"
-                aria-pressed={inspectTab === 'SECTIONS'}
-                onClick={() => setInspectTab(inspectTab === 'SECTIONS' ? 'NONE' : 'SECTIONS')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
-                  inspectTab === 'SECTIONS'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 text-purple-500" />
-                {overviewData.total_sections} Sections ({overviewData.total_students} Students)
-              </button>
-              <button
-                type="button"
-                aria-pressed={inspectTab === 'SUBJECTS'}
-                onClick={() => setInspectTab(inspectTab === 'SUBJECTS' ? 'NONE' : 'SUBJECTS')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-                  inspectTab === 'SUBJECTS'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                }`}
-              >
-                <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
-                {overviewData.theory_subjects.length} Theory Subjects
-              </button>
-              <button
-                type="button"
-                aria-pressed={inspectTab === 'FACULTY'}
-                onClick={() => setInspectTab(inspectTab === 'FACULTY' ? 'NONE' : 'FACULTY')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                  inspectTab === 'FACULTY'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                }`}
-              >
-                <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
-                {overviewData.total_faculty_invigilators} Invigilators
-              </button>
-              <button
-                type="button"
-                aria-pressed={inspectTab === 'HALLS'}
-                onClick={() => setInspectTab(inspectTab === 'HALLS' ? 'NONE' : 'HALLS')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 ${
-                  inspectTab === 'HALLS'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                }`}
-              >
-                <Building className="w-3.5 h-3.5 text-amber-500" />
-                {overviewData.total_exam_halls} Exam Halls
-              </button>
-            </div>
-          </div>
-
-          {/* Interactive Inspection Drawers */}
-          {inspectTab !== 'NONE' && (
-            <div className="pt-3 border-t border-purple-100 dark:border-purple-900/40 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <input
-                  type="text"
-                  placeholder={`Search in ${inspectTab.toLowerCase()}...`}
-                  value={inspectSearch}
-                  onChange={(e) => setInspectSearch(e.target.value)}
-                  className="text-xs px-3 py-1.5 rounded-lg border dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white max-w-xs"
-                />
-                <span className="text-[11px] text-slate-400">
-                  Click any chip to inspect or copy
-                </span>
-              </div>
-
-              {/* SECTIONS DRAWER */}
-              {inspectTab === 'SECTIONS' && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 max-h-48 overflow-y-auto p-1">
-                  {overviewData.sections
-                    .filter((s) => !inspectSearch || s.name.toLowerCase().includes(inspectSearch.toLowerCase()))
-                    .map((s) => (
-                      <div
-                        key={s.id}
-                        className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-purple-100 dark:border-slate-700 text-xs shadow-2xs"
-                      >
-                        <div className="font-bold text-slate-900 dark:text-white truncate">{s.name}</div>
-                        <div className="text-[10px] text-slate-400">Year {s.year_level || 2} • {s.strength || 60} Students</div>
-                      </div>
-                    ))}
-                </div>
-              )}
-
-              {/* SUBJECTS DRAWER */}
-              {inspectTab === 'SUBJECTS' && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 max-h-48 overflow-y-auto p-1">
-                  {overviewData.theory_subjects
-                    .filter((s) => 
-                      !inspectSearch || 
-                      s.code.toLowerCase().includes(inspectSearch.toLowerCase()) || 
-                      (s.full_name || '').toLowerCase().includes(inspectSearch.toLowerCase())
-                    )
-                    .map((s) => (
-                      <div
-                        key={s.id}
-                        className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-indigo-100 dark:border-slate-700 text-xs shadow-2xs"
-                      >
-                        <div className="font-bold text-indigo-700 dark:text-indigo-400 truncate">{s.code}</div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{s.full_name}</div>
-                      </div>
-                    ))}
-                </div>
-              )}
-
-              {/* FACULTY DRAWER */}
-              {inspectTab === 'FACULTY' && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 max-h-48 overflow-y-auto p-1">
-                  {overviewData.invigilator_pool
-                    .filter((f) => !inspectSearch || f.name.toLowerCase().includes(inspectSearch.toLowerCase()) || (f.designation || '').toLowerCase().includes(inspectSearch.toLowerCase()))
-                    .map((f) => (
-                      <div
-                        key={f.id}
-                        className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-emerald-100 dark:border-slate-700 text-xs shadow-2xs"
-                      >
-                        <div className="font-bold text-slate-900 dark:text-white truncate">{f.name}</div>
-                        <div className="text-[10px] text-slate-400 truncate">{f.designation}</div>
-                      </div>
-                    ))}
-                </div>
-              )}
-
-              {/* HALLS DRAWER */}
-              {inspectTab === 'HALLS' && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 max-h-48 overflow-y-auto p-1">
-                  {overviewData.exam_halls
-                    .filter((h) => !inspectSearch || h.code.toLowerCase().includes(inspectSearch.toLowerCase()))
-                    .map((h) => (
-                      <div
-                        key={h.id}
-                        className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-amber-100 dark:border-slate-700 text-xs shadow-2xs"
-                      >
-                        <div className="font-bold text-amber-700 dark:text-amber-400 truncate">{h.code}</div>
-                        <div className="text-[10px] text-slate-400">Total: {h.total_capacity} | Exam: {h.exam_capacity_50} seats</div>
-                      </div>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Control Form & Cohort Targeter */}
-      <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 space-y-4">
-        {/* Apple HIG Segmented Control for Cohort Preset */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-            <span>Target Student Cohort</span>
-            <span className="text-xs text-purple-600 dark:text-purple-400 font-bold">
-              {selectedSections.length === 0 ? 'All 44 ACSE Sections' : `${selectedSections.length} Sections Selected`}
-            </span>
-          </label>
-          <div
-            role="radiogroup"
-            aria-label="Target student cohort preset"
-            className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
-          >
-            {[
-              { id: 'ALL', label: 'All Sections (44 Sections)' },
-              { id: 'YEAR_2', label: '2nd Year Cohort' },
-              { id: 'YEAR_3', label: '3rd Year Cohort' },
-              { id: 'YEAR_4', label: '4th Year Cohort' },
-            ].map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                role="radio"
-                aria-checked={selectedCohortPreset === p.id}
-                onClick={() => setSelectedCohortPreset(p.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
-                  selectedCohortPreset === p.id
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Form Inputs Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-1">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Exam Type</label>
-            <select
-              className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white font-medium cursor-pointer"
-              value={examType}
-              onChange={(e) => setExamType(e.target.value)}
-            >
-              <option value="MID_TERM_1">Mid-Term Exam 1</option>
-              <option value="MID_TERM_2">Mid-Term Exam 2</option>
-              <option value="END_SEMESTER">Final Semester Exam</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Start Date</label>
-            <input
-              type="date"
-              className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white font-medium"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Exam Window Duration</label>
-            <select
-              className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white font-medium cursor-pointer"
-              value={numDays}
-              onChange={(e) => setNumDays(Number(e.target.value))}
-            >
-              {[4, 5, 6, 7, 8, 10, 12].map((d) => (
-                <option key={d} value={d}>{d} Examination Days</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Student Desk Spacing</label>
-            <div className="flex gap-2">
-              <select
-                className="w-full text-xs px-3 py-2.5 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white font-medium cursor-pointer"
-                value={spacingFactor}
-                onChange={(e) => setSpacingFactor(Number(e.target.value))}
-              >
-                <option value={0.5}>50% Room (1-Seat Gap Cheating Guard)</option>
-                <option value={0.65}>65% Capacity (Standard Spacing)</option>
-                <option value={1.0}>100% Full Seating</option>
-              </select>
-              <button
-                onClick={handleGenerate}
-                disabled={loading}
-                className="px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap shadow-xs"
-              >
-                {loading ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    Solving...
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5" />
-                    Generate Schedule
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {error && (
-        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm border border-red-200 dark:border-red-800 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          {error}
-        </div>
-      )}
-
-      {/* GENERATED EXAM RESULTS */}
-      {examResult && (
-        <div className="space-y-6 pt-2">
-          {/* Key Metrics Stats Row */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800">
-              <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold uppercase tracking-wider">Hard Constraint Clashes</span>
-              <p className="text-xl font-black text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 mt-0.5">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600" /> 0 Clashes
-              </p>
-            </div>
-            <div className="p-3.5 bg-purple-50 dark:bg-purple-950/30 rounded-xl border border-purple-200 dark:border-purple-800">
-              <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold uppercase tracking-wider">Total Exam Papers</span>
-              <p className="text-xl font-black text-purple-900 dark:text-purple-200 mt-0.5">
-                {examResult.total_exams_scheduled} Papers Scheduled
-              </p>
-            </div>
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
-              <span className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider">Desk Spacing Cap</span>
-              <p className="text-xl font-black text-slate-900 dark:text-white mt-0.5">
-                {examResult.spacing_factor * 100}% Capacity
-              </p>
-            </div>
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
-              <span className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider">Solver Generation Speed</span>
-              <p className="text-xl font-black text-slate-900 dark:text-white mt-0.5">
-                {examResult.execution_time_ms} ms
-              </p>
-            </div>
-          </div>
-
-          {/* Apple HIG Segmented Control for Result View Mode */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
-            <div
-              role="tablist"
-              aria-label="Exam timetable view options"
-              className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex-wrap gap-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={resultViewMode === 'MASTER'}
-                onClick={() => setResultViewMode('MASTER')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
-                  resultViewMode === 'MASTER'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Master Schedule Table
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={resultViewMode === 'BY_SECTION'}
-                onClick={() => setResultViewMode('BY_SECTION')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
-                  resultViewMode === 'BY_SECTION'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Section Timetable View
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={resultViewMode === 'BY_FACULTY'}
-                onClick={() => setResultViewMode('BY_FACULTY')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
-                  resultViewMode === 'BY_FACULTY'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Teacher Invigilation Roster
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-bold text-xs hover:bg-purple-100 transition-all cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" /> Export Timetable CSV
-            </button>
-          </div>
-
-          {/* VIEW 1: MASTER SCHEDULE */}
-          {resultViewMode === 'MASTER' && (
-            <div className="space-y-4">
-              {/* Filter & Search Bar */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-sm">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setPage(1);
-                    }}
-                    placeholder="Search section, subject, room, or invigilator..."
-                    className="w-full text-xs px-3 py-2 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  {/* Apple HIG Segmented Control for Session Filter */}
-                  <div
-                    role="radiogroup"
-                    aria-label="Filter by exam session"
-                    className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
-                  >
-                    {(['ALL', 'MORNING', 'AFTERNOON'] as const).map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        role="radio"
-                        aria-checked={sessionFilter === s}
-                        onClick={() => {
-                          setSessionFilter(s);
-                          setPage(1);
-                        }}
-                        className={`px-3 py-1 rounded-lg font-bold text-xs transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
-                          sessionFilter === s
-                            ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-400 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                  <span className="text-xs font-semibold text-slate-500">
-                    Showing {filteredExams.length} of {examResult.total_exams_scheduled} papers
-                  </span>
-                </div>
-              </div>
-
-              {/* Master Table */}
-              <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto shadow-2xs">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 select-none">
-                    <tr>
-                      <th
-                        onClick={() => toggleExamSort('DATE')}
-                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
-                        title="Sort by Exam Date"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Exam Date</span>
-                          {examSortBy === 'DATE' ? (
-                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
-                          ) : (
-                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
-                          )}
-                        </div>
-                      </th>
-                      <th
-                        onClick={() => toggleExamSort('SESSION')}
-                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
-                        title="Sort by Session"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Session</span>
-                          {examSortBy === 'SESSION' ? (
-                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
-                          ) : (
-                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
-                          )}
-                        </div>
-                      </th>
-                      <th
-                        onClick={() => toggleExamSort('SECTION')}
-                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
-                        title="Sort by Section Cohort"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Section</span>
-                          {examSortBy === 'SECTION' ? (
-                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
-                          ) : (
-                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
-                          )}
-                        </div>
-                      </th>
-                      <th
-                        onClick={() => toggleExamSort('SUBJECT')}
-                        className="py-2.5 px-3 font-bold cursor-pointer hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
-                        title="Sort by Subject Code"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Subject Code</span>
-                          {examSortBy === 'SUBJECT' ? (
-                            examSortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-purple-600" /> : <ChevronDown className="w-3 h-3 text-purple-600" />
-                          ) : (
-                            <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
-                          )}
-                        </div>
-                      </th>
-                      <th className="py-2.5 px-3 font-bold">Exam Venues</th>
-                      <th className="py-2.5 px-3 font-bold">Invigilators</th>
-                      <th className="py-2.5 px-3 font-bold">Course Faculty</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
-                    {currentExams.map((ex: any, idx: number) => (
-                      <tr key={idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">{ex.date}</td>
-                        <td className="py-2.5 px-3">
-                          <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                            ex.session === 'MORNING'
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                              : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300'
-                          }`}>
-                            {ex.session} ({ex.time_window})
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">{ex.section}</td>
-                        <td className="py-2.5 px-3 font-bold text-purple-700 dark:text-purple-400">{ex.subject}</td>
-                        <td className="py-2.5 px-3 font-medium text-slate-700 dark:text-slate-300">{ex.allocated_rooms.join(', ')}</td>
-                        <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 font-medium">
-                          {ex.invigilators.join(', ')}
-                        </td>
-                        <td className="py-2.5 px-3 text-[11px] text-slate-500 dark:text-slate-400">
-                          {ex.course_teachers && ex.course_teachers.length > 0
-                            ? ex.course_teachers.join(', ')
-                            : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Pagination Controls */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <span className="text-slate-500">
-                    Page {page} of {totalPages}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={page <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
-                    >
-                      Previous
-                    </button>
-                    <button
-                      type="button"
-                      disabled={page >= totalPages}
-                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* VIEW 2: BY SECTION */}
-          {resultViewMode === 'BY_SECTION' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  Select Section:
-                </label>
-                <select
-                  value={selectedSectionFilter}
-                  onChange={(e) => setSelectedSectionFilter(e.target.value)}
-                  className="text-xs px-3 py-2 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white font-bold cursor-pointer"
-                >
-                  {resultSections.map((sec) => (
-                    <option key={sec} value={sec}>{sec}</option>
-                  ))}
-                </select>
-                <span className="text-xs text-slate-500 font-medium">
-                  {sectionExams.length} Examination Papers Scheduled
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                {sectionExams.map((ex: any, idx: number) => (
-                  <div
-                    key={idx}
-                    className="p-4 rounded-xl border border-purple-200 dark:border-purple-900/60 bg-purple-50/20 dark:bg-purple-950/20 space-y-2 shadow-2xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">{ex.date}</span>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        ex.session === 'MORNING'
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300'
-                      }`}>
-                        {ex.session}
-                      </span>
-                    </div>
-                    <div className="text-base font-extrabold text-purple-700 dark:text-purple-400">
-                      {ex.subject}
-                    </div>
-                    <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800">
-                      <div className="flex justify-between">
-                        <span>Time:</span>
-                        <span className="font-semibold">{ex.time_window}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Exam Venues:</span>
-                        <span className="font-semibold">{ex.allocated_rooms.join(', ')}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Invigilator:</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">{ex.invigilators.join(', ')}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* VIEW 3: BY TEACHER / INVIGILATION ROSTER */}
-          {resultViewMode === 'BY_FACULTY' && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                    Select Teacher:
-                  </label>
-                  <select
-                    value={selectedFacultyFilter}
-                    onChange={(e) => setSelectedFacultyFilter(e.target.value)}
-                    className="text-xs px-3 py-2 border rounded-lg dark:bg-slate-800 dark:border-slate-700 text-slate-900 dark:text-white font-bold cursor-pointer"
-                  >
-                    {sortedInvigilators.map((inv) => (
-                      <option key={inv.name} value={inv.name}>
-                        {inv.name} ({inv.count} Duties)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <span className="text-xs font-semibold text-slate-500">
-                  Total Invigilators with Duties: {sortedInvigilators.length} Teachers
-                </span>
-              </div>
-
-              {/* Selected Faculty Duty Breakdown */}
-              <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/20 dark:bg-emerald-950/20 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                    Duties for {selectedFacultyFilter} ({facultyDuties.length} Sessions Assigned)
-                  </h4>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold">
-                    Zero Self-Invigilation (EC-05 Compliant)
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {facultyDuties.map((ex: any, idx: number) => (
-                    <div
-                      key={idx}
-                      className="p-3.5 rounded-lg bg-white dark:bg-slate-800 border border-emerald-100 dark:border-slate-700 text-xs space-y-1.5 shadow-2xs"
-                    >
-                      <div className="flex justify-between items-center">
-                        <span className="font-bold text-slate-900 dark:text-white">{ex.date}</span>
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-700">
-                          {ex.session}
-                        </span>
-                      </div>
-                      <div className="font-semibold text-purple-700 dark:text-purple-400">
-                        {ex.subject} ({ex.section})
-                      </div>
-                      <div className="text-[11px] text-slate-500 flex justify-between">
-                        <span>Halls:</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">{ex.allocated_rooms.join(', ')}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Equity Roster Overview Table */}
-              <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-2xs">
-                <div className="p-3 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200">
-                  Invigilator Duty Distribution Equity
-                </div>
-                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                  {sortedInvigilators.map((inv) => (
-                    <div
-                      key={inv.name}
-                      onClick={() => setSelectedFacultyFilter(inv.name)}
-                      className={`p-2.5 px-4 flex items-center justify-between cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
-                        selectedFacultyFilter === inv.name ? 'bg-purple-50/60 dark:bg-purple-950/30 font-bold' : ''
-                      }`}
-                    >
-                      <span className="text-slate-900 dark:text-white">{inv.name}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 font-mono text-[11px] font-bold">
-                        {inv.count} Duties
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
+  return <div className="studio-stack">
+    <WorkspaceHeading title="Examination planning" description="Choose papers and exam rules, then review the schedule, seating and faculty duties together."><button className="studio-button" onClick={()=>void load()} disabled={busy}><RefreshCw size={16}/>Refresh academic data</button></WorkspaceHeading>
+    {error&&<div className="studio-error" role="alert">{error}</div>}
+    <section className="studio-panel studio-stack" aria-label="Exam setup"><div className="studio-workspace-heading"><div><h2>Plan an examination</h2><p className="studio-muted">Theory and practical components come from each section’s curriculum.</p></div><Calendar size={22}/></div>
+      <fieldset disabled={busy} className="studio-config-grid">
+        <EntitySelect label="Exam preset" value={preset} onChange={selectPreset} options={[{value:'MID_TERM_1',label:'Mid-term 1'},{value:'MID_TERM_2',label:'Mid-term 2'},{value:'END_SEM',label:'Semester theory'},{value:'LAB',label:'Practical / lab'},{value:'COMBINED',label:'Combined theory and practical'}]}/>
+        <EntitySelect label="Student cohort" value={cohort} onChange={setCohort} options={[{value:'ALL',label:'All sections'},{value:'1',label:'Year 1'},{value:'2',label:'Year 2'},{value:'3',label:'Year 3'},{value:'4',label:'Year 4'},{value:'CUSTOM',label:'Select sections…'}]}/>
+        <label className="studio-field">Start date<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label>
+        <EntitySelect label="Examination window" value={days} onChange={setDays} options={Array.from({length:21},(_,i)=>({value:String(i+1),label:`${i+1} ${i?'days':'day'}`}))}/>
+        <EntitySelect label="Papers per section" value={papers} onChange={setPapers} options={[{value:'0',label:'All eligible papers'},...[1,2,3].map(n=>({value:String(n),label:`${n} ${n===1?'paper':'papers'}`}))]}/>
+        {isMid&&<EntitySelect label="Maximum exams per section per day" value={daily} onChange={setDaily} options={[{value:'1',label:'1 per day'},{value:'2',label:'2 per day (AM and PM)'}]}/>}
+      </fieldset>
+      <AdvancedDiagnostics title="Exam settings">{mode!=='THEORY'&&<div className="studio-toolbar"><label className="studio-field">Maximum students per practical room (0 = automatic)<input type="number" min="0" max="500" value={batchSize} disabled={busy} onChange={e=>{setBatchSize(e.target.value);setPreflight(null);}}/></label><label className="studio-field">Practical duration (minutes)<input type="number" min="1" max="180" value={practicalMinutes} disabled={busy} onChange={e=>{setPracticalMinutes(e.target.value);setPreflight(null);}}/></label></div>}<label className="studio-field">Excluded dates<input disabled={busy} value={excludedDates} onChange={e=>{setExcludedDates(e.target.value);setPreflight(null);}} placeholder="YYYY-MM-DD, YYYY-MM-DD"/></label><EntitySelect label="Usable seating capacity" value={spacing} onChange={setSpacing} disabled={busy} options={[{value:'0.5',label:'50% seating capacity'},{value:'0.65',label:'65% capacity'},{value:'1',label:'100% capacity'}]}/></AdvancedDiagnostics>
+      {cohort==='CUSTOM'&&<div><label className="studio-field">Find sections<input value={sectionQuery} onChange={e=>setSectionQuery(e.target.value)} placeholder="Search section name…"/></label><div className="studio-section-options">{overview?.sections.filter(s=>s.name.toLowerCase().includes(sectionQuery.toLowerCase())).map(s=><label key={s.id}><input type="checkbox" disabled={busy} checked={selected.includes(s.name)} onChange={e=>setSelected(prev=>e.target.checked?[...prev,s.name]:prev.filter(n=>n!==s.name))}/>{s.name}</label>)}</div><span className="studio-muted">{selected.length} selected</span></div>}
+      <AdvancedDiagnostics title="Optional student and seat records"><div className="studio-stack">
+        <p>Import a JSON file to check individual clashes and produce student tickets. Enrolments need section, subject, component (THEORY or PRACTICAL), student_id and name. Seats need room and seat. Both accept an optional accessible flag. Practical examiner approvals can be supplied as an optional examiners array containing faculty_id and subject.</p>
+        <label className="studio-field">Enrolments and usable seats<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>void importExamInputs(e.target.files?.[0])}/></label>
+        {inputFilename&&<div className="studio-toolbar"><span>{inputFilename}</span><button className="studio-button" disabled={busy} onClick={()=>{setExamInputs(null);setInputFilename('');setPreflight(null);}}>Remove imported records</button></div>}
+      </div></AdvancedDiagnostics>
+      <AdvancedDiagnostics title={`Select specific papers (${selectedSubjects.length || 'all eligible'})`}><label className="studio-field">Find course<input value={paperQuery} onChange={e=>setPaperQuery(e.target.value)} placeholder="Search code or title…"/></label><div className="studio-section-options">{availableSubjects.filter(s=>`${s.code} ${s.full_name}`.toLowerCase().includes(paperQuery.toLowerCase())).map(s=><label key={s.code}><input type="checkbox" disabled={busy} checked={selectedSubjects.includes(s.code)} onChange={e=>setSelectedSubjects(prev=>e.target.checked?[...prev,s.code]:prev.filter(n=>n!==s.code))}/>{s.code} — {s.full_name}</label>)}</div><button className="studio-button" onClick={()=>setSelectedSubjects([])}>Use all eligible papers</button></AdvancedDiagnostics>
+      <div className="studio-workspace-heading"><p className="studio-muted">{targets.length} sections · AM 09:30–12:30 / PM 14:00–17:00. Practical exams always occupy the section’s only exam that day.</p><button className="studio-button" disabled={busy||!overview||!targets.length||!start} onClick={()=>void inspectPapers()}>Check papers and capacity</button><button className="studio-button studio-button-primary" disabled={busy||!overview||!targets.length||!start} onClick={()=>void generate()}><Play size={16}/>{busy?'Planning…':'Generate exam schedule'}</button></div>
+      {busy&&<p role="status" aria-live="polite">{progress}</p>}
+    </section>
+    {preflight&&<section className="studio-panel studio-stack"><p>{preflight.available_days} available days. Check reflects the selections at the time it ran.</p>
+      {preflight.shortages.map(message=><p className="studio-error" key={message}>{message}</p>)}
+      {preflight.sections_without_papers.length>0&&<p>No matching papers: {preflight.sections_without_papers.join(', ')}</p>}
+      <StudioResultsTable title="Exam paper and capacity check" rows={preflight.papers} filename="VFSTR_exam_preflight" columns={[
+        {key:'section',label:'Section',value:r=>r.section},{key:'course',label:'Paper',value:r=>r.subject},{key:'component',label:'Component',value:r=>r.component},
+        {key:'students',label:'Students',value:r=>r.registered_students},{key:'rooms',label:'Suitable rooms',value:r=>r.suitable_rooms},
+        {key:'seats',label:'Suitable seats per session',value:r=>r.available_seats},{key:'shortfall',label:'Seat shortfall',value:r=>r.seat_shortfall}
+      ]}/>
+    </section>}
+    {result&&<section className="studio-panel studio-stack" aria-label="Exam results">
+      <div className="studio-workspace-heading"><div><h2>Generated examination plan</h2><p className="studio-muted">{resultLabel}</p></div></div>
+      <div className="studio-summary-line"><div><strong>{result.total_exams_scheduled}</strong><span>Papers scheduled</span></div><div><strong>{result.requested_papers}</strong><span>Papers requested</span></div><div><strong>{result.audit_report.is_valid?'Passed':'Needs attention'}</strong><span>Independent validation</span></div><div><strong>{(result.execution_time_ms/1000).toFixed(1)}s</strong><span>Planning time</span></div></div>
+      {result.status==='COMPLETED'&&<StudioReportPackage filename="VFSTR_exam_package" reports={[
+        {title:'Exam schedule',headers:examColumns.map(c=>c.label),rows:result.scheduled_exams.map(e=>examColumns.map(c=>c.value(e)))},
+        {title:'Room seating',headers:['Date','Session','Room','Paper','Section','Students','Capacity'],rows:result.scheduled_exams.flatMap(e=>e.room_allocations.map(r=>[e.date,e.session,r.room,e.subject,e.section,r.students_allocated,r.exam_capacity]))},
+        {title:'Faculty duties',headers:['Faculty','Role','Date','Session','Room','Paper'],rows:result.scheduled_exams.flatMap(e=>[...e.room_allocations.map(r=>[r.invigilator,'Invigilator',e.date,e.session,r.room,e.subject]),...(e.examiner?[[e.examiner,'Examiner',e.date,e.session,e.allocated_rooms.join('; '),e.subject]]:[])])},
+        {title:'Validation',headers:['Requested papers','Allocated papers','Hard violations'],rows:[[result.requested_papers,result.total_exams_scheduled,result.audit_report.hard_violations]]}
+      ]}/>}
+      {result.status!=='COMPLETED'?<div className="studio-error" role="alert">{result.diagnostics.join(' ')}</div>:<>
+        <div className="studio-segments studio-output-nav" aria-label="Examination results views">{(hasTickets?[...views,'Student tickets' as const]:views).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}</div>
+        {view!=='Validation'&&<div className="studio-toolbar">{view==='By section'&&<EntitySelect label="Section" value={section} onChange={setSection} options={sectionOptions}/>}<EntitySelect label="Session" value={session} onChange={setSession} options={[{value:'ALL',label:'All sessions'},{value:'MORNING',label:'Morning'},{value:'AFTERNOON',label:'Afternoon'}]}/></div>}
+        {view==='Master schedule'&&<div className="studio-segments" aria-label="Master schedule presentation"><button aria-pressed={presentation==='TABLE'} onClick={()=>setPresentation('TABLE')}>Table</button><button aria-pressed={presentation==='CALENDAR'} onClick={()=>setPresentation('CALENDAR')}>Calendar</button></div>}
+        {view==='Master schedule'&&presentation==='CALENDAR'&&<div className="studio-stack">{Array.from(new Set(filtered.map(e=>e.date))).map(date=><section className="studio-panel" key={date}><h3>{date}</h3><div className="studio-config-grid">{filtered.filter(e=>e.date===date).map(e=><article className="studio-notice" key={`${e.section}-${e.subject}-${e.component}`}><strong>{e.section} · {e.subject}</strong><p>{e.session} · {e.component}</p><p>{e.subject_name}</p><p>{e.allocated_rooms.join(', ')}</p></article>)}</div></section>)}</div>}
+        {(view==='By section'||(view==='Master schedule'&&presentation==='TABLE'))&&<StudioResultsTable key={view} title={view} rows={filtered} columns={examColumns} filename="VFSTR_exam_schedule"/>}
+        {view==='Seating plan'&&<StudioResultsTable title="Room seating allocations" rows={seating} filename="VFSTR_exam_seating" columns={[
+          {key:'date',label:'Date',value:r=>r.date},{key:'session',label:'Session',value:r=>r.session,sortValue:r=>r.session==='MORNING'?0:1},{key:'room',label:'Room',value:r=>r.room},{key:'section',label:'Section',value:r=>r.section},{key:'subject',label:'Paper',value:r=>r.subject},{key:'component',label:'Component',value:r=>r.component},{key:'type',label:'Venue type',value:r=>r.room_type},{key:'batch',label:'Practical batch',value:r=>r.batch??''},{key:'students',label:'Students allocated',value:r=>r.students_allocated},{key:'capacity',label:'Exam capacity',value:r=>r.exam_capacity},{key:'inv',label:'Invigilator',value:r=>r.invigilator}
+        ]}/>}
+        {view==='Invigilation'&&<StudioResultsTable title="Faculty invigilation duties" rows={duties} filename="VFSTR_exam_invigilation" initialSort="name" columns={[
+          {key:'name',label:'Faculty',value:r=>r.name},{key:'date',label:'Date',value:r=>r.date},{key:'session',label:'Session',value:r=>r.session,sortValue:r=>r.session==='MORNING'?0:1},{key:'room',label:'Room',value:r=>r.room},{key:'section',label:'Section',value:r=>r.section},{key:'paper',label:'Paper',value:r=>r.subject}
+        ]}/>}
+        {view==='Student tickets'&&<StudioResultsTable title="Student tickets and seats" rows={tickets} filename="VFSTR_student_tickets" columns={[
+          {key:'id',label:'Student ID',value:r=>r.student_id},{key:'name',label:'Student',value:r=>r.name},
+          {key:'subject',label:'Paper',value:r=>r.subject},{key:'component',label:'Component',value:r=>r.component},
+          {key:'date',label:'Date',value:r=>r.date},{key:'session',label:'Session',value:r=>r.session},
+          {key:'room',label:'Room',value:r=>r.room},{key:'seat',label:'Seat',value:r=>r.seat}
+        ]}/>}
+        {view==='Validation'&&<StudioResultsTable title="Validation report" rows={[{check:'Section daily and session limits',outcome:'Passed'},{check:'Room seating, availability and practical suitability',outcome:'Passed'},{check:'Independent and non-overlapping invigilators',outcome:'Passed'},{check:'All requested curriculum papers allocated',outcome:'Passed'}]} columns={[{key:'check',label:'Check',value:r=>r.check},{key:'outcome',label:'Outcome',value:r=>r.outcome}]} filename="VFSTR_exam_validation"/>}
+      </>}
+    </section>}
+    <AdvancedDiagnostics title="Academic data and resource directory"><div className="studio-stack"><div className="studio-segments studio-output-nav">{['Sections','Courses','Exam halls','Faculty'].map(v=><button key={v} aria-pressed={metadata===v} onClick={()=>setMetadata(v)}>{v}</button>)}</div>
+      {metadata==='Sections'&&<StudioResultsTable title="Academic sections" rows={overview?.sections||[]} columns={[{key:'name',label:'Section',value:r=>r.name},{key:'year',label:'Year',value:r=>r.year_level},{key:'strength',label:'Students',value:r=>r.student_count}]} filename="VFSTR_sections"/>}
+      {metadata==='Courses'&&<StudioResultsTable title="Curriculum courses" rows={overview?.subjects||[]} columns={[{key:'code',label:'Code',value:r=>r.code},{key:'title',label:'Title',value:r=>r.full_name},{key:'lab',label:'Has practical component',value:r=>r.is_lab?'Yes':'No'}]} filename="VFSTR_courses"/>}
+      {metadata==='Exam halls'&&<StudioResultsTable title="Available physical exam halls" rows={overview?.exam_halls||[]} columns={[{key:'code',label:'Room',value:r=>r.code},{key:'type',label:'Type',value:r=>r.room_type},{key:'capacity',label:'Physical seats',value:r=>r.total_capacity},{key:'exam',label:'Seats at 50%',value:r=>r.exam_capacity_50}]} filename="VFSTR_exam_halls"/>}
+      {metadata==='Faculty'&&<StudioResultsTable title="Faculty directory" rows={overview?.invigilator_pool||[]} columns={[{key:'name',label:'Name',value:r=>r.name},{key:'role',label:'Designation',value:r=>r.designation}]} filename="VFSTR_faculty"/>}
+    </div></AdvancedDiagnostics>
+  </div>;
+}

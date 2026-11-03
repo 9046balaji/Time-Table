@@ -1,268 +1,72 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Sliders, CheckCircle2, Award, Zap, Compass, Activity } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
+import { AdvancedDiagnostics, WorkspaceHeading, WorkflowSteps } from './StudioUI';
+import { StudioResultsTable } from './StudioResultsTable';
+import { DiffView } from './DiffView';
+import type { TimetableSlot } from './drills/types';
 
-export const ParetoExplorerPanel: React.FC<{ versionId?: number; onApplyProfile?: (profileKey: string, profileName: string) => void }> = ({ versionId, onApplyProfile }) => {
-  const [activeVersionId, setActiveVersionId] = useState(versionId || 0);
+type Scores = { objectives: { faculty_fatigue_score: number; student_gap_score: number; campus_transit_score: number; afternoon_load_score: number }; profile_scores: Record<string, {name: string; description: string; composite_score: number}> };
+type Candidate = { entries: TimetableSlot[]; unanimous_consensus: boolean; summary: string; votes: {agent: string; vote: string; violations: number; rationale: string}[] };
+const GOALS = [
+  {key:'BALANCED_CONSENSUS',label:'Balanced timetable',description:'Balance the needs of students, faculty and rooms.'},
+  {key:'FACULTY_CENTRIC',label:'Faculty wellbeing',description:'Reduce heavy teaching days and fatigue.'},
+  {key:'STUDENT_CENTRIC',label:'Student experience',description:'Reduce idle gaps and late-day load.'},
+  {key:'INFRASTRUCTURE_CENTRIC',label:'Rooms & movement',description:'Reduce travel and improve room suitability.'},
+];
+const METRICS = [{key:'faculty_fatigue_score',label:'Faculty workload & fatigue'}, {key:'student_gap_score',label:'Student schedule compactness'}, {key:'campus_transit_score',label:'Campus locality'}, {key:'afternoon_load_score',label:'Afternoon balance'}] as const;
+
+export function ParetoExplorerPanel({versionId, onApplyProfile, onReviewCandidate}: {versionId?: number; onApplyProfile?: (key: string, name: string) => void; onReviewCandidate?: (entries: TimetableSlot[]) => void}) {
+  const [goal, setGoal] = useState(GOALS[0].key);
+  const [baseline, setBaseline] = useState<Scores | null>(null);
+  const [proposed, setProposed] = useState<Scores | null>(null);
+  const [candidate, setCandidate] = useState<Candidate | null>(null);
+  const [original, setOriginal] = useState<TimetableSlot[]>([]);
   const [loading, setLoading] = useState(false);
-  const [paretoData, setParetoData] = useState<any | null>(null);
-  const [selectedProfile, setSelectedProfile] = useState<string>('BALANCED_CONSENSUS');
-  const [error, setError] = useState<string | null>(null);
-  const [applying, setApplying] = useState(false);
-  const [profileSearch, setProfileSearch] = useState('');
-  const [profileSort, setProfileSort] = useState<'SCORE_DESC' | 'SCORE_ASC' | 'NAME_ASC'>('SCORE_DESC');
-
-  const filteredAndSortedProfiles = useMemo(() => {
-    if (!paretoData?.profile_scores) return [];
-    const entries = Object.entries(paretoData.profile_scores) as [string, any][];
-    return entries
-      .filter(([key, val]) => {
-        if (!profileSearch.trim()) return true;
-        const q = profileSearch.toLowerCase();
-        return (
-          key.toLowerCase().includes(q) ||
-          (val?.name || '').toLowerCase().includes(q) ||
-          (val?.description || '').toLowerCase().includes(q)
-        );
-      })
-      .sort(([, aVal], [, bVal]) => {
-        if (profileSort === 'SCORE_DESC') {
-          return (bVal?.composite_score ?? 0) - (aVal?.composite_score ?? 0);
-        }
-        if (profileSort === 'SCORE_ASC') {
-          return (aVal?.composite_score ?? 0) - (bVal?.composite_score ?? 0);
-        }
-        if (profileSort === 'NAME_ASC') {
-          return (aVal?.name || '').localeCompare(bVal?.name || '');
-        }
-        return 0;
-      });
-  }, [paretoData, profileSearch, profileSort]);
-
-  const apiBase = getApiBaseUrl();
-
+  const [error, setError] = useState('');
+  const [reviewed, setReviewed] = useState(false);
+  const api = getApiBaseUrl();
+  async function request<T>(path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${api}/api/v1/${path}`, body === undefined ? undefined : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The request failed. Please retry.');
+    return data as T;
+  }
   useEffect(() => {
-    if (versionId && versionId !== activeVersionId) {
-      setActiveVersionId(versionId);
-    }
-  }, [versionId, activeVersionId]);
-
-  useEffect(() => {
-    if (!versionId) {
-      fetch(`${apiBase}/api/v1/timetable/versions`)
-        .then(res => res.json())
-        .then(data => {
-          const vList = Array.isArray(data) ? data : [];
-          if (vList.length > 0) {
-            const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
-            const cur = vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
-            setActiveVersionId(cur.id);
-          }
-        })
-        .catch(() => {});
-    }
-  }, [apiBase, versionId]);
-
-  const handleEvaluate = useCallback(async () => {
-    if (!activeVersionId) return;
-    setLoading(true);
-    setError(null);
+    let cancelled = false;
+    setCandidate(null); setProposed(null); setBaseline(null);  setReviewed(false);
+    if (!versionId) return;
+    setLoading(true); setError('');
+    Promise.all([request<Scores>('agent/pareto/evaluate',{version_id:versionId}), request<{entries:TimetableSlot[]}>(`timetable?version_id=${versionId}&section_name=ALL`)]).then(([scores, timetable]) => {if (!cancelled) {setBaseline(scores);setOriginal(timetable.entries);}}).catch(err => {if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load quality scores.');}).finally(() => {if (!cancelled) setLoading(false);});
+    return () => {cancelled = true;};
+  // The source version determines both the baseline scores and timetable.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versionId]);
+  async function findImprovements() {
+    setLoading(true); setError(''); setCandidate(null); setProposed(null); setReviewed(false); 
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/pareto/evaluate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version_id: Number(activeVersionId) })
-      });
-      if (!res.ok) {
-        throw new Error('Failed to evaluate Pareto trade-offs');
-      }
-      const data = await res.json();
-      setParetoData(data);
-    } catch (err: any) {
-      setError(err.message || 'Error evaluating Pareto frontier');
-    } finally {
-      setLoading(false);
-    }
-  }, [apiBase, activeVersionId]);
+      const result = await request<Candidate>('agent/multi-agent/synthesize',{version_id:versionId,scope:'ALL',max_rounds:3,user_directive:`Optimize schedule emphasizing ${GOALS.find(item => item.key === goal)?.label}. Profile: ${goal}. Preserve all mandatory constraints.`});
+      if (!result.entries?.length) throw new Error('No candidate was generated. The saved timetable is unchanged.');
+      const scores = await request<Scores>('agent/pareto/evaluate',{version_id:versionId,entries:result.entries});
+      setCandidate(result); setProposed(scores);
+    } catch (err) {setError(err instanceof Error ? err.message : 'Could not generate improvements.');} finally {setLoading(false);}
+  }
+  const coordinates = (entry:TimetableSlot) => `${entry.section}|${entry.day}|${entry.period}|${entry.subject}|${entry.room}|${JSON.stringify(entry.facultyNames || entry.faculty)}`;
+  const originalSet = new Set(original.map(coordinates));
+  const changes = candidate?.entries.filter(entry => !originalSet.has(coordinates(entry))) || [];
+  return <section className="studio-panel studio-stack">
+    <WorkspaceHeading title="Improve timetable quality" description="Choose a priority and compare a proposed draft with the current schedule. Mandatory rules remain protected." />
+    <WorkflowSteps steps={['Choose a goal', 'Compare improvements', 'Review in Builder']} current={candidate ? 1 : 0} />
+    <div className="studio-goals">{GOALS.map(item => <button key={item.key} type="button" disabled={loading} aria-pressed={goal === item.key} onClick={() => {setGoal(item.key);setCandidate(null);setProposed(null);setReviewed(false);}}><strong>{item.label}</strong><span>{item.description}</span></button>)}</div>
+    <div className="studio-toolbar"><span className="studio-muted studio-toolbar-spacer">Source version {versionId || 'not selected'} · Scores out of 100; higher is better</span><button className="studio-button studio-button-primary" disabled={loading || !baseline || !versionId} onClick={findImprovements}>{loading ? 'Evaluating schedule…' : 'Find improvements'}</button></div>
+    {error && <div role="alert" className="studio-error">{error}</div>}
+    {baseline && <StudioResultsTable title="Quality comparison" filename="VFSTR_quality_comparison" rows={METRICS.map(metric=>({measure:metric.label,current:baseline.objectives[metric.key],proposed:proposed?.objectives[metric.key],change:proposed?Number((proposed.objectives[metric.key]-baseline.objectives[metric.key]).toFixed(1)):undefined}))} columns={[
+      {key:'measure',label:'Quality measure',value:r=>r.measure},{key:'current',label:'Current',value:r=>r.current},
+      {key:'proposed',label:'Proposed',value:r=>r.proposed??'Awaiting preview'},{key:'change',label:'Change',value:r=>r.change??''}
+    ]}/>}
+    {candidate && <><div className="studio-health" role="status"><strong>Draft improvement</strong><span>{changes.length} changed entries</span><span>{new Set(changes.map(entry => entry.section)).size} affected sections</span><span>{candidate.unanimous_consensus ? 'All agents approved' : 'Validation blocked · Review findings'}</span></div><p>{candidate.summary}</p><DiffView originalEntries={original} repairedEntries={candidate.entries} /><div className="studio-toolbar"><label><input type="checkbox" checked={reviewed} disabled={!candidate.unanimous_consensus || loading} onChange={event => setReviewed(event.target.checked)} /> I reviewed these changes</label><span className="studio-toolbar-spacer" /><button className="studio-button studio-button-primary" disabled={!reviewed || !candidate.unanimous_consensus || loading} onClick={() => {onApplyProfile?.(goal, GOALS.find(item => item.key === goal)?.label || goal);onReviewCandidate?.(candidate.entries);}}>Review draft in Builder</button></div></>}
+    <AdvancedDiagnostics title="Optimization explanations"><div className="studio-stack">{Object.entries(baseline?.profile_scores || {}).map(([key,profile])=><div key={key}><strong>{profile.name} · {profile.composite_score}/100</strong><p>{profile.description}</p></div>)}{candidate?.votes.map(vote=><div key={vote.agent}><strong>{vote.agent} · {vote.vote}</strong><p>{vote.rationale}</p></div>)}</div></AdvancedDiagnostics>
 
-  useEffect(() => {
-    handleEvaluate();
-  }, [handleEvaluate]);
-
-  return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm">
-      <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 rounded-lg">
-          <Compass className="w-6 h-6" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Schedule Quality & Balance</h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Compare key quality factors: Teacher Workload Balance, Student Free Gaps, and Campus Walking Distance.
-          </p>
-        </div>
-      </div>
-
-      {paretoData && (
-        <div className="space-y-6">
-          {/* Apple HIG Sub-Objective Metric Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Teacher Workload Balance</span>
-              <div className="flex items-baseline justify-between mt-1.5">
-                <span className="text-2xl font-black text-blue-600 dark:text-blue-400">
-                  {paretoData.objectives.faculty_fatigue_score}
-                </span>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                {paretoData.objectives.raw_metrics.heavy_faculty_days} days with 5+ classes
-              </p>
-            </div>
-
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Continuous Student Schedule</span>
-              <div className="flex items-baseline justify-between mt-1.5">
-                <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                  {paretoData.objectives.student_gap_score}
-                </span>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                {paretoData.objectives.raw_metrics.isolated_student_gaps} isolated 1-hour empty gaps
-              </p>
-            </div>
-
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Campus Walking Distance</span>
-              <div className="flex items-baseline justify-between mt-1.5">
-                <span className="text-2xl font-black text-purple-600 dark:text-purple-400">
-                  {paretoData.objectives.campus_transit_score}
-                </span>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                {paretoData.objectives.raw_metrics.cross_block_sprints} building-to-building transitions
-              </p>
-            </div>
-
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Afternoon Class Distribution</span>
-              <div className="flex items-baseline justify-between mt-1.5">
-                <span className="text-2xl font-black text-amber-600 dark:text-amber-400">
-                  {paretoData.objectives.afternoon_load_score}
-                </span>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">/ 100</span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                {paretoData.objectives.raw_metrics.late_afternoon_pct}% of classes in late periods
-              </p>
-            </div>
-          </div>
-
-          {/* Pareto Profiles Grid */}
-          <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Schedule Optimization Priorities</h3>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="Filter profiles..."
-                  value={profileSearch}
-                  onChange={(e) => setProfileSearch(e.target.value)}
-                  className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500 w-40"
-                />
-                <select
-                  aria-label="Sort optimization profiles"
-                  value={profileSort}
-                  onChange={(e) => setProfileSort(e.target.value as any)}
-                  className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer"
-                >
-                  <option value="SCORE_DESC">Score: High &rarr; Low</option>
-                  <option value="SCORE_ASC">Score: Low &rarr; High</option>
-                  <option value="NAME_ASC">Name: A &rarr; Z</option>
-                </select>
-              </div>
-            </div>
-
-            <div
-              role="radiogroup"
-              aria-label="Optimization priority profiles"
-              className="grid grid-cols-1 md:grid-cols-2 gap-4"
-            >
-              {filteredAndSortedProfiles.map(([pKey, pVal]: any) => (
-                <div
-                  key={pKey}
-                  role="radio"
-                  aria-checked={selectedProfile === pKey}
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === ' ' || e.key === 'Enter') {
-                      e.preventDefault();
-                      setSelectedProfile(pKey);
-                    }
-                  }}
-                  onClick={() => setSelectedProfile(pKey)}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all focus:outline-none focus:ring-2 focus:ring-amber-500 ${
-                    selectedProfile === pKey
-                      ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/25 shadow-xs ring-1 ring-amber-500'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                      <Award className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                      {pVal.name}
-                    </h4>
-                    <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                      Score: {pVal.composite_score}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mb-3">{pVal.description}</p>
-                  <div className="w-full bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
-                    <div
-                      className="bg-amber-500 h-full rounded-full transition-all duration-500"
-                      style={{ width: `${pVal.composite_score}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-              {filteredAndSortedProfiles.length === 0 && (
-                <div className="col-span-full py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                  No optimization profiles match &ldquo;{profileSearch}&rdquo;
-                </div>
-              )}
-            </div>
-
-            {onApplyProfile && (
-              <div className="mt-5 p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 backdrop-blur-sm shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                    Selected Priority: {paretoData.profile_scores[selectedProfile]?.name || selectedProfile}
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                    {paretoData.profile_scores[selectedProfile]?.description}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const prof = paretoData.profile_scores[selectedProfile];
-                    onApplyProfile(selectedProfile, prof?.name || selectedProfile);
-                  }}
-                  className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-amber-500"
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  Apply Priority to Timetable Generator &rarr;
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
+  </section>;
+}

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { StudioExportActions } from './StudioResultsTable';
 import {
   RotateCcw,
   ArrowRight,
@@ -19,6 +20,8 @@ interface TimetableSlot {
   subject: string;
   room: string;
   faculty?: string[] | string;
+  facultyNames?: string[];
+  facultyName?: string;
   type?: string;
 }
 
@@ -93,7 +96,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     return map;
   }, [originalEntries]);
 
-  const getFacultyStr = (fac: any) => {
+  const getFacultyStr = (fac: unknown) => {
     if (Array.isArray(fac)) return fac.join(', ');
     return String(fac || '').trim();
   };
@@ -116,7 +119,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
       const roomChanged = String(orig.room || '').trim() !== String(rep.room || '').trim();
       const dayChanged = String(orig.day || '').trim() !== String(rep.day || '').trim();
       const periodChanged = Number(orig.period) !== Number(rep.period);
-      const facChanged = getFacultyStr(orig.faculty) !== getFacultyStr(rep.faculty);
+      const facChanged = getFacultyStr(orig.facultyNames || orig.faculty || orig.facultyName) !== getFacultyStr(rep.facultyNames || rep.faculty || rep.facultyName);
       const hasStage = Boolean((rep as any).repair_stage);
       return roomChanged || dayChanged || periodChanged || facChanged || hasStage;
     });
@@ -131,15 +134,13 @@ export const DiffView: React.FC<DiffViewProps> = ({
   const filteredSlots = useMemo(() => {
     if (!repairedEntries || repairedEntries.length === 0) return [];
     const base = showOnlyChanges
-      ? changedSlots.length > 0
-        ? changedSlots
-        : repairedEntries.slice(0, 15)
+      ? changedSlots
       : repairedEntries;
 
     return base.filter((rep) => {
       const orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
-      const origFac = getFacultyStr(orig?.faculty);
-      const repFac = getFacultyStr(rep.faculty);
+      const origFac = getFacultyStr(orig?.facultyNames || orig?.faculty || orig?.facultyName);
+      const repFac = getFacultyStr(rep.facultyNames || rep.faculty || rep.facultyName);
       const roomChanged = orig && String(orig.room || '').trim() !== String(rep.room || '').trim();
       const facChanged = orig && origFac !== repFac;
 
@@ -225,12 +226,13 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs space-y-2.5">
+      <div className="studio-toolbar"><StudioExportActions title="Before and after comparison" filename="VFSTR_comparison" rows={filteredSlots} columns={[{key:'section',label:'Section',value:r=>r.section},{key:'day',label:'Day',value:r=>r.day},{key:'period',label:'Period',value:r=>r.period},{key:'subject',label:'Subject',value:r=>r.subject},{key:'old',label:'Original room',value:r=>((r.id?origMap.get(String(r.id)):undefined)||origMap.get(`${r.section}_${r.day}_${r.period}`))?.room || ''},{key:'new',label:'Proposed room',value:r=>r.room},{key:'faculty',label:'Proposed faculty',value:r=>getFacultyStr(r.faculty)}]}/></div>
       {/* Top Bar: Title & Telemetry in a single compact row */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
         <div className="flex items-center gap-2">
           <h2 className="text-xs font-bold text-slate-900 dark:text-white">Schedule Diff Inspector</h2>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> 0 Clashes
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Candidate comparison
           </span>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-slate-700">
             Stability: <b className="text-emerald-600 font-bold">{stabilityScore}%</b>
@@ -418,8 +420,8 @@ export const DiffView: React.FC<DiffViewProps> = ({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {sortedSlots.slice(0, 100).map((rep, idx) => {
                 const orig = (rep.id ? origMap.get(String(rep.id)) : null) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
-                const origFac = getFacultyStr(orig?.faculty);
-                const repFac = getFacultyStr(rep.faculty);
+                const origFac = getFacultyStr(orig?.facultyNames || orig?.faculty || orig?.facultyName);
+                const repFac = getFacultyStr(rep.facultyNames || rep.faculty || rep.facultyName);
                 const roomChanged = orig && String(orig.room || '').trim() !== String(rep.room || '').trim();
                 const facChanged = orig && origFac !== repFac;
                 const stage = (rep as any).repair_stage || (roomChanged ? 'STAGE 1 MATCH' : 'RELIEF ALLOC');

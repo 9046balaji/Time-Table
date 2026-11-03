@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { TimetableSlot } from './types';
+import { StudioExportActions } from '../StudioResultsTable';
 
 interface RelocatedSlotsTableProps {
   originalEntries: TimetableSlot[];
@@ -36,7 +37,7 @@ export function RelocatedSlotsTable({
     }
 
     return repairedEntries.map((rep) => {
-      const orig = origMap.get(`${rep.section}_${rep.day}_${rep.period}`) || origMap.get(String(rep.id));
+      const orig = (rep.id ? origMap.get(String(rep.id)) : undefined) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
       const isRoomChanged = orig ? orig.room !== rep.room : true;
       const isTimeChanged = orig ? orig.day !== rep.day || String(orig.period) !== String(rep.period) : false;
       const isLab = String(rep.subject || '').toLowerCase().includes('lab') || String(rep.room || '').includes('AFTF');
@@ -140,6 +141,7 @@ export function RelocatedSlotsTable({
         </div>
       </div>
 
+      <div className="studio-toolbar p-3"><StudioExportActions title="Relocation report" filename="VFSTR_relocation_report" rows={filteredItems} columns={[{key:'section',label:'Section',value:r=>r.repaired.section},{key:'subject',label:'Subject',value:r=>r.repaired.subject},{key:'old',label:'Original slot',value:r=>`${r.original?.day || ''} P${r.original?.period || ''}`},{key:'new',label:'Proposed slot',value:r=>`${r.repaired.day} P${r.repaired.period}`},{key:'room0',label:'Original room',value:r=>r.original?.room || ''},{key:'room1',label:'Proposed room',value:r=>r.repaired.room}]}/></div>
       {/* Table */}
       <div className="overflow-x-auto max-h-[580px] overflow-y-auto custom-scrollbar">
         <table className="w-full text-left border-collapse">

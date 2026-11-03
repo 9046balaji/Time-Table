@@ -1,0 +1,22 @@
+'use client';
+import { useState } from 'react';
+import { getApiBaseUrl } from '@/lib/api';
+
+type Report = {title:string;headers:string[];rows:(string|number)[][]};
+export function StudioReportPackage({reports,filename}:{reports:Report[];filename:string}){
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function download(){
+    setBusy(true);setError('');
+    try{
+      const response=await fetch(getApiBaseUrl()+'/api/v1/agent/reports/package',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({reports})});
+      if(!response.ok){const data=await response.json() as {detail?:string};throw new Error(data.detail||'Could not export package.');}
+      const url=URL.createObjectURL(await response.blob());
+      const link=document.createElement('a');link.href=url;link.download=filename+'.zip';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){setError(e instanceof Error?e.message:'Could not export package.');}
+    finally{setBusy(false);}
+  }
+  return <div><button className="studio-button" disabled={busy||!reports.length} onClick={()=>void download()}>{busy?'Preparing package...':'Download report package'}</button>{error&&<p role="alert" className="studio-error">{error}</p>}</div>;
+}

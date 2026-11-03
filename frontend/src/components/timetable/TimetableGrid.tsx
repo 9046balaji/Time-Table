@@ -72,6 +72,7 @@ interface TimetableGridProps {
   hideToolbar?: boolean;
   hideRoster?: boolean;
   compact?: boolean;
+  responsiveDayView?: boolean;
   // Integrated Navigation & Dropdown Props
   versions?: any[];
   selectedVersionId?: number;
@@ -186,6 +187,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
   hideToolbar = false,
   hideRoster = false,
   compact = false,
+  responsiveDayView = false,
   versions,
   selectedVersionId,
   onSelectVersionId,
@@ -680,7 +682,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
       </div>
 
       {/* 4. TIMETABLE MATRIX HIGH-VISIBILITY GRID */}
-      <div className="w-full overflow-x-auto relative bg-white dark:bg-slate-950">
+      <div className={`${responsiveDayView ? 'studio-native-week' : ''} w-full overflow-x-auto relative bg-white dark:bg-slate-950`}>
         <table className="w-full border-collapse text-xs table-fixed min-w-[880px] border-2 border-slate-900 dark:border-slate-700">
           <colgroup>
             <col className="w-[8%] min-w-[65px]" />
@@ -710,7 +712,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
               <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">4</th>
               <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">5</th>
               <th rowSpan={2} className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-extrabold">
-                12:40 - 1:30
+                12:40 - 1:40
               </th>
               <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">6</th>
               <th className="py-2 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">7</th>
@@ -787,6 +789,7 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
                     if (spanInfo.skip) return null;
 
                     const entry = slotMap.get(`${day}_${periodId}`);
+                    const concurrentEntries = entries.filter(slot => slot.day === day && slot.period === periodId);
                     const visuals = getSlotVisuals(entry);
                     const facShort = entry ? shortFacultyName(entry) : "";
                     const facFull  = entry ? fullFacultyNames(entry) : "";
@@ -891,6 +894,8 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
                               </div>
                             )}
 
+                            {mode !== 'section' && concurrentEntries.length > 1 && <details onClick={event => event.stopPropagation()} className="mt-2 text-xs"><summary>{concurrentEntries.length} assignments</summary>{concurrentEntries.map(slot => <button type="button" key={slot.id} className="block text-left py-2" onClick={() => {setSelectedSlot(slot);onCellClick?.(slot);}}>{slot.sectionName} · {resolveSubjectTitle(slot.subjectCode,slot.subjectName,subjectList)} · {slot.roomCode}</button>)}</details>}
+
                             {entry.hasClash && (
                               <span className="absolute top-1 right-1 flex h-2 w-2">
                                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
@@ -912,6 +917,23 @@ const TimetableGridComponent: React.FC<TimetableGridProps> = ({
           </tbody>
         </table>
       </div>
+
+      {responsiveDayView && <div className="hidden studio-native-days">
+        {DAYS.map(day => <details key={day.code} open={day.code === 'MON'}>
+          <summary>{day.code}</summary>
+          <p className="text-sm px-4 pb-3">Morning break 09:55–10:10 · Lunch 12:40–13:40</p>
+          <div className="space-y-2 px-4 pb-4">{[1,2,3,4,5,6,7,8].map(period => {
+            const span = daySpans.get(`${day.code}_${period}`);
+            if (span?.skip) return null;
+            const slot = slotMap.get(`${day.code}_${period}`);
+            return <button type="button" key={period} className="studio-button w-full text-left flex-col items-start" onClick={() => onCellClick?.(slot || {id:'',day:day.code as SlotEntry['day'],period,subjectCode:'',roomCode:'',sectionName,subjectType:'L'})}>
+              <span>P{period}{(span?.span || 1)>1 ? `–${period+(span?.span || 1)-1}` : ''}</span>
+              <strong>{slot ? resolveSubjectTitle(slot.subjectCode,slot.subjectName,subjectList) : 'Free period'}</strong>
+              {slot && <span>{slot.roomCode} · {fullFacultyNames(slot)}</span>}
+            </button>;
+          })}</div>
+        </details>)}
+      </div>}
 
       {/* 4. ACTIVE SLOT INSPECTOR DRAWER (When a slot is clicked) */}
       {selectedSlot && (
