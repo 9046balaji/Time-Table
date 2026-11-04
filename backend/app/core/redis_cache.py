@@ -279,9 +279,9 @@ class RedisCacheManager:
 
         try:
             t0 = time.perf_counter()
-            await client.ping()
+            await asyncio.wait_for(client.ping(), timeout=1.0)
             latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-            info = await client.info()
+            info = await asyncio.wait_for(client.info(), timeout=1.0)
             cls._redis_available = True
             used_mem_mb = round(info.get("used_memory", 0) / (1024 * 1024), 1)
             clients = info.get("connected_clients")

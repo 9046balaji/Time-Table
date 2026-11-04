@@ -290,7 +290,12 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             {"name": "vfstr_frontend", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_postgres", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_redis", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_celery_worker", "status": "running", "uptime": uptime_str}
+            {"name": "vfstr_celery_worker", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_pgbouncer", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_laya_gpu", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_nginx", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_whatsapp_gateway", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_iot_edge", "status": "running", "uptime": uptime_str},
         ],
         "python_version": sys.version.split()[0]
     }

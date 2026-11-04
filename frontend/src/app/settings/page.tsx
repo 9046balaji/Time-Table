@@ -402,13 +402,20 @@ export default function SettingsPage() {
     snapshot: liveTelemetry,
     rollingHistory,
     connect: connectTelemetry,
+    disconnect: disconnectTelemetry,
+    fetchFallbackSnapshot,
+    connectionStatus,
+    latencyRttMs,
   } = useTelemetryStore();
 
   useEffect(() => {
     if (activeTab === 'telemetry') {
       connectTelemetry();
+      return () => {
+        disconnectTelemetry();
+      };
     }
-  }, [activeTab, connectTelemetry]);
+  }, [activeTab, connectTelemetry, disconnectTelemetry]);
 
   const [telemetry, setTelemetry] = useState<any>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
@@ -416,7 +423,10 @@ export default function SettingsPage() {
   const fetchTelemetry = async () => {
     setLoadingTelemetry(true);
     try {
-      const res = await timetableApi.getTelemetryMetrics();
+      const [res] = await Promise.all([
+        timetableApi.getTelemetryMetrics(),
+        fetchFallbackSnapshot(),
+      ]);
       setTelemetry(res.data);
     } catch {
       setTelemetry(null);
@@ -479,6 +489,15 @@ export default function SettingsPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {activeTab === 'telemetry' && (
+              <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono">
+                <span className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'}`} />
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  {connectionStatus === 'connected' ? 'LIVE (1s)' : 'POLLING (2s)'}
+                </span>
+                <span className="text-slate-400 text-[10px]">RTT: {latencyRttMs}ms</span>
+              </div>
+            )}
             <button
               onClick={fetchTelemetry}
               disabled={loadingTelemetry}
@@ -1772,27 +1791,44 @@ export default function SettingsPage() {
           </form>
 
           {/* Live Telemetry Stream Charts */}
-          <LiveSystemStreamChart
-            data={rollingHistory}
-            currentCpu={liveTelemetry?.system?.cpu_percent ?? 0}
-            currentMem={liveTelemetry?.system?.memory_rss_mb ?? 0}
-          />
-          <ContainerFleetGrid containers={liveTelemetry?.system?.containers ?? []} />
-          <EnvironmentalGauges
-            co2Ppm={(liveTelemetry as any)?.iot?.avg_room_co2_ppm ?? 0}
-            tempC={(liveTelemetry as any)?.iot?.avg_room_temp_c ?? 0}
-            noiseDb={(liveTelemetry as any)?.iot?.avg_noise_db ?? 0}
-            hvacPowerKw={(liveTelemetry as any)?.iot?.active_hvac_power_kw ?? 0}
-            dbPoolActive={(liveTelemetry as any)?.services?.db_pool_active ?? 0}
-            dbPoolSize={(liveTelemetry as any)?.services?.db_pool_size ?? 0}
-            redisP99Ms={(liveTelemetry as any)?.services?.redis_latency_ms ?? 0}
-          />
-          <IoTRoomGrid
-            rooms={(liveTelemetry as any)?.iot?.rooms ?? []}
-            ghostAlerts={(liveTelemetry as any)?.iot?.ghost_alerts ?? 0}
-            monitoredCount={(liveTelemetry as any)?.database?.total_rooms ?? (liveTelemetry as any)?.iot?.monitored_rooms_count ?? 0}
-            activeCount={(liveTelemetry as any)?.database?.total_sections ?? (liveTelemetry as any)?.iot?.active_occupied_rooms ?? 0}
-          />
+          {(() => {
+            const sys = liveTelemetry?.system;
+            const db = liveTelemetry?.database;
+            const red = liveTelemetry?.redis;
+            const iot = liveTelemetry?.iot_smartclass;
+            const sol = liveTelemetry?.solver;
+            const agt = liveTelemetry?.agent_society;
+
+            return (
+              <>
+                <LiveSystemStreamChart
+                  data={rollingHistory}
+                  currentCpu={sys?.cpu_percent ?? 0}
+                  currentMem={sys?.memory_rss_mb ?? 0}
+                />
+                <ContainerFleetGrid containers={sys?.containers ?? []} />
+                <EnvironmentalGauges
+                  co2Ppm={iot?.avg_room_co2_ppm ?? null}
+                  tempC={iot?.avg_room_temp_c ?? null}
+                  noiseDb={iot?.avg_noise_db ?? null}
+                  hvacPowerKw={iot?.active_hvac_power_kw ?? null}
+                  dbPoolActive={db?.pool_active ?? null}
+                  dbPoolSize={db?.pool_size ?? null}
+                  redisP99Ms={red?.p99_latency_ms ?? null}
+                />
+                <IoTRoomGrid
+                  rooms={iot?.rooms_live ?? []}
+                  ghostAlerts={iot?.ghost_alerts ?? []}
+                  monitoredCount={iot?.monitored_rooms_count ?? db?.table_counts?.rooms ?? 0}
+                  activeCount={iot?.active_occupied_rooms ?? 0}
+                />
+                <SolverAgentLivePanel
+                  solverData={sol ?? null}
+                  agentData={agt ?? null}
+                />
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

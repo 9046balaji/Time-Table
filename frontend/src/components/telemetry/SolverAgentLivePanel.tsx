@@ -78,7 +78,9 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">Optimality Gap</span>
                 <div className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  {solverData.optimality_gap_percent.toFixed(1)}%
+                  {solverData.optimality_gap_percent != null
+                    ? `${Number(solverData.optimality_gap_percent).toFixed(1)}%`
+                    : '0.0%'}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Provably Optimal</div>
               </div>
@@ -86,7 +88,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">Solve Time</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
-                  {solverData.last_run_seconds}s
+                  {solverData.last_run_seconds != null ? `${solverData.last_run_seconds}s` : '—'}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Last Macro Run</div>
               </div>
@@ -94,7 +96,9 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">Boolean Vars</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
-                  {(solverData.boolean_variables_count / 1000).toFixed(0)}k
+                  {solverData.boolean_variables_count != null
+                    ? `${(solverData.boolean_variables_count / 1000).toFixed(0)}k`
+                    : '—'}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Interval Tasks</div>
               </div>
@@ -102,7 +106,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">CDCL Clauses</span>
                 <div className="text-lg font-black text-purple-600 dark:text-purple-400 mt-0.5">
-                  {solverData.cdcl_conflict_clauses}
+                  {solverData.cdcl_conflict_clauses ?? '—'}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Learned Constraints</div>
               </div>
@@ -112,11 +116,11 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 <span className="font-bold text-emerald-900 dark:text-emerald-200">
-                  Hard Violations: {solverData.hard_violations} (100% Zero-Clash Gate)
+                  Hard Violations: {solverData.hard_violations ?? 0} (100% Zero-Clash Gate)
                 </span>
               </div>
               <span className="text-emerald-700 dark:text-emerald-300 font-extrabold text-[11px]">
-                Fitness: {solverData.last_run_fitness}%
+                Fitness: {solverData.last_run_fitness != null ? `${solverData.last_run_fitness}%` : '—'}
               </span>
             </div>
           </>
@@ -162,7 +166,11 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">System 1 Latency</span>
                 <div className="text-lg font-black text-violet-600 dark:text-violet-400 mt-0.5">
-                  {agentData.laya_system_1.inference_latency_ms} <span className="text-xs">ms</span>
+                  {agentData.laya_system_1?.inference_latency_ms != null ? (
+                    <>{agentData.laya_system_1.inference_latency_ms} <span className="text-xs">ms</span></>
+                  ) : (
+                    '—'
+                  )}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Sub-35ms Path</div>
               </div>
@@ -170,7 +178,9 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">Laya Confidence</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
-                  {(agentData.laya_system_1.confidence_score * 100).toFixed(1)}%
+                  {agentData.laya_system_1?.confidence_score != null
+                    ? `${(agentData.laya_system_1.confidence_score * 100).toFixed(1)}%`
+                    : '—'}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Triage Accuracy</div>
               </div>
@@ -178,7 +188,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">Consensus Approvals</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
-                  {agentData.multi_agent_society.multisig_consensus_approved}
+                  {agentData.multi_agent_society?.multisig_consensus_approved ?? 0}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Multisig Quorum</div>
               </div>
@@ -186,7 +196,11 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase">System 2 TTFT</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
-                  {agentData.gemini_system_2.time_to_first_token_ms} <span className="text-xs">ms</span>
+                  {agentData.gemini_system_2?.time_to_first_token_ms != null ? (
+                    <>{agentData.gemini_system_2.time_to_first_token_ms} <span className="text-xs">ms</span></>
+                  ) : (
+                    '—'
+                  )}
                 </div>
                 <div className="text-[9.5px] font-medium text-slate-500">Gemini 1.5 Pro</div>
               </div>
@@ -196,11 +210,11 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-violet-600" />
                 <span className="font-bold text-violet-900 dark:text-violet-200">
-                  OODA State: <strong className="uppercase">{agentData.multi_agent_society.ooda_loop_state}</strong> • {agentData.multi_agent_society.multisig_consensus_vetoed} Vetoes
+                  OODA State: <strong className="uppercase">{agentData.multi_agent_society?.ooda_loop_state ?? 'idle'}</strong> • {agentData.multi_agent_society?.multisig_consensus_vetoed ?? 0} Vetoes
                 </span>
               </div>
               <span className="text-violet-700 dark:text-violet-300 font-extrabold text-[11px]">
-                {agentData.multi_agent_society.occ_locks_acquired} OCC Row Locks
+                {agentData.multi_agent_society?.occ_locks_acquired ?? 0} OCC Row Locks
               </span>
             </div>
           </>

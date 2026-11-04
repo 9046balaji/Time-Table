@@ -15,7 +15,7 @@ async def test_telemetry_service_gather_full():
     assert "solver" in data
     assert "agent_society" in data
     assert data["database"]["deadlocks_count"] == 0
-    assert len(data["system"]["containers"]) == 5
+    assert len(data["system"]["containers"]) == 10
     assert data["iot_smartclass"]["monitored_rooms_count"] >= 0
 
 

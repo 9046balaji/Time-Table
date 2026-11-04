@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { ContainerTelemetry } from '@/lib/types';
-import { Box, Server, Database, Zap, Cpu, CheckCircle2 } from 'lucide-react';
+import { Box, Server, Database, Zap, Cpu, CheckCircle2, Shield, MessageSquare, Radio } from 'lucide-react';
 
 interface ContainerFleetGridProps {
   containers: ContainerTelemetry[];
@@ -56,12 +56,18 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
         {containers.map((c) => {
-          const icon = c.name.includes('postgres') ? (
+          const icon = c.name.includes('postgres') || c.name.includes('pgbouncer') ? (
             <Database className="w-4 h-4 text-blue-600" />
           ) : c.name.includes('redis') ? (
             <Zap className="w-4 h-4 text-amber-600" />
-          ) : c.name.includes('worker') ? (
+          ) : c.name.includes('worker') || c.name.includes('laya') ? (
             <Cpu className="w-4 h-4 text-purple-600" />
+          ) : c.name.includes('whatsapp') ? (
+            <MessageSquare className="w-4 h-4 text-emerald-600" />
+          ) : c.name.includes('iot') ? (
+            <Radio className="w-4 h-4 text-cyan-600" />
+          ) : c.name.includes('nginx') ? (
+            <Shield className="w-4 h-4 text-indigo-600" />
           ) : (
             <Server className="w-4 h-4 text-emerald-600" />
           );
