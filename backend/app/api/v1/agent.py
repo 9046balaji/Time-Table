@@ -864,7 +864,15 @@ async def generate_exam_schedule(
         raise HTTPException(status_code=422, detail=str(exc))
     from uuid import uuid4
     job_id = str(uuid4())
-    run_exam_task.apply_async(args=[p], task_id=job_id)
+    try:
+        run_exam_task.apply_async(args=[p], task_id=job_id)
+    except Exception as exc:
+        logger.warning("Failed to enqueue exam job (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="The background job service is temporarily unavailable. Please retry shortly.",
+            headers={"Retry-After": "3"},
+        ) from exc
     return {"status": "QUEUED", "job_id": job_id}
 
 
@@ -888,12 +896,20 @@ async def get_exam_job(
         return {"status": "SUCCESS", "result": saved_run.result_json}
     if saved_run and saved_run.status == "failed":
         return {"status": "FAILURE", "error": saved_run.error_message or "Examination planning failed."}
-    job = AsyncResult(job_id, app=celery_app)
-    if job.successful():
-        return {"status": "SUCCESS", "result": job.result}
-    if job.failed():
-        return {"status": "FAILURE", "error": "Exam generation failed. Check selected curriculum and resource availability."}
-    return {"status": job.state}
+    try:
+        job = AsyncResult(job_id, app=celery_app)
+        if job.successful():
+            return {"status": "SUCCESS", "result": job.result}
+        if job.failed():
+            return {"status": "FAILURE", "error": "Exam generation failed. Check selected curriculum and resource availability."}
+        return {"status": job.state}
+    except Exception as exc:
+        logger.warning("Failed to read exam job status (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="The background job service is temporarily unavailable. Please retry shortly.",
+            headers={"Retry-After": "3"},
+        ) from exc
 
 
 @router.get("/exam/runs", response_model=Dict[str, Any])

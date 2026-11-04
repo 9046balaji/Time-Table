@@ -441,6 +441,15 @@ class TelemetryService:
 
         # Ultra-fast in-memory and non-blocking async metrics (< 0.1ms compute)
         system_m = cls.get_system_metrics()
+        from app.core.celery_health import get_celery_worker_status
+        celery_status = await get_celery_worker_status()
+        for container in system_m["containers"]:
+            if container["name"] == "vfstr_celery_worker":
+                container["status"] = celery_status["status"]
+                container["role"] = "Celery Background Job Worker"
+                container.pop("cpu", None)
+                container.pop("mem_mb", None)
+        system_m["celery_workers"] = celery_status
         redis_m = await cls.get_redis_metrics()
         iot_m = cls.get_iot_smartclass_metrics()
         agent_m = cls.get_agent_metrics()

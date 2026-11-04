@@ -4,6 +4,7 @@ Reduces database read traffic by 90% across frontend and autonomous agents.
 Provides seamless fallback to in-memory cache when Redis is unavailable.
 """
 
+import asyncio
 import logging
 import time
 from typing import Optional, Dict, Any
@@ -43,9 +44,15 @@ class RedisCacheManager:
 
     @classmethod
     def get_client(cls) -> Optional[Any]:
-        if aioredis is None or cls._redis_available is False:
+        if aioredis is None:
             return None
         now = time.time()
+        if cls._redis_available is False:
+            # A failed cache operation should cause a short backoff, not disable
+            # Redis for the lifetime of the API process.
+            if now - cls._last_error_time <= 3.0:
+                return None
+            cls._redis_available = None
         # Auto-retry connecting to Redis every 3 seconds if previously errored
         if cls._redis is None and (now - cls._last_error_time) > 3.0:
             try:
@@ -233,6 +240,7 @@ class RedisCacheManager:
             except Exception as e:
                 logger.debug(f"Redis invalidate failed: {e}")
                 cls._redis_available = False
+                cls._last_error_time = time.time()
 
     @classmethod
     async def clear_pattern(cls, pattern: str) -> None:
@@ -251,6 +259,7 @@ class RedisCacheManager:
             except Exception as e:
                 logger.debug(f"Redis clear_pattern failed for {pattern}: {e}")
                 cls._redis_available = False
+                cls._last_error_time = time.time()
 
     @classmethod
     async def clear_all(cls) -> None:
@@ -297,7 +306,10 @@ class RedisCacheManager:
                 "p99_latency_ms": latency_ms,
                 "pubsub_channels": info.get("pubsub_channels", 0)
             }
-        except Exception:
+        except Exception as exc:
+            cls._redis_available = False
+            cls._last_error_time = time.time()
+            logger.warning("Redis telemetry probe failed (%s)", type(exc).__name__)
             return {
                 "status": "DISCONNECTED",
                 "used_memory_mb": None,

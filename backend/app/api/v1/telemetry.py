@@ -189,6 +189,9 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     except Exception:
         redis_status = "DISCONNECTED"
 
+    from app.core.celery_health import get_celery_worker_status
+    celery_status = await get_celery_worker_status()
+
     # Query counts from database — cached for 60s to prevent connection pool exhaustion
     now = time.time()
     if now < _DB_COUNTS_CACHE.get("expires_at", 0.0) and _DB_COUNTS_CACHE.get("data"):
@@ -256,7 +259,11 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             "postgresql": "CONNECTED",
             "redis_cache": redis_status,
             "btree_gist_extension": "ACTIVE",
-            "celery_workers": "READY (1 Worker Active)"
+            "celery_workers": (
+                f"READY ({celery_status['workers']} Worker Active)"
+                if celery_status["status"] == "ready"
+                else "UNAVAILABLE"
+            )
         },
         "database": {
             "registered_tables": 15,
@@ -267,7 +274,7 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             {"name": "vfstr_frontend", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_postgres", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_redis", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_celery_worker", "status": "running", "uptime": uptime_str},
+            {"name": "vfstr_celery_worker", "status": celery_status["status"], "uptime": uptime_str},
             {"name": "vfstr_pgbouncer", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_laya_gpu", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_nginx", "status": "running", "uptime": uptime_str},

@@ -280,7 +280,7 @@ class RequestAndErrorLoggingMiddleware(BaseHTTPMiddleware):
         method = request.method
         url_path = request.url.path
         query_str = f"?{request.url.query}" if request.url.query else ""
-        is_health_check = url_path in {"/health", "/api/v1/health", "/ready"}
+        is_health_check = url_path in {"/health", "/api/v1/health", "/ready", "/ready/jobs"}
 
         # Log incoming request
         if not is_health_check:

@@ -123,6 +123,20 @@ async def readiness_check():
     )
 
 
+@app.get("/ready/jobs", tags=["Health"])
+async def job_readiness_check():
+    """Readiness check for endpoints that enqueue background jobs."""
+    from app.core.celery_health import get_celery_worker_status
+
+    worker = await get_celery_worker_status()
+    is_ready = worker["status"] == "ready"
+    return JSONResponse(
+        status_code=200 if is_ready else 503,
+        content={"status": "ready" if is_ready else "not_ready", "celery": worker},
+        headers={} if is_ready else {"Retry-After": "3"},
+    )
+
+
 @app.exception_handler(OperationalError)
 async def database_unavailable_handler(request: Request, exc: OperationalError):
     """Return a retryable service error when PostgreSQL is temporarily unreachable."""
