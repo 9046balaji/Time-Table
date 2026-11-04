@@ -342,22 +342,22 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   };
 
   return (
-    <div className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
-      <WorkspaceHeading title="Faculty substitution" description="Choose an absence, review the affected classes and find eligible cover. Notifications are sent separately." />
-      <div className="flex flex-wrap items-end gap-3 p-3.5 bg-muted/30 rounded-2xl border border-border">
-        <EntitySelect label="Absent faculty" value={facultyName} onChange={value => {setFacultyName(value); setCandidatesData(null);}} options={facultyList.map(faculty => ({value:faculty.name,label:faculty.name}))} />
-        <div className="flex flex-col gap-1.5 flex-1 min-w-[170px]">
+    <div className="bg-card border border-border rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
+      <WorkspaceHeading title="Faculty substitution" description="Choose an absence, review the affected classes and find eligible cover. Notifications are sent separately." compact />
+      <div className="flex flex-wrap items-end gap-2 p-2.5 bg-muted/30 rounded-2xl border border-border">
+        <EntitySelect label="Absent faculty" value={facultyName} onChange={value => {setFacultyName(value); setCandidatesData(null);}} options={facultyList.map(faculty => ({value:faculty.name,label:faculty.name}))} compact />
+        <div className="flex flex-col gap-1 flex-1 min-w-[170px]">
           <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Absence date</span>
           <input
             aria-label="Absence date"
             type="date"
             value={absenceDate}
             onChange={event => setAbsenceDate(event.target.value)}
-            className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary cursor-pointer"
+            className="bg-card border border-border text-foreground rounded-xl min-h-9 px-2.5 py-1 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary cursor-pointer"
           />
         </div>
-        <EntitySelect label="Duration" value={absenceScope} onChange={setAbsenceScope} options={[{value:'FULL_DAY',label:'Full day'}, {value:'PERIOD',label:'Selected period'}]} />
-        {absenceScope === 'PERIOD' && <EntitySelect label="Period" value={String(period)} onChange={value => {setPeriod(Number(value));setCandidatesData(null);setSelectedSlotId(null);}} options={Array.from({length:8},(_,index)=>({value:String(index+1),label:`Period ${index+1}`}))} />}
+        <EntitySelect label="Duration" value={absenceScope} onChange={setAbsenceScope} options={[{value:'FULL_DAY',label:'Full day'}, {value:'PERIOD',label:'Selected period'}]} compact />
+        {absenceScope === 'PERIOD' && <EntitySelect label="Period" value={String(period)} onChange={value => {setPeriod(Number(value));setCandidatesData(null);setSelectedSlotId(null);}} options={Array.from({length:8},(_,index)=>({value:String(index+1),label:`Period ${index+1}`}))} compact />}
       </div>
       <p className="text-xs text-muted-foreground">Recommendations use the selected date’s weekday and the saved timetable. Review date-specific availability before sending an offer.</p>
       <StudioQualifications/>

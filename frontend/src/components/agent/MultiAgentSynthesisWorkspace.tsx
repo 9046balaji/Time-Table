@@ -580,7 +580,7 @@ export function MultiAgentSynthesisWorkspace({
   const activeAgentVote = selectedAgentId ? votesByAgent[selectedAgentId] : null;
 
   return (
-    <div className="space-y-6 font-sans">
+    <div className="space-y-3 font-sans">
       {/* ── Error Banner ── */}
       {error && (
         <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 flex items-center justify-between shadow-2xs">
@@ -607,8 +607,8 @@ export function MultiAgentSynthesisWorkspace({
         </div>
       )}
 
-      <div className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
+      <div className="bg-card border border-border rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border">
           <div>
             <h2 className="text-base sm:text-lg font-black text-foreground tracking-tight flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-primary" />
@@ -631,8 +631,8 @@ export function MultiAgentSynthesisWorkspace({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-end gap-3 p-3.5 bg-muted/30 rounded-2xl border border-border">
-          <div className="flex flex-col gap-1.5">
+        <div className="flex flex-wrap items-end gap-2 p-2.5 bg-muted/30 rounded-2xl border border-border">
+          <div className="flex flex-col gap-1">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">View Mode</span>
             <div className="flex items-center gap-1 p-1 bg-card rounded-xl border border-border shadow-2xs">
               {(['Class', 'Faculty', 'Room'] as const).map((mode) => (
@@ -644,7 +644,7 @@ export function MultiAgentSynthesisWorkspace({
                     setViewMode(mode);
                     setEntity('');
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     viewMode === mode
                       ? 'bg-primary text-primary-foreground shadow-xs font-black'
                       : 'text-muted-foreground hover:text-foreground'
@@ -659,6 +659,7 @@ export function MultiAgentSynthesisWorkspace({
           {viewMode === 'Class' ? (
             <EntitySelect
               label="Section / class"
+              compact
               value={activePreviewSection}
               onChange={setActivePreviewSection}
               options={availableSections.all_sections.map((section) => ({ value: section, label: section }))}
@@ -666,6 +667,7 @@ export function MultiAgentSynthesisWorkspace({
           ) : (
             <EntitySelect
               label={viewMode}
+              compact
               value={entity}
               onChange={setEntity}
               options={[
@@ -692,6 +694,7 @@ export function MultiAgentSynthesisWorkspace({
 
           <EntitySelect
             label="Version history"
+            compact
             value={String(activeVersionId)}
             onChange={(value) => {
               if (!isDraft || window.confirm('Discard this draft and inspect the selected version?')) {
@@ -705,11 +708,11 @@ export function MultiAgentSynthesisWorkspace({
             }))}
           />
 
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-1.5 ml-auto">
             <button
               disabled={auditLoading || loading || !activeVersionId}
               onClick={() => runAudit()}
-              className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+              className="px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
             >
               <ShieldCheck className="w-4 h-4 text-primary" />
               <span>{auditLoading ? 'Validating…' : isDraft ? 'Validate draft' : 'Validate source'}</span>
@@ -720,7 +723,7 @@ export function MultiAgentSynthesisWorkspace({
                 if (!dirty || window.confirm('Generate from the saved source version and replace local edits?'))
                   runSynthesis();
               }}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-primary to-indigo-600 hover:from-primary-hover hover:to-indigo-700 text-white text-xs font-extrabold shadow-md shadow-primary/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-primary to-indigo-600 hover:from-primary-hover hover:to-indigo-700 text-white text-xs font-extrabold shadow-md shadow-primary/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Wand2 className="w-4 h-4" />
               <span>{loading ? 'Generating draft…' : isDraft ? 'Auto-repair from source' : 'Generate timetable'}</span>
@@ -728,10 +731,11 @@ export function MultiAgentSynthesisWorkspace({
           </div>
         </div>
 
-        <AdvancedDiagnostics title="Generation preferences">
+        <AdvancedDiagnostics title="Generation preferences" compact>
           <div className="flex flex-wrap items-end gap-3">
             <EntitySelect
               label="Cohort scope"
+              compact
               value={scope}
               onChange={setScope}
               options={[
@@ -742,18 +746,18 @@ export function MultiAgentSynthesisWorkspace({
                 { value: 'CUSTOM', label: 'Choose sections…' },
               ]}
             />
-            <label className="flex flex-col gap-1.5 min-w-[120px]">
+            <label className="flex flex-col gap-1 min-w-[120px]">
               <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Negotiation rounds</span>
               <select
                 aria-label="Negotiation rounds"
                 value={rounds}
                 onChange={(event) => setRounds(Number(event.target.value))}
-                className="bg-card border border-border text-foreground rounded-xl h-[38px] px-3 text-xs font-semibold"
+                className="bg-card border border-border text-foreground rounded-xl h-9 px-2.5 text-xs font-semibold"
               >
                 {[1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count} {count === 1 ? 'round' : 'rounds'}</option>)}
               </select>
             </label>
-            <div className="flex flex-col gap-1.5 flex-1 min-w-[240px]">
+            <div className="flex flex-col gap-1 flex-1 min-w-[240px]">
               <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
                 Operator note (run history only)
               </label>
@@ -761,7 +765,7 @@ export function MultiAgentSynthesisWorkspace({
                 value={userDirective}
                 onChange={(event) => setUserDirective(event.target.value)}
                 placeholder="Optional context for the run record"
-                className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-semibold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                className="bg-card border border-border text-foreground rounded-xl min-h-9 px-2.5 py-1 text-xs font-semibold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
               />
             </div>
           </div>
@@ -804,12 +808,12 @@ export function MultiAgentSynthesisWorkspace({
           )}
         </AdvancedDiagnostics>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border">
           <div className="flex items-center gap-1 p-1 bg-muted rounded-xl border border-border">
             <button
               aria-pressed={presentation === 'grid'}
               onClick={() => setPresentation('grid')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 presentation === 'grid'
                   ? 'bg-card text-foreground shadow-2xs font-black'
                   : 'text-muted-foreground hover:text-foreground'
@@ -820,7 +824,7 @@ export function MultiAgentSynthesisWorkspace({
             <button
               aria-pressed={presentation === 'list'}
               onClick={() => setPresentation('list')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 presentation === 'list'
                   ? 'bg-card text-foreground shadow-2xs font-black'
                   : 'text-muted-foreground hover:text-foreground'
@@ -830,7 +834,7 @@ export function MultiAgentSynthesisWorkspace({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <TimetableExport entries={previewEntries} label="Export all sections CSV" />
             <TimetableReportPackage entries={previewEntries} />
           </div>

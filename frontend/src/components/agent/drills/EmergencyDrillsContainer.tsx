@@ -222,14 +222,15 @@ export function EmergencyDrillsContainer({
   }
 
   return (
-    <div className="space-y-6 font-sans">
-      <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
+    <div className="space-y-3 font-sans">
+      <section className="bg-card border border-border rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
         <WorkspaceHeading
           title="Manage disruptions"
           description="Choose a room, faculty member or policy scenario, then preview its repair."
+          compact
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 p-1.5 bg-muted/40 rounded-2xl border border-border">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-1 bg-muted/40 rounded-2xl border border-border">
           <div className="flex items-center gap-1 p-1 bg-card rounded-xl border border-border shadow-2xs">
             {([
               { id: 'venues', label: 'Rooms & equipment', Icon: Building2 },
@@ -241,7 +242,7 @@ export function EmergencyDrillsContainer({
                 key={id}
                 aria-pressed={presetDomain === id}
                 onClick={() => setPresetDomain(id)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   presetDomain === id
                     ? 'bg-primary text-primary-foreground shadow-xs font-extrabold'
                     : 'text-muted-foreground hover:text-foreground'

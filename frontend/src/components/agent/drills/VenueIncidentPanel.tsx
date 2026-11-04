@@ -108,10 +108,10 @@ export function VenueIncidentPanel({
   const isSimulatingThis = (id: string) => activeScenarioId === id && loading;
 
   return (
-    <div className="studio-operations space-y-4 font-sans text-xs w-full max-w-full">
-      <div className="studio-panel studio-stack"><div className="studio-workspace-heading"><div><h3>Venue availability</h3><p className="studio-muted">Check the selected timetable version before choosing an incident or replacement venue.</p></div><button className="studio-button" onClick={()=>downloadRows('VFSTR_filtered_venues',filteredRooms,[{key:'code',label:'Room',value:r=>r.code},{key:'type',label:'Type',value:r=>r.room_type || ''},{key:'capacity',label:'Seats',value:r=>r.capacity || 0},{key:'building',label:'Building',value:r=>r.building || ''}])}>Export filtered venues CSV</button></div><div className="studio-toolbar"><EntitySelect label="Availability day" value={availabilityDay} onChange={setAvailabilityDay} options={['MON','TUE','WED','THU','FRI','SAT'].map(d=>({value:d,label:d}))}/><EntitySelect label="Availability period" value={availabilityPeriod} onChange={setAvailabilityPeriod} options={Array.from({length:8},(_,i)=>({value:String(i+1),label:`Period ${i+1}`}))}/><label className="studio-field">Minimum seats<input type="number" min="0" value={minimumCapacity} onChange={e=>setMinimumCapacity(Math.max(0,Number(e.target.value)))}/></label><label><input type="checkbox" checked={freeOnly} onChange={e=>setFreeOnly(e.target.checked)}/> Show unbooked rooms only</label></div><p className="studio-muted">{filteredRooms.length} matching venues</p></div>
+    <div className="studio-operations space-y-3 font-sans text-xs w-full max-w-full">
+      <div className="studio-panel studio-panel-compact studio-stack studio-stack-compact"><div className="studio-workspace-heading studio-workspace-heading-compact"><div><h3>Venue availability</h3><p className="studio-muted">Check the selected timetable version before choosing an incident or replacement venue.</p></div><button className="studio-button" onClick={()=>downloadRows('VFSTR_filtered_venues',filteredRooms,[{key:'code',label:'Room',value:r=>r.code},{key:'type',label:'Type',value:r=>r.room_type || ''},{key:'capacity',label:'Seats',value:r=>r.capacity || 0},{key:'building',label:'Building',value:r=>r.building || ''}])}>Export filtered venues CSV</button></div><div className="studio-toolbar studio-toolbar-compact"><EntitySelect label="Availability day" value={availabilityDay} onChange={setAvailabilityDay} options={['MON','TUE','WED','THU','FRI','SAT'].map(d=>({value:d,label:d}))}/><EntitySelect label="Availability period" value={availabilityPeriod} onChange={setAvailabilityPeriod} options={Array.from({length:8},(_,i)=>({value:String(i+1),label:`Period ${i+1}`}))}/><label className="studio-field">Minimum seats<input type="number" min="0" value={minimumCapacity} onChange={e=>setMinimumCapacity(Math.max(0,Number(e.target.value)))}/></label><label><input type="checkbox" checked={freeOnly} onChange={e=>setFreeOnly(e.target.checked)}/> Show unbooked rooms only</label></div><p className="studio-muted">{filteredRooms.length} matching venues</p></div>
       {/* ── TOP FULL-WIDTH OPERATIONS & DISRUPTION CONTROL BAR ── */}
-      <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-2">
         {/* Left: Disruption Scope */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5 shrink-0">
@@ -137,7 +137,7 @@ export function VenueIncidentPanel({
                 role="radio"
                 aria-checked={scope === id}
                 onClick={() => setScope(id)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-500 ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-500 ${
                   scope === id
                     ? 'bg-rose-600 text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -150,7 +150,7 @@ export function VenueIncidentPanel({
         </div>
 
         {/* Right: Optimization Policy & IoT Notice Toggle */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">
               Relocation Policy:
@@ -159,7 +159,7 @@ export function VenueIncidentPanel({
               aria-label="Relocation policy"
               value={policy}
               onChange={(e) => setPolicy(e.target.value as any)}
-              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-3 py-1.5 outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer shadow-2xs"
+              className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl px-2.5 py-1 outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer shadow-2xs"
             >
               <option value="BLOCK_LOCALITY">Block Locality First (Zero Inter-Building Transit)</option>
               <option value="CAPACITY_MATCH">Strict Seat Fit First (Capacity &ge; Enrollment)</option>

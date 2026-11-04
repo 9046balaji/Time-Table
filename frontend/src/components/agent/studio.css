@@ -48,6 +48,10 @@
   flex-wrap: wrap;
 }
 
+.studio-workspace-heading-compact {
+  gap: 8px;
+}
+
 .studio-heading {
   padding: 4px 0 16px;
 }
@@ -118,10 +122,18 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 
+.studio-panel-compact {
+  padding: 12px 14px;
+}
+
 .studio-stack {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.studio-stack-compact {
+  gap: 8px;
 }
 
 .studio-toolbar {
@@ -129,6 +141,20 @@
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.studio-toolbar-compact {
+  gap: 8px;
+}
+
+.studio-panel-compact .studio-field {
+  gap: 4px;
+}
+
+.studio-operations .studio-panel-compact input:not([type='checkbox']):not([type='radio']),
+.studio-operations .studio-panel-compact select {
+  min-height: 36px;
+  padding: 4px 10px;
 }
 
 .studio-toolbar-spacer {

@@ -7,10 +7,12 @@ export function AdvancedDiagnostics({
   title = 'Advanced diagnostics',
   children,
   defaultOpen = false,
+  compact = false,
 }: {
   title?: string;
   children: ReactNode;
   defaultOpen?: boolean;
+  compact?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   return (
@@ -19,7 +21,7 @@ export function AdvancedDiagnostics({
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
-        className="w-full flex items-center justify-between px-4 py-3 bg-muted/40 hover:bg-muted/70 text-left text-xs font-bold text-foreground transition-colors cursor-pointer select-none"
+        className={`w-full flex items-center justify-between ${compact ? 'px-3 py-2' : 'px-4 py-3'} bg-muted/40 hover:bg-muted/70 text-left text-xs font-bold text-foreground transition-colors cursor-pointer select-none`}
       >
         <span className="flex items-center gap-2">
           <Sliders className="w-3.5 h-3.5 text-primary shrink-0" />
@@ -32,7 +34,7 @@ export function AdvancedDiagnostics({
         />
       </button>
       {isOpen && (
-        <div className="p-4 border-t border-border animate-in fade-in duration-150 space-y-3">
+        <div className={`${compact ? 'p-3' : 'p-4'} border-t border-border animate-in fade-in duration-150 space-y-3`}>
           {children}
         </div>
       )}
@@ -44,13 +46,15 @@ export function WorkspaceHeading({
   title,
   description,
   children,
+  compact = false,
 }: {
   title: string;
   description: string;
   children?: ReactNode;
+  compact?: boolean;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+    <div className={`flex flex-col sm:flex-row sm:items-center justify-between ${compact ? 'gap-2 pb-2 studio-workspace-heading-compact' : 'gap-3 pb-3'} border-b border-border`}>
       <div>
         <h2 className="text-base sm:text-lg font-black text-foreground tracking-tight">{title}</h2>
         <p className="text-xs text-muted-foreground mt-0.5">{description}</p>
@@ -66,16 +70,18 @@ export function EntitySelect({
   options,
   onChange,
   disabled = false,
+  compact = false,
 }: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   const id = useId();
   return (
-    <div className="flex flex-col gap-1.5 flex-1 min-w-[170px]">
+    <div className={`flex flex-col ${compact ? 'gap-1' : 'gap-1.5'} flex-1 min-w-[170px]`}>
       <label htmlFor={id} className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
         {label}
       </label>
@@ -85,7 +91,7 @@ export function EntitySelect({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
-        className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        className={`bg-card border border-border text-foreground rounded-xl ${compact ? 'min-h-9 px-2.5 py-1' : 'min-h-[38px] px-3 py-1.5'} text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer`}
       >
         {!options.length && <option value="">No options available</option>}
         {options.map((option) => (
