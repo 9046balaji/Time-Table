@@ -144,6 +144,12 @@ async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, set
     f1 = sample_timetable_data["f1"]
     substitute = sample_timetable_data["f2"]
     sess = sample_timetable_data["session"]
+    original_send = adapter.send_substitute_request
+    async def send_confirmed(*args, **kwargs):
+        result = await original_send(*args, **kwargs)
+        result["status"] = "DISPATCHED_WAHA"
+        return result
+    adapter.send_substitute_request = send_confirmed
 
     # 1. Dispatch WhatsApp Request
     request_res = await SubstituteDispatcher.request_substitute_via_whatsapp(
@@ -151,7 +157,7 @@ async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, set
         session_id=sess.id,
         entry_id=entry.id,
         substitute_faculty_id=substitute.id,
-        phone_number="+919876543210",
+        phone_number=substitute.phone,
         original_faculty_name=f1.name,
         reason="Medical emergency test"
     )
@@ -172,7 +178,7 @@ async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, set
     webhook_res = await SubstituteDispatcher.handle_whatsapp_webhook(
         db=async_db_session,
         payload={
-            "From": "whatsapp:+919876543210",
+            "From": f"whatsapp:{substitute.phone}",
             "Body": f"YES {token}"
         }
     )
@@ -199,6 +205,12 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
     cand1 = sample_timetable_data["f2"]
     cand2 = sample_timetable_data["f3"]
     sess = sample_timetable_data["session"]
+    original_send = adapter.send_substitute_request
+    async def send_confirmed(*args, **kwargs):
+        result = await original_send(*args, **kwargs)
+        result["status"] = "DISPATCHED_WAHA"
+        return result
+    adapter.send_substitute_request = send_confirmed
 
     # Dispatch request to candidate 1
     req_res = await SubstituteDispatcher.request_substitute_via_whatsapp(
@@ -206,7 +218,7 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
         session_id=sess.id,
         entry_id=entry.id,
         substitute_faculty_id=cand1.id,
-        phone_number="+919876543211",
+        phone_number=cand1.phone,
         original_faculty_name=f1.name,
         reason="Leave coverage"
     )
@@ -221,7 +233,7 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
     decline_res = await SubstituteDispatcher.handle_whatsapp_webhook(
         db=async_db_session,
         payload={
-            "From": "whatsapp:+919876543211",
+            "From": f"whatsapp:{cand1.phone}",
             "Body": f"REJECT {token1}"
         }
     )

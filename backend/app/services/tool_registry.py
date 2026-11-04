@@ -525,7 +525,14 @@ class ToolRegistry:
 
         ctx = session.context or {}
         snapshots = ctx.get("snapshots", {})
-        pre_snapshot = snapshots.get("pre_incident") or snapshots.get("initial")
+        restorable = [
+            (label, snapshot) for label, snapshot in snapshots.items()
+            if label in {"pre_substitution", "pre_incident", "initial"}
+            and isinstance(snapshot, dict) and snapshot.get("entries")
+        ]
+        snapshot_label, pre_snapshot = max(
+            restorable, key=lambda item: item[1].get("saved_at", 0), default=(None, None)
+        )
         if not pre_snapshot or not pre_snapshot.get("entries"):
             raise ValueError("No saved source-version snapshot is available to roll back.")
         version_id = pre_snapshot.get("version_id") or ctx.get("version_id")
@@ -574,8 +581,8 @@ class ToolRegistry:
         action = AgentAction(
             session_id=session_id,
             tool_name="rollback_schedule",
-            arguments={"snapshot_used": "pre_incident", "version_id": int(version_id)},
-            result={"restored_count": len(pre_snapshot["entries"]), "apply_result": result},
+            arguments={"snapshot_used": snapshot_label, "version_id": int(version_id)},
+            result={"snapshot_used": snapshot_label, "restored_count": len(pre_snapshot["entries"]), "apply_result": result},
             status="success",
             execution_time_ms=10
         )
@@ -588,6 +595,7 @@ class ToolRegistry:
             "restored_entries_count": len(pre_snapshot["entries"]),
             "entries": pre_snapshot["entries"],
             "version_id": int(version_id),
+            "snapshot_used": snapshot_label,
         }
 
     @staticmethod

@@ -1,5 +1,7 @@
 import time
-import uuid
+import hashlib
+import hmac
+import secrets
 import re
 from typing import List, Dict, Any, Optional, Tuple, Set
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +14,7 @@ from app.models.subject import Subject
 from app.models.section_subject import SectionSubject
 from app.services.subject_competency import match_subject, normalize_subject
 from app.models.timetable import TimetableEntry
+from app.models.time_slot import TimeSlot
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.timetable_service import TimetableService
 from app.services.tool_registry import ToolRegistry
@@ -38,6 +41,18 @@ class SubstituteDispatcher:
     """
 
     _pending_requests: Dict[str, Dict[str, Any]] = {}
+
+    @staticmethod
+    def verify_waha_webhook_signature(body: bytes, signature: Optional[str], algorithm: Optional[str], secret: Optional[str]) -> bool:
+        if not body or not signature or not secret or (algorithm or "").lower() != "sha512":
+            return False
+        expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha512).hexdigest()
+        return hmac.compare_digest(expected, signature.strip().lower())
+
+    @staticmethod
+    def _phone_key(value: Optional[str]) -> str:
+        digits = re.sub(r"\D", "", value or "")
+        return f"91{digits}" if len(digits) == 10 else digits
 
     @staticmethod
     async def find_impacted_slots(
@@ -294,6 +309,8 @@ class SubstituteDispatcher:
         for e in all_entries:
             d = str(e.get("day", "")).upper()
             p = int(e.get("period", 1))
+            span = max(1, int(e.get("span_periods") or e.get("span") or 1))
+            occupied_periods = range(p, p + span)
             subj = str(e.get("subject") or e.get("subjectCode") or "").strip().upper()
             facs = e.get("faculty") or e.get("facultyNames") or []
             if isinstance(facs, str):
@@ -305,10 +322,11 @@ class SubstituteDispatcher:
                 k = faculty_identity_key(fac)
                 if not k:
                     continue
-                if (k, d, p) not in faculty_busy_slots:
-                    faculty_weekly_hours[k] = faculty_weekly_hours.get(k, 0) + 1
-                    faculty_daily_hours[(k, d)] = faculty_daily_hours.get((k, d), 0) + 1
-                faculty_busy_slots.add((k, d, p))
+                for occupied_period in occupied_periods:
+                    if (k, d, occupied_period) not in faculty_busy_slots:
+                        faculty_weekly_hours[k] = faculty_weekly_hours.get(k, 0) + 1
+                        faculty_daily_hours[(k, d)] = faculty_daily_hours.get((k, d), 0) + 1
+                    faculty_busy_slots.add((k, d, occupied_period))
                 if subj:
                     faculty_taught_subjects.setdefault(k, set()).add(subj)
 
@@ -465,7 +483,9 @@ class SubstituteDispatcher:
         entry_id: int,
         substitute_faculty_id: int,
         original_faculty_name: Optional[str] = None,
-        reason: str = "Faculty medical / emergency leave"
+        reason: str = "Faculty medical / emergency leave",
+        expected_version_id: Optional[int] = None,
+        expected_version_token: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Executes safe, auditable substitute dispatching for a specific timetable entry.
@@ -484,11 +504,16 @@ class SubstituteDispatcher:
                 selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
             )
             .where(TimetableEntry.id == entry_id)
+            .with_for_update()
         )
         res = await db.execute(stmt)
         entry = res.scalar_one_or_none()
         if not entry:
             raise ValueError(f"Timetable entry ID {entry_id} not found")
+        if expected_version_id is not None and entry.timetable_version_id != expected_version_id:
+            raise ValueError("The timetable version changed after this offer was sent. Request a new substitution offer.")
+        if expected_version_token is not None and entry.version_token != expected_version_token:
+            raise ValueError("This timetable entry changed after the offer was sent. Request a new substitution offer.")
 
         # 2. Fetch substitute faculty
         sub_res = await db.execute(select(Faculty).where(Faculty.id == substitute_faculty_id))
@@ -506,12 +531,17 @@ class SubstituteDispatcher:
 
         # 3. Pre-validation: ensure substitute has no double-booking at that time slot in the SAME timetable version
         slot_id = entry.time_slot_id
+        target_periods = range(entry.time_slot.period, entry.time_slot.period + max(1, entry.span_periods or 1))
+        conflicting_slot_ids = select(TimeSlot.id).where(
+            TimeSlot.day == entry.time_slot.day,
+            TimeSlot.period.in_(target_periods),
+        )
         check_stmt = (
             select(TimetableEntry)
             .join(TimetableEntryFaculty, TimetableEntry.id == TimetableEntryFaculty.timetable_entry_id)
             .where(
                 TimetableEntry.timetable_version_id == entry.timetable_version_id,
-                TimetableEntry.time_slot_id == slot_id,
+                TimetableEntry.time_slot_id.in_(conflicting_slot_ids),
                 TimetableEntryFaculty.faculty_id == substitute_faculty_id,
                 TimetableEntry.id != entry_id
             )
@@ -523,7 +553,11 @@ class SubstituteDispatcher:
         # 4. Save pre-dispatch snapshot
         tt_res = await TimetableService.get_version_timetable(db, version_id=entry.timetable_version_id, section_name="ALL")
         all_entries = tt_res.get("entries", [])
-        await ToolRegistry.save_schedule_snapshot(db, session_id, all_entries, label=f"pre_substitute_dispatch_{entry_id}")
+        before_report = ConflictChecker().detect(all_entries)
+        await ToolRegistry.save_schedule_snapshot(
+            db, session_id, all_entries, label="pre_substitution",
+            version_id=entry.timetable_version_id, commit=False
+        )
 
         # Determine the name of the original/replaced faculty
         old_text = original_faculty_name
@@ -542,56 +576,35 @@ class SubstituteDispatcher:
 
         # 5. Execute reassignment
         # Target and delete only the specific absent faculty to preserve lab co-instructors
-        target_deleted = False
-        orig_fac = None
-        if original_faculty_name:
-            all_fac_res = await db.execute(select(Faculty))
-            all_facs = all_fac_res.scalars().all()
-            target_key = faculty_identity_key(original_faculty_name)
-            for f in all_facs:
-                if f.name == original_faculty_name or (target_key and faculty_identity_key(f.name) == target_key):
-                    orig_fac = f
-                    break
-            if orig_fac:
-                matching_assocs = (
-                    await db.execute(
-                        select(TimetableEntryFaculty).where(
-                            TimetableEntryFaculty.timetable_entry_id == entry_id,
-                            TimetableEntryFaculty.faculty_id == orig_fac.id
-                        )
-                    )
-                ).scalars().all()
-                for ef in matching_assocs:
-                    await db.delete(ef)
-                if matching_assocs:
-                    await db.flush()
-                    target_deleted = True
-
-        existing_assocs = []
-        if not target_deleted:
-            existing_assocs = (
-                await db.execute(
-                    select(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id == entry_id)
-                )
-            ).scalars().all()
-            if len(existing_assocs) <= 1:
-                for ef in existing_assocs:
-                    await db.delete(ef)
-                if existing_assocs:
-                    await db.flush()
-
-        new_assoc = TimetableEntryFaculty(timetable_entry_id=entry_id, faculty_id=substitute_faculty_id)
+        target_key = faculty_identity_key(original_faculty_name) if original_faculty_name else None
+        original_assoc = next((
+            assoc for assoc in entry.faculty_assignments
+            if target_key and assoc.faculty and faculty_identity_key(assoc.faculty.name) == target_key
+        ), None)
+        if original_faculty_name and original_assoc is None:
+            await db.rollback()
+            raise ValueError("The selected absent faculty is not assigned to this timetable entry.")
+        if original_assoc is None:
+            if len(entry.faculty_assignments) != 1:
+                await db.rollback()
+                raise ValueError("Specify the absent faculty member for a co-taught timetable entry.")
+            original_assoc = entry.faculty_assignments[0]
+        old_text = original_assoc.faculty.name if original_assoc.faculty else (original_faculty_name or "assigned faculty")
+        original_role = original_assoc.role_type
+        await db.delete(original_assoc)
+        new_assoc = TimetableEntryFaculty(
+            timetable_entry_id=entry_id, faculty_id=substitute_faculty_id,
+            role_type=original_role
+        )
         db.add(new_assoc)
 
         # Update JSON faculty_ids array to stay in sync with TimetableEntryFaculty
         current_fids = list(entry.faculty_ids) if isinstance(entry.faculty_ids, list) else []
-        if orig_fac and orig_fac.id in current_fids:
-            current_fids = [fid for fid in current_fids if fid != orig_fac.id]
-        elif not target_deleted and len(existing_assocs) <= 1:
-            current_fids = []
+        current_fids = [fid for fid in current_fids if fid != original_assoc.faculty_id]
         if substitute_faculty_id not in current_fids:
             current_fids.append(substitute_faculty_id)
         entry.faculty_ids = current_fids
+        entry.version_token = (entry.version_token or 0) + 1
         await db.flush()
 
         # 6. Post-verification: ConflictChecker audit
@@ -600,9 +613,9 @@ class SubstituteDispatcher:
         checker = ConflictChecker()
         report = checker.detect(verify_res.get("entries", []))
 
-        if report.faculty_clashes > 0:
+        if report.total_hard_violations > before_report.total_hard_violations:
             await db.rollback()
-            raise ValueError(f"Dispatch aborted: resulted in {report.faculty_clashes} faculty collision(s).")
+            raise ValueError("Dispatch aborted because it increased hard constraint violations.")
 
         # 7. Persist Agent Event & Decision
         # Ensure session exists to avoid FK constraint failure
@@ -678,7 +691,8 @@ class SubstituteDispatcher:
                 selectinload(TimetableEntry.time_slot),
                 selectinload(TimetableEntry.room),
                 selectinload(TimetableEntry.subject),
-                selectinload(TimetableEntry.section)
+                selectinload(TimetableEntry.section),
+                selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
             )
             .where(TimetableEntry.id == entry_id)
         )
@@ -750,9 +764,13 @@ class SubstituteDispatcher:
         target_phone = phone_number or substitute.phone
         if not target_phone or len(re.sub(r"\D", "", target_phone)) < 10:
             raise ValueError("No registered phone number for this faculty; provide a verified recipient number")
+        if substitute.phone and not hmac.compare_digest(
+            cls._phone_key(target_phone), cls._phone_key(substitute.phone)
+        ):
+            raise ValueError("The recipient number must match the substitute faculty member's registered phone")
 
         # 3. Generate secure verification token
-        token = uuid.uuid4().hex[:8].upper()
+        token = secrets.token_hex(32).upper()
 
         # 4. Dispatch via NotificationGatewayPort
         gateway = get_notification_gateway()
@@ -762,12 +780,16 @@ class SubstituteDispatcher:
             slot_info=slot_info,
             callback_token=token
         )
+        if dispatch_record.get("status") != "DISPATCHED_WAHA":
+            raise ValueError("The notification provider did not confirm delivery; no pending offer was created.")
 
         # 5. Store pending request state
         request_data = {
             "token": token,
             "session_id": session_id,
             "entry_id": entry_id,
+            "version_id": entry.timetable_version_id,
+            "entry_version_token": entry.version_token,
             "substitute_faculty_id": substitute.id,
             "substitute_name": substitute.name,
             "phone_number": target_phone,
@@ -779,8 +801,6 @@ class SubstituteDispatcher:
             "created_at": time.time(),
             "dispatch_record": dispatch_record
         }
-        cls._pending_requests[token] = request_data
-
         # 6. Log Agent Event
         sess_check = (await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))).scalar_one_or_none()
         if not sess_check:
@@ -806,6 +826,7 @@ class SubstituteDispatcher:
         )
         db.add(event)
         await db.commit()
+        cls._pending_requests[token] = request_data
 
         return {
             "status": "REQUEST_SENT",
@@ -909,27 +930,19 @@ class SubstituteDispatcher:
                     break
         else:
             # Extract 8-hex character token from message body
-            match = re.search(r'\b[0-9A-F]{8}\b', raw_body)
+            match = re.search(r'\b[0-9A-F]{64}\b', raw_body)
             if match and match.group(0) in cls._pending_requests:
                 target_token = match.group(0)
             elif raw_from:
-                # Robust match by phone number (last 10 digits)
-                from_digits = re.sub(r'[^0-9]', '', raw_from)
-                if len(from_digits) >= 10:
-                    last10 = from_digits[-10:]
-                    for tok, req in cls._pending_requests.items():
-                        if req.get("status") == "PENDING":
-                            req_phone = re.sub(r'[^0-9]', '', str(req.get("phone_number") or req.get("to_phone") or ""))
-                            if req_phone and req_phone.endswith(last10):
-                                target_token = tok
-                                break
-
-        # Fallback to latest pending request if single active request exists
-        if not target_token:
-            pending_active = [tok for tok, req in cls._pending_requests.items() if req.get("status") == "PENDING"]
-            if len(pending_active) == 1:
-                target_token = pending_active[0]
-
+                sender_key = cls._phone_key(raw_from)
+                sender_offers = [
+                    tok for tok, req in cls._pending_requests.items()
+                    if req.get("status") == "PENDING"
+                    and sender_key
+                    and hmac.compare_digest(sender_key, cls._phone_key(str(req.get("phone_number") or "")))
+                ]
+                if len(sender_offers) == 1:
+                    target_token = sender_offers[0]
         if not target_token or target_token not in cls._pending_requests:
             return {
                 "status": "NOT_FOUND",
@@ -937,6 +950,10 @@ class SubstituteDispatcher:
             }
 
         req = cls._pending_requests[target_token]
+        if not raw_from or not hmac.compare_digest(
+            cls._phone_key(raw_from), cls._phone_key(str(req.get("phone_number") or ""))
+        ):
+            return {"status": "NOT_FOUND", "message": "The sender is not the recipient of this offer."}
         if req["status"] != "PENDING":
             return {
                 "status": "ALREADY_PROCESSED",
@@ -948,15 +965,21 @@ class SubstituteDispatcher:
 
         # 3. Handle ACCEPT
         if action == "ACCEPT":
-            dispatch_result = await cls.dispatch_substitute(
-                db=db,
-                session_id=req["session_id"],
-                entry_id=req["entry_id"],
-                substitute_faculty_id=req["substitute_faculty_id"],
-                original_faculty_name=req.get("original_faculty_name"),
-                reason=f"Accepted via WhatsApp (Token: {target_token})"
-            )
-
+            req["status"] = "PROCESSING"
+            try:
+                dispatch_result = await cls.dispatch_substitute(
+                    db=db,
+                    session_id=req["session_id"],
+                    entry_id=req["entry_id"],
+                    substitute_faculty_id=req["substitute_faculty_id"],
+                    original_faculty_name=req.get("original_faculty_name"),
+                    reason=f"Accepted via WhatsApp (Token: {target_token})",
+                    expected_version_id=req.get("version_id"),
+                    expected_version_token=req.get("entry_version_token"),
+                )
+            except Exception:
+                req["status"] = "PENDING"
+                raise
             req["status"] = "ACCEPTED"
             # Send confirmation back to substitute
             await gateway.send_dispatch_confirmation(
@@ -1008,7 +1031,7 @@ class SubstituteDispatcher:
                 fresh = {"candidates": [next_cand]}
             if not next_phone or len(re.sub(r"\D", "", str(next_phone))) < 10 or not any(c.get("id") == next_cand["id"] for c in fresh.get("candidates", [])):
                 return {"status": "REJECTED_EXHAUSTED", "message": "Next candidate is unavailable or has no verified phone. Refresh recommendations."}
-            next_token = uuid.uuid4().hex[:8].upper()
+            next_token = secrets.token_hex(32).upper()
 
             # Dispatch request to candidate #2
             next_dispatch = await gateway.send_substitute_request(
@@ -1017,11 +1040,15 @@ class SubstituteDispatcher:
                 slot_info=req["slot_info"],
                 callback_token=next_token
             )
+            if next_dispatch.get("status") != "DISPATCHED_WAHA":
+                return {"status": "REJECTED_EXHAUSTED", "message": "The next candidate could not be contacted."}
 
             new_req_data = {
                 "token": next_token,
                 "session_id": req["session_id"],
                 "entry_id": req["entry_id"],
+                "version_id": req.get("version_id"),
+                "entry_version_token": req.get("entry_version_token"),
                 "substitute_faculty_id": int(next_cand["id"]),
                 "substitute_name": next_cand["name"],
                 "phone_number": next_phone,

@@ -12,6 +12,11 @@ import mimetypes
 logger = logging.getLogger(__name__)
 
 
+def waha_api_headers() -> Dict[str, str]:
+    api_key = os.getenv("WAHA_API_KEY", "").strip()
+    return {"X-Api-Key": api_key} if api_key else {}
+
+
 class NotificationGatewayPort(ABC):
     """
     Outbound Port for external communication channels (WhatsApp, SMS, Console).
@@ -359,7 +364,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
 
         try:
             async with httpx.AsyncClient(timeout=20.0) as client:
-                res = await client.post(f"{self.base_url}/api/sendText", json=payload)
+                res = await client.post(f"{self.base_url}/api/sendText", json=payload, headers=waha_api_headers())
                 if res.status_code in (200, 201):
                     data = res.json()
                     msg_id = data.get("id") or (data.get("key", {}) if isinstance(data.get("key"), dict) else {}).get("id")
@@ -372,13 +377,13 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                     }
                 else:
                     logger.error(f"[WAHA] HTTP {res.status_code} Error: {res.text}. Falling back to simulation.")
-                    return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
+                    return {"status": "DELIVERY_FAILED", "error": f"WAHA returned HTTP {res.status_code}"}
         except httpx.TimeoutException:
             logger.warning(f"[WAHA] Outbound message timed out (session may not be paired). Falling back to simulation.")
-            return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
+            return {"status": "DELIVERY_FAILED", "error": "WAHA request timed out"}
         except Exception as ex:
             logger.warning(f"[WAHA] Connection failed to {self.base_url}: {ex}. Falling back to simulation.")
-            return await self._fallback.send_substitute_request(to_phone, "Faculty", {}, "FALLBACK")
+            return {"status": "DELIVERY_FAILED", "error": "WAHA is unreachable"}
 
     async def send_document(
         self,
@@ -422,7 +427,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
 
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                res = await client.post(f"{self.base_url}/api/sendFile", json=payload)
+                res = await client.post(f"{self.base_url}/api/sendFile", json=payload, headers=waha_api_headers())
                 if res.status_code in (200, 201):
                     data = res.json()
                     msg_id = data.get("id") or (data.get("key", {}) if isinstance(data.get("key"), dict) else {}).get("id")
@@ -436,10 +441,10 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                     }
                 else:
                     logger.error(f"[WAHA] HTTP {res.status_code} Error sending document: {res.text}. Falling back to simulation.")
-                    return await self._fallback.send_document(to_phone, file_bytes, filename, caption)
+                    return {"status": "DELIVERY_FAILED", "error": f"WAHA returned HTTP {res.status_code}"}
         except Exception as ex:
             logger.warning(f"[WAHA] Failed to send document to {chat_id}: {ex}. Falling back to simulation.")
-            return await self._fallback.send_document(to_phone, file_bytes, filename, caption)
+            return {"status": "DELIVERY_FAILED", "error": "WAHA document delivery failed"}
 
     async def send_substitute_request(
         self,
@@ -462,9 +467,9 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
             f"• *Course*: {subject}\n"
             f"• *Schedule*: {day} Period {period}\n"
             f"• *Venue*: Room {room}\n\n"
-            f"👉 Reply *1* (or *ACCEPT*) to confirm assignment.\n"
-            f"👉 Reply *2* (or *REJECT*) to decline assignment.\n\n"
-            f"_(Callback Token: `{callback_token}` • Auto-cascades in 15 mins)_"
+            f"👉 Reply *1 {callback_token}* (or *ACCEPT {callback_token}*) to confirm.\n"
+            f"👉 Reply *2 {callback_token}* (or *REJECT {callback_token}*) to decline.\n\n"
+            f"_(This offer expires when the timetable changes.)_"
         )
         return await self.send_message(to_phone, body)
 
@@ -504,7 +509,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         """Queries WAHA session health and pairing status."""
         try:
             async with httpx.AsyncClient(timeout=4.0) as client:
-                res = await client.get(f"{self.base_url}/api/sessions/{self.session_name}")
+                res = await client.get(f"{self.base_url}/api/sessions/{self.session_name}", headers=waha_api_headers())
                 if res.status_code == 200:
                     data = res.json()
                     me = data.get("me") or {}

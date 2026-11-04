@@ -6,8 +6,17 @@ from app.services.notification_gateway import (
     TwilioWhatsAppAdapter,
     get_notification_gateway,
     set_gateway_mode,
+    set_notification_gateway,
 )
 from app.services.substitute_dispatcher import SubstituteDispatcher
+
+
+@pytest.fixture(autouse=True)
+def console_gateway_for_webhook_tests():
+    set_notification_gateway(ConsoleNotificationAdapter())
+    SubstituteDispatcher.clear_pending_requests()
+    yield
+    SubstituteDispatcher.clear_pending_requests()
 
 
 class TestWAHAGatewayIntegration:
@@ -63,8 +72,8 @@ class TestWAHAGatewayIntegration:
             assert "3EB0F1A2B3C4D5" in res["message_id"]
 
     @pytest.mark.asyncio
-    async def test_waha_fallback_on_unreachable(self):
-        """Verifies graceful fallback to simulated dispatch if WAHA container is unreachable or restarts."""
+    async def test_waha_delivery_fails_closed_when_unreachable(self):
+        """An unavailable provider must not report a simulated offer as delivered."""
         adapter = WAHAWhatsAppAdapter(base_url="http://unreachable_waha:3000")
 
         with patch("httpx.AsyncClient.post", side_effect=Exception("Connection refused")):
@@ -74,8 +83,52 @@ class TestWAHAGatewayIntegration:
                 slot_info={"day": "MON", "period": 1, "section": "III AIML-A", "subject": "ML", "room": "NB101"},
                 callback_token="A1B2C3D4",
             )
-            # Must fall back gracefully to simulation rather than crashing
-            assert res["status"] == "DISPATCHED_SIMULATED"
+            assert res["status"] == "DELIVERY_FAILED"
+
+    def test_waha_webhook_signature_verification(self):
+        import hashlib
+        import hmac
+
+        body = b'{"event":"message"}'
+        secret = "test-secret"
+        signature = hmac.new(secret.encode(), body, hashlib.sha512).hexdigest()
+        assert SubstituteDispatcher.verify_waha_webhook_signature(body, signature, "sha512", secret)
+        assert not SubstituteDispatcher.verify_waha_webhook_signature(body, signature, "sha256", secret)
+        assert not SubstituteDispatcher.verify_waha_webhook_signature(body, signature, "sha512", None)
+
+    @pytest.mark.asyncio
+    async def test_reply_from_wrong_phone_does_not_process_offer(self):
+        token = "A" * 64
+        SubstituteDispatcher._pending_requests[token] = {
+            "status": "PENDING", "phone_number": "+919800000001",
+            "substitute_name": "Candidate", "substitute_faculty_id": 999,
+            "session_id": 1, "entry_id": 100,
+            "slot_info": {"day": "MON", "period": 1}, "candidate_queue": [],
+        }
+        try:
+            result = await SubstituteDispatcher.handle_whatsapp_webhook(
+                db=AsyncMock(),
+                payload={"From": "whatsapp:+919800000002", "Body": f"YES {token}"},
+            )
+            assert result["status"] == "NOT_FOUND"
+            assert SubstituteDispatcher._pending_requests[token]["status"] == "PENDING"
+        finally:
+            SubstituteDispatcher._pending_requests.pop(token, None)
+
+    @pytest.mark.asyncio
+    async def test_reply_without_offer_match_does_not_consume_other_recipients_offer(self):
+        token = "B" * 64
+        SubstituteDispatcher._pending_requests[token] = {
+            "status": "PENDING", "phone_number": "+919800000001",
+        }
+        try:
+            result = await SubstituteDispatcher.handle_whatsapp_webhook(
+                db=AsyncMock(), payload={"From": "whatsapp:+919800000002", "Body": "1"},
+            )
+            assert result["status"] == "NOT_FOUND"
+            assert SubstituteDispatcher._pending_requests[token]["status"] == "PENDING"
+        finally:
+            SubstituteDispatcher._pending_requests.pop(token, None)
 
     @pytest.mark.asyncio
     async def test_waha_webhook_ignores_self_sent_messages(self):

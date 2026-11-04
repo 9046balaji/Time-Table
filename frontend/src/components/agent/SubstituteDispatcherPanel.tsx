@@ -19,7 +19,7 @@ type WhatsAppLogEvent = {
   timestamp: string;
   faculty_name: string;
   phone: string;
-  status: 'SIMULATED' | 'QUEUED' | 'SENT' | 'DELIVERED' | 'CONFIRMED' | 'DECLINED' | 'CASCADED';
+  status: 'SIMULATED' | 'QUEUED' | 'SENT' | 'DELIVERED' | 'CONFIRMED' | 'DECLINED' | 'CASCADED' | 'FAILED';
   payload: string;
 };
 
@@ -330,7 +330,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
         timestamp: now,
         faculty_name: substituteName,
         phone: result.phone || result.phone_number || `Faculty #${substituteId}`,
-        status: result.dispatch_record?.status?.includes('SIMULATED') ? 'SIMULATED' : 'SENT',
+        status: result.dispatch_record?.status === 'DISPATCHED_WAHA' ? 'SENT' : 'FAILED',
         payload: result.dispatch_record?.payload || `VFSTR Emergency Substitution: Dear ${substituteName}, please cover ${subject} on ${day} Period ${period}. Verification Token: ${result.token}. Reply 1 to Confirm or 2 to Decline.`,
       };
       setWhatsappLogs((prev) => [newLog, ...prev]);
@@ -338,71 +338,6 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       setError(err.message || 'Dispatch error');
     } finally {
       setDispatching(null);
-    }
-  };
-
-  const handleSimulateWebhookResponse = async (logId: string, replyText: '1' | '2') => {
-    if (!window.confirm('This test calls the live response handler. Acceptance can update the timetable; decline can notify another candidate. Continue?')) return;
-    const isAccepted = replyText === '1';
-    const targetLog = whatsappLogs.find((l) => l.id === logId);
-    const token = targetLog?.token;
-
-    try {
-      if (!token) throw new Error('No request token is available. Refresh request status before retrying.');
-      if (token) {
-        const res = await fetch(`${apiBase}/api/v1/agent/substitute/webhook`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token,
-            action: isAccepted ? 'ACCEPT' : 'REJECT',
-            reply_text: replyText
-          })
-        });
-        const webhookResult = await res.json().catch(() => ({}));
-        if (!res.ok || !['CONFIRMED','CASCADED','REJECTED_EXHAUSTED'].includes(webhookResult.status)) throw new Error(webhookResult.message || 'The response was not accepted; status has not changed.');
-
-        if ((webhookResult.cascaded || webhookResult.status === 'CASCADED') && webhookResult.next_candidate) {
-          const nextCand = webhookResult.next_candidate;
-          const cascadeLog: WhatsAppLogEvent = {
-            id: webhookResult.dispatch_record?.message_id || `wa_${Date.now()}`,
-            token: webhookResult.next_token || webhookResult.token,
-            timestamp: new Date().toLocaleTimeString(),
-            faculty_name: nextCand.name || nextCand.substitute_name,
-            phone: webhookResult.phone_number || `Faculty #${nextCand.id}`,
-            status: 'DELIVERED',
-            payload: `[AUTO-CASCADE]: Dear ${nextCand.name || nextCand.substitute_name}, previous candidate declined. You are requested to cover ${subject} on ${day} Period ${period}. Reply 1 to Confirm or 2 to Decline.`,
-          };
-          setWhatsappLogs((prev) => [
-            cascadeLog,
-            ...prev.map((l) => l.id === logId ? {
-              ...l,
-              status: 'DECLINED' as const,
-              payload: `${l.payload}\n\n[INCOMING TWILIO WEBHOOK]: Received '${replyText}' (DECLINED). Automated offer cascaded to next candidate.`,
-            } : l)
-          ]);
-          return;
-        }
-      }
-
-      setWhatsappLogs((prev) =>
-        prev.map((l) => {
-          if (l.id === logId) {
-            return {
-              ...l,
-              status: isAccepted ? 'CONFIRMED' : 'DECLINED',
-              payload: `${l.payload}\n\n[INCOMING TWILIO WEBHOOK]: Received '${replyText}' (${isAccepted ? 'CONFIRMED' : 'DECLINED'}). ${
-                isAccepted
-                  ? 'Roster updated in PostgreSQL with canonical row locks (40P01 Safe).'
-                  : 'Offer declined.'
-              }`,
-            };
-          }
-          return l;
-        })
-      );
-    } catch (err: any) {
-      setError(err.message || 'Webhook processing failed');
     }
   };
 
@@ -784,10 +719,9 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                 <div>
                   <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
                     Notification & response tracking
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                   </h4>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Real-time WhatsApp notifications. Teachers can reply directly from their phone (1=Accept, 2=Decline) with auto-cascading.
+WhatsApp offers and replies are recorded here. This panel refreshes request status every 10 seconds.
                   </p>
                 </div>
               </div>
@@ -819,7 +753,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         log.status === 'CONFIRMED'
                           ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
-                          : log.status === 'DECLINED'
+                          : log.status === 'DECLINED' || log.status === 'FAILED'
                           ? 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
                           : log.status === 'CASCADED'
                           ? 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
@@ -833,24 +767,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
                     </p>
                     <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
                       <span>Time: {log.timestamp}</span>
-                      {['SENT','SIMULATED','DELIVERED'].includes(log.status) && (
-                        <details><summary>Advanced response testing</summary><div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleSimulateWebhookResponse(log.id, '1')}
-                            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all cursor-pointer"
-                          >
-                            Test accept · live handler
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSimulateWebhookResponse(log.id, '2')}
-                            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-bold transition-all cursor-pointer"
-                          >
-                            Test decline · live handler
-                          </button>
-                        </div></details>
-                      )}
+
                     </div>
                   </div>
                 ))

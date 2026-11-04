@@ -3,7 +3,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 import httpx
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Response, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -733,10 +733,10 @@ async def dispatch_substitute_faculty(
     """Executes safe substitute assignment with pre-snapshot rollback guard and ground-truth validation."""
     entry_id = payload.get("entry_id")
     substitute_id = payload.get("substitute_faculty_id")
-    session_id = payload.get("session_id", 1)
+    session_id = payload.get("session_id")
 
-    if not entry_id or not substitute_id:
-        raise HTTPException(status_code=400, detail="entry_id and substitute_faculty_id are required")
+    if not entry_id or not substitute_id or not session_id:
+        raise HTTPException(status_code=400, detail="entry_id, substitute_faculty_id, and session_id are required")
 
     from app.services.substitute_dispatcher import SubstituteDispatcher
     try:
@@ -759,9 +759,9 @@ async def request_substitute_whatsapp(
 ):
     """Dispatches interactive WhatsApp substitute request via NotificationGatewayPort (ADR-0005)."""
     entry_id = payload.get("entry_id")
-    session_id = payload.get("session_id", 1)
-    if not entry_id:
-        raise HTTPException(status_code=400, detail="entry_id is required")
+    session_id = payload.get("session_id")
+    if not entry_id or not session_id:
+        raise HTTPException(status_code=400, detail="entry_id and session_id are required")
 
     from app.services.substitute_dispatcher import SubstituteDispatcher
     try:
@@ -780,28 +780,42 @@ async def request_substitute_whatsapp(
 
 @router.post("/substitute/webhook", response_model=Dict[str, Any])
 async def handle_substitute_whatsapp_webhook(
-    payload: Dict[str, Any],
+    request: Request,
     db: AsyncSession = Depends(get_db)
 ):
-    """Inbound webhook receiving interactive WhatsApp responses (ACCEPT/REJECT) with auto-cascade on rejection."""
+    """Authenticates the configured WAHA webhook before processing substitute replies."""
     from app.services.substitute_dispatcher import SubstituteDispatcher
+    if os.getenv("WHATSAPP_GATEWAY_MODE", "waha").lower() != "waha":
+        raise HTTPException(status_code=503, detail="Substitute webhooks are enabled only for the authenticated WAHA provider")
+    secret = os.getenv("WAHA_WEBHOOK_HMAC_KEY")
+    body = await request.body()
+    if not SubstituteDispatcher.verify_waha_webhook_signature(
+        body,
+        request.headers.get("X-Webhook-Hmac"),
+        request.headers.get("X-Webhook-Hmac-Algorithm"),
+        secret,
+    ):
+        raise HTTPException(status_code=401, detail="Invalid or missing WAHA webhook signature")
     try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Webhook payload must be a JSON object")
         return await SubstituteDispatcher.handle_whatsapp_webhook(db=db, payload=payload)
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid WhatsApp webhook payload") from exc
 
 
 @router.post("/substitute/confirm-whatsapp", response_model=Dict[str, Any])
 async def confirm_substitute_whatsapp(
-    payload: Dict[str, Any],
+    request: Request,
     db: AsyncSession = Depends(get_db)
 ):
-    """Direct alias to webhook handler for programmatic confirmation and simulation."""
-    from app.services.substitute_dispatcher import SubstituteDispatcher
-    try:
-        return await SubstituteDispatcher.handle_whatsapp_webhook(db=db, payload=payload)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    """Authenticated compatibility alias for the WAHA webhook."""
+    return await handle_substitute_whatsapp_webhook(request=request, db=db)
 
 
 @router.get("/substitute/pending-requests", response_model=Dict[str, Any])
@@ -1126,13 +1140,15 @@ async def get_whatsapp_pairing_qr():
     """Proxies the pairing QR code PNG stream directly from WAHA to the frontend."""
     waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
     session = os.getenv("WAHA_SESSION", "default")
+    from app.services.notification_gateway import waha_api_headers
+    headers = {**waha_api_headers(), "Accept": "image/png"}
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
-            res = await client.get(f"{waha_url}/api/{session}/auth/qr", headers={"Accept": "image/png"})
+            res = await client.get(f"{waha_url}/api/{session}/auth/qr", headers=headers)
             if res.status_code == 200 and res.content:
                 return Response(content=res.content, media_type="image/png")
             # Fallback to screenshot if QR format is in browser view
-            res_ss = await client.get(f"{waha_url}/api/screenshot?session={session}")
+            res_ss = await client.get(f"{waha_url}/api/screenshot?session={session}", headers=waha_api_headers())
             if res_ss.status_code == 200 and res_ss.content:
                 return Response(content=res_ss.content, media_type="image/png")
     except Exception as ex:
@@ -1145,9 +1161,10 @@ async def restart_whatsapp_session():
     """Restarts or unlinks the WAHA default session."""
     waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
     session = os.getenv("WAHA_SESSION", "default")
+    from app.services.notification_gateway import waha_api_headers
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            res = await client.post(f"{waha_url}/api/sessions/{session}/restart")
+            res = await client.post(f"{waha_url}/api/sessions/{session}/restart", headers=waha_api_headers())
             return {"status": "RESTARTED", "code": res.status_code}
     except Exception as ex:
         raise HTTPException(status_code=502, detail=f"Failed to restart WAHA session: {ex}") from ex
@@ -1155,9 +1172,11 @@ async def restart_whatsapp_session():
 
 @router.post("/whatsapp/mode", response_model=Dict[str, Any])
 async def set_whatsapp_gateway_mode(payload: Dict[str, Any]):
-    """Dynamically sets gateway mode ('waha', 'console', 'twilio')."""
+    """Dynamically sets gateway mode ('waha' or 'console')."""
     from app.services.notification_gateway import set_gateway_mode
     mode = str(payload.get("mode") or "waha").strip().lower()
+    if mode not in {"waha", "console"}:
+        raise HTTPException(status_code=400, detail="Only WAHA and console modes are currently implemented")
     gw = set_gateway_mode(mode)
     return {
         "status": "UPDATED",
@@ -1183,8 +1202,9 @@ async def send_test_whatsapp_message(payload: Dict[str, Any]):
     if isinstance(gw, WAHAWhatsAppAdapter):
         # Check if WAHA session is connected before attempting outbound dispatch
         try:
+            from app.services.notification_gateway import waha_api_headers
             async with httpx.AsyncClient(timeout=3.0) as client:
-                status_res = await client.get(f"{gw.base_url}/api/sessions/{gw.session_name}")
+                status_res = await client.get(f"{gw.base_url}/api/sessions/{gw.session_name}", headers=waha_api_headers())
                 if status_res.status_code == 200:
                     sess_data = status_res.json()
                     status = sess_data.get("status")

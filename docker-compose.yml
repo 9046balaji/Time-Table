@@ -130,6 +130,8 @@ services:
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
       - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
       - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
+      - WAHA_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
+      - WAHA_WEBHOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - LOG_DIR=/app/logs
     depends_on:
       postgres:
@@ -266,15 +268,17 @@ services:
     container_name: vfstr_whatsapp_gateway
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
-      - WAHA_NO_API_KEY=True
-      - WAHA_DASHBOARD_NO_PASSWORD=True
-      - WHATSAPP_SWAGGER_NO_PASSWORD=True
+      - WAHA_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
+      - WAHA_DASHBOARD_USERNAME=${WAHA_DASHBOARD_USERNAME:?Set WAHA_DASHBOARD_USERNAME in .env}
+      - WAHA_DASHBOARD_PASSWORD=${WAHA_DASHBOARD_PASSWORD:?Set WAHA_DASHBOARD_PASSWORD in .env}
       - WAHA_ZIP_LOGS=false
       - WAHA_DASHBOARD_ENABLED=true
-      - WAHA_WEBHOOK_URL=http://backend:8000/api/v1/agent/substitute/webhook
-      - WAHA_WEBHOOK_EVENTS=message
+      - WHATSAPP_SWAGGER_ENABLED=false
+      - WHATSAPP_HOOK_URL=http://backend:8000/api/v1/agent/substitute/webhook
+      - WHATSAPP_HOOK_EVENTS=message
+      - WHATSAPP_HOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - WHATSAPP_DEFAULT_ENGINE=NOWEB
       - WAHA_NOWEB_WA_VERSION=auto-web
       - WAHA_BASE_URL=http://localhost:3000
