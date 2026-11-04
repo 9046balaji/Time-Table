@@ -52,19 +52,19 @@ export interface SlotEntry {
   facultyNames?: string[];
   sectionName?: string;
   subjectType:
-    | 'L'
-    | 'P'
-    | 'T'
-    | 'LIBRARY'
-    | 'IDP'
-    | 'MINORS_HONORS'
-    | 'SL_EL'
-    | 'OE'
-    | 'CRT'
-    | 'QALR'
-    | 'BREAK'
-    | 'LUNCH'
-    | 'COUNSELLING';
+  | 'L'
+  | 'P'
+  | 'T'
+  | 'LIBRARY'
+  | 'IDP'
+  | 'MINORS_HONORS'
+  | 'SL_EL'
+  | 'OE'
+  | 'CRT'
+  | 'QALR'
+  | 'BREAK'
+  | 'LUNCH'
+  | 'COUNSELLING';
   spanPeriods?: number;
   hasClash?: boolean;
   clashReason?: string;
@@ -472,7 +472,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
     return {
       cardStyle:
-        'bg-card text-text-primary border border-border hover:bg-slate-50 dark:hover:bg-slate-800/80 hover:border-blue-400 transition-all shadow-2xs',
+        'bg-white dark:bg-slate-900 text-black dark:text-white border border-slate-900 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/80 hover:border-blue-400 transition-all shadow-2xs',
       badgeStyle: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold',
       type: 'SLOT',
       isDimmed,
@@ -482,8 +482,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
   const effectiveDensity = compact ? 'compact' : density;
   const heightClass =
-    effectiveDensity === 'compact' ? 'h-[44px] min-h-[44px]' : effectiveDensity === 'spacious' ? 'h-[72px] min-h-[72px]' : 'h-[56px] min-h-[56px]';
-  const cellPaddingClass = effectiveDensity === 'compact' ? 'p-1' : 'p-1.5 sm:p-2';
+    effectiveDensity === 'compact' ? 'h-[44px] min-h-[44px]' : effectiveDensity === 'spacious' ? 'h-[72px] min-h-[72px]' : 'h-[21px] min-h-[21px]';
+  const cellPaddingClass = effectiveDensity === 'compact' ? 'p-1' : 'p-0.5 sm:p-1';
 
   return (
     <div className="w-full rounded-2xl border border-border bg-card shadow-sm overflow-hidden transition-all print:shadow-none print:border-none">
@@ -504,8 +504,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                   {mode === 'faculty'
                     ? 'Faculty Schedule Matrix'
                     : mode === 'room'
-                    ? `Weekly Venue Utilization — ${sectionName}`
-                    : `Timetable Matrix — ${sectionName}`}
+                      ? `Weekly Venue Utilization — ${sectionName}`
+                      : `Timetable Matrix — ${sectionName}`}
                 </span>
               </div>
 
@@ -588,11 +588,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
             {/* Clash Badge */}
             <div
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
-                stats.clashes > 0
-                  ? 'bg-rose-600/30 text-rose-200 border-rose-500/60 shadow-lg shadow-rose-500/20 animate-pulse'
-                  : 'bg-emerald-600/20 text-emerald-200 border-emerald-500/40'
-              }`}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${stats.clashes > 0
+                ? 'bg-rose-600/30 text-rose-200 border-rose-500/60 shadow-lg shadow-rose-500/20 animate-pulse'
+                : 'bg-emerald-600/20 text-emerald-200 border-emerald-500/40'
+                }`}
             >
               {stats.clashes > 0 ? (
                 <AlertTriangle className="w-3 h-3 text-rose-400" />
@@ -669,11 +668,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             <button
               key={d.code}
               onClick={() => setActiveMobileDay(d.code)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                activeMobileDay === d.code
-                  ? 'bg-blue-600 text-white shadow-xs font-black'
-                  : 'bg-card text-text-muted hover:text-text-primary border border-border'
-              }`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${activeMobileDay === d.code
+                ? 'bg-blue-600 text-white shadow-xs font-black'
+                : 'bg-card text-text-muted hover:text-text-primary border border-border'
+                }`}
             >
               {d.name.slice(0, 3)}
             </button>
@@ -714,13 +712,12 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                     onCellClick?.(newSlot);
                   }
                 }}
-                className={`p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition-all ${
-                  entry
-                    ? entry.hasClash
-                      ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800'
-                      : 'bg-card border-border hover:border-blue-400'
-                    : 'bg-slate-50/50 dark:bg-slate-900/30 border-dashed border-border'
-                }`}
+                className={`p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition-all ${entry
+                  ? entry.hasClash
+                    ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800'
+                    : 'bg-card border-border hover:border-blue-400'
+                  : 'bg-slate-50/50 dark:bg-slate-900/30 border-dashed border-border'
+                  }`}
               >
                 <div className="flex items-center gap-2.5">
                   <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-mono font-bold text-xs flex items-center justify-center shrink-0 border border-blue-200 dark:border-blue-800">
@@ -759,8 +756,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       </div>
 
       {/* 5. TIMETABLE MATRIX TABLE (DESKTOP & TABLET >= 768px) */}
-      <div className="w-full overflow-x-auto relative bg-card">
-        <table className="w-full border-collapse text-xs table-fixed min-w-[880px] border-b border-border">
+      <div className="w-full overflow-x-auto relative bg-white dark:bg-slate-900">
+        <table className="w-full border-collapse text-xs table-fixed min-w-[880px] border-b border-slate-900 dark:border-slate-700">
           <colgroup>
             <col className="w-[8%] min-w-[65px]" />
             <col className="w-[10.5%] min-w-[76px]" />
@@ -776,55 +773,55 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           </colgroup>
           <thead>
             {/* Row 1: Period Header Numbers & Spanning Break/Lunch Headers */}
-            <tr className="bg-surface border-b border-border text-text-primary text-center font-extrabold">
-              <th className="py-2.5 px-1 border-r border-border font-extrabold text-xs uppercase tracking-wider text-text-primary">
+            <tr className="bg-white dark:bg-slate-900 border-b border-slate-900 dark:border-slate-700 text-black dark:text-white text-center font-extrabold">
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 font-extrabold text-xs uppercase tracking-wider text-black dark:text-white">
                 Period
               </th>
-              <th className="py-2.5 px-1 border-r border-border text-xs sm:text-sm font-extrabold">1</th>
-              <th className="py-2.5 px-1 border-r border-border text-xs sm:text-sm font-extrabold">2</th>
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">1</th>
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">2</th>
               <th
                 rowSpan={2}
-                className="py-1 px-1 border-r border-border bg-slate-50 dark:bg-slate-900 text-[10px] text-text-muted font-bold"
+                className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-bold"
               >
                 09:55 - 10:10
               </th>
-              <th className="py-2.5 px-1 border-r border-border text-xs sm:text-sm font-extrabold">3</th>
-              <th className="py-2.5 px-1 border-r border-border text-xs sm:text-sm font-extrabold">4</th>
-              <th className="py-2.5 px-1 border-r border-border text-xs sm:text-sm font-extrabold">5</th>
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">3</th>
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">4</th>
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">5</th>
               <th
                 rowSpan={2}
-                className="py-1 px-1 border-r border-border bg-slate-50 dark:bg-slate-900 text-[10px] text-text-muted font-bold"
+                className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-bold"
               >
                 12:40 - 1:40
               </th>
-              <th className="py-2.5 px-1 border-r border-border text-xs sm:text-sm font-extrabold">6</th>
-              <th className="py-2.5 px-1 border-r border-border text-xs sm:text-sm font-extrabold">7</th>
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">6</th>
+              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">7</th>
               <th className="py-2.5 px-1 text-xs sm:text-sm font-extrabold">8</th>
             </tr>
 
             {/* Row 2: Day/Hour Subheader & Specific Timings */}
-            <tr className="bg-surface border-b border-border text-[10px] sm:text-[11px] font-bold text-text-muted text-center">
-              <th className="py-1 px-1 border-r border-border font-extrabold text-xs text-text-primary">
+            <tr className="bg-white dark:bg-slate-900 border-b border-slate-900 dark:border-slate-700 text-[10px] sm:text-[11px] font-bold text-black dark:text-white text-center">
+              <th className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 font-extrabold text-xs text-black dark:text-white">
                 Day/Hour
               </th>
-              <th className="py-1 px-0.5 border-r border-border">8:15-9:05</th>
-              <th className="py-1 px-0.5 border-r border-border">9:05-09:55</th>
-              <th className="py-1 px-0.5 border-r border-border">10:10-11:00</th>
-              <th className="py-1 px-0.5 border-r border-border">11:00-11:50</th>
-              <th className="py-1 px-0.5 border-r border-border">11:50-12:40</th>
-              <th className="py-1 px-0.5 border-r border-border">1:40-2:30</th>
-              <th className="py-1 px-0.5 border-r border-border">2:30-3:20</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">8:15-9:05</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">9:05-09:55</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">10:10-11:00</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">11:00-11:50</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">11:50-12:40</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">1:40-2:30</th>
+              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">2:30-3:20</th>
               <th className="py-1 px-0.5">3:20-4:05</th>
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-border">
+          <tbody className="divide-y divide-slate-900 dark:divide-slate-700">
             {DAYS.map((dayObj, dIdx) => {
               const day = dayObj.code;
               return (
-                <tr key={day} className="border-b border-border bg-card">
+                <tr key={day} className="border-b border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900">
                   {/* Leftmost Day Column */}
-                  <td className="p-2 border-r border-border bg-surface text-text-primary text-center font-extrabold text-xs sm:text-sm">
+                  <td className="p-2 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-black dark:text-white text-center font-extrabold text-xs sm:text-sm">
                     {day}
                   </td>
 
@@ -837,9 +834,9 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                           <td
                             key={pIdx}
                             rowSpan={6}
-                            className="border-r border-border bg-slate-50/80 dark:bg-slate-900/60 text-center align-middle p-1 select-none"
+                            className="border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-center align-middle p-1 select-none"
                           >
-                            <div className="flex flex-col items-center justify-center font-black text-xs text-text-muted tracking-widest gap-2.5 sm:gap-3 py-4">
+                            <div className="flex flex-col items-center justify-center font-black text-xs text-black dark:text-white tracking-widest gap-2.5 sm:gap-3 py-4">
                               {isLunch ? (
                                 <>
                                   <span>L</span>
@@ -910,29 +907,26 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             onCellClick?.(newSlot);
                           }
                         }}
-                        className={`border-r border-border p-0 align-middle text-center relative select-none ${heightClass}`}
+                        className={`border-r border-slate-900 dark:border-slate-700 p-0 align-middle text-center relative select-none ${heightClass}`}
                       >
                         {entry ? (
                           <div
-                            title={`${subjFull} ${facFull ? `• ${facFull}` : ''} ${
-                              entry.roomCode ? `• Room ${entry.roomCode}` : ''
-                            }`}
-                            className={`w-full h-full ${heightClass} ${cellPaddingClass} flex flex-col items-center justify-center transition-colors duration-150 cursor-pointer ${
-                              visuals.cardStyle
-                            } ${isSelected ? 'ring-2 ring-inset ring-blue-600 z-10' : ''} ${
-                              visuals.isDimmed ? 'opacity-25 grayscale' : 'opacity-100'
-                            }`}
+                            title={`${subjFull} ${facFull ? `• ${facFull}` : ''} ${entry.roomCode ? `• Room ${entry.roomCode}` : ''
+                              }`}
+                            className={`w-full h-full ${heightClass} ${cellPaddingClass} flex flex-col items-center justify-center transition-colors duration-150 cursor-pointer ${visuals.cardStyle
+                              } ${isSelected ? 'ring-2 ring-inset ring-blue-600 z-10' : ''} ${visuals.isDimmed ? 'opacity-25 grayscale' : 'opacity-100'
+                              }`}
                           >
                             {/* Subject Full Title */}
                             <div
-                              className="font-extrabold text-xs sm:text-[12px] text-text-primary tracking-tight leading-tight text-center line-clamp-2"
+                              className="font-extrabold text-xs sm:text-[12px] text-black dark:text-white tracking-tight leading-tight text-center line-clamp-2"
                               title={`${subjFull} (${entry.subjectCode})`}
                             >
                               {subjFull}
                             </div>
                             {/* Subject Code (Subtitle) */}
                             {entry.subjectCode && entry.subjectCode !== subjFull && (
-                              <div className="text-[10px] font-semibold text-text-muted text-center tracking-tight mt-0.5">
+                              <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 text-center tracking-tight mt-0.5">
                                 {entry.subjectCode}
                               </div>
                             )}
@@ -991,7 +985,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             )}
                           </div>
                         ) : (
-                          <div className="w-full h-full min-h-[50px] flex items-center justify-center bg-card transition-colors cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                          <div className="w-full h-full min-h-[32px] flex items-center justify-center bg-white dark:bg-slate-900 transition-colors cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
                             <span className="text-[10px] font-medium opacity-0 hover:opacity-40">Free</span>
                           </div>
                         )}
