@@ -780,63 +780,6 @@ async def evaluate_pareto_frontier(
     )
 
 
-@router.post("/telemetry/occupancy", response_model=Dict[str, Any])
-async def record_room_telemetry(payload: Dict[str, Any]):
-    """Ingests live IoT room occupancy from campus edge cameras or BLE beacons."""
-    room_code = str(payload.get("room_code") or "").strip()
-    if not room_code:
-        raise HTTPException(status_code=400, detail="room_code is required")
-    headcount = int(payload.get("detected_headcount", 0))
-
-    from app.services.room_telemetry_agent import RoomTelemetryAgent
-    return RoomTelemetryAgent.record_sensor_telemetry(
-        room_code=room_code,
-        detected_headcount=headcount,
-        sensor_type=str(payload.get("sensor_type", "EDGE_VISION_CAMERA")),
-        confidence=float(payload.get("confidence", 0.95))
-    )
-
-
-@router.get("/telemetry/audit", response_model=Dict[str, Any])
-async def audit_room_telemetry(
-    day: str = Query("MON"),
-    period: int = Query(3),
-    version_id: Optional[int] = Query(None),
-    db: AsyncSession = Depends(get_db)
-):
-    """Audits scheduled classroom occupancy against edge sensor readings to detect ghost bookings."""
-    from app.services.room_telemetry_agent import RoomTelemetryAgent
-    from app.services.timetable_service import TimetableService
-    resolved_v = await TimetableService._resolve_version_id(db, version_id)
-    return await RoomTelemetryAgent.audit_room_utilization(
-        db=db,
-        day=day,
-        period=period,
-        version_id=resolved_v if resolved_v is not None else 5
-    )
-
-
-@router.post("/telemetry/reclaim", response_model=Dict[str, Any])
-async def reclaim_ghost_room(
-    payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db)
-):
-    """Reclaims vacant ghost-booked room for tutorial or remedial sessions with audit logging."""
-    room_code = str(payload.get("room_code") or "").strip()
-    if not room_code:
-        raise HTTPException(status_code=400, detail="room_code is required")
-
-    from app.services.room_telemetry_agent import RoomTelemetryAgent
-    return await RoomTelemetryAgent.reclaim_ghost_room(
-        db=db,
-        session_id=int(payload.get("session_id", 1)),
-        room_code=room_code,
-        day=str(payload.get("day", "MON")),
-        period=int(payload.get("period", 3)),
-        purpose=str(payload.get("purpose", "Ad-hoc remedial session"))
-    )
-
-
 @router.post("/hierarchical/solve", response_model=Dict[str, Any])
 async def solve_hierarchically(
     payload: Optional[Dict[str, Any]] = None,

@@ -584,9 +584,6 @@ class ConfigureService:
             "max_invigilation_duties_per_fac": 4,
         },
         "maintenance": {
-            "kalman_q_variance": 0.1,
-            "kalman_r_variance": 5.0,
-            "ghost_reclaim_timeout_mins": 15,
             "gpu_lab_maintenance_window": "WED_P7_P8",
         },
         "theme": {

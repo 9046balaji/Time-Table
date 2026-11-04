@@ -338,7 +338,7 @@ export interface TelemetrySnapshot {
     p99_latency_ms: number;
     pubsub_channels: number;
   };
-  iot_smartclass: {
+  iot_smartclass?: {
     monitored_rooms_count: number;
     active_occupied_rooms: number;
     ghost_bookings_detected: number;

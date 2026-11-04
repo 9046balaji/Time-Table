@@ -21,7 +21,6 @@ from app.services.multi_agent_scheduler import (
     AgentVote,
     AgentCritique
 )
-from app.services.room_telemetry_agent import RoomTelemetryAgent, DiscreteKalmanFilter1D
 from app.services.agent_workflow_graph import (
     WorkflowState,
     WorkflowPhase,
@@ -217,33 +216,6 @@ def test_post_lunch_cognitive_slump_audit():
     assert len(slump_crits) >= 1
     assert "post-lunch cognitive slump" in slump_crits[0].message
 
-
-@pytest.mark.asyncio
-async def test_room_telemetry_reclaim_listeners():
-    """Verify that RoomTelemetryAgent notifies registered listeners upon room reclamation."""
-    received_events = []
-
-    def mock_listener(payload: Dict[str, Any]):
-        received_events.append(payload)
-
-    RoomTelemetryAgent.clear_reclaim_listeners()
-    RoomTelemetryAgent.register_reclaim_listener(mock_listener)
-
-    # Simulate dispatching through listener mechanism directly
-    test_payload = {
-        "room_code": "NB611",
-        "day": "MON",
-        "period": 3,
-        "purpose": "Remedial Coding Session",
-        "session_id": 999
-    }
-    for listener in RoomTelemetryAgent._reclaim_listeners:
-        listener(test_payload)
-
-    assert len(received_events) == 1
-    assert received_events[0]["room_code"] == "NB611"
-    assert received_events[0]["purpose"] == "Remedial Coding Session"
-    RoomTelemetryAgent.clear_reclaim_listeners()
 
 
 def test_workflow_state_machine_consensus_audit_integration():

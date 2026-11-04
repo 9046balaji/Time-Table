@@ -44,7 +44,6 @@ export default function ExportPage() {
     title: string;
     subtitle: string;
   } | null>(null);
-  const [syncingSmartClass, setSyncingSmartClass] = useState(false);
   const [versions, setVersions] = useState<any[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>(undefined);
 
@@ -585,18 +584,6 @@ export default function ExportPage() {
     }
   };
 
-  const handleSyncSmartClass = async () => {
-    setSyncingSmartClass(true);
-    try {
-      const res = await timetableApi.syncSmartClass();
-      setSyncResult({ ...res.data, status: 'SUCCESS' });
-    } catch (err) {
-      setSyncResult({ status: 'ERROR', message: 'Failed to connect to SmartClass camera nodes.', synced_at: new Date().toLocaleTimeString() });
-    } finally {
-      setSyncingSmartClass(false);
-    }
-  };
-
   return (
     <div className="space-y-4 w-full max-w-full pb-10">
       {/* 1. TOP HEADER */}
@@ -647,26 +634,7 @@ export default function ExportPage() {
             )}
           </div>
 
-          {/* SmartClass Direct Sync */}
-          <button
-            onClick={handleSyncSmartClass}
-            disabled={syncingSmartClass}
-            className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold px-3 py-1.5 rounded-xl text-xs transition-all shadow-xs cursor-pointer disabled:opacity-50 shrink-0"
-            title="Push schedule to SmartClass AI Camera Nodes"
-          >
-            {syncingSmartClass ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Syncing...</span>
-              </>
-            ) : (
-              <>
-                <Cpu className="w-3.5 h-3.5" />
-                <span>Sync SmartClass</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
-              </>
-            )}
-          </button>
+          
         </div>
       </div>
 

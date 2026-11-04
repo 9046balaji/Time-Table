@@ -216,10 +216,6 @@ async def export_single_faculty_pdf(faculty_id: int, version_id: int = Query(5),
     )
 
 
-@router.post("/sync-master")
-async def sync_master_timetable_to_smartclass():
-    return await ExportService.sync_smartclass_nodes()
-
 
 @router.get("/json")
 async def export_json_timetable(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):

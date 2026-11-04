@@ -611,8 +611,8 @@ export default function DashboardPage() {
             href="/telemetry"
             icon={<Activity className="w-4 h-4 text-teal-600" />}
             title="Live Telemetry Hub"
-            desc="SmartClass IoT sensors, Kalman headcounts, ghost checks"
-            badge="IoT"
+            desc="Host containers, database pool, CP-SAT convergence"
+            badge="Telemetry"
           />
           <WorkflowCard
             href="/import"

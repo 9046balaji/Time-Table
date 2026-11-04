@@ -9,7 +9,6 @@ from datetime import datetime
 from backend.main import app
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from backend.solver.conflict_explainer import SolverConflictExplainer
-from app.services.room_telemetry_agent import HeadcountKalmanFilter, DiscreteKalmanFilter1D
 from app.services.calendar_sync_service import CalendarSyncService
 from app.services.substitute_dispatcher import SubstituteDispatcher
 from app.core.rate_limit import SolverRateLimiterMiddleware
@@ -102,19 +101,6 @@ def test_cpsat_solver_hierarchical_and_linearization_config():
 # ============================================================================
 # 3. SmartClass Telemetry Kalman Filter Naming & Noise Smoothing Tests
 # ============================================================================
-
-def test_room_telemetry_headcount_kalman_filter_alias():
-    """Validates that HeadcountKalmanFilter alias is exported and filters noise correctly."""
-    assert HeadcountKalmanFilter is DiscreteKalmanFilter1D
-
-    kf = HeadcountKalmanFilter(initial_state=60.0, q=0.1, r=5.0)
-    # Jitter burst of camera readings around 60
-    readings = [62.0, 58.0, 61.0, 59.0, 60.0]
-    smoothed = [kf.update(r) for r in readings]
-
-    # Verify smoothed outputs stay well-behaved within 58 and 62
-    for s in smoothed:
-        assert 58.0 <= s <= 62.0
 
 
 # ============================================================================

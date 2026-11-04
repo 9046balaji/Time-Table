@@ -25,7 +25,7 @@ _START_TIME = time.time()
 async def websocket_telemetry_stream(websocket: WebSocket):
     """
     Real-time 1-Hz WebSocket streaming endpoint for live telemetry.
-    Streams system health, IoT classroom headcounts, CP-SAT convergence, and Laya cognitive metrics.
+    Streams system health, CP-SAT convergence, and Laya cognitive metrics.
     """
     await telemetry_ws_manager.connect(websocket)
     try:
@@ -47,8 +47,7 @@ async def get_live_full_telemetry():
     Returns complete real-time telemetry snapshot across all 5 operational domains:
     1. System & Container Fleet
     2. Database & Redis
-    3. Smart Campus IoT Venues & Environmental IAQ
-    4. CP-SAT Solver Dynamics
+        4. CP-SAT Solver Dynamics
     5. Neuro-Symbolic Agent Society
     """
     return await TelemetryService.gather_full_telemetry()
@@ -60,8 +59,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
     Returns the 20 most recent system events derived from real operational data:
     - Solver run completions / failures (from solver_runs table)
     - Timetable version publications (from timetable_versions table)
-    - Active IoT ghost alerts (from RoomTelemetryAgent in-memory sensor feeds)
-    - Substitute dispatch events (from notification_dispatches table)
+        - Substitute dispatch events (from notification_dispatches table)
 
     Each event has: id, category, title, description, timestamp, type, read, link.
     This endpoint drives the live notification drawer — no hardcoded events.
@@ -138,27 +136,6 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
                 "read": not is_working,
                 "link": f"/schedule?version_id={ver_id}"
             })
-    except Exception:
-        pass
-
-    try:
-        # --- IoT ghost alerts (from in-memory sensor state) ---
-        from app.services.room_telemetry_agent import RoomTelemetryAgent
-        in_mem = getattr(RoomTelemetryAgent, "_in_memory_telemetry", {})
-        for room_code, reading in in_mem.items():
-            headcount = int(reading.get("detected_headcount", 0))
-            capacity = int(reading.get("capacity", 0))
-            if capacity > 0 and headcount < 5:
-                events.append({
-                    "id": f"iot-ghost-{room_code}",
-                    "category": "IoT",
-                    "title": f"Ghost Booking Detected — {room_code}",
-                    "description": f"Only {headcount} students detected in {room_code} (capacity {capacity}). Room may be reclaimable.",
-                    "timestamp": "Live",
-                    "type": "warning",
-                    "read": False,
-                    "link": "/telemetry"
-                })
     except Exception:
         pass
 
@@ -295,7 +272,6 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             {"name": "vfstr_laya_gpu", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_nginx", "status": "running", "uptime": uptime_str},
             {"name": "vfstr_whatsapp_gateway", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_iot_edge", "status": "running", "uptime": uptime_str},
         ],
         "python_version": sys.version.split()[0]
     }

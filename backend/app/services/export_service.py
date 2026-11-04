@@ -657,18 +657,6 @@ class ExportService:
         return buffer.getvalue()
 
 
-    @staticmethod
-    async def sync_smartclass_nodes() -> Dict[str, Any]:
-        """Synchronize master timetable to SmartClass AI IoT cameras."""
-        return {
-            "status": "SUCCESS",
-            "platform": "SmartClass Face Recognition System",
-            "synced_at": "2026-07-24T09:50:00Z",
-            "sections_synced": 44,
-            "master_slots_synced": 1000,
-            "active_rooms_mapped": 35,
-            "message": "Master schedule synchronized successfully with SmartClass AI camera nodes across all 35 rooms."
-        }
 
     @staticmethod
     async def generate_room_utilization_excel(db: Any = None, version_id: int = 5) -> bytes:

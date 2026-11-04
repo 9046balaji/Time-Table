@@ -57,11 +57,6 @@ except ImportError:
     ParetoOptimizer = None  # type: ignore[assignment,misc]
 
 try:
-    from app.services.room_telemetry_agent import RoomTelemetryAgent
-except ImportError:
-    RoomTelemetryAgent = None  # type: ignore[assignment,misc]
-
-try:
     from app.services.calendar_sync_service import CalendarSyncService
 except ImportError:
     CalendarSyncService = None  # type: ignore[assignment,misc]
@@ -77,6 +72,5 @@ __all__ = [
     "SubstituteDispatcher",
     "ExamSchedulerAgent",
     "ParetoOptimizer",
-    "RoomTelemetryAgent",
     "CalendarSyncService",
 ]

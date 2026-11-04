@@ -51,7 +51,6 @@ import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
 import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
 import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges';
-import { IoTRoomGrid } from '@/components/telemetry/IoTRoomGrid';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { getSavedState, saveState } from '@/lib/persistence';
 
@@ -379,11 +378,8 @@ export default function SettingsPage() {
     }
   };
 
-  // Maintenance & IoT Thresholds
+  // Venue Maintenance Thresholds
   const [maintenance, setMaintenance] = useState({
-    kalman_q_variance: 0.1,
-    kalman_r_variance: 5.0,
-    ghost_reclaim_timeout_mins: 15,
     gpu_lab_maintenance_window: 'WED_P7_P8',
   });
 
@@ -1753,31 +1749,13 @@ export default function SettingsPage() {
                   <Activity className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">SmartClass IoT & Maintenance Blackout Thresholds</h3>
-                  <p className="text-xs text-slate-500">Discrete Kalman Filter ($Q=0.1, R=5.0$) optical noise parameters and automatic ghost room reclaim</p>
+                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Venue Maintenance & Lab Blackout Thresholds</h3>
+                  <p className="text-xs text-slate-500">Hardware maintenance windows and facility operational controls</p>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Kalman Q (Noise Variance)</label>
-                <input
-                  type="number" step="0.01" value={maintenance.kalman_q_variance}
-                  onChange={e => setMaintenance({ ...maintenance, kalman_q_variance: Number(e.target.value) })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Ghost Reclaim Timeout (Mins)</label>
-                <input
-                  type="number" value={maintenance.ghost_reclaim_timeout_mins}
-                  onChange={e => setMaintenance({ ...maintenance, ghost_reclaim_timeout_mins: Number(e.target.value) })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
-                />
-              </div>
-
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">GPU Lab Maintenance Lock</label>
                 <input
@@ -1795,7 +1773,6 @@ export default function SettingsPage() {
             const sys = liveTelemetry?.system;
             const db = liveTelemetry?.database;
             const red = liveTelemetry?.redis;
-            const iot = liveTelemetry?.iot_smartclass;
             const sol = liveTelemetry?.solver;
             const agt = liveTelemetry?.agent_society;
 
@@ -1808,19 +1785,13 @@ export default function SettingsPage() {
                 />
                 <ContainerFleetGrid containers={sys?.containers ?? []} />
                 <EnvironmentalGauges
-                  co2Ppm={iot?.avg_room_co2_ppm ?? null}
-                  tempC={iot?.avg_room_temp_c ?? null}
-                  noiseDb={iot?.avg_noise_db ?? null}
-                  hvacPowerKw={iot?.active_hvac_power_kw ?? null}
+                  co2Ppm={null}
+                  tempC={null}
+                  noiseDb={null}
+                  hvacPowerKw={null}
                   dbPoolActive={db?.pool_active ?? null}
                   dbPoolSize={db?.pool_size ?? null}
                   redisP99Ms={red?.p99_latency_ms ?? null}
-                />
-                <IoTRoomGrid
-                  rooms={iot?.rooms_live ?? []}
-                  ghostAlerts={iot?.ghost_alerts ?? []}
-                  monitoredCount={iot?.monitored_rooms_count ?? db?.table_counts?.rooms ?? 0}
-                  activeCount={iot?.active_occupied_rooms ?? 0}
                 />
                 <SolverAgentLivePanel
                   solverData={sol ?? null}

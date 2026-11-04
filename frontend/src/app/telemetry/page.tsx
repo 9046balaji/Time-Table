@@ -18,7 +18,6 @@ import {
 import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
 import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
-import { IoTRoomGrid } from '@/components/telemetry/IoTRoomGrid';
 import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
@@ -35,7 +34,7 @@ export default function TelemetryMissionControlPage() {
     fetchFallbackSnapshot
   } = useTelemetryStore();
 
-  type TelemetrySubTab = 'all' | 'infra' | 'iot' | 'solver' | 'agents';
+  type TelemetrySubTab = 'all' | 'infra' | 'solver' | 'agents';
   const [activeSubTab, setActiveSubTabState] = useState<TelemetrySubTab>('all');
   const [isClient, setIsClient] = useState(false);
 
@@ -58,7 +57,6 @@ export default function TelemetryMissionControlPage() {
   const sys = snapshot?.system;
   const db = snapshot?.database;
   const red = snapshot?.redis;
-  const iot = snapshot?.iot_smartclass;
   const sol = snapshot?.solver;
   const agt = snapshot?.agent_society;
 
@@ -84,7 +82,7 @@ export default function TelemetryMissionControlPage() {
                 University Telemetry & Observability Hub
               </h1>
               <p className="text-slate-400 text-xs max-w-2xl font-medium leading-relaxed">
-                Full-stack telemetry streaming across host containers, PostgreSQL async pool, SmartClass IoT optical sensors, OR-Tools CP-SAT convergence, and Laya ModernBERT System 1 cognitive traces.
+                Full-stack telemetry streaming across host containers, PostgreSQL async pool, OR-Tools CP-SAT convergence, and Laya ModernBERT System 1 cognitive traces.
               </p>
             </div>
           </div>
@@ -115,12 +113,12 @@ export default function TelemetryMissionControlPage() {
         </div>
       </div>
 
-      {/* Environmental & Database Pool Gauges */}
+      {/* System Resource & Database Pool Gauges */}
       <EnvironmentalGauges
-        co2Ppm={iot?.avg_room_co2_ppm ?? null}
-        tempC={iot?.avg_room_temp_c ?? null}
-        noiseDb={iot?.avg_noise_db ?? null}
-        hvacPowerKw={iot?.active_hvac_power_kw ?? null}
+        co2Ppm={null}
+        tempC={null}
+        noiseDb={null}
+        hvacPowerKw={null}
         dbPoolActive={db?.pool_active ?? null}
         dbPoolSize={db?.pool_size ?? null}
         redisP99Ms={red?.p99_latency_ms ?? null}
@@ -147,16 +145,6 @@ export default function TelemetryMissionControlPage() {
           }`}
         >
           Infra & Fleet
-        </button>
-        <button
-          onClick={() => setActiveSubTab('iot')}
-          className={`px-4 py-2 rounded-xl transition-all ${
-            activeSubTab === 'iot'
-              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-          }`}
-        >
-          IoT Rooms & IAQ
         </button>
         <button
           onClick={() => setActiveSubTab('solver')}
@@ -192,17 +180,7 @@ export default function TelemetryMissionControlPage() {
         </div>
       )}
 
-      {/* Layer 2: Smart Campus IoT Venue Headcounts */}
-      {(activeSubTab === 'all' || activeSubTab === 'iot') && (
-        <IoTRoomGrid
-          rooms={iot?.rooms_live ?? []}
-          ghostAlerts={iot?.ghost_alerts ?? []}
-          monitoredCount={iot?.monitored_rooms_count ?? 0}
-          activeCount={iot?.active_occupied_rooms ?? 0}
-        />
-      )}
-
-      {/* Layer 3 & 4: Solver & Neuro-Symbolic Agent Society */}
+      {/* Layer 2: Solver & Neuro-Symbolic Agent Society */}
       {(activeSubTab === 'all' || activeSubTab === 'solver' || activeSubTab === 'agents') && (
         <SolverAgentLivePanel
           solverData={sol ?? null}

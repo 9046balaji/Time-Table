@@ -189,6 +189,6 @@ class SystemSettingsPayload(BaseModel):
     webhooks: Optional[Dict[str, Any]] = Field(default=None, description="Outbound system webhooks")
     whatsapp: Optional[Dict[str, Any]] = Field(default=None, description="Automated WhatsApp substitute dispatch settings")
     exam: Optional[Dict[str, Any]] = Field(default=None, description="Exam timetabling shift & seating rules")
-    maintenance: Optional[Dict[str, Any]] = Field(default=None, description="IoT room blackout & noise thresholds")
+    maintenance: Optional[Dict[str, Any]] = Field(default=None, description="Venue maintenance blackout thresholds")
     theme: Optional[Dict[str, Any]] = Field(default=None, description="Visual branding & PDF watermark controls")
 

@@ -8,7 +8,7 @@ from app.api.v1.import_excel import router as import_excel_router
 from app.api.v1.solve import router as solve_router
 from app.api.v1.wizard_solve import router as wizard_solve_router
 from app.api.v1.wizard_defaults import router as wizard_defaults_router
-from app.api.v1.export import router as export_router, sync_master_timetable_to_smartclass
+from app.api.v1.export import router as export_router
 from app.api.v1.configure import router as configure_router
 from app.api.v1.telemetry import router as telemetry_router
 from app.api.v1.auth import router as auth_router
@@ -42,7 +42,6 @@ api_v1_router.include_router(analytics_router, prefix="/analytics", tags=["Visua
 api_v1_router.include_router(calendar_router, prefix="/calendar", tags=["Calendar iCal Feeds"])
 api_v1_router.include_router(scenario_router, prefix="/scenario", tags=["What-If Scenario Sandbox"])
 api_v1_router.include_router(substitute_router, prefix="/substitute", tags=["WhatsApp Substitute Gateway"])
-api_v1_router.add_api_route("/timetable/sync-master", sync_master_timetable_to_smartclass, methods=["POST"], tags=["SmartClass Sync"])
 
 
 

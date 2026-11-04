@@ -39,26 +39,6 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         assert "profile_scores" in pareto_data
         assert "FACULTY_CENTRIC" in pareto_data["profile_scores"]
 
-        # 4. Telemetry record & audit API
-        tel_res = await client.post(
-            "/api/v1/agent/telemetry/occupancy",
-            json={"room_code": "604", "detected_headcount": 0, "sensor_type": "EDGE_VISION_CAMERA"}
-        )
-        assert tel_res.status_code == 200
-
-        audit_res = await client.get("/api/v1/agent/telemetry/audit?day=MON&period=3&version_id=5")
-        assert audit_res.status_code == 200
-        audit_data = audit_res.json()
-        assert "total_rooms_monitored" in audit_data
-
-        # 5. Reclaim ghost room API
-        reclaim_res = await client.post(
-            "/api/v1/agent/telemetry/reclaim",
-            json={"session_id": 1, "room_code": "604", "day": "MON", "period": 3, "purpose": "Remedial lab"}
-        )
-        assert reclaim_res.status_code == 200
-        assert reclaim_res.json()["status"] == "RECLAIMED"
-
         # 6. Hierarchical decomposition API
         hier_res = await client.post(
             "/api/v1/agent/hierarchical/solve",

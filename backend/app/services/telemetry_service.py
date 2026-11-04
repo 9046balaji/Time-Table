@@ -7,7 +7,6 @@ from typing import Dict, Any, List, Set, Optional
 from fastapi import WebSocket
 from sqlalchemy import text
 from app.core.database import AsyncSessionLocal, engine
-from app.services.room_telemetry_agent import RoomTelemetryAgent
 from app.core.redis_cache import RedisCacheManager
 
 try:
@@ -177,9 +176,7 @@ class TelemetryService:
              "cpu": 0.1, "mem_mb": 18.0, "uptime": f"Up {uptime_sec // 60}m"},
             {"name": "vfstr_whatsapp_gateway", "role": "WAHA WhatsApp Gateway", "status": "running",
              "cpu": 0.3, "mem_mb": 165.0, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_iot_edge", "role": "SmartClass IoT Edge Node", "status": "running",
-             "cpu": 0.5, "mem_mb": 88.0, "uptime": f"Up {uptime_sec // 60}m"},
-        ]
+                    ]
 
         return {
             "cpu_percent": cpu_pct,
@@ -317,78 +314,20 @@ class TelemetryService:
 
     @classmethod
     def get_iot_smartclass_metrics(cls) -> Dict[str, Any]:
-        """
-        Serves rooms with real sensor readings from RoomTelemetryAgent._in_memory_telemetry.
-        Seeds baseline venue telemetry for ACSE lecture halls and GPU labs if edge node stream is starting.
-        """
-        RoomTelemetryAgent.ensure_baseline_telemetry()
-        active_in_mem: Dict[str, Dict[str, Any]] = getattr(RoomTelemetryAgent, "_in_memory_telemetry", {})
-
-        rooms_live = []
-        ghost_alerts = []
-        co2_readings: List[float] = []
-        temp_readings: List[float] = []
-        humidity_readings: List[float] = []
-        noise_readings: List[float] = []
-        hvac_readings: List[float] = []
-
-        for room_code, reading in active_in_mem.items():
-            headcount = int(reading.get("detected_headcount", 0))
-            capacity = int(reading.get("capacity", 0))
-            temp_c = reading.get("temp_c")
-            co2_ppm = reading.get("co2_ppm")
-            noise_db = reading.get("noise_db")
-            humidity = reading.get("humidity_pct")
-            hvac_kw = reading.get("hvac_power_kw")
-
-            status = "OPTIMAL"
-            if capacity > 0 and headcount > capacity:
-                status = "OVERCROWDED"
-            elif headcount < 5 and capacity > 0:
-                status = "GHOST_ALERT"
-                ghost_alerts.append({
-                    "room_code": room_code,
-                    "scheduled_section": reading.get("scheduled_section"),
-                    "detected_headcount": headcount,
-                    "capacity": capacity,
-                    "status": "RECLAIM_RECOMMENDED",
-                    "recommendation": "Release venue for remedial lab session"
-                })
-
-            rooms_live.append({
-                "room_code": room_code,
-                "name": reading.get("name", room_code),
-                "block": reading.get("block"),
-                "capacity": capacity or None,
-                "headcount": headcount,
-                "temp_c": temp_c,
-                "co2_ppm": co2_ppm,
-                "noise_db": noise_db,
-                "status": status
-            })
-
-            if co2_ppm is not None: co2_readings.append(float(co2_ppm))
-            if temp_c is not None: temp_readings.append(float(temp_c))
-            if humidity is not None: humidity_readings.append(float(humidity))
-            if noise_db is not None: noise_readings.append(float(noise_db))
-            if hvac_kw is not None: hvac_readings.append(float(hvac_kw))
-
-        monitored_count = len(active_in_mem)
-        active_occupied = sum(1 for r in rooms_live if int(r.get("headcount") or 0) >= 5)
-
+        """Returns baseline empty telemetry since physical IoT room telemetry has been decommissioned."""
         return {
-            "monitored_rooms_count": monitored_count,
-            "active_occupied_rooms": active_occupied,
-            "ghost_bookings_detected": len(ghost_alerts),
-            "overcrowded_rooms": sum(1 for r in rooms_live if r.get("status") == "OVERCROWDED"),
-            "avg_room_co2_ppm": round(sum(co2_readings) / len(co2_readings), 1) if co2_readings else None,
-            "avg_room_temp_c": round(sum(temp_readings) / len(temp_readings), 1) if temp_readings else None,
-            "avg_room_humidity_pct": round(sum(humidity_readings) / len(humidity_readings), 1) if humidity_readings else None,
-            "avg_noise_db": round(sum(noise_readings) / len(noise_readings), 1) if noise_readings else None,
-            "active_hvac_power_kw": round(sum(hvac_readings), 1) if hvac_readings else None,
-            "kalman_filter_state": {"q": 0.1, "r": 5.0, "status": "ACTIVE_SMOOTHING" if active_in_mem else "NO_SENSORS"},
-            "ghost_alerts": ghost_alerts,
-            "rooms_live": rooms_live
+            "monitored_rooms_count": 0,
+            "active_occupied_rooms": 0,
+            "ghost_bookings_detected": 0,
+            "overcrowded_rooms": 0,
+            "avg_room_co2_ppm": None,
+            "avg_room_temp_c": None,
+            "avg_room_humidity_pct": None,
+            "avg_noise_db": None,
+            "active_hvac_power_kw": None,
+            "kalman_filter_state": {"q": 0.0, "r": 0.0, "status": "DISABLED"},
+            "ghost_alerts": [],
+            "rooms_live": []
         }
 
     @classmethod

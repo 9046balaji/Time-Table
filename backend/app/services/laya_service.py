@@ -2,7 +2,7 @@
 Laya System 1 Decision Engine Service.
 
 Provides sub-50ms non-autoregressive classification, risk scoring, substitute
-selection, and IoT ghost-booking triage for the VFSTR Timetable Scheduler.
+and constraint triage for the VFSTR Timetable Scheduler.
 
 Model: convaiinnovations/laya-typed-decisions (ModernBERT-large, 421M params)
 Local weights: models/laya-typed-decisions/ (model.safetensors, 842 MB)
@@ -201,11 +201,10 @@ class LayaDecisionEngine:
     """
     Thread-safe singleton wrapping convaiinnovations/laya-typed-decisions.
 
-    Implements four integration points from the Laya_System1 integration report:
+    Implements three integration points from the Laya_System1 integration report:
       1. classify_intent()       — replaces brittle regex in agent_service.py
       2. evaluate_repair_risk()  — intelligent human-gating in write_tools.py
       3. select_best_substitute()— contextual substitute selection in substitute_dispatcher.py
-      4. evaluate_ghost_booking()— Laya-confidence ghost booking triage in room_telemetry_agent.py
     """
 
     _instance: Optional["LayaDecisionEngine"] = None
@@ -692,93 +691,6 @@ class LayaDecisionEngine:
                 "selected_faculty_id": top.get("id") or top.get("faculty_id"),
                 "confidence": 0.75,
                 "rationale": "Fallback: mathematical top-score candidate selected.",
-            }
-
-    # -----------------------------------------------------------------
-    # Integration Point 4: Ghost-Booking IoT Triage
-    # Laya-confidence reclamation gate (Laya_System1 §3, Integration Point 5)
-    # -----------------------------------------------------------------
-
-    def evaluate_ghost_booking(
-        self,
-        room_code: str,
-        detected_headcount: int,
-        room_capacity: int,
-        period_start_elapsed_minutes: float,
-        scheduled_section: str,
-        scheduled_subject: str,
-    ) -> Dict[str, Any]:
-        """
-        Determines whether a room with low headcount is a genuine ghost booking
-        or a false alarm (e.g., late-arriving professor) in ~33ms.
-
-        Uses 'noul' primitive with should_reclaim confidence gate >= 0.92.
-        The hardcoded `< 5` threshold is replaced by contextual Laya reasoning.
-
-        Returns dict with keys:
-          should_reclaim (bool), confidence (float), rationale (str)
-        """
-        ghost_cfg = {}
-        try:
-            from backend.solver.constraints import ConstraintRules
-            ghost_cfg = ConstraintRules.get_ghost_booking_config()
-        except Exception:
-            try:
-                from solver.constraints import ConstraintRules
-                ghost_cfg = ConstraintRules.get_ghost_booking_config()
-            except Exception:
-                pass
-        headcount_threshold = int(ghost_cfg.get("headcount_threshold", 5))
-        elapsed_min_threshold = float(ghost_cfg.get("elapsed_minutes_threshold", 10.0))
-        confidence_threshold = float(ghost_cfg.get("confidence_threshold", 0.92))
-
-        if not self._router:
-            # Deterministic fallback: dynamic headcount rule with time guard
-            should = (detected_headcount < headcount_threshold) and (period_start_elapsed_minutes >= elapsed_min_threshold)
-            return {
-                "should_reclaim": should,
-                "confidence": 1.0,
-                "rationale": f"Fallback: headcount < {headcount_threshold} and >={elapsed_min_threshold} min elapsed.",
-            }
-
-        state_description = (
-            f"Room {room_code} is booked for {scheduled_section} - {scheduled_subject}. "
-            f"Edge camera headcount: {detected_headcount} students (room capacity: {room_capacity}). "
-            f"Class started {period_start_elapsed_minutes:.1f} minutes ago."
-        )
-
-        questions: Dict[str, Any] = {
-            "should_reclaim": {
-                "type": "noul",
-                "instructions": (
-                    "Should this room be reclaimed as a ghost booking, "
-                    "given the elapsed time and the very low headcount? "
-                    "A confident Yes requires headcount < 5% capacity AND at least 7 minutes elapsed."
-                ),
-            }
-        }
-
-        try:
-            res = self._router.predict(state_description, questions)
-            confidence: float = res["answers"]["should_reclaim"].get("noul", 0.0)
-            # Dynamic confidence gate from DB configuration
-            should_reclaim = float(confidence) > confidence_threshold
-
-            return {
-                "should_reclaim": should_reclaim,
-                "confidence": round(float(confidence), 3),
-                "rationale": (
-                    f"Laya ghost-booking confidence: {confidence:.3f} "
-                    f"({'RECLAIM' if should_reclaim else 'HOLD — possible late arrival'})."
-                ),
-            }
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Laya evaluate_ghost_booking error: %s — using fallback.", exc)
-            should = (detected_headcount < headcount_threshold) and (period_start_elapsed_minutes >= elapsed_min_threshold)
-            return {
-                "should_reclaim": should,
-                "confidence": 0.8,
-                "rationale": f"Fallback after error: {exc}",
             }
 
     # -----------------------------------------------------------------

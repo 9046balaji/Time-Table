@@ -401,8 +401,6 @@ export const timetableApi = {
     const vid = resolveVid(versionId);
     return api.get(`/api/v1/export/excel/room/${encodeURIComponent(roomCode)}`, { params: vid ? { version_id: vid } : undefined, responseType: 'blob' });
   },
-
-  syncSmartClass: () => api.post('/api/v1/timetable/sync-master'),
   updateSlot: (data: unknown) => {
     invalidateApiCache('/api/v1/timetable');
     invalidateApiCache('/api/v1/validate');

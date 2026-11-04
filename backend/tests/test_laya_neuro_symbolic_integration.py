@@ -8,7 +8,6 @@ Covers all 13 gaps identified in the gap analysis:
   GAP 5:   agent_service.py Laya intent classification
   GAP 6:   write_tools.py Laya risk gating
   GAP 7:   substitute_dispatcher.py Laya candidate selection
-  GAP 8:   room_telemetry_agent.py Laya ghost-booking gate
   GAP 9:   Notification subsystem (diff, blast radius, ICS, dispatcher, agent)
   GAP 10:  Notification DB models
   GAP 11:  write_tools.py notification hook
@@ -97,21 +96,6 @@ class TestLayaDecisionEngineExistence:
         result = engine.select_best_substitute("Dr. Absent", "ML", candidates)
         assert result["selected_faculty_id"] == 42
 
-    def test_fallback_ghost_booking_low_headcount_elapsed(self):
-        """< 5 headcount AND >= 10 minutes elapsed should reclaim."""
-        from app.services.laya_service import LayaDecisionEngine
-        engine = LayaDecisionEngine.__new__(LayaDecisionEngine)
-        engine._router = None
-        result = engine.evaluate_ghost_booking("604", 2, 60, 15.0, "II AIML-A", "DS")
-        assert result["should_reclaim"] is True
-
-    def test_fallback_ghost_booking_not_elapsed(self):
-        """< 5 headcount BUT < 10 minutes elapsed should NOT reclaim."""
-        from app.services.laya_service import LayaDecisionEngine
-        engine = LayaDecisionEngine.__new__(LayaDecisionEngine)
-        engine._router = None
-        result = engine.evaluate_ghost_booking("604", 2, 60, 5.0, "II AIML-A", "DS")
-        assert result["should_reclaim"] is False
 
 
 # ============================================================
@@ -216,30 +200,6 @@ class TestRootBottleneckSelection:
         assert result is not None
         assert result.rule_id == "HC-08_LAB_CONSECUTIVE"
 
-
-# ============================================================
-# GAP 8 — room_telemetry_agent ghost-booking gate
-# ============================================================
-
-class TestRoomTelemetryGhostBookingGate:
-    """Test that the Laya confidence gate replaces the hardcoded < 5 threshold."""
-
-    def test_ghost_booking_default_reclaims_low_headcount(self):
-        """Without Laya (fallback), headcount=2 + 15min elapsed = reclaim."""
-        from app.services.laya_service import LayaDecisionEngine
-        engine = LayaDecisionEngine.__new__(LayaDecisionEngine)
-        engine._router = None
-        result = engine.evaluate_ghost_booking("604", 2, 60, 15.0, "II DS-A", "DS")
-        assert result["should_reclaim"] is True
-        assert "Fallback" in result["rationale"]
-
-    def test_ghost_booking_early_arrival_no_reclaim(self):
-        """Without Laya (fallback), headcount=2 + 5min elapsed = hold."""
-        from app.services.laya_service import LayaDecisionEngine
-        engine = LayaDecisionEngine.__new__(LayaDecisionEngine)
-        engine._router = None
-        result = engine.evaluate_ghost_booking("604", 2, 60, 5.0, "II DS-A", "DS")
-        assert result["should_reclaim"] is False
 
 
 # ============================================================

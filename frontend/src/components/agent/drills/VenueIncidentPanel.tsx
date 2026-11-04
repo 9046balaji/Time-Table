@@ -174,7 +174,7 @@ export function VenueIncidentPanel({
               onChange={(e) => setBroadcastEdge(e.target.checked)}
               className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4 cursor-pointer"
             />
-            <span>Broadcast SmartClass IoT Notice</span>
+            <span>Broadcast Campus Venue Notice</span>
           </label>
         </div>
       </div>

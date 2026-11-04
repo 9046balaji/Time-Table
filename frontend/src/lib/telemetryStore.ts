@@ -52,7 +52,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => {
             memory: data.system?.memory_rss_mb ?? 0,
             dbPool: data.database?.pool_active ?? 0,
             redisLatency: (data.redis?.p99_latency_ms ?? 0.4) * 10,
-            activeRooms: data.iot_smartclass?.active_occupied_rooms ?? 0
+            activeRooms: data.database?.table_counts?.rooms ?? 0
           };
 
           set((state) => ({
@@ -114,7 +114,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => {
               memory: data.system?.memory_rss_mb ?? 0,
               dbPool: data.database?.pool_active ?? 0,
               redisLatency: (data.redis?.p99_latency_ms ?? 0.4) * 10,
-              activeRooms: data.iot_smartclass?.active_occupied_rooms ?? 0
+              activeRooms: data.database?.table_counts?.rooms ?? 0
             };
 
             set((state) => ({

@@ -26,7 +26,6 @@ class DualPriceBid(BaseModel):
     dual_shadow_price: float
     effective_bid: float
     rationale: str
-    iot_telemetry_adjusted: bool = False
 
 
 class A2AProtocolEngine:
@@ -35,7 +34,7 @@ class A2AProtocolEngine:
     
     Standardizes inter-agent messaging according to FIPA/A2A communication envelopes
     and clears contested university venue auctions using LP Relaxation Shadow Prices
-    coupled to live IoT SmartClass sensor telemetry.
+    based on capacity and demand.
     """
 
     WEEKLY_CAPACITY_HOURS = 48.0  # 6 days * 8 periods
@@ -44,8 +43,7 @@ class A2AProtocolEngine:
     def calculate_shadow_price(
         cls,
         demand_hours: float,
-        base_cost: float = 10.0,
-        iot_telemetry: Optional[Dict[str, Any]] = None
+        base_cost: float = 10.0
     ) -> Tuple[float, float]:
         """
         Calculates the LP dual shadow price representing the marginal scarcity cost of a venue,
@@ -70,21 +68,6 @@ class A2AProtocolEngine:
         else:
             multiplier = 1.0
 
-        # Dynamic coupling to live IoT sensor feedback
-        if iot_telemetry:
-            # Ghost Booking: scheduled on timetable but physically vacant (< 5 students)
-            if iot_telemetry.get("is_ghost_booking"):
-                # Discount shadow price by 50% to incentivize automated room reclamation
-                multiplier *= 0.50
-            elif "occupancy_ratio" in iot_telemetry:
-                occ = float(iot_telemetry["occupancy_ratio"])
-                if occ > 0.90:
-                    # Physical overcrowding detected: escalate scarcity cost by 1.8x
-                    multiplier *= 1.80
-                elif occ < 0.20:
-                    # Under-utilized physical space: discount scarcity cost
-                    multiplier *= 0.75
-
         shadow_price = round(base_cost * multiplier, 2)
         return scarcity, shadow_price
 
@@ -106,12 +89,11 @@ class A2AProtocolEngine:
         resource_id: str,
         proposed_cost: float,
         demand_hours: float,
-        rationale: str,
-        iot_telemetry: Optional[Dict[str, Any]] = None
+        rationale: str
     ) -> A2AMessageEnvelope:
         """Constructs an A2A PROPOSE message containing the dual shadow price bid coupled to IoT telemetry."""
         scarcity, shadow_price = cls.calculate_shadow_price(
-            demand_hours, base_cost=proposed_cost, iot_telemetry=iot_telemetry
+            demand_hours, base_cost=proposed_cost
         )
         effective_bid = round(proposed_cost + shadow_price, 2)
 
@@ -123,7 +105,6 @@ class A2AProtocolEngine:
             dual_shadow_price=shadow_price,
             effective_bid=effective_bid,
             rationale=rationale,
-            iot_telemetry_adjusted=bool(iot_telemetry)
         )
 
         return A2AMessageEnvelope(
