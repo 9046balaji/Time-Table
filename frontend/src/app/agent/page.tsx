@@ -534,7 +534,7 @@ export default function AgentConsolePage() {
 
         {/* Tab Panel 4: Exam Scheduler */}
         {activeTab === 'exam' && (
-          <ExamSchedulerPanel versionId={activeVersionId} />
+          <ExamSchedulerPanel />
         )}
 
         {/* Tab Panel 5: Schedule Quality & Pareto Explorer */}

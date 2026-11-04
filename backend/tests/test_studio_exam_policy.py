@@ -1,5 +1,5 @@
 import pytest
-from app.services.exam_planner import plan_exams, audit_exams, validate_options
+from app.services.exam_planner import plan_exams, audit_exams, validate_options, exam_preflight
 from app.services.subject_competency import match_subject
 from app.services.substitute_dispatcher import SubstituteDispatcher
 from backend.solver.conflict_checker import faculty_identity_key
@@ -16,22 +16,21 @@ ROOMS = [dict(code="C1", capacity=60, room_type="classroom", is_available=True),
 FACULTY = [dict(name="Course teacher"), dict(name="Independent A"), dict(name="Independent B"), dict(name="Independent C")]
 
 
-def test_two_mid_papers_separate_sessions():
-    result = plan_exams([paper("A"), paper("B")], ROOMS, FACULTY, dict(num_days=1, max_exams_per_day=2))
-    assert result["status"] == "COMPLETED"
-    assert {e["session"] for e in result["scheduled_exams"]} == {"MORNING", "AFTERNOON"}
-    assert audit_exams(result["scheduled_exams"], 2, 2)["is_valid"]
+def test_daily_section_limit_is_one_paper():
+    result = plan_exams([paper("A"), paper("B")], ROOMS, FACULTY, dict(num_days=1))
+    assert result["status"] == "INFEASIBLE"
+    assert result["scheduled_exams"] == []
 
 
 def test_short_window_never_discards_papers():
-    result = plan_exams([paper("A"), paper("B"), paper("C")], ROOMS, FACULTY, dict(num_days=1, max_exams_per_day=2))
+    result = plan_exams([paper("A"), paper("B"), paper("C")], ROOMS, FACULTY, dict(num_days=1))
     assert result["status"] == "INFEASIBLE"
     assert result["scheduled_exams"] == []
     assert result["requested_papers"] == 3
 
 
 def test_practical_is_only_exam_that_day_and_requires_gpu():
-    result = plan_exams([paper("Lab", "PRACTICAL", gpu=True), paper("Theory")], ROOMS, FACULTY, dict(num_days=2, max_exams_per_day=2))
+    result = plan_exams([paper("Lab", "PRACTICAL", gpu=True), paper("Theory")], ROOMS, FACULTY, dict(num_days=2))
     assert result["status"] == "COMPLETED"
     exams = result["scheduled_exams"]
     assert exams[0]["date"] != exams[1]["date"]
@@ -48,8 +47,33 @@ def test_unsuitable_or_insufficient_capacity_is_infeasible(rooms):
 
 
 def test_semester_rejects_two_per_day():
-    with pytest.raises(ValueError, match="Only mid-term"):
+    with pytest.raises(ValueError, match="one paper per section per day"):
         validate_options(dict(exam_type="END_SEM", max_exams_per_day=2))
+
+
+def test_rejects_non_fifty_percent_seating_and_overlapping_times():
+    with pytest.raises(ValueError, match="50% seating"):
+        validate_options(dict(spacing_factor=0.65))
+    with pytest.raises(ValueError, match="must not overlap"):
+        validate_options(dict(morning_end="14:00", afternoon_start="13:30"))
+
+
+def test_custom_session_times_are_used_in_generated_plan():
+    result = plan_exams(
+        [paper()], ROOMS, FACULTY,
+        dict(num_days=1, morning_start="08:45", morning_end="11:45",
+             afternoon_start="13:00", afternoon_end="16:00"),
+    )
+    assert result["status"] == "COMPLETED"
+    assert result["scheduled_exams"][0]["time_window"] in {"08:45–11:45", "13:00–16:00"}
+
+
+def test_preflight_reports_missing_approved_practical_examiner():
+    result = exam_preflight(
+        [{**paper("Lab", "PRACTICAL"), "approved_examiners": []}],
+        ROOMS, dict(num_days=1),
+    )
+    assert any("no approved practical examiner" in shortage for shortage in result["shortages"])
 
 
 def test_independent_audit_detects_missing_papers_capacity_and_self_invigilation():

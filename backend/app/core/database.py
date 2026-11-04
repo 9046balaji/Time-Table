@@ -133,6 +133,9 @@ async def ensure_database() -> None:
                     await add_col_if_missing("constraint_definitions", "is_locked", "BOOLEAN DEFAULT TRUE NOT NULL")
                     await add_col_if_missing("constraint_definitions", "is_custom", "BOOLEAN DEFAULT FALSE NOT NULL")
                     await add_col_if_missing("constraint_definitions", "parameters", "TEXT")
+                    await add_col_if_missing("solver_runs", "celery_job_id", "VARCHAR(36)")
+                    await add_col_if_missing("solver_runs", "result_json", "JSON")
+                    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (celery_job_id);"))
 
                     # Ensure sections.label is wide enough (VARCHAR(50)) to prevent overflow
                     try:
@@ -208,6 +211,13 @@ async def ensure_database() -> None:
                             pass
             else:
                 await conn.run_sync(Base.metadata.create_all)
+                if conn.dialect.name == "sqlite":
+                    columns = {row[1] for row in (await conn.exec_driver_sql("PRAGMA table_info(solver_runs)")).all()}
+                    if "celery_job_id" not in columns:
+                        await conn.exec_driver_sql("ALTER TABLE solver_runs ADD COLUMN celery_job_id VARCHAR(36)")
+                    if "result_json" not in columns:
+                        await conn.exec_driver_sql("ALTER TABLE solver_runs ADD COLUMN result_json JSON")
+                    await conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (celery_job_id)")
                 await conn.commit()
     except (RuntimeError, Exception) as ex:
         print(f"[ensure_database Warning] {ex}")

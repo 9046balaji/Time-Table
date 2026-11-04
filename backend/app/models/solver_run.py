@@ -18,6 +18,8 @@ class SolverRun(BaseModel):
     runtime_seconds = Column(Float, default=0.0, nullable=False)
     scope_json = Column(JSON, nullable=True)  # Section IDs or Scope string
     config = Column(JSON, nullable=True)
+    celery_job_id = Column(String(36), nullable=True)
+    result_json = Column(JSON, nullable=True)
     error_message = Column(Text, nullable=True)
 
     timetable_versions = relationship("TimetableVersion", back_populates="solver_run")

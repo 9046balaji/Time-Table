@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.auth import require_roles
 from app.services.agent_service import AgentService
 
 router = APIRouter()
@@ -834,7 +835,8 @@ async def get_pending_substitute_requests():
 @router.get("/exam/meta", response_model=Dict[str, Any])
 async def get_exam_overview_metadata(
     version_id: Optional[int] = Query(None),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     """Retrieves live database metadata for exam generation: active cohorts, subjects, halls, and invigilator pool."""
     from app.services.exam_scheduler_agent import ExamSchedulerAgent
@@ -846,7 +848,10 @@ async def get_exam_overview_metadata(
 
 @router.post("/exam/generate", response_model=Dict[str, Any])
 @router.post("/exam/jobs", response_model=Dict[str, Any])
-async def generate_exam_schedule(payload: Optional[Dict[str, Any]] = None):
+async def generate_exam_schedule(
+    payload: Optional[Dict[str, Any]] = None,
+    coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
     """Validate and enqueue; optimization never runs in the API event loop."""
     from app.services.exam_planner import validate_options
     from backend.tasks.exam_tasks import run_exam_task
@@ -855,12 +860,18 @@ async def generate_exam_schedule(payload: Optional[Dict[str, Any]] = None):
         validate_options(p)
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    job = run_exam_task.delay(p)
-    return {"status": "QUEUED", "job_id": job.id}
+    from uuid import uuid4
+    job_id = str(uuid4())
+    run_exam_task.apply_async(args=[p], task_id=job_id)
+    return {"status": "QUEUED", "job_id": job_id}
 
 
 @router.get("/exam/jobs/{job_id}", response_model=Dict[str, Any])
-async def get_exam_job(job_id: str):
+async def get_exam_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
     from uuid import UUID
     from backend.tasks.celery_app import celery_app
     from celery.result import AsyncResult
@@ -868,12 +879,68 @@ async def get_exam_job(job_id: str):
         UUID(job_id)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid exam job ID")
+    from sqlalchemy import select
+    from app.models.solver_run import SolverRun
+    saved_run = (await db.execute(select(SolverRun).where(SolverRun.celery_job_id == job_id))).scalar_one_or_none()
+    if saved_run and saved_run.result_json is not None:
+        return {"status": "SUCCESS", "result": saved_run.result_json}
+    if saved_run and saved_run.status == "failed":
+        return {"status": "FAILURE", "error": saved_run.error_message or "Examination planning failed."}
     job = AsyncResult(job_id, app=celery_app)
     if job.successful():
         return {"status": "SUCCESS", "result": job.result}
     if job.failed():
         return {"status": "FAILURE", "error": "Exam generation failed. Check selected curriculum and resource availability."}
     return {"status": job.state}
+
+
+@router.get("/exam/runs", response_model=Dict[str, Any])
+async def list_exam_runs(
+    limit: int = Query(25, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
+    """Lists durable examination planning runs for the coordinator history view."""
+    from sqlalchemy import select
+    from app.models.solver_run import SolverRun
+    rows = (await db.execute(
+        select(SolverRun).where(SolverRun.algorithm == "CP-SAT-EXAM")
+        .order_by(SolverRun.started_at.desc(), SolverRun.id.desc()).limit(limit)
+    )).scalars().all()
+    return {"runs": [{
+        "id": row.id,
+        "job_id": row.celery_job_id,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        "status": row.status,
+        "algorithm": row.algorithm,
+        "config": row.config or {},
+        "hard_violations": row.hard_violations,
+        "runtime_seconds": row.runtime_seconds,
+        "error_message": row.error_message,
+        "has_result": row.result_json is not None,
+    } for row in rows]}
+
+
+@router.get("/exam/runs/{run_id}", response_model=Dict[str, Any])
+async def get_exam_run(
+    run_id: int,
+    db: AsyncSession = Depends(get_db),
+    coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
+    """Loads a persisted exam result, including student tickets when imported."""
+    from app.models.solver_run import SolverRun
+    row = await db.get(SolverRun, run_id)
+    if not row or row.algorithm != "CP-SAT-EXAM":
+        raise HTTPException(status_code=404, detail="Examination run not found")
+    return {
+        "id": row.id, "job_id": row.celery_job_id, "status": row.status,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        "config": row.config or {}, "hard_violations": row.hard_violations,
+        "runtime_seconds": row.runtime_seconds, "error_message": row.error_message,
+        "result": row.result_json,
+    }
 
 
 @router.post("/pareto/evaluate", response_model=Dict[str, Any])
@@ -1351,17 +1418,21 @@ async def get_studio_operations_report(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 @router.post("/exam/preflight")
-async def preflight_studio_exam(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+async def preflight_studio_exam(
+    payload: Dict[str, Any], db: AsyncSession = Depends(get_db),
+    coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
     from app.services.exam_planner import exam_preflight, validate_options
     from app.services.exam_scheduler_agent import ExamSchedulerAgent
     from app.services.tool_registry import ToolRegistry
     try:
         validate_options(payload)
-        tasks, sections, mapped, _ = await ExamSchedulerAgent.prepare_papers(
+        tasks, sections, mapped, faculty = await ExamSchedulerAgent.prepare_papers(
             db, payload.get("target_sections"), payload.get("exam_mode", "THEORY"),
             payload.get("papers_per_section", 0), payload.get("selected_subjects"))
         from app.services.exam_inputs import attach_exam_inputs
         tasks, rooms = attach_exam_inputs(tasks, await ToolRegistry.get_rooms(db), payload.get("exam_inputs"))
+        ExamSchedulerAgent.attach_examiner_approvals(tasks, faculty, payload.get("exam_inputs"))
         result = exam_preflight(tasks, rooms, payload)
         for paper in result["papers"]:
             paper.pop("roster", None)

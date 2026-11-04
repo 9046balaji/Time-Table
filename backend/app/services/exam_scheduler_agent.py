@@ -27,20 +27,7 @@ class ExamSchedulerAgent:
             db, target_sections, exam_mode, papers_per_section, selected_subjects)
         from app.services.exam_inputs import attach_exam_inputs
         tasks, rooms = attach_exam_inputs(tasks, await ToolRegistry.get_rooms(db), exam_inputs)
-        if exam_inputs and "examiners" in exam_inputs:
-            approved = exam_inputs["examiners"]
-            if not isinstance(approved, list) or len(approved) > 5000:
-                raise ValueError("Examiner approvals must be a list of at most 5000 records")
-            by_id = {f["id"]: f["name"] for f in faculty}
-            by_paper = {}
-            for item in approved:
-                if (not isinstance(item, dict) or type(item.get("faculty_id")) is not int
-                        or item["faculty_id"] not in by_id or not isinstance(item.get("subject"), str)):
-                    raise ValueError("Each examiner approval requires a known faculty_id and subject code")
-                by_paper.setdefault(item["subject"], set()).add(by_id[item["faculty_id"]])
-            for task in tasks:
-                if task["component"] == "PRACTICAL":
-                    task["approved_examiners"] = sorted(by_paper.get(task["subject"], set()))
+        ExamSchedulerAgent.attach_examiner_approvals(tasks, faculty, exam_inputs)
         result = plan_exams(tasks, rooms, faculty, options)
         result["execution_time_ms"] = round((time.monotonic() - started) * 1000)
         result.update(start_date=start_date, num_days=num_days,
@@ -101,6 +88,25 @@ class ExamSchedulerAgent:
             # Explicit paper selection is independent of the available number of days.
             tasks.extend(papers[:int(papers_per_section)] if int(papers_per_section) else papers)
         return tasks, sections, by_section, faculty
+
+    @staticmethod
+    def attach_examiner_approvals(tasks, faculty, exam_inputs):
+        if not isinstance(exam_inputs, dict) or "examiners" not in exam_inputs:
+            return
+        approved = exam_inputs["examiners"]
+        if not isinstance(approved, list) or len(approved) > 5000:
+            raise ValueError("Examiner approvals must be a list of at most 5000 records")
+        by_id = {f["id"]: f["name"] for f in faculty}
+        by_paper = {}
+        for item in approved:
+            if (not isinstance(item, dict) or type(item.get("faculty_id")) is not int
+                    or item["faculty_id"] not in by_id or not isinstance(item.get("subject"), str)
+                    or not item["subject"].strip()):
+                raise ValueError("Each examiner approval requires a known faculty_id and subject code")
+            by_paper.setdefault(item["subject"].strip(), set()).add(by_id[item["faculty_id"]])
+        for task in tasks:
+            if task["component"] == "PRACTICAL":
+                task["approved_examiners"] = sorted(by_paper.get(task["subject"], set()))
 
     @staticmethod
     def audit_exam_timetable(exams, max_exams_per_day=1):

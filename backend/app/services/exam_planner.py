@@ -1,27 +1,58 @@
 """Pure interval-based examination planner. No persistence or forced fallback."""
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from ortools.sat.python import cp_model
 from backend.solver.constraints import ExamRules
 
 
 def validate_options(options):
     date.fromisoformat(options.get("start_date", "2026-10-12"))
+    exam_type = options.get("exam_type", "MID_TERM_1")
+    if exam_type not in ExamRules.MID_TERM_TYPES | {"END_SEM"}:
+        raise ValueError("Choose Mid-term 1, Mid-term 2 or Semester examination")
     if not 1 <= int(options.get("num_days", 6)) <= 31:
         raise ValueError("Exam window must contain 1–31 days")
     if float(options.get("spacing_factor", .5)) not in ExamRules.SEATING_FACTORS:
-        raise ValueError("Spacing must be 50%, 65% or 100%")
+        raise ValueError("Examinations must use the required 50% seating capacity")
     if options.get("exam_mode", "THEORY") not in ("THEORY", "PRACTICAL", "BOTH"):
         raise ValueError("Choose theory, practical or both")
     if int(options.get("papers_per_section", 0)) not in (0, 1, 2, 3):
         raise ValueError("Choose all papers or 1–3 papers per section")
     size = int(options.get("practical_batch_size") or 0)
-    duration = int(options.get("practical_minutes") or 180)
+    duration = int(180 if options.get("practical_minutes") is None else options.get("practical_minutes"))
     if not 0 <= size <= 500 or not 1 <= duration <= 180:
         raise ValueError("Practical batch size must be 1–500 (or automatic), and duration 1–180 minutes")
-    cap = int(options.get("max_exams_per_day", 1))
-    if cap not in (1, 2) or (cap == 2 and options.get("exam_type", "MID_TERM_1") not in ExamRules.MID_TERM_TYPES):
-        raise ValueError("Only mid-term exams permit two papers per day")
+    if int(options.get("max_exams_per_day", 1)) != 1:
+        raise ValueError("The examination policy permits one paper per section per day")
+    targets = options.get("target_sections")
+    if targets is not None and (not isinstance(targets, list) or any(not isinstance(v, str) or not v.strip() for v in targets) or len(targets) != len(set(targets))):
+        raise ValueError("target_sections must be a list of unique section names")
+    selected = options.get("selected_subjects")
+    if selected is not None and (not isinstance(selected, list) or any(not isinstance(v, str) or not v.strip() for v in selected) or len(selected) != len(set(selected))):
+        raise ValueError("selected_subjects must be a list of unique subject codes")
+    windows = {}
+    for name, default in (("morning_start", "09:30"), ("morning_end", "12:30"),
+                          ("afternoon_start", "13:30"), ("afternoon_end", "16:30")):
+        try:
+            parsed = time.fromisoformat(options.get(name, default))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name.replace('_', ' ').capitalize()} must be a valid 24-hour time") from exc
+        if parsed.second or parsed.microsecond:
+            raise ValueError("Examination times must use 15-minute increments")
+        minutes = parsed.hour * 60 + parsed.minute
+        if minutes % 15:
+            raise ValueError("Examination times must use 15-minute increments")
+        windows[name] = minutes
+    if not (windows["morning_start"] < windows["morning_end"] <= windows["afternoon_start"] < windows["afternoon_end"]):
+        raise ValueError("Morning and afternoon sessions must be ordered and must not overlap")
+    practical_minutes = int(180 if options.get("practical_minutes") is None else options.get("practical_minutes"))
+    if practical_minutes > min(windows["morning_end"] - windows["morning_start"], windows["afternoon_end"] - windows["afternoon_start"]):
+        raise ValueError("Practical duration must fit inside both examination sessions")
+    excluded = options.get("excluded_dates") or []
+    if not isinstance(excluded, list) or len(excluded) > 31 or any(not isinstance(day, str) for day in excluded):
+        raise ValueError("Provide up to 31 excluded dates in YYYY-MM-DD format")
+    for day in excluded:
+        date.fromisoformat(day)
 
 
 def exam_dates(options):
@@ -32,6 +63,20 @@ def exam_dates(options):
     blocked = {date.fromisoformat(day) for day in excluded}
     return [day for i in range(int(options.get("num_days", 6)))
             if (day := start + timedelta(days=i)) not in blocked]
+
+
+def session_window(session, component, options):
+    if session == "MORNING":
+        start_key, end_key = "morning_start", "morning_end"
+    else:
+        start_key, end_key = "afternoon_start", "afternoon_end"
+    start = time.fromisoformat(options.get(start_key, "09:30" if session == "MORNING" else "13:30"))
+    end = time.fromisoformat(options.get(end_key, "12:30" if session == "MORNING" else "16:30"))
+    start_minutes = start.hour * 60 + start.minute
+    end_minutes = end.hour * 60 + end.minute
+    if component == "PRACTICAL":
+        end_minutes = start_minutes + int(options.get("practical_minutes") or 180)
+    return f"{start_minutes // 60:02d}:{start_minutes % 60:02d}–{end_minutes // 60:02d}:{end_minutes % 60:02d}"
 
 
 def seat_capacity(room, spacing, batch_size=0):
@@ -69,9 +114,14 @@ def exam_preflight(tasks, rooms, options):
         choices = eligible_rooms(task, rooms, spacing, int(options.get("practical_batch_size") or 0))
         capacity = sum(cap for _, cap in choices)
         rows.append({**task, "suitable_rooms": len(choices), "available_seats": capacity,
-                     "seat_shortfall": max(0, task["registered_students"] - capacity)})
+                     "seat_shortfall": max(0, task["registered_students"] - capacity),
+                     "approved_examiner_count": len(task["approved_examiners"])
+                     if isinstance(task.get("approved_examiners"), list) else None})
     shortages = [f"{row['section']} / {row['subject']} ({row['component']}): needs {row['seat_shortfall']} more suitable seats."
                  for row in rows if row["seat_shortfall"]]
+    shortages.extend(f"{row['section']} / {row['subject']}: no approved practical examiner was supplied."
+                     for row in rows if row["component"] == "PRACTICAL"
+                     and row["approved_examiner_count"] == 0)
     shortages.extend(f"{section} needs at least {minimum} examination days."
                      for section, counts in demand.items()
                      for minimum in [counts["PRACTICAL"] + (counts["THEORY"] + daily - 1) // daily]
@@ -291,12 +341,9 @@ def plan_exams(tasks, rooms, faculty, options):
             for student, (index, label, _) in zip(ordered, usable):
                 seats[index]["students_allocated"] += 1
                 seats[index]["student_seats"].append({"student_id": student["student_id"], "name": student["name"], "seat": label})
-        minutes = int(options.get("practical_minutes") or 180) if task["component"] == "PRACTICAL" else 180
-        start_minutes = 570 if when % 2 == 0 else 840
-        def clock(total):
-            return f"{total // 60:02d}:{total % 60:02d}"
-        window = f"{clock(start_minutes)}–{clock(start_minutes + minutes)}"
-        exams.append({**{k: v for k, v in task.items() if k not in ("roster", "approved_examiners")}, "examiner": next((faculty[f]["name"] for f, selected in examiner_choices.get(i, []) if duty_solver.Value(selected)), ""), "exam_id": f"EXAM_{i}", "date": dates[when // 2].isoformat(), "session": "MORNING" if when % 2 == 0 else "AFTERNOON", "period": when % 2, "time_window": window, "allocated_rooms": [r["room"] for r in seats], "invigilators": [r["invigilator"] for r in seats], "room_allocations": seats, "seats_allocated": sum(r["exam_capacity"] for r in seats)})
+        session_name = "MORNING" if when % 2 == 0 else "AFTERNOON"
+        window = session_window(session_name, task["component"], options)
+        exams.append({**{k: v for k, v in task.items() if k not in ("roster", "approved_examiners")}, "examiner": next((faculty[f]["name"] for f, selected in examiner_choices.get(i, []) if duty_solver.Value(selected)), ""), "exam_id": f"EXAM_{i}", "date": dates[when // 2].isoformat(), "session": session_name, "period": when % 2, "time_window": window, "allocated_rooms": [r["room"] for r in seats], "invigilators": [r["invigilator"] for r in seats], "room_allocations": seats, "seats_allocated": sum(r["exam_capacity"] for r in seats)})
     exams.sort(key=lambda e: (e["date"], e["period"], e["section"], e["subject"]))
     audit = audit_exams(exams, daily_cap, len(tasks))
     if not audit["is_valid"]:

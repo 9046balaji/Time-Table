@@ -91,6 +91,27 @@ async def test_get_exam_overview(async_db_session):
 
 
 @pytest.mark.asyncio
+async def test_exam_run_history_returns_saved_result(async_db_session):
+    from app.models.solver_run import SolverRun
+    from app.api.v1.agent import list_exam_runs, get_exam_run
+
+    run = SolverRun(
+        algorithm="CP-SAT-EXAM", status="completed", celery_job_id="0f2d9d76-2c38-41c2-8d23-825f6c265384",
+        config={"exam_type": "MID_TERM_1", "target_sections": ["II AIML-A"]},
+        result_json={"status": "COMPLETED", "scheduled_exams": [{"time_window": "09:30–12:30"}]},
+    )
+    async_db_session.add(run)
+    await async_db_session.commit()
+
+    history = await list_exam_runs(limit=25, db=async_db_session, coordinator={})
+    saved = next(item for item in history["runs"] if item["job_id"] == run.celery_job_id)
+    assert saved["has_result"] is True
+
+    reopened = await get_exam_run(run.id, db=async_db_session, coordinator={})
+    assert reopened["result"]["scheduled_exams"][0]["time_window"] == "09:30–12:30"
+
+
+@pytest.mark.asyncio
 async def test_get_faculty_schedule_summary(async_db_session):
     from app.services.substitute_dispatcher import SubstituteDispatcher
     summary = await SubstituteDispatcher.get_faculty_schedule_summary(

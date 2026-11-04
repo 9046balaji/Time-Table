@@ -15,7 +15,8 @@ def run_exam_task(options):
             async with async_sessionmaker(engine, expire_on_commit=False)() as db:
                 from app.models.solver_run import SolverRun
                 run_record = SolverRun(started_at=datetime.now(timezone.utc), algorithm="CP-SAT-EXAM",
-                    status="running", config={k: v for k, v in options.items() if k != "exam_inputs"}, scope_json={"sections": options.get("target_sections", [])})
+                    status="running", celery_job_id=run_exam_task.request.id,
+                    config={k: v for k, v in options.items() if k != "exam_inputs"}, scope_json={"sections": options.get("target_sections", [])})
                 db.add(run_record)
                 await db.commit()
                 run_id = run_record.id
@@ -28,8 +29,9 @@ def run_exam_task(options):
                     run_record.runtime_seconds = result["execution_time_ms"] / 1000
                     run_record.error_message = "; ".join(result.get("diagnostics", [])) or None
                     run_record.completed_at = datetime.now(timezone.utc)
-                    await db.commit()
                     result["solver_run_id"] = run_record.id
+                    run_record.result_json = result
+                    await db.commit()
                     return result
                 except Exception as exc:
                     await db.rollback()

@@ -15,9 +15,10 @@ type Overview = { sections:Section[]; subjects:Subject[]; theory_subjects:Subjec
 type Allocation = { room:string; students_allocated:number; exam_capacity:number; invigilator:string; room_type:string; batch?:number; student_seats?:{student_id:string;name:string;seat:string}[] };
 type Exam = { date:string; session:string; time_window:string; section:string; subject:string; subject_name:string; component:string; registered_students:number; allocated_rooms:string[]; invigilators:string[]; course_teachers:string[]; examiner?:string; room_allocations:Allocation[] };
 type ExamResult = { status:string; requested_papers:number; total_exams_scheduled:number; scheduled_exams:Exam[]; execution_time_ms:number; diagnostics:string[]; audit_report:{is_valid:boolean;hard_violations:number;violations:string[]} };
-type PaperCheck = {section:string; subject:string; component:string; registered_students:number; suitable_rooms:number; available_seats:number; seat_shortfall:number};
+type PaperCheck = {section:string; subject:string; component:string; registered_students:number; suitable_rooms:number; available_seats:number; seat_shortfall:number; approved_examiner_count?:number|null};
 type Preflight = {papers:PaperCheck[]; available_days:number; shortages:string[]; sections_without_papers:string[]};
 type Job = { status:string; job_id?:string; error?:string; result?:ExamResult };
+type ExamRun = {id:number;job_id?:string;status:string;started_at?:string|null;completed_at?:string|null;config:Record<string,unknown>;error_message?:string|null;has_result:boolean};
 type View = 'Master schedule' | 'By section' | 'Seating plan' | 'Invigilation' | 'Validation' | 'Student tickets';
 const views:View[] = ['Master schedule','By section','Seating plan','Invigilation','Validation'];
 const examColumns:ResultColumn<Exam>[] = [
@@ -33,13 +34,17 @@ async function fetchJson<T>(url:string, init?:RequestInit):Promise<T> {
   if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed. Check your selections and retry.');
   return data as T;
 }
+const minuteOf=(value:string)=>{const [hours,minutes]=value.split(':').map(Number);return hours*60+minutes;};
 
-export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
+export function ExamSchedulerPanel() {
   const [overview,setOverview]=useState<Overview|null>(null);
+  const [runs,setRuns]=useState<ExamRun[]>([]);
   const [error,setError]=useState(''); const [busy,setBusy]=useState(false); const [progress,setProgress]=useState('');
   const [examType,setExamType]=useState('MID_TERM_1'); const [mode,setMode]=useState('THEORY');
   const [start,setStart]=useState(()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()));
-  const [days,setDays]=useState('6'); const [papers,setPapers]=useState('0'); const [daily,setDaily]=useState('1'); const [spacing,setSpacing]=useState('0.5');
+  const [days,setDays]=useState('6'); const [papers,setPapers]=useState('0');
+  const [morningStart,setMorningStart]=useState('09:30'); const [morningEnd,setMorningEnd]=useState('12:30');
+  const [afternoonStart,setAfternoonStart]=useState('13:30'); const [afternoonEnd,setAfternoonEnd]=useState('16:30');
   const [cohort,setCohort]=useState('ALL'); const [selected,setSelected]=useState<string[]>([]); const [sectionQuery,setSectionQuery]=useState('');
   const [selectedSubjects,setSelectedSubjects]=useState<string[]>([]); const [paperQuery,setPaperQuery]=useState('');
   const [examInputs,setExamInputs]=useState<unknown>(null);
@@ -54,12 +59,23 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
   const [section,setSection]=useState('ALL'); const [session,setSession]=useState('ALL');
   const [metadata,setMetadata]=useState('Sections');
   const mounted=useRef(true); const api=`${getApiBaseUrl()}/api/v1/agent`;
-  const load=()=>fetchJson<Overview>(`${api}/exam/overview?${versionId ? `version_id=${versionId}` : ''}`).then(setOverview).catch(e=>setError(e instanceof Error?e.message:'Unable to load academic data'));
-  useEffect(()=>{mounted.current=true;void load();return()=>{mounted.current=false;};},[api,versionId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const isMid=examType.startsWith('MID_TERM') && mode!=='PRACTICAL';
+  const load=async()=>{
+    try {
+      const [academic,history]=await Promise.all([
+        fetchJson<Overview>(`${api}/exam/overview`),
+        fetchJson<{runs:ExamRun[]}>(`${api}/exam/runs`),
+      ]);
+      setOverview(academic);setRuns(history.runs);
+    } catch(e) {setError(e instanceof Error?e.message:'Unable to load examination data');}
+  };
+  useEffect(()=>{mounted.current=true;void load();return()=>{mounted.current=false;};},[api]); // eslint-disable-line react-hooks/exhaustive-deps
   const preset=mode==='PRACTICAL'?'LAB':mode==='BOTH'?'COMBINED':examType;
-  const selectPreset=(v:string)=>{setExamType(v==='LAB'||v==='COMBINED'?'END_SEM':v);setMode(v==='LAB'?'PRACTICAL':v==='COMBINED'?'BOTH':'THEORY');setDaily('1');setSelectedSubjects([]);};
+  const selectPreset=(v:string)=>{setExamType(v==='LAB'||v==='COMBINED'?'END_SEM':v);setMode(v==='LAB'?'PRACTICAL':v==='COMBINED'?'BOTH':'THEORY');setSelectedSubjects([]);};
   const targets=useMemo(()=>cohort==='CUSTOM'?selected:(overview?.sections || []).filter(s=>cohort==='ALL'||s.year_level===Number(cohort)).map(s=>s.name),[cohort,selected,overview]);
+  const timeValues=[morningStart,morningEnd,afternoonStart,afternoonEnd];
+  const timeValuesValid=timeValues.every(value=>/^\d{2}:\d{2}$/.test(value)&&minuteOf(value)%15===0);
+  const timeWindowValid=timeValuesValid&&morningStart<morningEnd&&morningEnd<=afternoonStart&&afternoonStart<afternoonEnd;
+  const practicalDurationValid=mode==='THEORY'||(Number(practicalMinutes)>=1&&Number(practicalMinutes)<=180&&Number(practicalMinutes)<=minuteOf(morningEnd)-minuteOf(morningStart)&&Number(practicalMinutes)<=minuteOf(afternoonEnd)-minuteOf(afternoonStart));
   const availableSubjects=useMemo(()=>mode==='THEORY' ? overview?.theory_subjects || [] : mode==='PRACTICAL' ? overview?.practical_subjects || [] : overview?.subjects || [],[mode,overview]);
   const sectionOptions=[{value:'ALL',label:'All generated sections'},...Array.from(new Set((result?.scheduled_exams || []).map(e=>e.section))).sort().map(s=>({value:s,label:s}))];
   const filtered=(result?.scheduled_exams || []).filter(e=>(session==='ALL'||e.session===session)&&(view!=='By section'||section==='ALL'||e.section===section));
@@ -77,12 +93,22 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
       setExamInputs(value);setInputFilename(file.name);
     }catch(e){setError(e instanceof Error?e.message:'Could not read exam records.');}
   }
-  const requestOptions={exam_type:examType,exam_mode:mode,start_date:start,num_days:Number(days),papers_per_section:Number(papers),max_exams_per_day:isMid?Number(daily):1,spacing_factor:Number(spacing),target_sections:targets,selected_subjects:selectedSubjects.length?selectedSubjects:undefined,excluded_dates:excludedDates.split(/[\s,]+/).filter(Boolean),exam_inputs:examInputs||undefined,practical_batch_size:Number(batchSize),practical_minutes:Number(practicalMinutes)};
+  const requestOptions={exam_type:examType,exam_mode:mode,start_date:start,num_days:Number(days),papers_per_section:Number(papers),max_exams_per_day:1,spacing_factor:0.5,target_sections:targets,selected_subjects:selectedSubjects.length?selectedSubjects:undefined,excluded_dates:excludedDates.split(/[\s,]+/).filter(Boolean),exam_inputs:examInputs||undefined,practical_batch_size:Number(batchSize),practical_minutes:Number(practicalMinutes),morning_start:morningStart,morning_end:morningEnd,afternoon_start:afternoonStart,afternoon_end:afternoonEnd};
   const inspectPapers=async()=>{
     setBusy(true);setError('');setPreflight(null);
     try {setPreflight(await fetchJson<Preflight>(api+'/exam/preflight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestOptions)}));}
     catch(e){setError(e instanceof Error?e.message:'Could not check papers.');}
     finally{setBusy(false);}
+  };
+  const openRun=async(id:number)=>{
+    setBusy(true);setError('');
+    try {
+      const saved=await fetchJson<{result:ExamResult|null;config:Record<string,unknown>;started_at?:string|null}>(`${api}/exam/runs/${id}`);
+      if(!saved.result)throw new Error('This run has no completed result to reopen.');
+      setResult(saved.result);setSection('ALL');setSession('ALL');setView('Master schedule');setPresentation('TABLE');
+      setResultLabel(`${String(saved.config.exam_type||'Examination')} · ${String(saved.config.exam_mode||'THEORY')} · ${saved.started_at ? new Date(saved.started_at).toLocaleString() : 'saved run'}`);
+    } catch(e) {setError(e instanceof Error?e.message:'Could not open this examination run.');}
+    finally {setBusy(false);}
   };
   const generate=async()=>{
     if(!targets.length){setError('Select at least one section.');return;}
@@ -93,14 +119,14 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
       const jobId=job.job_id;
       for(let attempt=0;attempt<180;attempt++){
         if(!mounted.current)return;
-        if(job.status==='SUCCESS'&&job.result){setResult(job.result);setSection('ALL');setView('Master schedule');return;}
+        if(job.status==='SUCCESS'&&job.result){setResult(job.result);setSection('ALL');setSession('ALL');setView('Master schedule');void fetchJson<{runs:ExamRun[]}>(`${api}/exam/runs`).then(data=>setRuns(data.runs)).catch(()=>{});return;}
         if(job.status==='FAILURE')throw new Error(job.error||'Planner failed.');
         setProgress(job.status==='PENDING'?'Waiting for an available worker…':'Allocating papers, suitable rooms and independent invigilators…');
         await new Promise(resolve=>setTimeout(resolve,1000));
         job=await fetchJson<Job>(`${api}/exam/jobs/${jobId}`);
       }
       throw new Error('The planner is taking longer than expected. Retry after checking worker status.');
-    }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Generation failed');}
+    }catch(e){if(mounted.current){setError(e instanceof Error?e.message:'Generation failed');void fetchJson<{runs:ExamRun[]}>(`${api}/exam/runs`).then(data=>setRuns(data.runs)).catch(()=>{});}}
     finally{if(mounted.current){setBusy(false);setProgress('');}}
   };
   return (
@@ -126,6 +152,24 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
           <span>{error}</span>
         </div>
       )}
+
+      <AdvancedDiagnostics title={`Saved examination runs (${runs.length})`}>
+        <div className="space-y-2">
+          {runs.length===0 ? (
+            <p className="text-xs text-muted-foreground">Generated plans will be saved here so you can reopen them later.</p>
+          ) : runs.map((run)=>(
+            <div key={run.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-border bg-muted/20">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-foreground">{String(run.config.exam_type||'Examination')} · {String(run.config.exam_mode||'THEORY')} · {run.started_at ? new Date(run.started_at).toLocaleString() : `Run #${run.id}`}</p>
+                <p className="text-[11px] text-muted-foreground">{run.status.toUpperCase()} · {Array.isArray(run.config.target_sections) ? run.config.target_sections.length : 0} sections{run.error_message ? ` · ${run.error_message}` : ''}</p>
+              </div>
+              <button type="button" onClick={()=>void openRun(run.id)} disabled={busy||!run.has_result} className="shrink-0 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted text-xs font-bold text-foreground cursor-pointer disabled:opacity-50">
+                Open saved plan
+              </button>
+            </div>
+          ))}
+        </div>
+      </AdvancedDiagnostics>
 
       <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5" aria-label="Exam setup">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
@@ -198,18 +242,29 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
               ...[1, 2, 3].map((n) => ({ value: String(n), label: `${n} ${n === 1 ? 'paper' : 'papers'}` })),
             ]}
           />
-          {isMid && (
-            <EntitySelect
-              label="Maximum exams per section per day"
-              value={daily}
-              onChange={setDaily}
-              disabled={busy}
-              options={[
-                { value: '1', label: '1 per day' },
-                { value: '2', label: '2 per day (AM and PM)' },
-              ]}
-            />
-          )}
+        </div>
+
+        <div className="p-3.5 rounded-2xl border border-border bg-card space-y-3" aria-label="Examination session times">
+          <div>
+            <h3 className="text-xs font-extrabold text-foreground">Examination session times</h3>
+            <p className="text-[11px] text-muted-foreground mt-0.5">Times use India Standard Time. Choose quarter-hour times; sessions must be ordered and non-overlapping.</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {([
+              ['Morning starts',morningStart,setMorningStart],['Morning ends',morningEnd,setMorningEnd],
+              ['Afternoon starts',afternoonStart,setAfternoonStart],['Afternoon ends',afternoonEnd,setAfternoonEnd],
+            ] as const).map(([label,value,setValue])=>(
+              <label key={label} className="flex flex-col gap-1.5 text-[11px] font-extrabold text-muted-foreground">
+                {label}
+                <input type="time" step={900} value={value} disabled={busy} onChange={event=>setValue(event.target.value)}
+                  aria-invalid={!timeWindowValid} aria-describedby="exam-time-help"
+                  className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary disabled:opacity-50" />
+              </label>
+            ))}
+          </div>
+          <p id="exam-time-help" className={`text-[11px] ${timeWindowValid?'text-muted-foreground':'text-destructive font-semibold'}`} role={timeWindowValid?undefined:'alert'}>
+            {!timeValuesValid ? 'Use valid times on 15-minute increments.' : !timeWindowValid ? 'Order the sessions so morning ends before afternoon starts.' : !practicalDurationValid ? 'Practical duration must fit inside both session windows.' : `Morning ${morningStart}–${morningEnd} · Afternoon ${afternoonStart}–${afternoonEnd} · one paper per section per day · 50% seating capacity`}
+          </p>
         </div>
 
         <AdvancedDiagnostics title="Exam settings">
@@ -268,17 +323,7 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
                   className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
                 />
               </div>
-              <EntitySelect
-                label="Usable seating capacity"
-                value={spacing}
-                onChange={setSpacing}
-                disabled={busy}
-                options={[
-                  { value: '0.5', label: '50% seating capacity' },
-                  { value: '0.65', label: '65% capacity' },
-                  { value: '1', label: '100% capacity' },
-                ]}
-              />
+              <p className="self-end text-xs text-muted-foreground font-semibold">Physical seating is fixed at 50% capacity by examination policy.</p>
             </div>
           </div>
         </AdvancedDiagnostics>
@@ -362,7 +407,7 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
         <AdvancedDiagnostics title="Optional student and seat records">
           <div className="space-y-3 text-xs">
             <p className="text-muted-foreground">
-              Import a JSON file to check individual clashes and produce student tickets. Enrolments need section, subject, component (THEORY or PRACTICAL), student_id and name. Seats need room and seat. Both accept an optional accessible flag.
+              Import a JSON file to check individual clashes and produce student tickets. Enrolments need section, subject, component (THEORY or PRACTICAL), student_id and name. Seats need room and seat. Both accept an optional accessible flag. Practical examiner approvals can be provided in an optional examiners array using faculty_id and subject fields.
             </p>
             <div className="flex flex-col gap-1.5">
               <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
@@ -398,12 +443,12 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border">
           <p className="text-xs text-muted-foreground">
-            {targets.length} sections · AM 09:30–12:30 / PM 14:00–17:00. Practical exams occupy that section’s only exam that day.
+            {targets.length} sections · AM {morningStart}–{morningEnd} / PM {afternoonStart}–{afternoonEnd}. One paper per section each day.
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={busy || !overview || !targets.length || !start}
+              disabled={busy || !overview || !targets.length || !start || !timeWindowValid || !practicalDurationValid}
               onClick={() => void inspectPapers()}
               className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
             >
@@ -412,7 +457,7 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
             </button>
             <button
               type="button"
-              disabled={busy || !overview || !targets.length || !start}
+              disabled={busy || !overview || !targets.length || !start || !timeWindowValid || !practicalDurationValid}
               onClick={() => void generate()}
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-primary to-indigo-600 hover:from-primary-hover hover:to-indigo-700 text-white text-xs font-extrabold shadow-md shadow-primary/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
@@ -462,6 +507,7 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
               { key: 'rooms', label: 'Suitable rooms', value: (r) => r.suitable_rooms },
               { key: 'seats', label: 'Suitable seats per session', value: (r) => r.available_seats },
               { key: 'shortfall', label: 'Seat shortfall', value: (r) => r.seat_shortfall },
+              { key: 'examiners', label: 'Approved practical examiners', value: (r) => r.approved_examiner_count ?? 'Not provided' },
             ]}
           />
         </section>
@@ -521,7 +567,7 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
               { value: result.total_exams_scheduled, label: 'Papers scheduled' },
               { value: result.requested_papers, label: 'Papers requested' },
               { value: result.audit_report.is_valid ? 'Passed' : 'Needs attention', label: 'Independent validation' },
-              { value: `${(result.execution_time_ms / 1000).toFixed(1)}s`, label: 'Planning time' },
+              { value: result.status === 'COMPLETED' ? `${(result.execution_time_ms / 1000).toFixed(1)}s` : '—', label: 'Planning time' },
             ].map((stat) => (
               <div key={stat.label} className="p-3.5 rounded-xl border border-border bg-muted/40 flex flex-col gap-0.5">
                 <strong className="text-lg font-black text-foreground">{stat.value}</strong>
@@ -696,10 +742,10 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
                 <StudioResultsTable
                   title="Validation report"
                   rows={[
-                    { check: 'Section daily and session limits', outcome: 'Passed' },
-                    { check: 'Room seating, availability and practical suitability', outcome: 'Passed' },
-                    { check: 'Independent and non-overlapping invigilators', outcome: 'Passed' },
-                    { check: 'All requested curriculum papers allocated', outcome: 'Passed' },
+                    { check: 'Independent audit', outcome: result.audit_report.is_valid ? 'Passed' : 'Failed' },
+                    { check: 'Paper completeness', outcome: `${result.total_exams_scheduled} / ${result.requested_papers}` },
+                    { check: 'Hard violations', outcome: String(result.audit_report.hard_violations) },
+                    ...result.audit_report.violations.map((violation, index) => ({ check: `Violation ${index + 1}`, outcome: violation })),
                   ]}
                   columns={[
                     { key: 'check', label: 'Check', value: (r) => r.check },
