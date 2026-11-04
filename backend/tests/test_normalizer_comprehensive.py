@@ -21,7 +21,11 @@ class TestNormalizerComprehensive:
 
     def test_zero_hardcoding_in_normalizer_source(self):
         """Verify that normalizer.py contains no hardcoded faculty alias dictionaries."""
-        with open("parser/normalizer.py", "r", encoding="utf-8") as f:
+        import os
+        target_path = os.path.join(os.path.dirname(__file__), "..", "parser", "normalizer.py")
+        if not os.path.exists(target_path):
+            target_path = "parser/normalizer.py"
+        with open(target_path, "r", encoding="utf-8") as f:
             code = f.read()
         assert "FACULTY_CANONICAL_ALIASES" not in code
         assert "Attuluri Ramya" not in code

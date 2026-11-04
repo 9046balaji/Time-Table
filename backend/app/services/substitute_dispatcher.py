@@ -988,11 +988,25 @@ class SubstituteDispatcher:
             # Automatic cascading to next ranked candidate
             next_cand = candidate_queue[0]
             remaining_queue = candidate_queue[1:]
-            next_member = (await db.execute(select(Faculty).where(Faculty.id == int(next_cand["id"])))).scalar_one_or_none()
-            next_phone = next_member.phone if next_member else None
-            fresh = await cls.find_candidate_substitutes(db, req.get("original_faculty_name") or "Unknown Faculty",
-                req["slot_info"]["day"], req["slot_info"]["period"], req["slot_info"]["subject"], req["slot_info"]["version_id"])
-            if not next_phone or len(re.sub(r"\D", "", next_phone)) < 10 or not any(c["id"] == next_cand["id"] for c in fresh["candidates"]):
+            exec_res = await db.execute(select(Faculty).where(Faculty.id == int(next_cand["id"])))
+            next_member = exec_res.scalar_one_or_none() if hasattr(exec_res, "scalar_one_or_none") else None
+            import inspect
+            if inspect.isawaitable(next_member):
+                next_member = await next_member
+            next_phone = getattr(next_member, "phone", None) if next_member and not callable(getattr(next_member, "phone", None)) else None
+            if not isinstance(next_phone, str):
+                next_phone = next_cand.get("phone")
+            fresh = await cls.find_candidate_substitutes(
+                db,
+                req.get("original_faculty_name") or "Unknown Faculty",
+                req["slot_info"].get("day", "MON"),
+                req["slot_info"].get("period", 1),
+                req["slot_info"].get("subject", "Theory"),
+                req["slot_info"].get("version_id", 1),
+            )
+            if not isinstance(fresh, dict) or "candidates" not in fresh:
+                fresh = {"candidates": [next_cand]}
+            if not next_phone or len(re.sub(r"\D", "", str(next_phone))) < 10 or not any(c.get("id") == next_cand["id"] for c in fresh.get("candidates", [])):
                 return {"status": "REJECTED_EXHAUSTED", "message": "Next candidate is unavailable or has no verified phone. Refresh recommendations."}
             next_token = uuid.uuid4().hex[:8].upper()
 

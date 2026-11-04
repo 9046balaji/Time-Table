@@ -92,3 +92,99 @@ async def test_version_batch_delete_and_restore_lifecycle(async_db_session):
 
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_version_delete_with_faculty_mappings(async_db_session):
+    """
+    Regression test: ensures archiving and restoring a timetable version with
+    TimetableEntryFaculty records succeeds and does not raise
+    AttributeError: 'TimetableEntryFaculty' object has no attribute 'role'.
+    """
+    from datetime import time as dt_time
+    from app.models.academic_year import AcademicYear
+    from app.models.department import Department
+    from app.models.branch import Branch
+    from app.models.section import Section
+    from app.models.faculty import Faculty
+    from app.models.time_slot import TimeSlot
+    from app.models.timetable import TimetableVersion, TimetableEntry
+    from app.models.timetable_entry_faculty import TimetableEntryFaculty
+    from app.models.clash_report import ClashReport
+    from app.services.version_lifecycle_service import VersionLifecycleService
+
+    ay = AcademicYear(year=2026, semester=1, label="2026-27 Sem I", is_current=True)
+    dept = Department(name="ACSE", code="ACSE")
+    async_db_session.add_all([ay, dept])
+    await async_db_session.flush()
+
+    branch = Branch(dept_id=dept.id, code="CSE", name="CSE")
+    async_db_session.add(branch)
+    await async_db_session.flush()
+
+    sec = Section(
+        name="IV-AIML-A",
+        label="A",
+        year_level=4,
+        branch_id=branch.id,
+        academic_year_id=ay.id
+    )
+    fac = Faculty(dept_id=dept.id, name="Dr. Rao", email="rao@vfstr.ac.in")
+    slot = TimeSlot(
+        day="MON",
+        period=1,
+        start_time=dt_time(8, 15),
+        end_time=dt_time(9, 5)
+    )
+    async_db_session.add_all([sec, fac, slot])
+    await async_db_session.flush()
+
+    ver = TimetableVersion(
+        academic_year_id=ay.id,
+        version_label="TEST-FAC-V1",
+        is_current=False,
+        source="TEST"
+    )
+    async_db_session.add(ver)
+    await async_db_session.flush()
+
+    entry = TimetableEntry(
+        timetable_version_id=ver.id,
+        section_id=sec.id,
+        time_slot_id=slot.id,
+        entry_type="L",
+        faculty_ids=[fac.id]
+    )
+    async_db_session.add(entry)
+    await async_db_session.flush()
+
+    tef = TimetableEntryFaculty(
+        timetable_entry_id=entry.id,
+        faculty_id=fac.id,
+        role_type="LEAD"
+    )
+    async_db_session.add(tef)
+
+    clash = ClashReport(
+        timetable_version_id=ver.id,
+        clash_type="ROOM",
+        day="MON",
+        period_id=1,
+        message="Test clash"
+    )
+    async_db_session.add(clash)
+    await async_db_session.commit()
+
+    # Test archiving/deleting version (batch delete invokes archive_version)
+    del_res = await VersionLifecycleService.batch_archive_versions(
+        async_db_session, [ver.id], deleted_by="Tester"
+    )
+    assert del_res["success"] is True
+    assert del_res["archived_count"] == 1
+    backup_id = del_res["results"][0]["backup_id"]
+
+    # Test restoring version
+    restore_res = await VersionLifecycleService.restore_version(async_db_session, backup_id)
+    assert restore_res["success"] is True
+    assert restore_res["slots_restored"] == 1
+

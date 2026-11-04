@@ -43,7 +43,7 @@ class RedisCacheManager:
 
     @classmethod
     def get_client(cls) -> Optional[Any]:
-        if aioredis is None:
+        if aioredis is None or cls._redis_available is False:
             return None
         now = time.time()
         # Auto-retry connecting to Redis every 3 seconds if previously errored
@@ -223,13 +223,13 @@ class RedisCacheManager:
         client = cls.get_client()
         if client is not None and cls._redis_available is not False:
             try:
-                keys_tag = await client.keys(f"{prefix_tag}*")
-                keys_legacy = await client.keys(f"{prefix_legacy}*")
+                keys_tag = await asyncio.wait_for(client.keys(f"{prefix_tag}*"), timeout=1.0)
+                keys_legacy = await asyncio.wait_for(client.keys(f"{prefix_legacy}*"), timeout=1.0)
                 all_keys = list(set((keys_tag or []) + (keys_legacy or [])))
                 if all_keys:
-                    await client.delete(*all_keys)
+                    await asyncio.wait_for(client.delete(*all_keys), timeout=1.0)
                 # Broadcast real-time invalidation event to WebSockets
-                await client.publish("timetable_mutations", _dumps({"version_id": version_id}))
+                await asyncio.wait_for(client.publish("timetable_mutations", _dumps({"version_id": version_id})), timeout=1.0)
             except Exception as e:
                 logger.debug(f"Redis invalidate failed: {e}")
                 cls._redis_available = False
@@ -243,13 +243,14 @@ class RedisCacheManager:
             cls._in_memory_cache.pop(k, None)
 
         client = cls.get_client()
-        if client is not None:
+        if client is not None and cls._redis_available is not False:
             try:
-                keys = await client.keys(pattern)
+                keys = await asyncio.wait_for(client.keys(pattern), timeout=1.0)
                 if keys:
-                    await client.delete(*keys)
+                    await asyncio.wait_for(client.delete(*keys), timeout=1.0)
             except Exception as e:
                 logger.debug(f"Redis clear_pattern failed for {pattern}: {e}")
+                cls._redis_available = False
 
     @classmethod
     async def clear_all(cls) -> None:

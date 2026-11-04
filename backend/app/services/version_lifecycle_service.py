@@ -52,9 +52,11 @@ class VersionLifecycleService:
             )
             fac_res = await db.execute(fac_stmt)
             for fm in fac_res.scalars().all():
+                role_val = getattr(fm, "role_type", None) or getattr(fm, "role", None) or "LEAD"
                 faculty_mappings_by_entry.setdefault(fm.timetable_entry_id, []).append({
                     "faculty_id": fm.faculty_id,
-                    "role": fm.role
+                    "role_type": role_val,
+                    "role": role_val
                 })
 
         # 4. Construct snapshot JSON for complete zero-loss restoration
@@ -119,6 +121,11 @@ class VersionLifecycleService:
             )
         await db.execute(
             delete(TimetableEntry).where(TimetableEntry.timetable_version_id == version_id)
+        )
+        # Purge clash reports for this version if any exist
+        from app.models.clash_report import ClashReport
+        await db.execute(
+            delete(ClashReport).where(ClashReport.timetable_version_id == version_id)
         )
         await db.delete(version)
         await db.commit()
@@ -260,10 +267,11 @@ class VersionLifecycleService:
 
             # Restore faculty mappings
             for fm in item.get("faculty_mappings", []):
+                role_val = fm.get("role_type") or fm.get("role") or "LEAD"
                 new_fm = TimetableEntryFaculty(
                     timetable_entry_id=new_entry.id,
                     faculty_id=fm["faculty_id"],
-                    role=fm.get("role", "PRIMARY")
+                    role_type=role_val
                 )
                 db.add(new_fm)
 

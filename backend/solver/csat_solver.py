@@ -555,6 +555,8 @@ class CPSATSolver:
                         s_ids.append(sec_name_to_id[s_norm])
                     elif s_norm.replace("-A", "") in sec_name_to_id:
                         s_ids.append(sec_name_to_id[s_norm.replace("-A", "")])
+                    elif f"{s_norm}-A" in sec_name_to_id:
+                        s_ids.append(sec_name_to_id[f"{s_norm}-A"])
                     elif s_key in sec_subjs_by_sec:
                         s_ids.append(s_key)
 
@@ -1399,11 +1401,16 @@ class CPSATSolver:
                                 obj_terms.append(slack_sess * 1000)
 
         # 6.3 Maximum Practical Lab Sessions per Day per Section (AICTE standard: 1 lab/day, soft slack if >5 labs/week)
+        num_distinct_days = len({str(t.get("day")) for t in time_slots if not t.get("is_blocked")})
         for (s_id, lab_day), day_lab_starts in lab_starts_by_sec_day.items():
             if len(day_lab_starts) > 1:
-                lab_day_slack = model.new_int_var(0, len(day_lab_starts), f"lab_day_slack_{s_id}_{lab_day}")
-                model.add(sum(day_lab_starts) <= 1 + lab_day_slack)
-                obj_terms.append(lab_day_slack * 120)
+                tot_labs = sec_lab_count.get(s_id, 0)
+                if tot_labs <= max(1, num_distinct_days):
+                    model.add(sum(day_lab_starts) <= 1)
+                else:
+                    lab_day_slack = model.new_int_var(0, len(day_lab_starts), f"lab_day_slack_{s_id}_{lab_day}")
+                    model.add(sum(day_lab_starts) <= 1 + lab_day_slack)
+                    obj_terms.append(lab_day_slack * 5000)
 
         # 6.4 Cross-Modality Same-Day Subject Isolation (SC-04 Theory + Lab Spreading with soft penalty)
         # Compact O(1) indicator formulation (avoids 1,000,000+ cross-product constraint explosion)
@@ -1424,11 +1431,11 @@ class CPSATSolver:
         # Prevents a section from having all its lab sessions start at the exact same period (e.g., all at P1 or all at P3).
         for (s_id, start_p), p_start_vars in lab_starts_by_sec_period.items():
             sec_total_labs = sec_lab_count.get(s_id, 0)
-            max_allowed_at_p = 1 if sec_total_labs <= 2 else 2
+            max_allowed_at_p = 1 if sec_total_labs <= 4 else 2
             if len(p_start_vars) > max_allowed_at_p:
                 p_div_slack = model.new_int_var(0, len(p_start_vars), f"lab_p_div_{s_id}_{start_p}")
                 model.add(sum(p_start_vars) <= max_allowed_at_p + p_div_slack)
-                obj_terms.append(p_div_slack * 180)
+                obj_terms.append(p_div_slack * 2500)
 
 
         # -----------------------------------------------------------------------

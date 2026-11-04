@@ -150,13 +150,18 @@ class TestWAHAGatewayIntegration:
             "substitute_faculty_id": 999,
             "session_id": 1,
             "entry_id": 100,
-            "slot_info": {"day": "MON", "period": 1, "section": "III AIML-A", "subject": "ML", "room": "NB101"},
+            "slot_info": {"day": "MON", "period": 1, "section": "III AIML-A", "subject": "ML", "room": "NB101", "version_id": 1},
             "candidate_queue": [
-                {"id": 888, "name": "Dr. Candidate Two"}
+                {"id": 888, "name": "Dr. Candidate Two", "phone": "+919800000003"}
             ]
         }
 
         mock_db = AsyncMock()
+        mock_faculty = MagicMock()
+        mock_faculty.phone = "+919800000003"
+        mock_exec = MagicMock()
+        mock_exec.scalar_one_or_none.return_value = mock_faculty
+        mock_db.execute.return_value = mock_exec
 
         # Reply '2' (or 'REJECT')
         reject_payload = {
@@ -169,7 +174,9 @@ class TestWAHAGatewayIntegration:
             },
         }
 
-        res = await SubstituteDispatcher.handle_whatsapp_webhook(db=mock_db, payload=reject_payload)
+        with patch.object(SubstituteDispatcher, "find_candidate_substitutes", new_callable=AsyncMock) as mock_find:
+            mock_find.return_value = {"candidates": [{"id": 888, "name": "Dr. Candidate Two"}]}
+            res = await SubstituteDispatcher.handle_whatsapp_webhook(db=mock_db, payload=reject_payload)
         assert res["status"] == "CASCADED"
         assert res["next_substitute_faculty_id"] == 888
         assert "Candidate Two" in res["cascaded_to"]

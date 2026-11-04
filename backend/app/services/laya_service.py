@@ -788,16 +788,16 @@ class LayaDecisionEngine:
     def _fallback_intent(self, text: str) -> Dict[str, Any]:
         t = text.lower()
         if any(w in t for w in ["repair", "fix", "broken", "projector", "power", "maintenance", "failure"]):
-            return {"action": "REPAIR_ROOM_FAILURE", "confidence": 0.80, "urgency": "critical", "engine": "fallback"}
+            return {"action": "REPAIR_ROOM_FAILURE", "confidence": 0.80, "urgency": "critical", "engine": "fallback", "latency_ms": 0.5}
         if any(w in t for w in ["substitute", "absent", "leave", "sick", "replace", "instructor", "dr.", "prof"]):
-            return {"action": "DISPATCH_SUBSTITUTE", "confidence": 0.80, "urgency": "medium", "engine": "fallback"}
+            return {"action": "DISPATCH_SUBSTITUTE", "confidence": 0.80, "urgency": "medium", "engine": "fallback", "latency_ms": 0.5}
         if any(w in t for w in ["audit", "check", "clash", "conflict", "workload", "aicte"]):
-            return {"action": "AUDIT_SCHEDULE", "confidence": 0.80, "urgency": "low", "engine": "fallback"}
+            return {"action": "AUDIT_SCHEDULE", "confidence": 0.80, "urgency": "low", "engine": "fallback", "latency_ms": 0.5}
         if any(w in t for w in ["exam", "mid", "semester", "invigilat"]):
-            return {"action": "GENERATE_EXAM", "confidence": 0.75, "urgency": "low", "engine": "fallback"}
+            return {"action": "GENERATE_EXAM", "confidence": 0.75, "urgency": "low", "engine": "fallback", "latency_ms": 0.5}
         if any(w in t for w in ["ghost", "empty", "reclaim", "sensor"]):
-            return {"action": "RECLAIM_GHOST_ROOM", "confidence": 0.75, "urgency": "medium", "engine": "fallback"}
-        return {"action": "SYNTHESIZE_MASTER", "confidence": 0.65, "urgency": "low", "engine": "fallback"}
+            return {"action": "RECLAIM_GHOST_ROOM", "confidence": 0.75, "urgency": "medium", "engine": "fallback", "latency_ms": 0.5}
+        return {"action": "SYNTHESIZE_MASTER", "confidence": 0.65, "urgency": "low", "engine": "fallback", "latency_ms": 0.5}
 
 
 # -----------------------------------------------------------------------

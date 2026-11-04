@@ -165,24 +165,24 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
     try:
         # --- Substitute dispatch events ---
         subst_stmt = text("""
-            SELECT id, subject, dispatch_channel, status, created_at
+            SELECT id, change_summary, trigger_source, delivered_count, dispatch_started_at
             FROM notification_dispatches
             ORDER BY id DESC
             LIMIT 5
         """)
         subst_res = await asyncio.wait_for(db.execute(subst_stmt), timeout=2.5)
         for row in subst_res.fetchall():
-            d_id, subject, channel, d_status, created_at = row
+            d_id, change_summary, trigger_source, delivered_count, created_at = row
             ts_str = created_at.strftime("%d %b %H:%M") if created_at else "Unknown"
-            ev_type = "success" if d_status == "delivered" else "info"
+            ev_type = "success" if (delivered_count or 0) > 0 else "info"
             events.append({
                 "id": f"dispatch-{d_id}",
                 "category": "Alerts",
-                "title": f"Substitute Dispatched via {(channel or '').upper()}",
-                "description": f"Coverage arranged for {subject or 'class'}. Status: {d_status}.",
+                "title": f"Dispatch ({trigger_source})",
+                "description": f"{change_summary or 'Timetable update dispatched'}. Delivered: {delivered_count or 0}",
                 "timestamp": ts_str,
                 "type": ev_type,
-                "read": d_status == "delivered",
+                "read": True,
                 "link": "/substitute"
             })
     except Exception:

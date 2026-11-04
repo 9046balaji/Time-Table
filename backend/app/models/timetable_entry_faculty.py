@@ -1,5 +1,6 @@
 from sqlalchemy import Column, String, Integer, ForeignKey, UniqueConstraint, DateTime, func
 from sqlalchemy.orm import relationship
+from sqlalchemy.ext.hybrid import hybrid_property
 from app.models.base import BaseModel
 
 
@@ -16,3 +17,12 @@ class TimetableEntryFaculty(BaseModel):
 
     timetable_entry = relationship("TimetableEntry", back_populates="faculty_assignments")
     faculty = relationship("Faculty")
+
+    @hybrid_property
+    def role(self):
+        return self.role_type
+
+    @role.setter
+    def role(self, val):
+        self.role_type = val
+
