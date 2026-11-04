@@ -31,7 +31,9 @@ async def get_agent_session(session_id: int, db: AsyncSession = Depends(get_db))
     try:
         return await AgentService.get_session(db, session_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 409 if "validation" in message.lower() or "source timetable version" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
 
 
 _last_simulation_times: Dict[int, float] = {}
@@ -76,7 +78,9 @@ async def simulate_room_failure(
             affected_sections=payload.get("affected_sections") or [],
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 409 if "validation" in message.lower() or "source timetable version" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
     finally:
         _last_simulation_times[s_id] = time.time()
         _in_progress_simulations.discard(s_id)
@@ -103,7 +107,9 @@ async def create_repair_suggestion(
             reason=str(payload.get("reason") or "Local repair recommended"),
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 409 if "validation" in message.lower() or "source timetable version" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
 
 
 @router.post("/sessions/{session_id}/repair-decision", response_model=Dict[str, Any])
@@ -125,7 +131,20 @@ async def resolve_repair_decision(
             rationale=str(rationale) if rationale is not None else None,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 409 if "validation" in message.lower() or "source timetable version" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
+
+
+@router.post("/sessions/{session_id}/discard-repair", response_model=Dict[str, Any])
+async def discard_repair_preview(session_id: int, db: AsyncSession = Depends(get_db)):
+    """Discard a pending repair preview without writing timetable rows."""
+    try:
+        return await AgentService.discard_repair(db, session_id=session_id)
+    except ValueError as exc:
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
 
 
 @router.post("/sessions/{session_id}/approve", response_model=Dict[str, Any])
@@ -143,7 +162,9 @@ async def approve_repair_request(
             rationale=rationale,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 409 if "validation" in message.lower() or "source timetable version" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
 
 
 @router.post("/sessions/{session_id}/reject", response_model=Dict[str, Any])

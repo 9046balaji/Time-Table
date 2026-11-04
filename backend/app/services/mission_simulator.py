@@ -176,6 +176,18 @@ class MissionSimulator:
             disruption_options=extra
         )
 
+        source_version_id = repair_res.get("version_id") or extra.get("version_id")
+        original_entries = repair_res.get("original_entries") or []
+        if source_version_id and original_entries:
+            # Keep a version-scoped recovery point before the candidate is accepted.
+            await ToolRegistry.save_schedule_snapshot(
+                db,
+                session_id,
+                original_entries,
+                label="pre_incident",
+                version_id=int(source_version_id),
+            )
+
         session.iteration = (session.iteration or 1) + 1
         session.total_iterations = max(session.total_iterations or 1, session.iteration)
         session.current_step = "plan"
@@ -183,11 +195,13 @@ class MissionSimulator:
         session.summary = f"{summary} Local repair ready (moved slots: {repair_res['moved_count']}, stability: {repair_res['stability_score']}%)."
         session.context = {
             **(session.context or {}),
+            "version_id": int(source_version_id) if source_version_id else None,
             "active_disruption": {
                 "scenario": scenario,
                 "target": code_key,
                 "affected_sections": sections,
-                "severity": severity
+                "severity": severity,
+                "version_id": int(source_version_id) if source_version_id else None,
             },
             "candidate_entries": repair_res.get("entries", []),
             "repair_metrics": {

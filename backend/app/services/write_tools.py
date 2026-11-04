@@ -15,6 +15,8 @@ all: approving a repair emitted an audit event reading "Local repair approved
 and schedule updated" while leaving every timetable row untouched.
 """
 
+import hashlib
+import json
 import time
 from typing import List, Dict, Any, Optional, Tuple
 
@@ -108,10 +110,12 @@ async def apply_timetable_change(
         if sess and sess.context and sess.context.get("version_id"):
             version_id = int(sess.context["version_id"])
     resolved_v = await TimetableService._resolve_version_id(db, version_id)
-    version_id = resolved_v if resolved_v is not None else 5
+    if resolved_v is None:
+        raise ValueError("A valid source timetable version is required before applying a repair.")
+    version_id = int(resolved_v)
 
     before = await TimetableService.get_version_timetable(
-        db, version_id=version_id, section_name="ALL"
+        db, version_id=version_id, section_name="ALL", bypass_cache=True
     )
     before_entries = before.get("entries", [])
     before_violations = ConflictChecker().detect(before_entries).total_hard_violations
@@ -124,51 +128,151 @@ async def apply_timetable_change(
             f"{before_violations} to {candidate_violations}."
         )
 
-    await ToolRegistry.save_schedule_snapshot(
-        db, session_id, before_entries, label="pre_apply"
-    )
-
     maps = await resolve_lookup_maps(db)
     updated = 0
     skipped = 0
 
-    valid_entries = [e for e in entries if e.get("id") and _slot_key(e) is not None]
-    # Deadlock immunity: strictly sort by primary key in ascending order
-    sorted_entries = sorted(valid_entries, key=lambda e: int(e["id"]))
-    target_ids = [int(e["id"]) for e in sorted_entries]
+    valid_entries = []
+    for index, entry in enumerate(entries):
+        try:
+            entry_id = int(entry.get("id"))
+        except (TypeError, ValueError):
+            raise ValueError(f"Repair entry #{index} has no valid database entry ID; no changes were applied.")
+        section_id = maps["sections"].get(normalize_code(entry.get("section")))
+        if section_id is None:
+            raise ValueError(f"Repair entry #{index} has an unknown section; no changes were applied.")
+        slot_key = _slot_key(entry)
+        if slot_key is None or maps["slots"].get(slot_key) is None:
+            raise ValueError(f"Repair entry #{index} has an invalid or unmapped time slot; no changes were applied.")
+        if entry.get("room") not in (None, "") and maps["rooms"].get(normalize_code(entry.get("room"))) is None:
+            raise ValueError(f"Repair entry #{index} has an unknown room; no changes were applied.")
+        valid_entries.append(entry)
 
-    row_map = {}
-    if target_ids:
-        # Atomic batch lock in sorted ascending order
-        locked_rows = (
-            await db.execute(
-                select(TimetableEntry)
-                .where(TimetableEntry.id.in_(target_ids))
-                .order_by(TimetableEntry.id.asc())
-                .with_for_update()
+    target_ids = [int(entry["id"]) for entry in valid_entries]
+    if len(target_ids) != len(set(target_ids)):
+        raise ValueError("Repair candidate contains duplicate database entry IDs; no changes were applied.")
+
+    # Deadlock immunity: strictly sort by primary key in ascending order
+    target_ids.sort()
+
+    # Lock only rows from the selected source version, in canonical ID order.
+    locked_rows = (
+        await db.execute(
+            select(TimetableEntry)
+            .where(
+                TimetableEntry.id.in_(target_ids),
+                TimetableEntry.timetable_version_id == version_id,
             )
-        ).scalars().all()
-        row_map = {r.id: r for r in locked_rows}
+            .order_by(TimetableEntry.id.asc())
+            .with_for_update()
+        )
+    ).scalars().all()
+    row_map = {r.id: r for r in locked_rows}
+    if len(row_map) != len(target_ids):
+        raise ValueError("Repair candidate contains an entry outside the selected source version; no changes were applied.")
+    for index, entry in enumerate(valid_entries):
+        expected_section_id = maps["sections"].get(normalize_code(entry.get("section")))
+        if row_map[int(entry["id"])].section_id != expected_section_id:
+            raise ValueError(f"Repair entry #{index} does not match its database section; no changes were applied.")
+
+    # Run the risk gate before any timetable row is changed. A held repair remains
+    # a candidate and requires a separate human decision.
+    metrics = await ToolRegistry.calculate_disruption_metrics(before_entries, entries)
+    impacted_fac_names = list({
+        str(e.get("faculty") or "").strip() for e in entries if e.get("faculty")
+    })[:5]
+    risk = None
+    try:
+        from app.services.laya_service import laya_engine
+        risk = laya_engine.evaluate_repair_risk(
+            before_clashes=before_violations,
+            after_clashes=candidate_violations,
+            slots_moved=int(metrics.get("moved_entries", 0)),
+            impacted_faculty=impacted_fac_names,
+        )
+    except Exception as risk_error:
+        import logging as _log
+        _log.getLogger(__name__).warning("[write_tools] Laya risk gating skipped: %s", risk_error)
+
+    if reason != "restore_pre_disruption_snapshot" and risk and risk.get("requires_human"):
+        from app.models.agent import ApprovalRequest
+        session_row = (await db.execute(select(AgentSession).where(AgentSession.id == session_id))).scalar_one_or_none()
+        if session_row is None:
+            raise ValueError(f"Agent session {session_id} not found; cannot hold a repair for approval.")
+        candidate_digest = hashlib.sha256(
+            json.dumps(entries, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
+        approved = (await db.execute(
+            select(ApprovalRequest).where(
+                ApprovalRequest.session_id == session_id,
+                ApprovalRequest.status == "approved",
+            )
+        )).scalars().all()
+        already_approved = any(
+            (approval.payload or {}).get("version_id") == version_id
+            and (approval.payload or {}).get("candidate_sha256") == candidate_digest
+            for approval in approved
+        )
+        if already_approved:
+            risk = None
+        else:
+            approval = ApprovalRequest(
+                session_id=session_id,
+                risk_level=str(risk.get("risk_level") or "medium"),
+                status="pending_approval",
+                rationale=f"Repair requires operator approval before writing: {risk.get('disruption_score', 'moderate disruption')}",
+                payload={
+                    "version_id": version_id,
+                    "reason": reason,
+                    "risk": risk,
+                    "candidate_sha256": candidate_digest,
+                },
+            )
+            db.add(approval)
+            session_row.approval_required = True
+            session_row.approval_status = "pending_approval"
+            session_row.current_step = "approve"
+            session_row.status = "active"
+            session_row.context = {
+                **(session_row.context or {}),
+                "version_id": version_id,
+                "candidate_entries": entries,
+                "repair_metrics": metrics,
+            }
+            await db.commit()
+            return {
+                "status": "held_for_dean_approval",
+                "updated": 0,
+                "skipped": 0,
+                "hard_violations_before": before_violations,
+                "hard_violations_after": candidate_violations,
+                "risk": risk,
+            }
+
+    await ToolRegistry.save_schedule_snapshot(
+        db, session_id, before_entries, label="pre_apply", version_id=version_id, commit=False
+    )
 
     for entry in entries:
         entry_id = entry.get("id")
         slot_key = _slot_key(entry)
         if not entry_id or slot_key is None:
-            skipped += 1
-            continue
+            await db.rollback()
+            raise ValueError("Repair candidate changed after preflight; no changes were applied.")
         slot_id = maps["slots"].get(slot_key)
         if slot_id is None:
-            skipped += 1
-            continue
+            await db.rollback()
+            raise ValueError("Repair time-slot mapping changed after preflight; no changes were applied.")
 
         row = row_map.get(int(entry_id))
         if row is None:
-            skipped += 1
-            continue
+            await db.rollback()
+            raise ValueError("Repair entry disappeared after preflight; no changes were applied.")
 
         # Verify OCC version token if expected
         expected_ver = entry.get("expected_version") or entry.get("version_token")
         if expected_ver is not None and getattr(row, "version_token", 1) != expected_ver:
+            await db.rollback()
             raise ValueError(f"OCC Conflict on entry {row.id}: concurrently modified by another session.")
 
         row.time_slot_id = slot_id
@@ -243,7 +347,7 @@ async def apply_timetable_change(
     # Re-read through the same path the agent observes with, so the check is
     # against what everyone will actually see, not against our in-memory guess.
     verify = await TimetableService.get_version_timetable(
-        db, version_id=version_id, section_name="ALL"
+        db, version_id=version_id, section_name="ALL", bypass_cache=True
     )
     after_violations = ConflictChecker().detect(verify.get("entries", [])).total_hard_violations
 
@@ -252,53 +356,6 @@ async def apply_timetable_change(
         raise ValueError(
             f"Applied change rolled back: post-write validation found "
             f"{after_violations} hard violations (was {before_violations})."
-        )
-
-    # --- Laya System 1: Dynamic Risk Gating (Laya_System1 §4.4) ---
-    # Evaluates operational disruption level and determines Dean approval requirement
-    # before committing permanently to PostgreSQL.
-    impacted_fac_names = list({
-        str(e.get("faculty") or "").strip()
-        for e in entries
-        if e.get("faculty")
-    })[:5]
-    try:
-        from app.services.laya_service import laya_engine
-        risk = laya_engine.evaluate_repair_risk(
-            before_clashes=before_violations,
-            after_clashes=after_violations,
-            slots_moved=updated,
-            impacted_faculty=impacted_fac_names,
-        )
-        if risk.get("requires_human"):
-            # Persist as ApprovalRequest instead of committing immediately
-            try:
-                from app.models.agent import ApprovalRequest
-                approval = ApprovalRequest(
-                    session_id=session_id,
-                    risk_level=str(risk.get("risk_level") or "medium"),
-                    status="pending_approval",
-                    rationale=f"Automated repair requires operator sign-off: {risk.get('disruption_score', 'moderate disruption')}",
-                    payload={"version_id": version_id, "reason": reason, "risk": risk},
-                )
-                db.add(approval)
-                await db.commit()
-            except Exception as _appr_err:
-                import logging as _log
-                _log.getLogger(__name__).warning("Failed to persist ApprovalRequest: %s", _appr_err)
-                await db.rollback()
-            return {
-                "status": "held_for_dean_approval",
-                "updated": 0,
-                "skipped": skipped,
-                "hard_violations_before": before_violations,
-                "hard_violations_after": after_violations,
-                "risk": risk,
-            }
-    except Exception as _laya_exc:
-        import logging as _log
-        _log.getLogger(__name__).warning(
-            "[write_tools] Laya risk gating skipped: %s", _laya_exc
         )
 
     await db.commit()

@@ -382,6 +382,7 @@ class AgentService:
         session.summary = summary
         session.context = {
             **(session.context or {}),
+            "version_id": repair_result.get("version_id"),
             "last_event": "REPAIR_SUGGESTED",
             "last_room": room_code,
             "affected_sections": sections,
@@ -427,6 +428,24 @@ class AgentService:
         if normalized_decision not in allowed:
             raise ValueError("decision must be either 'approved' or 'rejected'")
 
+        context = dict(session.context or {})
+        candidate = context.get("candidate_entries") or []
+        source_version_id = (
+            context.get("version_id")
+            or (context.get("active_disruption") or {}).get("version_id")
+            or (context.get("snapshots") or {}).get("pre_incident", {}).get("version_id")
+        )
+        if normalized_decision == "approved":
+            if not candidate:
+                raise ValueError("No candidate repair to apply; nothing was written.")
+            if not source_version_id:
+                raise ValueError("Repair candidate is missing its source timetable version; run the disruption again.")
+            from app.api.v1.agent import _evaluate_multi_agent_entries, _validate_builder_candidate_coverage
+            await _validate_builder_candidate_coverage(db, int(source_version_id), candidate)
+            validation = _evaluate_multi_agent_entries(candidate)
+            if not validation["unanimous"]:
+                raise ValueError("Repair validation failed: all seven agents must approve before applying this candidate.")
+
         # Update pending ApprovalRequest records
         app_res = await db.execute(
             select(ApprovalRequest)
@@ -448,30 +467,22 @@ class AgentService:
             "status": normalized_decision,
         }
 
-        # Approving used to emit an event reading "Local repair approved and
-        # schedule updated" while leaving every timetable row untouched. The
-        # candidate lived in session.context and died there. Actually write it.
         apply_result = None
         apply_error = None
         if normalized_decision == "approved":
-            candidate = (session.context or {}).get("candidate_entries") or []
-            if not candidate:
-                apply_error = "No candidate repair to apply; nothing was written."
-            else:
-                from app.services.tool_registry import ToolRegistry
-                try:
-                    apply_result = await ToolRegistry.apply_timetable_change(
-                        db,
-                        session_id=session.id,
-                        entries=candidate,
-                        reason="human_approved_repair",
-                    )
-                except ValueError as exc:
-                    # The validator refused the write. Report the refusal
-                    # rather than claiming the schedule was updated.
-                    apply_error = str(exc)
-                    session.approval_status = "rejected"
-                    session.approval_required = True
+            from app.services.tool_registry import ToolRegistry
+            try:
+                apply_result = await ToolRegistry.apply_timetable_change(
+                    db,
+                    session_id=session.id,
+                    entries=candidate,
+                    version_id=int(source_version_id),
+                    reason="human_approved_repair",
+                )
+            except ValueError as exc:
+                apply_error = str(exc)
+                session.approval_status = "rejected"
+                session.approval_required = True
 
             payload["apply_result"] = apply_result
             payload["apply_error"] = apply_error
@@ -484,7 +495,8 @@ class AgentService:
 
         # State the outcome of the write, never assume it. An approval that the
         # validator refused must not be reported as a successful update.
-        applied_ok = bool(apply_result) and apply_error is None
+        applied_ok = bool(apply_result) and apply_result.get("status") == "applied" and apply_error is None
+        held_for_approval = bool(apply_result) and apply_result.get("status") == "held_for_dean_approval"
         if normalized_decision != "approved":
             summary = "Local repair rejected; snapshot retained."
             severity = "medium"
@@ -494,6 +506,9 @@ class AgentService:
                 f"updated, {apply_result['hard_violations_after']} hard violation(s) remaining."
             )
             severity = "low"
+        elif held_for_approval:
+            summary = "Repair is held for additional operator approval; the live timetable was not changed."
+            severity = "high"
         else:
             summary = f"Local repair approved but NOT applied. {apply_error}"
             severity = "high"
@@ -509,11 +524,14 @@ class AgentService:
         )
         db.add(event)
 
-        session.current_step = "validate" if applied_ok else "observe"
-        session.status = "active" if applied_ok else "blocked"
+        session.current_step = "validate" if applied_ok else "approve" if held_for_approval else "observe"
+        session.status = "active" if applied_ok or held_for_approval else "blocked"
         session.summary = event.summary
         clean_ctx = dict(session.context or {})
-        clean_ctx.pop("candidate_entries", None)
+        if applied_ok or normalized_decision == "rejected":
+            clean_ctx.pop("candidate_entries", None)
+            clean_ctx.pop("repair_metrics", None)
+            clean_ctx.pop("active_disruption", None)
         session.context = {
             **clean_ctx,
             "last_event": "REPAIR_DECISION",
@@ -534,6 +552,60 @@ class AgentService:
             "summary": event.summary,
             "payload": event.payload or {},
             "created_at": AgentService._serialize_datetime(event.created_at),
+        }
+
+    @staticmethod
+    async def discard_repair(db: AsyncSession, session_id: int) -> Dict[str, Any]:
+        """Discard an uncommitted repair preview without changing timetable rows."""
+        await ensure_database()
+        result = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        session = result.scalar_one_or_none()
+        if session is None:
+            raise ValueError(f"Session {session_id} not found")
+
+        from datetime import datetime
+        from app.models.agent import ApprovalRequest
+
+        context = dict(session.context or {})
+        candidate = context.pop("candidate_entries", []) or []
+        context.pop("candidate_repair", None)
+        context.pop("repair_metrics", None)
+        context.pop("active_disruption", None)
+        context["last_event"] = "REPAIR_PREVIEW_DISCARDED"
+        session.context = context
+        session.current_step = "observe"
+        session.status = "active"
+        session.approval_required = False
+        session.approval_status = "none"
+        session.summary = "Uncommitted repair preview discarded; timetable unchanged."
+
+        pending_requests = (await db.execute(
+            select(ApprovalRequest).where(
+                ApprovalRequest.session_id == session_id,
+                ApprovalRequest.status == "pending_approval",
+            )
+        )).scalars().all()
+        for approval in pending_requests:
+            approval.status = "rejected"
+            approval.responded_at = datetime.now()
+
+        event = AgentEvent(
+            session_id=session.id,
+            event_type="REPAIR_PREVIEW_DISCARDED",
+            source="human",
+            severity="low",
+            affected_sections=[],
+            summary=session.summary,
+            payload={"discarded_entries": len(candidate), "version_id": context.get("version_id")},
+        )
+        db.add(event)
+        await db.commit()
+        await db.refresh(event)
+        return {
+            "session_id": session.id,
+            "status": "discarded",
+            "discarded_entries": len(candidate),
+            "summary": event.summary,
         }
 
     @staticmethod
@@ -619,7 +691,9 @@ class AgentService:
 
         # Save snapshot if not present
         if not (session.context or {}).get("snapshots", {}).get("initial"):
-            await ToolRegistry.save_schedule_snapshot(db, session_id, entries, label="initial")
+            await ToolRegistry.save_schedule_snapshot(
+                db, session_id, entries, label="initial", version_id=tt_data.get("version_id")
+            )
 
         session.current_step = "observe"
         session.summary = f"Observed timetable state: {len(entries)} entries, {conflicts['hard_violations']} hard violation(s)."

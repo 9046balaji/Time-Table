@@ -78,9 +78,7 @@ export default function AgentConsolePage() {
       }
       const data = await res.json();
       setSession(data);
-      if (data.context?.candidate_entries) {
-        setRepairedEntries(data.context.candidate_entries);
-      }
+      setRepairedEntries(data.context?.candidate_entries || []);
       return data;
     }
     return null;
@@ -213,13 +211,19 @@ export default function AgentConsolePage() {
       if (applyError) {
         throw new Error(`Repair refused by validator: ${applyError}`);
       }
-      if (decision === 'approved' && repairedEntries.length > 0) {
+      const applyResult = data.payload?.apply_result;
+      if (applyResult?.status === 'held_for_dean_approval') {
+        setError('Repair is held for additional operator approval. The live timetable has not changed.');
+      } else if (applyResult?.status === 'applied') {
         setOriginalEntries(repairedEntries);
         setRepairedEntries([]);
+        setError(null);
+      } else if (decision === 'rejected') {
+        setRepairedEntries([]);
+        setError(null);
       }
       const reloaded = await loadSession(session.id);
       setSession(reloaded ?? session);
-      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Decision failed');
     } finally {
@@ -234,12 +238,41 @@ export default function AgentConsolePage() {
       const res = await fetch(`${apiBase}/api/v1/agent/sessions/${session.id}/rollback`, {
         method: 'POST',
       });
-      if (!res.ok) throw new Error('Rollback failed');
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.detail || 'Rollback failed');
+      }
+      const rollback = await res.json();
+      if (Array.isArray(rollback.entries)) setOriginalEntries(rollback.entries);
+      if (typeof rollback.version_id === 'number') setActiveVersionId(rollback.version_id);
       setRepairedEntries([]);
       const reloaded = await loadSession(session.id);
       setSession(reloaded ?? session);
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Rollback failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const discardRepairPreview = async () => {
+    if (!session?.id) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`${apiBase}/api/v1/agent/sessions/${session.id}/discard-repair`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.detail || 'Could not discard the repair preview');
+      }
+      const reloaded = await loadSession(session.id);
+      setSession(reloaded ?? session);
+      setRepairedEntries([]);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not discard the repair preview');
     } finally {
       setLoading(false);
     }
@@ -486,7 +519,7 @@ export default function AgentConsolePage() {
             repairedEntries={repairedEntries}
             repairMetrics={session?.context?.repair_metrics}
             onApproveRepair={() => decideRepair('approved')}
-            onRollback={executeRollback}
+            onRollback={discardRepairPreview}
             loading={loading}
             session={session}
             events={eventList}

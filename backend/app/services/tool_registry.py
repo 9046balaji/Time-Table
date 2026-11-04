@@ -492,7 +492,14 @@ class ToolRegistry:
     delete_timetable_entry = staticmethod(_write_tools.delete_timetable_entry)
 
     @staticmethod
-    async def save_schedule_snapshot(db: AsyncSession, session_id: int, entries: List[Dict[str, Any]], label: str = "checkpoint") -> Dict[str, Any]:
+    async def save_schedule_snapshot(
+        db: AsyncSession,
+        session_id: int,
+        entries: List[Dict[str, Any]],
+        label: str = "checkpoint",
+        version_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
         """Saves a labeled JSON snapshot to session context."""
         res = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
         session = res.scalar_one_or_none()
@@ -501,10 +508,11 @@ class ToolRegistry:
 
         ctx = session.context or {}
         snapshots = ctx.get("snapshots", {})
-        snapshots[label] = {"entries": entries, "saved_at": time.time()}
+        snapshots[label] = {"entries": entries, "saved_at": time.time(), "version_id": version_id}
 
         session.context = {**ctx, "snapshots": snapshots}
-        await db.commit()
+        if commit:
+            await db.commit()
         return {"session_id": session_id, "snapshot": label, "count": len(entries)}
 
     @staticmethod
@@ -518,28 +526,56 @@ class ToolRegistry:
         ctx = session.context or {}
         snapshots = ctx.get("snapshots", {})
         pre_snapshot = snapshots.get("pre_incident") or snapshots.get("initial")
-
         if not pre_snapshot or not pre_snapshot.get("entries"):
-            v5_data = await TimetableService.get_version_timetable(db, version_id=5, section_name="ALL")
-            restored_entries = v5_data.get("entries", [])
-        else:
-            restored_entries = pre_snapshot.get("entries", [])
+            raise ValueError("No saved source-version snapshot is available to roll back.")
+        version_id = pre_snapshot.get("version_id") or ctx.get("version_id")
+        if not version_id:
+            raise ValueError("The saved rollback snapshot has no source version. Refusing to guess a target version.")
+
+        result = await ToolRegistry.apply_timetable_change(
+            db,
+            session_id=session_id,
+            entries=pre_snapshot["entries"],
+            version_id=int(version_id),
+            reason="restore_pre_disruption_snapshot",
+        )
+        if result.get("status") != "applied":
+            raise ValueError("Rollback was held for additional approval; the saved schedule was not restored.")
+
+        res = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        session = res.scalar_one_or_none()
+        if not session:
+            raise ValueError(f"Agent session {session_id} not found")
+        ctx = session.context or {}
+        for key in ("candidate_entries", "repair_metrics", "active_disruption", "active_repair"):
+            ctx.pop(key, None)
+
+        from datetime import datetime
+        from app.models.agent import ApprovalRequest
+        pending_requests = (await db.execute(
+            select(ApprovalRequest).where(
+                ApprovalRequest.session_id == session_id,
+                ApprovalRequest.status == "pending_approval",
+            )
+        )).scalars().all()
+        for approval in pending_requests:
+            approval.status = "rejected"
+            approval.responded_at = datetime.now()
 
         session.current_step = "observe"
         session.status = "active"
-        session.summary = "Schedule rolled back to pre-incident snapshot."
+        session.summary = "Schedule restored from the selected source-version snapshot."
         session.context = {
             **ctx,
             "last_event": "ROLLBACK",
-            "active_repair": None
         }
         await db.commit()
 
         action = AgentAction(
             session_id=session_id,
             tool_name="rollback_schedule",
-            arguments={"snapshot_used": "pre_incident" if pre_snapshot else "v5_baseline"},
-            result={"restored_count": len(restored_entries)},
+            arguments={"snapshot_used": "pre_incident", "version_id": int(version_id)},
+            result={"restored_count": len(pre_snapshot["entries"]), "apply_result": result},
             status="success",
             execution_time_ms=10
         )
@@ -549,8 +585,9 @@ class ToolRegistry:
         return {
             "session_id": session_id,
             "status": "rolled_back",
-            "restored_entries_count": len(restored_entries),
-            "entries": restored_entries
+            "restored_entries_count": len(pre_snapshot["entries"]),
+            "entries": pre_snapshot["entries"],
+            "version_id": int(version_id),
         }
 
     @staticmethod
@@ -627,6 +664,7 @@ class ToolRegistry:
         elapsed_ms = int((time.time() - start_time) * 1000)
         result = {
             "status": repair_res.get("status", "OPTIMAL"),
+            "version_id": resolved_vid,
             "moved_count": metrics["moved_entries"],
             "displaced_sections": metrics["displaced_sections"],
             "displaced_faculty": metrics["displaced_faculty"],
@@ -641,7 +679,9 @@ class ToolRegistry:
             "execution_time_ms": elapsed_ms
         }
 
-        await ToolRegistry.save_schedule_snapshot(db, session_id, repaired_entries, label="candidate_repair")
+        await ToolRegistry.save_schedule_snapshot(
+            db, session_id, repaired_entries, label="candidate_repair", version_id=resolved_vid
+        )
         await ToolRegistry.log_action(
             db,
             session_id=session_id,
