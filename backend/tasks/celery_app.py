@@ -17,6 +17,9 @@ celery_app.conf.update(
     timezone="Asia/Kolkata",
     enable_utc=True,
     broker_connection_retry_on_startup=True,
+    # Keep the current Celery 5 behavior explicit until tasks are verified as
+    # safe to cancel and redeliver when the Redis connection drops.
+    worker_cancel_long_running_tasks_on_connection_loss=False,
     broker_transport_options={"visibility_timeout": 3600},
 )
 

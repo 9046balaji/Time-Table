@@ -1,4 +1,5 @@
 import os
+import logging
 from collections import Counter
 from typing import Any, Dict, List, Optional
 import httpx
@@ -11,6 +12,7 @@ from app.core.auth import require_roles
 from app.services.agent_service import AgentService
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.post("/sessions", response_model=Dict[str, Any])
@@ -1210,17 +1212,44 @@ async def get_whatsapp_pairing_qr():
     from app.services.notification_gateway import waha_api_headers
     headers = {**waha_api_headers(), "Accept": "image/png"}
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with httpx.AsyncClient(timeout=10.0) as client:
             res = await client.get(f"{waha_url}/api/{session}/auth/qr", headers=headers)
             if res.status_code == 200 and res.content:
                 return Response(content=res.content, media_type="image/png")
+            logger.info(
+                "WAHA QR endpoint returned status %d for session %s; trying screenshot fallback.",
+                res.status_code,
+                session,
+            )
             # Fallback to screenshot if QR format is in browser view
             res_ss = await client.get(f"{waha_url}/api/screenshot?session={session}", headers=waha_api_headers())
             if res_ss.status_code == 200 and res_ss.content:
                 return Response(content=res_ss.content, media_type="image/png")
-    except Exception as ex:
-        pass
-    raise HTTPException(status_code=503, detail="WhatsApp Gateway QR is not currently available. Please check container status.")
+            logger.warning(
+                "WAHA QR and screenshot endpoints returned statuses %d and %d for session %s.",
+                res.status_code,
+                res_ss.status_code,
+                session,
+            )
+    except httpx.TimeoutException:
+        logger.warning("Timed out while retrieving a pairing QR from WAHA for session %s.", session)
+        raise HTTPException(
+            status_code=503,
+            detail="WhatsApp pairing QR is not ready yet. Retry shortly.",
+            headers={"Retry-After": "5"},
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("WAHA QR request failed for session %s (%s).", session, type(exc).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="WhatsApp gateway could not provide the pairing QR.",
+            headers={"Retry-After": "5"},
+        ) from exc
+    raise HTTPException(
+        status_code=503,
+        detail="WhatsApp pairing QR is not ready yet. Retry shortly.",
+        headers={"Retry-After": "5"},
+    )
 
 
 @router.post("/whatsapp/restart", response_model=Dict[str, Any])

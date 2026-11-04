@@ -113,7 +113,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
             "status": "DISPATCHED_SIMULATED"
         }
         self.dispatched_messages.append(record)
-        logger.info(f"[ConsoleNotificationAdapter] Substitute request dispatched to {faculty_name} ({to_phone})")
+        logger.info("[ConsoleNotificationAdapter] Substitute request dispatched.")
         return record
 
     async def send_dispatch_confirmation(
@@ -143,7 +143,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
             "status": "DISPATCHED_SIMULATED"
         }
         self.dispatched_messages.append(record)
-        logger.info(f"[ConsoleNotificationAdapter] Confirmation dispatched to {faculty_name} ({to_phone})")
+        logger.info("[ConsoleNotificationAdapter] Confirmation dispatched.")
         return record
 
     async def send_rejection_notice(
@@ -162,7 +162,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
             "status": "DISPATCHED_SIMULATED"
         }
         self.dispatched_messages.append(record)
-        logger.info(f"[ConsoleNotificationAdapter] Rejection ack dispatched to {faculty_name} ({to_phone})")
+        logger.info("[ConsoleNotificationAdapter] Rejection acknowledgement dispatched.")
         return record
 
     async def send_document(
@@ -182,7 +182,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
             "status": "DISPATCHED_SIMULATED"
         }
         self.dispatched_messages.append(record)
-        logger.info(f"[ConsoleNotificationAdapter] Document {filename} dispatched to {to_phone}")
+        logger.info("[ConsoleNotificationAdapter] Document dispatched.")
         return record
 
 
@@ -368,7 +368,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                 if res.status_code in (200, 201):
                     data = res.json()
                     msg_id = data.get("id") or (data.get("key", {}) if isinstance(data.get("key"), dict) else {}).get("id")
-                    logger.info(f"[WAHA] Message dispatched to {chat_id} (msg_id: {msg_id})")
+                    logger.info("[WAHA] Message dispatched successfully.")
                     return {
                         "status": "DISPATCHED_WAHA",
                         "message_id": msg_id,
@@ -431,7 +431,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                 if res.status_code in (200, 201):
                     data = res.json()
                     msg_id = data.get("id") or (data.get("key", {}) if isinstance(data.get("key"), dict) else {}).get("id")
-                    logger.info(f"[WAHA] Document {filename} dispatched to {chat_id} (msg_id: {msg_id})")
+                    logger.info("[WAHA] Document %s dispatched successfully.", filename)
                     return {
                         "status": "DISPATCHED_WAHA",
                         "message_id": msg_id,
@@ -443,7 +443,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                     logger.error(f"[WAHA] HTTP {res.status_code} Error sending document: {res.text}. Falling back to simulation.")
                     return {"status": "DELIVERY_FAILED", "error": f"WAHA returned HTTP {res.status_code}"}
         except Exception as ex:
-            logger.warning(f"[WAHA] Failed to send document to {chat_id}: {ex}. Falling back to simulation.")
+            logger.warning("[WAHA] Document dispatch failed (%s). Falling back to simulation.", type(ex).__name__)
             return {"status": "DELIVERY_FAILED", "error": "WAHA document delivery failed"}
 
     async def send_substitute_request(

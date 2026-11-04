@@ -22,6 +22,7 @@ Calibration Note (ECE = 0.213 out-of-the-box):
 import logging
 import os
 import time
+import importlib.util
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -271,21 +272,27 @@ class LayaDecisionEngine:
                 None
             )
             if von_weights_dir:
-                try:
-                    logger.info("Initializing Von 1.3 System 1 engine from %s...", von_weights_dir)
-                    device_target = os.getenv("VON_DEVICE") or os.getenv("LAYA_DEVICE")
-                    router = VonDecisionRouter(checkpoint_dir=von_weights_dir, device=device_target)
-                    self._router = router
-                    load_ms = round((time.time() - start_time) * 1000)
+                if importlib.util.find_spec("von") is None:
                     logger.info(
-                        "System 1 Decision Engine loaded Von 1.3 (ModernBERT 395M) in %dms [Context: 8192, Device: %s].",
-                        load_ms, router.device
+                        "Von checkpoint found at %s, but the optional 'von' package is not installed; trying the next configured engine.",
+                        von_weights_dir,
                     )
-                    return
-                except Exception as von_err:
-                    logger.warning("Failed to initialize Von 1.3 engine: %s", von_err)
-                    if backend_preference in ("von", "von_local"):
-                        raise
+                else:
+                    try:
+                        logger.info("Initializing Von 1.3 System 1 engine from %s...", von_weights_dir)
+                        device_target = os.getenv("VON_DEVICE") or os.getenv("LAYA_DEVICE")
+                        router = VonDecisionRouter(checkpoint_dir=von_weights_dir, device=device_target)
+                        self._router = router
+                        load_ms = round((time.time() - start_time) * 1000)
+                        logger.info(
+                            "System 1 Decision Engine loaded Von 1.3 (ModernBERT 395M) in %dms [Context: 8192, Device: %s].",
+                            load_ms, router.device
+                        )
+                        return
+                    except Exception:
+                        logger.exception("Failed to initialize Von 1.3 engine from %s", von_weights_dir)
+                        if backend_preference in ("von", "von_local"):
+                            raise
 
         # -------------------------------------------------------------
         # 1. Remote GPU inference microservice (vfstr_laya_gpu)
@@ -383,10 +390,10 @@ class LayaDecisionEngine:
                     "Laya System 1 Decision Model initialized on device [%s] in %dms.", active_dev, load_ms
                 )
             except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Laya: Failed to load model (%s). "
-                    "All methods will use deterministic heuristic fallbacks.",
-                    exc,
+                logger.exception(
+                    "Laya model initialization failed (%s). "
+                    "Decision requests will use deterministic heuristic fallbacks.",
+                    type(exc).__name__,
                 )
                 self._router = None
 
@@ -394,6 +401,19 @@ class LayaDecisionEngine:
     def is_available(self) -> bool:
         """True when the Laya model is loaded and available for inference."""
         return self._router is not None
+
+    @property
+    def runtime_status(self) -> Dict[str, Any]:
+        """Expose the active neural engine or explicit degraded fallback state."""
+        if self._router is None:
+            return {"status": "degraded", "engine": "heuristic_fallback", "available": False}
+        engine_name = getattr(self._router, "model", "laya_system_1")
+        return {
+            "status": "ready",
+            "engine": str(engine_name),
+            "available": True,
+            "device": self.device,
+        }
 
     @property
     def device(self) -> str:

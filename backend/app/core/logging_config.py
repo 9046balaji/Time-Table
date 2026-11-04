@@ -280,9 +280,11 @@ class RequestAndErrorLoggingMiddleware(BaseHTTPMiddleware):
         method = request.method
         url_path = request.url.path
         query_str = f"?{request.url.query}" if request.url.query else ""
+        is_health_check = url_path in {"/health", "/api/v1/health", "/ready"}
 
         # Log incoming request
-        self.logger.debug("--> [HTTP REQ] %s %s%s from %s", method, url_path, query_str, client_ip)
+        if not is_health_check:
+            self.logger.debug("--> [HTTP REQ] %s %s%s from %s", method, url_path, query_str, client_ip)
 
         try:
             response: Response = await call_next(request)
@@ -307,6 +309,13 @@ class RequestAndErrorLoggingMiddleware(BaseHTTPMiddleware):
                     response.status_code,
                     duration_ms,
                     client_ip,
+                )
+            elif is_health_check:
+                self.logger.debug(
+                    "<-- [HEALTH] %s status=%d duration=%.2fms",
+                    url_path,
+                    response.status_code,
+                    duration_ms,
                 )
             else:
                 self.logger.info(
