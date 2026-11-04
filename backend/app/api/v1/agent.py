@@ -1,4 +1,5 @@
 import os
+from collections import Counter
 from typing import Any, Dict, List, Optional
 import httpx
 
@@ -447,12 +448,27 @@ async def run_multi_agent_synthesis(
 
     from app.services.multi_agent_scheduler import MasterArbiterAgent
     arbiter = MasterArbiterAgent(db=db, session_id=session_id)
+
+    async def broadcast_progress(update: Dict[str, Any]) -> None:
+        if not session_id:
+            return
+        try:
+            from app.services.agent_websocket_manager import agent_ws_manager
+            await agent_ws_manager.broadcast_event(
+                int(session_id),
+                {"type": "SYNTHESIS_PROGRESS", **update},
+            )
+        except Exception:
+            # Progress delivery is best-effort; synthesis remains authoritative.
+            return
+
     return await arbiter.execute_collaborative_synthesis(
         target_version_id=version_id,
         max_negotiation_rounds=rounds,
         scope=scope,
         target_sections=target_sections,
-        user_directive=user_directive
+        user_directive=user_directive,
+        progress_callback=broadcast_progress if session_id else None,
     )
 
 
@@ -491,6 +507,93 @@ async def get_multi_agent_sections(
     }
 
 
+def _evaluate_multi_agent_entries(slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Run the same seven-vote gate for source audits, draft audits, and publishing."""
+    from app.services.multi_agent_scheduler import (
+        SectionCurriculumAgent, FacultyWorkloadAgent, VenueBlockAgent, TemporalFlowAgent,
+        StudentWelfareAgent, LabTechInfraAgent
+    )
+    from backend.solver.conflict_checker import ConflictChecker
+
+    vote_c = SectionCurriculumAgent.cast_vote(slots)
+    vote_f = FacultyWorkloadAgent.cast_vote(slots)
+    vote_v = VenueBlockAgent.cast_vote(slots)
+    vote_t = TemporalFlowAgent.cast_vote(slots)
+    vote_w = StudentWelfareAgent.cast_vote(slots)
+    vote_i = LabTechInfraAgent.cast_vote(slots)
+
+    report = ConflictChecker().detect(slots)
+    validator_vote = {
+        "agent": "ValidatorAgent",
+        "vote": "APPROVE" if report.total_hard_violations == 0 else "REJECT",
+        "violations": report.total_hard_violations,
+        "has_veto_power": True,
+        "rationale": "Ground truth verified: 0 hard clashes." if report.total_hard_violations == 0 else f"VETO: {report.total_hard_violations} hard clashes detected.",
+        "metrics": {
+            "room_clashes": report.room_clashes,
+            "faculty_clashes": report.faculty_clashes,
+            "student_clashes": report.student_clashes,
+        },
+    }
+    votes = [
+        {"agent": vote.agent_name, "vote": vote.vote, "violations": vote.violations_detected, "has_veto_power": getattr(vote, "has_veto_power", True), "rationale": vote.rationale, "metrics": vote.metrics}
+        for vote in (vote_c, vote_f, vote_v, vote_t, vote_w, vote_i)
+    ] + [validator_vote]
+    unanimous = all(vote["vote"] == "APPROVE" for vote in votes)
+    return {
+        "total_slots": len(slots),
+        "unanimous": unanimous,
+        "status": "APPROVED" if unanimous else "REJECTED",
+        "votes": votes,
+        "hard_violations": report.total_hard_violations,
+    }
+
+
+async def _validate_builder_candidate_coverage(
+    db: AsyncSession,
+    source_version_id: int,
+    candidate_entries: List[Dict[str, Any]],
+) -> None:
+    """Refuse to publish a partial Builder candidate against its chosen source."""
+    from app.services.timetable_service import TimetableService
+
+    source = await TimetableService.get_version_timetable(
+        db, version_id=source_version_id, section_name="ALL"
+    )
+    source_entries = source.get("entries", [])
+
+    def counts(entries: List[Dict[str, Any]]) -> Counter[str]:
+        return Counter(
+            str(entry.get("section") or "").strip().upper()
+            for entry in entries
+            if str(entry.get("section") or "").strip()
+        )
+
+    expected = counts(source_entries)
+    actual = counts(candidate_entries)
+    if not expected:
+        raise HTTPException(status_code=404, detail=f"Source timetable version {source_version_id} is empty or unavailable.")
+    if actual != expected:
+        missing = {
+            section: expected[section] - actual[section]
+            for section in expected
+            if expected[section] > actual[section]
+        }
+        extra = {
+            section: actual[section] - expected[section]
+            for section in actual
+            if actual[section] > expected[section]
+        }
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Publishing requires the complete schedule from the selected source version.",
+                "missing_slots_by_section": missing,
+                "extra_slots_by_section": extra,
+            },
+        )
+
+
 @router.api_route("/multi-agent/audit", methods=["GET", "POST"], response_model=Dict[str, Any])
 async def run_multi_agent_audit(
     version_id: Optional[int] = Query(None),
@@ -498,12 +601,6 @@ async def run_multi_agent_audit(
     db: AsyncSession = Depends(get_db)
 ):
     """Instant 7-agent audit across curriculum, faculty, venue/blocks, temporal flow, student welfare, lab infra, and validator."""
-    from app.services.timetable_service import TimetableService
-    from app.services.multi_agent_scheduler import (
-        SectionCurriculumAgent, FacultyWorkloadAgent, VenueBlockAgent, TemporalFlowAgent,
-        StudentWelfareAgent, LabTechInfraAgent
-    )
-    from backend.solver.conflict_checker import ConflictChecker
     from app.services.timetable_service import TimetableService
     resolved_vid = await TimetableService._resolve_version_id(db, version_id)
     vid = resolved_vid if resolved_vid is not None else 12
@@ -514,41 +611,10 @@ async def run_multi_agent_audit(
     if not isinstance(slots, list) or not slots:
         raise HTTPException(status_code=400, detail="No timetable entries available to validate")
 
-    vote_c = SectionCurriculumAgent.cast_vote(slots)
-    vote_f = FacultyWorkloadAgent.cast_vote(slots)
-    vote_v = VenueBlockAgent.cast_vote(slots)
-    vote_t = TemporalFlowAgent.cast_vote(slots)
-    vote_w = StudentWelfareAgent.cast_vote(slots)
-    vote_i = LabTechInfraAgent.cast_vote(slots)
-
-    checker = ConflictChecker()
-    rep = checker.detect(slots)
-    val_approved = (rep.total_hard_violations == 0)
-    vote_val = {
-        "agent": "ValidatorAgent",
-        "vote": "APPROVE" if val_approved else "REJECT",
-        "violations": rep.total_hard_violations,
-        "has_veto_power": True,
-        "rationale": "Ground truth verified: 0 hard clashes." if val_approved else f"VETO: {rep.total_hard_violations} hard clashes detected.",
-        "metrics": {"room_clashes": rep.room_clashes, "faculty_clashes": rep.faculty_clashes, "student_clashes": rep.student_clashes}
-    }
-
-    votes = [
-        {"agent": vote_c.agent_name, "vote": vote_c.vote, "violations": vote_c.violations_detected, "has_veto_power": getattr(vote_c, "has_veto_power", True), "rationale": vote_c.rationale, "metrics": vote_c.metrics},
-        {"agent": vote_f.agent_name, "vote": vote_f.vote, "violations": vote_f.violations_detected, "has_veto_power": getattr(vote_f, "has_veto_power", True), "rationale": vote_f.rationale, "metrics": vote_f.metrics},
-        {"agent": vote_v.agent_name, "vote": vote_v.vote, "violations": vote_v.violations_detected, "has_veto_power": getattr(vote_v, "has_veto_power", True), "rationale": vote_v.rationale, "metrics": vote_v.metrics},
-        {"agent": vote_t.agent_name, "vote": vote_t.vote, "violations": vote_t.violations_detected, "has_veto_power": getattr(vote_t, "has_veto_power", False), "rationale": vote_t.rationale, "metrics": vote_t.metrics},
-        {"agent": vote_w.agent_name, "vote": vote_w.vote, "violations": vote_w.violations_detected, "has_veto_power": getattr(vote_w, "has_veto_power", False), "rationale": vote_w.rationale, "metrics": vote_w.metrics},
-        {"agent": vote_i.agent_name, "vote": vote_i.vote, "violations": vote_i.violations_detected, "has_veto_power": getattr(vote_i, "has_veto_power", False), "rationale": vote_i.rationale, "metrics": vote_i.metrics},
-        vote_val
-    ]
-    unanimous = all(v["vote"] == "APPROVE" for v in votes)
+    audit = _evaluate_multi_agent_entries(slots)
     return {
         "version_id": vid,
-        "total_slots": len(slots),
-        "unanimous": unanimous,
-        "status": "APPROVED" if unanimous else "REJECTED",
-        "votes": votes
+        **audit,
     }
 
 
@@ -563,12 +629,24 @@ async def publish_multi_agent_timetable(
     entries = payload.get("entries") or []
     if not entries:
         raise HTTPException(status_code=400, detail="No entries provided to publish")
+    source_version_id = int(payload.get("source_version_id") or payload.get("version_id") or 5)
+    await _validate_builder_candidate_coverage(db, source_version_id, entries)
+    validation = _evaluate_multi_agent_entries(entries)
+    if not validation["unanimous"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Publishing is blocked until all seven agents approve the complete candidate.",
+                "validation": validation,
+            },
+        )
     try:
         return await publish_schedule(
             db=db,
             session_id=payload.get("session_id", 1),
             entries=entries,
             version_label=label,
+            source_version_id=source_version_id,
             notes=payload.get("notes", "Published by Autonomous 7-Agent Society")
         )
     except ValueError as exc:

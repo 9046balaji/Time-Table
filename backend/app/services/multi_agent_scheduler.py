@@ -1180,6 +1180,17 @@ class MasterArbiterAgent:
                 self._log_event(self.AGENT_NAME, "ALL", "CONVERGENCE", f"Multi-Agent negotiations converged successfully at Round {round_idx} with 0 hard vetoes.")
                 break
 
+        # Merge untouched sections before final consensus so every final vote covers
+        # the exact full candidate that the Builder will validate and publish.
+        if len(candidate_entries) < len(all_entries):
+            synthesized_sec_names = {str(e.get("section") or "").upper().strip() for e in candidate_entries if e.get("section")}
+            merged_full_entries = list(candidate_entries)
+            for old_e in all_entries:
+                sec_name = str(old_e.get("section") or "").upper().strip()
+                if sec_name not in synthesized_sec_names:
+                    merged_full_entries.append(old_e)
+            candidate_entries = merged_full_entries
+
         # Final Consensus Voting Gate (Concurrent 7/7 Signed Consensus with fault isolation)
         vote_curriculum, vote_faculty, vote_venue, vote_temporal, \
         vote_welfare, vote_infra, vote_validator = await asyncio.gather(
@@ -1206,18 +1217,6 @@ class MasterArbiterAgent:
         )
 
         self._log_event(self.AGENT_NAME, "USER", "FINAL_DECISION", summary, {"unanimous": unanimous})
-
-        # Ensure full institutional schedule preservation:
-        # If synthesis ran on a subset scope (e.g. Year 2 only or picked sections),
-        # merge the synthesized sections with the untouched baseline sections so publishing preserves all 44 sections!
-        if len(candidate_entries) < len(all_entries):
-            synthesized_sec_names = {str(e.get("section") or "").upper().strip() for e in candidate_entries if e.get("section")}
-            merged_full_entries = list(candidate_entries)
-            for old_e in all_entries:
-                sec_name = str(old_e.get("section") or "").upper().strip()
-                if sec_name not in synthesized_sec_names:
-                    merged_full_entries.append(old_e)
-            candidate_entries = merged_full_entries
 
         # Persist decision trace and candidate entries in database if session exists
         if self.session_id:

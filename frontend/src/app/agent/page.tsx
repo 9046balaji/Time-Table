@@ -470,6 +470,7 @@ export default function AgentConsolePage() {
         {activeTab === 'synthesis' && (
           <MultiAgentSynthesisWorkspace
             versionId={activeVersionId}
+            sessionId={session?.id}
             initialDirective={appliedDirective}
             initialEntries={qualityDraft?.versionId === activeVersionId ? qualityDraft?.entries : undefined}
             onVersionChange={id => {setActiveVersionId(id); saveActiveVersion(id);}}

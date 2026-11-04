@@ -33,7 +33,7 @@ import {
   Wand2,
   Printer,
 } from 'lucide-react';
-import { getApiBaseUrl, timetableApi } from '@/lib/api';
+import { getApiBaseUrl, getWsBaseUrl, timetableApi } from '@/lib/api';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
 import { SlotEditorModal } from '@/components/timetable/SlotEditorModal';
 import type { TimetableSlot } from './drills/types';
@@ -59,12 +59,14 @@ type DialogueEvent = {
 
 export function MultiAgentSynthesisWorkspace({
   versionId,
+  sessionId,
   initialDirective,
   onSynthesisComplete,
   onVersionChange,
   initialEntries,
 }: {
   versionId?: number;
+  sessionId?: number;
   initialDirective?: string;
   initialEntries?: TimetableSlot[];
   onVersionChange?: (versionId: number) => void;
@@ -130,10 +132,32 @@ export function MultiAgentSynthesisWorkspace({
   const [rounds, setRounds] = useState(3);
   const [publishSuccess, setPublishSuccess] = useState<{ text: string; versionId: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [synthesisProgress, setSynthesisProgress] = useState<string>('');
 
   const apiBase = getApiBaseUrl();
 
   useEffect(() => { if (versionId) setActiveVersionId(versionId); }, [versionId]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let socket: WebSocket | null = null;
+    try {
+      socket = new WebSocket(`${getWsBaseUrl()}/api/v1/agent/stream/${sessionId}`);
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'SYNTHESIS_PROGRESS') {
+            setSynthesisProgress(String(message.message || message.stage || 'Agents are coordinating…'));
+          }
+        } catch { /* Ignore unrelated or malformed stream events. */ }
+      };
+    } catch { /* The synthesis request still works if live progress is unavailable. */ }
+    return () => socket?.close();
+  }, [sessionId]);
+
+  const filteredSections = useMemo(() => availableSections.all_sections.filter((section) =>
+    section.toLowerCase().includes(sectionSearch.trim().toLowerCase())
+  ), [availableSections.all_sections, sectionSearch]);
 
   // Load available versions on mount
   useEffect(() => {
@@ -233,6 +257,7 @@ export function MultiAgentSynthesisWorkspace({
   const runSynthesis = async (overrideDirective?: string) => {
     setLoading(true);
     setError(null);
+    setSynthesisProgress('Starting agent review…');
     setPublishSuccess(null);
     const directiveToSend = overrideDirective ?? userDirective;
     try {
@@ -241,15 +266,22 @@ export function MultiAgentSynthesisWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           version_id: activeVersionId,
+          source_version_id: activeVersionId,
+          session_id: sessionId,
           max_rounds: rounds,
           scope,
           target_sections: scope === 'CUSTOM' ? selectedSections : [],
           user_directive: directiveToSend || undefined,
         }),
       });
-      if (!res.ok) throw new Error('Collaborative multi-agent synthesis failed');
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        const detail = payload.detail;
+        throw new Error(typeof detail === 'string' ? detail : detail?.message || 'Collaborative multi-agent synthesis failed');
+      }
       const data = await res.json();
       setSynthesisResult(data);
+      setSynthesisProgress(data.summary || 'Synthesis complete.');
       setIsDraft(true); setDirty(false); setReviewed(false);
       if (data.entries && data.entries.length > 0) {
         setPreviewEntries(data.entries);
@@ -261,6 +293,7 @@ export function MultiAgentSynthesisWorkspace({
       setTimeout(() => setToastMessage(null), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Synthesis error');
+      setSynthesisProgress('');
     } finally {
       setLoading(false);
     }
@@ -276,10 +309,16 @@ export function MultiAgentSynthesisWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           version_label: `MULTI-AGENT-V${Math.floor(Date.now() / 1000).toString().slice(-4)}`,
+          source_version_id: activeVersionId,
+          session_id: sessionId,
           entries: previewEntries,
         }),
       });
-      if (!res.ok) throw new Error('Publishing multi-agent timetable failed');
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        const detail = payload.detail;
+        throw new Error(typeof detail === 'string' ? detail : detail?.message || 'Publishing multi-agent timetable failed');
+      }
       const data = await res.json();
       setPublishSuccess({
         text: `Successfully published as Master Version #${data.version_id} (${data.version_label || 'V-AUTO'})!`,
@@ -676,7 +715,7 @@ export function MultiAgentSynthesisWorkspace({
               <span>{auditLoading ? 'Validating…' : isDraft ? 'Validate draft' : 'Validate source'}</span>
             </button>
             <button
-              disabled={!activeVersionId || loading || auditLoading}
+              disabled={!activeVersionId || loading || auditLoading || (scope === 'CUSTOM' && selectedSections.length === 0)}
               onClick={() => {
                 if (!dirty || window.confirm('Generate from the saved source version and replace local edits?'))
                   runSynthesis();
@@ -700,20 +739,64 @@ export function MultiAgentSynthesisWorkspace({
                 { value: 'II_YEAR', label: '2nd year' },
                 { value: 'III_YEAR', label: '3rd year' },
                 { value: 'IV_YEAR', label: '4th year' },
+                { value: 'CUSTOM', label: 'Choose sections…' },
               ]}
             />
+            <label className="flex flex-col gap-1.5 min-w-[120px]">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Negotiation rounds</span>
+              <select
+                aria-label="Negotiation rounds"
+                value={rounds}
+                onChange={(event) => setRounds(Number(event.target.value))}
+                className="bg-card border border-border text-foreground rounded-xl h-[38px] px-3 text-xs font-semibold"
+              >
+                {[1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count} {count === 1 ? 'round' : 'rounds'}</option>)}
+              </select>
+            </label>
             <div className="flex flex-col gap-1.5 flex-1 min-w-[240px]">
               <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                Scheduling instructions
+                Operator note (run history only)
               </label>
               <input
                 value={userDirective}
                 onChange={(event) => setUserDirective(event.target.value)}
-                placeholder="For example, prefer morning theory classes"
+                placeholder="Optional context for the run record"
                 className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-semibold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
               />
             </div>
           </div>
+          {scope === 'CUSTOM' && (
+            <div className="mt-3 rounded-xl border border-border bg-card p-3">
+              <label className="block text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground" htmlFor="custom-section-search">
+                Sections to include
+              </label>
+              <input
+                id="custom-section-search"
+                type="search"
+                value={sectionSearch}
+                onChange={(event) => setSectionSearch(event.target.value)}
+                placeholder="Filter sections"
+                className="mt-2 w-full max-w-sm bg-background border border-border text-foreground rounded-lg h-9 px-3 text-xs"
+              />
+              <div className="mt-2 grid max-h-36 grid-cols-2 gap-x-4 gap-y-1 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4">
+                {filteredSections.map((section) => (
+                  <label key={section} className="flex items-center gap-2 py-1 text-xs font-semibold text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={selectedSections.includes(section)}
+                      onChange={(event) => setSelectedSections((current) => event.target.checked
+                        ? [...current, section]
+                        : current.filter((item) => item !== section))}
+                    />
+                    {section}
+                  </label>
+                ))}
+                {filteredSections.length === 0 && <span className="text-xs text-muted-foreground">No matching sections.</span>}
+              </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">{selectedSections.length} selected</p>
+            </div>
+          )}
+          {loading && synthesisProgress && <p role="status" className="mt-2 text-xs font-semibold text-primary">{synthesisProgress}</p>}
           {dirty && (
             <p className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-semibold mt-2">
               Validate your local edits before review and publication. Auto-repair generates a new candidate from the saved source version.

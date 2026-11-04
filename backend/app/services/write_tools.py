@@ -367,6 +367,39 @@ async def publish_schedule(
             f"{report.faculty_clashes} faculty, {report.student_clashes} section)."
         )
 
+    if not entries:
+        raise ValueError("Refusing to publish an empty timetable candidate.")
+
+    # Resolve and validate every required foreign-key mapping before creating the
+    # version row. Publishing a partial timetable is never a successful publish.
+    maps = await resolve_lookup_maps(db)
+    unresolved_entries = []
+    for index, entry in enumerate(entries):
+        section_code = normalize_code(entry.get("section"))
+        section_id = maps["sections"].get(section_code)
+        slot_key = _slot_key(entry)
+        slot_id = maps["slots"].get(slot_key) if slot_key else None
+        if section_id is None or slot_id is None:
+            unresolved_entries.append({
+                "index": index,
+                "section": entry.get("section"),
+                "day": entry.get("day"),
+                "period": entry.get("period"),
+                "missing": [
+                    field for field, missing in (("section", section_id is None), ("time_slot", slot_id is None))
+                    if missing
+                ],
+            })
+    if unresolved_entries:
+        examples = "; ".join(
+            f"#{item['index']} {item['section'] or '?'} {item['day'] or '?'} P{item['period'] or '?'} ({','.join(item['missing'])})"
+            for item in unresolved_entries[:5]
+        )
+        raise ValueError(
+            f"Refusing to publish a partial timetable: {len(unresolved_entries)} of {len(entries)} entries "
+            f"could not be mapped. Examples: {examples}"
+        )
+
     existing = (
         await db.execute(
             select(TimetableVersion).where(
@@ -393,7 +426,6 @@ async def publish_schedule(
     db.add(new_version)
     await db.flush()
 
-    maps = await resolve_lookup_maps(db)
     written = 0
     unresolved = 0
 
@@ -405,8 +437,10 @@ async def publish_schedule(
         slot_key = _slot_key(entry)
         slot_id = maps["slots"].get(slot_key) if slot_key else None
         if section_id is None or slot_id is None:
-            unresolved += 1
-            continue
+            # The preflight above guarantees this; keep a fail-closed guard in
+            # case lookup resolution changes between the preflight and write.
+            await db.rollback()
+            raise ValueError("Timetable mappings changed during publish; no version was written. Retry validation.")
 
         fac_ids = list(entry.get("faculty_ids") or [])
         if not fac_ids and entry.get("faculty"):

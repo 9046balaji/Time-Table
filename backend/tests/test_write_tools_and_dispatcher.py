@@ -12,6 +12,7 @@ from app.models.faculty import Faculty
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.models.agent import AgentSession
+from app.services import write_tools
 
 
 @pytest.mark.asyncio
@@ -271,4 +272,20 @@ async def test_multi_agent_consensus_session_state(async_db_session):
     )).scalar_one()
     assert updated_sess.current_step in ("publish", "repair")
     assert "last_consensus" in updated_sess.context
+
+
+@pytest.mark.asyncio
+async def test_publish_refuses_unmapped_entries_before_creating_a_version(monkeypatch):
+    async def no_mappings(_db):
+        return {"sections": {}, "slots": {}, "rooms": {}, "subjects": {}, "faculty_by_name": {}, "faculty_by_key": {}}
+
+    monkeypatch.setattr(write_tools, "resolve_lookup_maps", no_mappings)
+    with pytest.raises(ValueError, match="Refusing to publish a partial timetable"):
+        await publish_schedule(
+            db=None,
+            session_id=1,
+            entries=[{"section": "UNKNOWN", "day": "MON", "period": 3, "room": "601", "subject": "AI"}],
+            version_label="UNMAPPED-TEST",
+            source_version_id=1,
+        )
 
