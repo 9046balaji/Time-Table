@@ -164,7 +164,7 @@ export function TopBar({
   return (
     <>
       <header className="sticky top-0 z-20 h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 flex items-center justify-between transition-colors print:hidden shadow-xs">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           {/* Mobile drawer toggle */}
           <button
             onClick={onToggleMobileMenu}
@@ -199,13 +199,17 @@ export function TopBar({
           {/* Global Active Version Badge — label + IST timestamp, visible on every page */}
           {versionMeta.id && (
             <span
-              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-full border border-indigo-200 dark:border-indigo-800/60 max-w-[320px] truncate"
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-full border border-indigo-200 dark:border-indigo-800/60 max-w-[180px] lg:max-w-[260px] xl:max-w-[320px] truncate shrink-0"
               title={versionMeta.ts ? `Version ${versionMeta.label || versionMeta.id} • Created: ${versionMeta.ts} IST` : ''}
             >
               <Layers className="w-3 h-3 text-indigo-500 shrink-0" />
               <span className="truncate">
                 {versionMeta.label || `V#${versionMeta.id}`}
-                {versionMeta.ts ? <> &bull; <span className="font-normal opacity-80">{versionMeta.ts}</span></> : null}
+                {versionMeta.ts ? (
+                  <span className="hidden lg:inline">
+                    {' '}&bull; <span className="font-normal opacity-80">{versionMeta.ts}</span>
+                  </span>
+                ) : null}
               </span>
             </span>
           )}
@@ -218,7 +222,7 @@ export function TopBar({
             className="hidden sm:flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/90 dark:hover:bg-slate-700/90 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-all cursor-pointer shadow-2xs"
             title="Search & Quick Actions (Ctrl + K)"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400" />
+            <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
             <span className="font-medium">Quick Search...</span>
             <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300 font-bold shadow-xs">
               Ctrl+K
@@ -280,7 +284,7 @@ export function TopBar({
               <div className="text-xs hidden md:block">
                 <div className="flex items-center gap-1 font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
                   <span className="truncate max-w-[110px]">{currentRole.label}</span>
-                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                  <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400" />
                 </div>
                 <div className="text-slate-500 dark:text-slate-400 text-[10px] font-medium">
                   {currentRole.sub}
@@ -291,7 +295,7 @@ export function TopBar({
             {/* Role Dropdown Menu */}
             {isRoleDropdownOpen && (
               <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-2 z-30 animate-in fade-in zoom-in-95 duration-100">
-                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                   Switch Stakeholder Persona
                 </div>
                 {ROLES.map((role) => (
@@ -309,7 +313,7 @@ export function TopBar({
                     </div>
                     <div className="min-w-0">
                       <div className="truncate font-semibold">{role.label}</div>
-                      <div className="text-[10px] text-slate-400 truncate">{role.sub}</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{role.sub}</div>
                     </div>
                   </button>
                 ))}

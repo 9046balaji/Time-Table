@@ -139,7 +139,7 @@ export default function ErrorBoundary({
         {showDetails && (
           <div className="mt-2 p-4 bg-slate-900 text-slate-200 rounded-xl border border-slate-800 text-xs font-mono overflow-x-auto space-y-3 shadow-inner">
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <span className="text-[11px] text-slate-400">Diagnostic Payload</span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">Diagnostic Payload</span>
               <button
                 onClick={copyDiagnosticPayload}
                 className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-[11px] transition-colors cursor-pointer"
@@ -153,7 +153,7 @@ export default function ErrorBoundary({
               <span className="text-red-400 font-bold">Error:</span> {error.name}: {error.message}
             </div>
             {error.stack && (
-              <pre className="text-[10px] text-slate-400 whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">
+              <pre className="text-[10px] text-slate-600 dark:text-slate-400 whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">
                 {error.stack}
               </pre>
             )}

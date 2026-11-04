@@ -17,13 +17,9 @@ import { CurriculumMasterProfile } from '@/components/subjects/CurriculumMasterP
 import { SectionMasterProfile } from '@/components/sections/SectionMasterProfile';
 
 
+import { toast } from '@/hooks/useToast';
+
 type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections';
-
-
-interface ToastState {
-  type: 'success' | 'error' | 'info';
-  message: string;
-}
 
 export default function ConfigurePage() {
   const searchParams = useSearchParams();
@@ -32,7 +28,6 @@ export default function ConfigurePage() {
   const urlVersionId = searchParams?.get('version_id');
 
   const [activeTab, setActiveTabState] = useState<TabType>('faculty');
-  const [toast, setToast] = useState<ToastState | null>(null);
 
   // Timetable Version State
   const [versions, setVersions] = useState<TimetableVersionInfo[]>([]);
@@ -128,8 +123,13 @@ export default function ConfigurePage() {
 
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 4000);
+    if (type === 'error') {
+      toast.error('Configuration Error', message);
+    } else if (type === 'info') {
+      toast.info('Configuration Notice', message);
+    } else {
+      toast.success('Configuration Saved', message);
+    }
   };
 
   // Fetch master data for the chosen version
@@ -168,18 +168,6 @@ export default function ConfigurePage() {
 
   return (
     <div className="space-y-4 w-full max-w-full pb-8">
-      {/* Toast Notification Banner */}
-      {toast && (
-        <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl border text-xs font-bold transition-all ${
-          toast.type === 'error' ? 'bg-red-900 text-white border-red-700' :
-          toast.type === 'info' ? 'bg-indigo-900 text-white border-indigo-700' :
-          'bg-emerald-900 text-white border-emerald-700'
-        }`}>
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{toast.message}</span>
-        </div>
-      )}
-
       {/* Unified Master Data Control Card (Header + Entity Navigation Tabs) */}
       <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
         {/* Top Header Row */}

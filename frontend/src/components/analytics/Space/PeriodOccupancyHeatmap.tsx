@@ -35,7 +35,7 @@ export function PeriodOccupancyHeatmap({
     if (rate >= 50) return 'bg-blue-600 text-white dark:bg-blue-500';
     if (rate >= 25) return 'bg-blue-400 text-white dark:bg-blue-700/80';
     if (rate > 0) return 'bg-blue-100 text-blue-900 dark:bg-blue-950/60 dark:text-blue-200';
-    return 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500';
+    return 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400';
   };
 
   return (
@@ -130,7 +130,7 @@ export function PeriodOccupancyHeatmap({
 
           <button
             onClick={() => setSelectedSlot(null)}
-            className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+            className="p-1 text-slate-500 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-200"
           >
             <X className="w-4 h-4" />
           </button>

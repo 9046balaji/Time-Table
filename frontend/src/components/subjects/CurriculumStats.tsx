@@ -27,9 +27,9 @@ export const CurriculumStats: React.FC<CurriculumStatsProps> = ({ stats }) => {
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-black text-white">{stats.totalCourses}</span>
-          <span className="text-xs text-slate-400 font-medium">registered</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">registered</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
           {stats.lecCourses} Lecture Modules • {stats.labCourses} Labs
         </p>
       </div>
@@ -45,7 +45,7 @@ export const CurriculumStats: React.FC<CurriculumStatsProps> = ({ stats }) => {
           <span className="text-2xl font-black text-white">{stats.totalHours}</span>
           <span className="text-xs text-indigo-300 font-medium">hrs / week</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">Cumulative departmental workload</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Cumulative departmental workload</p>
       </div>
 
       <div className="bg-gradient-to-br from-amber-950/40 via-slate-900 to-slate-900 border border-amber-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
@@ -59,7 +59,7 @@ export const CurriculumStats: React.FC<CurriculumStatsProps> = ({ stats }) => {
           <span className="text-2xl font-black text-white">{stats.gpuCourses}</span>
           <span className="text-xs text-amber-300 font-medium">AI/ML Core</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">DL, CV, MLOP, GenAI compute modules</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">DL, CV, MLOP, GenAI compute modules</p>
       </div>
 
       <div className="bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
@@ -71,9 +71,9 @@ export const CurriculumStats: React.FC<CurriculumStatsProps> = ({ stats }) => {
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-black text-emerald-400">100%</span>
-          <span className="text-xs text-slate-400 font-medium">Horizontal Lab Span</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Horizontal Lab Span</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">2–3 continuous periods strictly grouped</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">2–3 continuous periods strictly grouped</p>
       </div>
     </div>
   );

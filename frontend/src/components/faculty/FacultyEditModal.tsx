@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Faculty } from '@/lib/types';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 export interface FacultyFormData {
   name: string;
@@ -52,6 +53,7 @@ export function FacultyEditModal({
   popularSubjects = [],
 }: FacultyEditModalProps) {
   const [newSubjectInput, setNewSubjectInput] = useState('');
+  const dialogRef = useFocusTrap<HTMLDivElement>(show, onClose);
 
   if (!show) return null;
 
@@ -92,8 +94,13 @@ export function FacultyEditModal({
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="faculty-edit-title"
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto"
+        tabIndex={-1}
+        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
       >
         {/* Modal Header Bar with Live Avatar Preview */}
         <div className="flex justify-between items-start pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -115,7 +122,7 @@ export function FacultyEditModal({
                   </span>
                 )}
               </div>
-              <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+              <h3 id="faculty-edit-title" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
                 {editingFaculty ? 'Edit Faculty Dossier' : 'Register New Instructor'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -128,7 +135,8 @@ export function FacultyEditModal({
 
           <button
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+            aria-label="Close modal"
+            className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
             title="Close Modal"
           >
             <X className="w-5 h-5" />
@@ -149,7 +157,7 @@ export function FacultyEditModal({
                   Full Name <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                  <User className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="text"
                     required
@@ -166,7 +174,7 @@ export function FacultyEditModal({
                   Employee ID / Code
                 </label>
                 <div className="relative">
-                  <Hash className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                  <Hash className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="text"
                     placeholder="e.g. VF-ACSE-105"
@@ -233,7 +241,7 @@ export function FacultyEditModal({
                   Official University Email
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                  <Mail className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="email"
                     placeholder="e.g. faculty@vignan.ac.in"
@@ -249,7 +257,7 @@ export function FacultyEditModal({
                   Phone Number / Extension
                 </label>
                 <div className="relative">
-                  <Phone className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                  <Phone className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="tel"
                     placeholder="e.g. +91 98765 43210"
@@ -289,7 +297,7 @@ export function FacultyEditModal({
                   className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
                 />
 
-                <div className="flex justify-between text-[10px] text-slate-400 font-semibold">
+                <div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 font-semibold">
                   <span>Min: 6h</span>
                   <span>
                     Norm:{' '}
@@ -328,7 +336,7 @@ export function FacultyEditModal({
                     </button>
                   ))}
                 </div>
-                <p className="text-[10px] text-slate-400">Standard VFSTR policy: 4 to 5 periods per day</p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">Standard VFSTR policy: 4 to 5 periods per day</p>
               </div>
             </div>
           </div>
@@ -340,7 +348,7 @@ export function FacultyEditModal({
                 <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Assigned Subjects &amp; Specializations</span>
               </div>
-              <span className="text-[11px] font-bold text-slate-400">
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
                 {activeSubjects.length} subjects allotted
               </span>
             </div>
@@ -348,7 +356,7 @@ export function FacultyEditModal({
             {/* Active Subject Badge Chips */}
             <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 min-h-[52px] flex flex-wrap gap-2 items-center">
               {activeSubjects.length === 0 ? (
-                <span className="text-xs text-slate-400 italic">
+                <span className="text-xs text-slate-500 dark:text-slate-400 italic">
                   No subject codes mapped. Pick from suggestions below or type a code.
                 </span>
               ) : (
@@ -375,7 +383,7 @@ export function FacultyEditModal({
             {/* Inline Add Subject Input */}
             <div className="flex gap-2">
               <div className="relative flex-1">
-                <Tag className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                <Tag className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                 <input
                   type="text"
                   placeholder="Type custom subject code (e.g. DL, CV, WT) and press Add or Enter..."
@@ -402,7 +410,7 @@ export function FacultyEditModal({
 
             {/* Quick Department Suggestion Cloud */}
             <div className="space-y-1.5 pt-1">
-              <span className="text-[11px] font-bold text-slate-400 block">Popular ACSE Core &amp; Lab Tracks:</span>
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block">Popular ACSE Core &amp; Lab Tracks:</span>
               <div className="flex flex-wrap gap-1.5">
                 {popularSubjects.map((code) => {
                   const isAdded = activeSubjects.includes(code);
@@ -420,7 +428,7 @@ export function FacultyEditModal({
                       {isAdded ? (
                         <Check className="w-3 h-3 text-emerald-600" />
                       ) : (
-                        <Plus className="w-3 h-3 text-slate-400" />
+                        <Plus className="w-3 h-3 text-slate-500 dark:text-slate-400" />
                       )}
                       <span>{code}</span>
                     </button>

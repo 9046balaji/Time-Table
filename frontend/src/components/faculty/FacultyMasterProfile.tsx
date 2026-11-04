@@ -386,7 +386,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       {/* 2. HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
           <input
             type="text"
             placeholder="Search instructor name, employee ID, subjects..."
@@ -481,7 +481,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
               className={`p-1 rounded-md transition-all ${
                 viewMode === "GRID"
                   ? "bg-white dark:bg-slate-900 text-blue-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -492,7 +492,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
               className={`p-1 rounded-md transition-all ${
                 viewMode === "TABLE"
                   ? "bg-white dark:bg-slate-900 text-blue-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <List className="w-3.5 h-3.5" />
@@ -563,7 +563,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                       <h3 className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
                         {fac.name}
                       </h3>
-                      <p className="text-[10.5px] text-slate-400 dark:text-slate-500 truncate">
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
                         {fac.email || "Department of ACSE"}
                       </p>
                     </div>
@@ -589,7 +589,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
                   <div className="mt-2.5 flex flex-wrap gap-1">
                     {coursesList.length === 0 ? (
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500 italic">No subjects assigned</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 italic">No subjects assigned</span>
                     ) : (
                       <>
                         {coursesList.slice(0, 4).map((course, cIdx) => (
@@ -665,7 +665,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                       <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
                         {(fac.subjects_taught && fac.subjects_taught.length > 0)
                           ? fac.subjects_taught.join(", ")
-                          : <span className="italic text-slate-400 dark:text-slate-500">—</span>
+                          : <span className="italic text-slate-500 dark:text-slate-400">—</span>
                         }
                       </td>
                       <td className="py-3.5 px-4 text-right">
@@ -674,7 +674,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                             e.stopPropagation();
                             handleOpenEditModal(fac);
                           }}
-                          className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-400 hover:text-blue-600"
+                          className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-500 dark:text-slate-400 hover:text-blue-600"
                         >
                           <Edit className="w-4 h-4" />
                         </button>
@@ -714,7 +714,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-slate-400">...</span>
+                        <span className="px-1 text-slate-500 dark:text-slate-400">...</span>
                       )}
                       <button
                         onClick={() => setCurrentPage(page)}

@@ -47,10 +47,10 @@ export default function ExportPage() {
   const [versions, setVersions] = useState<any[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>(undefined);
 
-  // Active Category Tab: 'all' | 'sections' | 'years' | 'faculty' | 'rooms' | 'calendar' | 'developer'
-  // 'all' is moved to first position by default
+  // Active Category Tab: 'sections' | 'all' | 'years' | 'faculty' | 'rooms' | 'calendar' | 'developer'
+  // 'sections' is default to eliminate initial DOM bloat (>80 download buttons)
   const [activeTab, setActiveTab] = useState<string>(() => {
-    return getSavedState('vfstr_export_tab', '', 'all');
+    return getSavedState('vfstr_export_tab', '', 'sections');
   });
 
   // Entities State
@@ -594,10 +594,10 @@ export default function ExportPage() {
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+              <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
                 Timetable Export Center
               </h1>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                 PDF • Excel • Calendar Sync
               </span>
             </div>
@@ -628,7 +628,7 @@ export default function ExportPage() {
               ))}
             </select>
             {selectedVersionObj && (
-              <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300">
+              <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300">
                 V{selectedVersionObj.version_label}
               </span>
             )}
@@ -657,7 +657,7 @@ export default function ExportPage() {
             <span className="text-[11px] font-mono opacity-75">{syncResult.synced_at}</span>
             <button
               onClick={() => setSyncResult(null)}
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-0.5"
+              className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer p-0.5"
               title="Dismiss"
             >
               <X className="w-3.5 h-3.5" />
@@ -693,8 +693,8 @@ export default function ExportPage() {
               >
                 <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-500'}`} />
                 <span>{tab.label}</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold ${
+                  isActive ? 'bg-white/20 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}>
                   {tab.count}
                 </span>
@@ -718,7 +718,7 @@ export default function ExportPage() {
                 Section Timetables
               </h2>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">44 Student Sections</span>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">44 Student Sections</span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -726,7 +726,7 @@ export default function ExportPage() {
             <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                     All 44 Sections
                   </span>
                   <BookOpen className="w-4 h-4 text-blue-500" />
@@ -736,10 +736,10 @@ export default function ExportPage() {
                   Complete department timetable for all 44 sections across 2nd, 3rd, and 4th year.
                 </p>
                 <div className="flex flex-wrap gap-1.5 mb-4">
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     44 Sections
                   </span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     Printable Notice Board
                   </span>
                 </div>
@@ -770,12 +770,12 @@ export default function ExportPage() {
             <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                     Single Section
                   </span>
                   <div className="flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
                     <span>Selected:</span>
-                    <span className="px-1.5 py-0.2 bg-indigo-100 dark:bg-indigo-900/60 rounded font-mono text-[10px]">{selectedSectionName || 'None'}</span>
+                    <span className="px-2 py-0.5 bg-indigo-100 dark:bg-indigo-900/60 rounded font-mono text-[11px]">{selectedSectionName || 'None'}</span>
                   </div>
                 </div>
                 <h3 className="font-bold text-slate-900 dark:text-white text-sm mb-1">Single Section Timetable</h3>
@@ -786,13 +786,13 @@ export default function ExportPage() {
                 {/* Section Search & Selector */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                    <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-2.5 top-2.5" />
                     <input
                       type="text"
                       placeholder="Search section (e.g. II CSBS, III AIML A)..."
                       value={sectionSearchQuery}
                       onChange={(e) => setSectionSearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none"
+                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
                     />
                   </div>
 
@@ -863,7 +863,7 @@ export default function ExportPage() {
                 Year &amp; Branch Stream Timetables
               </h2>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">Year Levels &amp; Branch Streams</span>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Year Levels &amp; Branch Streams</span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -871,7 +871,7 @@ export default function ExportPage() {
             <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
                     By Academic Year
                   </span>
                   <GraduationCap className="w-4 h-4 text-teal-500" />
@@ -899,7 +899,7 @@ export default function ExportPage() {
                       }`}
                     >
                       <div className="text-xs font-bold leading-tight">{y.label}</div>
-                      <div className="text-[10px] opacity-75 mt-0.5">{y.count}</div>
+                      <div className="text-[11px] opacity-80 mt-0.5 font-medium">{y.count}</div>
                     </button>
                   ))}
                 </div>
@@ -930,7 +930,7 @@ export default function ExportPage() {
             <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                     By Branch Stream
                   </span>
                   <LayoutGrid className="w-4 h-4 text-emerald-500" />
@@ -1019,7 +1019,7 @@ export default function ExportPage() {
                 Faculty Teaching Schedules
               </h2>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">80+ Faculty Instructors</span>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">80+ Faculty Instructors</span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -1027,7 +1027,7 @@ export default function ExportPage() {
             <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
                     All Faculty
                   </span>
                   <Printer className="w-4 h-4 text-purple-500" />
@@ -1037,10 +1037,10 @@ export default function ExportPage() {
                   Department faculty teaching workload directory with AICTE hours and daily grids.
                 </p>
                 <div className="flex flex-wrap gap-1.5 mb-4">
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     80+ Faculty
                   </span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     AICTE Compliant
                   </span>
                 </div>
@@ -1071,7 +1071,7 @@ export default function ExportPage() {
             <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
                     Single Faculty
                   </span>
                   {selectedFacultyObj && (
@@ -1088,13 +1088,13 @@ export default function ExportPage() {
                 {/* Faculty Search & Selector */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                    <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-2.5 top-2.5" />
                     <input
                       type="text"
                       placeholder="Search faculty name (e.g. Dr. K. ...)..."
                       value={facultySearchQuery}
                       onChange={(e) => setFacultySearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none"
+                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
                     />
                   </div>
 
@@ -1166,7 +1166,7 @@ export default function ExportPage() {
                 Room &amp; Lab Occupancy
               </h2>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">35 Venues (24 Classrooms • 12 Computer Labs • 3 GPU Labs)</span>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">35 Venues (24 Classrooms • 12 Computer Labs • 3 GPU Labs)</span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -1174,7 +1174,7 @@ export default function ExportPage() {
             <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                     All Venues
                   </span>
                   <Building2 className="w-4 h-4 text-amber-500" />
@@ -1184,13 +1184,13 @@ export default function ExportPage() {
                   Occupancy schedules and utilization breakdown across classrooms, computer labs, and GPU facilities.
                 </p>
                 <div className="flex flex-wrap gap-1.5 mb-4">
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     24 Classrooms
                   </span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     12 Labs
                   </span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     3 GPU Labs
                   </span>
                 </div>
@@ -1231,11 +1231,11 @@ export default function ExportPage() {
             <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                     Single Room
                   </span>
                   <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
-                    Selected: <span className="px-1.5 py-0.2 bg-amber-100 dark:bg-amber-900/60 rounded font-mono text-[10px]">{selectedRoomCode || 'None'}</span>
+                    Selected: <span className="px-2 py-0.5 bg-amber-100 dark:bg-amber-900/60 rounded font-mono text-[11px]">{selectedRoomCode || 'None'}</span>
                   </div>
                 </div>
                 <h3 className="font-bold text-slate-900 dark:text-white text-sm mb-1">Single Room / Lab Schedule</h3>
@@ -1246,13 +1246,13 @@ export default function ExportPage() {
                 {/* Room Search & Selector */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                    <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-2.5 top-2.5" />
                     <input
                       type="text"
                       placeholder="Search room (e.g. 601, AFTF-12)..."
                       value={roomSearchQuery}
                       onChange={(e) => setRoomSearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none"
+                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
                     />
                   </div>
 
@@ -1311,7 +1311,7 @@ export default function ExportPage() {
                 </h2>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live Auto-Sync
             </span>
           </div>
@@ -1321,7 +1321,7 @@ export default function ExportPage() {
             <div className="flex items-center gap-2">
               <Globe className="w-4 h-4 text-blue-600 shrink-0" />
               <span className="text-[11px] text-slate-700 dark:text-slate-300">
-                <strong>1-Click Calendar Sync:</strong> Add your timetable directly to Google Calendar, Apple Calendar (iOS / Mac), or Microsoft Outlook. You can also download offline <code className="bg-white/80 dark:bg-slate-900/80 px-1 py-0.5 rounded font-mono text-[10px]">.ics</code> files.
+                <strong>1-Click Calendar Sync:</strong> Add your timetable directly to Google Calendar, Apple Calendar (iOS / Mac), or Microsoft Outlook. You can also download offline <code className="bg-white/80 dark:bg-slate-900/80 px-1.5 py-0.5 rounded font-mono text-[11px]">.ics</code> files.
               </span>
             </div>
           </div>
@@ -1331,8 +1331,8 @@ export default function ExportPage() {
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-blue-300 dark:hover:border-blue-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Department Master</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 font-mono">V{selectedVersionId}</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Department Master</span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 font-mono font-semibold">V{selectedVersionId}</span>
                 </div>
                 <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-0.5">Department Calendar</h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2 leading-tight">All 44 sections for administrators &amp; committee.</p>
@@ -1353,21 +1353,21 @@ export default function ExportPage() {
                 <div className="grid grid-cols-3 gap-1">
                   <button
                     onClick={() => handleOpenGoogleCalendar('master')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-blue-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-blue-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                     title="Add directly to Google Calendar"
                   >
                     Google
                   </button>
                   <button
                     onClick={() => handleOpenAppleCalendar('master')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                     title="Open in Apple Calendar"
                   >
                     Apple
                   </button>
                   <button
                     onClick={() => handleOpenOutlook('master')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                     title="Add to Outlook"
                   >
                     Outlook
@@ -1378,7 +1378,7 @@ export default function ExportPage() {
                   <button
                     onClick={() => handleDownloadIcal('master')}
                     disabled={downloadingIcal}
-                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
                   >
                     {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
                   </button>
@@ -1397,8 +1397,8 @@ export default function ExportPage() {
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-teal-300 dark:hover:border-teal-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">Branch Stream</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-teal-100 dark:bg-teal-900/60 text-teal-800 dark:text-teal-300 font-mono">Stream</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">Branch Stream</span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-900/60 text-teal-800 dark:text-teal-300 font-mono font-semibold">Stream</span>
                 </div>
                 <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-0.5 truncate">{selectedCohortObj?.label || selectedCohortKey}</h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2 leading-tight">Shared branch electives &amp; core labs.</p>
@@ -1419,19 +1419,19 @@ export default function ExportPage() {
                 <div className="grid grid-cols-3 gap-1">
                   <button
                     onClick={() => handleOpenGoogleCalendar('cohort')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-teal-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-teal-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Google
                   </button>
                   <button
                     onClick={() => handleOpenAppleCalendar('cohort')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Apple
                   </button>
                   <button
                     onClick={() => handleOpenOutlook('cohort')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Outlook
                   </button>
@@ -1441,7 +1441,7 @@ export default function ExportPage() {
                   <button
                     onClick={() => handleDownloadIcal('cohort')}
                     disabled={downloadingIcal}
-                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
                   >
                     {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
                   </button>
@@ -1459,8 +1459,8 @@ export default function ExportPage() {
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-indigo-300 dark:hover:border-indigo-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Section Feed</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 font-mono truncate max-w-[85px]">{selectedSectionName}</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Section Feed</span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 font-mono font-semibold truncate max-w-[85px]">{selectedSectionName}</span>
                 </div>
                 <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-0.5 truncate">{selectedSectionName} Schedule</h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2 leading-tight">Student-tailored schedule with room numbers.</p>
@@ -1481,19 +1481,19 @@ export default function ExportPage() {
                 <div className="grid grid-cols-3 gap-1">
                   <button
                     onClick={() => handleOpenGoogleCalendar('section')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Google
                   </button>
                   <button
                     onClick={() => handleOpenAppleCalendar('section')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Apple
                   </button>
                   <button
                     onClick={() => handleOpenOutlook('section')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Outlook
                   </button>
@@ -1503,7 +1503,7 @@ export default function ExportPage() {
                   <button
                     onClick={() => handleDownloadIcal('section')}
                     disabled={downloadingIcal}
-                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
                   >
                     {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
                   </button>
@@ -1521,8 +1521,8 @@ export default function ExportPage() {
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-purple-300 dark:hover:border-purple-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">Faculty Schedule</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-300 font-mono">Personal</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">Faculty Schedule</span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-300 font-mono font-semibold">Personal</span>
                 </div>
                 <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-0.5 truncate">{selectedFacultyObj?.name || 'Selected Faculty'}</h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2 leading-tight">Teaching periods &amp; assigned venues.</p>
@@ -1543,19 +1543,19 @@ export default function ExportPage() {
                 <div className="grid grid-cols-3 gap-1">
                   <button
                     onClick={() => handleOpenGoogleCalendar('faculty')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-purple-50 dark:hover:bg-purple-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-purple-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-purple-50 dark:hover:bg-purple-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-purple-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Google
                   </button>
                   <button
                     onClick={() => handleOpenAppleCalendar('faculty')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Apple
                   </button>
                   <button
                     onClick={() => handleOpenOutlook('faculty')}
-                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1 rounded-lg text-[10px] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-indigo-600 font-bold py-1.5 rounded-lg text-[11px] cursor-pointer"
                   >
                     Outlook
                   </button>
@@ -1565,7 +1565,7 @@ export default function ExportPage() {
                   <button
                     onClick={() => handleDownloadIcal('faculty')}
                     disabled={downloadingIcal}
-                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1 rounded-lg text-[10px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+                    className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold py-1.5 rounded-lg text-[11px] hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
                   >
                     {downloadingIcal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} .ics
                   </button>
@@ -1589,7 +1589,7 @@ export default function ExportPage() {
             <div className="flex items-center gap-2 mb-1">
               <Code2 className="w-4 h-4 text-slate-600 dark:text-slate-400" />
               <h4 className="font-bold text-xs text-slate-900 dark:text-white">Raw JSON Data (For ERP &amp; Integrations)</h4>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                 GET /api/v1/export/json
               </span>
             </div>
@@ -1611,7 +1611,12 @@ export default function ExportPage() {
       {/* 5. ADD TO CALENDAR MODAL */}
       {activeCalendarModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 max-w-lg w-full shadow-2xl space-y-4 animate-in zoom-in-95 duration-200">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="calendar-modal-title"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 max-w-lg w-full shadow-2xl space-y-4 animate-in zoom-in-95 duration-200"
+          >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-3">
@@ -1619,7 +1624,7 @@ export default function ExportPage() {
                   <Calendar className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                  <h3 id="calendar-modal-title" className="font-bold text-sm text-slate-900 dark:text-white">
                     Add to Calendar
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1629,7 +1634,7 @@ export default function ExportPage() {
               </div>
               <button
                 onClick={() => setActiveCalendarModal(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="p-1.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 title="Close"
               >
                 <X className="w-4 h-4" />
@@ -1656,7 +1661,7 @@ export default function ExportPage() {
                     </div>
                     <div>
                       <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-blue-600">Google Calendar</div>
-                      <div className="text-[9px] text-slate-500 dark:text-slate-400">Web &amp; Android</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Web &amp; Android</div>
                     </div>
                   </div>
                   <ExternalLink className="w-3.5 h-3.5 text-blue-500 opacity-70 group-hover:opacity-100" />
@@ -1675,7 +1680,7 @@ export default function ExportPage() {
                     </div>
                     <div>
                       <div className="font-bold text-xs text-slate-900 dark:text-white">Apple Calendar</div>
-                      <div className="text-[9px] text-slate-500 dark:text-slate-400">iPhone &amp; Mac</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">iPhone &amp; Mac</div>
                     </div>
                   </div>
                   <ExternalLink className="w-3.5 h-3.5 text-slate-500 opacity-70 group-hover:opacity-100" />
@@ -1694,7 +1699,7 @@ export default function ExportPage() {
                     </div>
                     <div>
                       <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-indigo-600">Outlook Personal</div>
-                      <div className="text-[9px] text-slate-500 dark:text-slate-400">Outlook.com / Live</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Outlook.com / Live</div>
                     </div>
                   </div>
                   <ExternalLink className="w-3.5 h-3.5 text-indigo-500 opacity-70 group-hover:opacity-100" />
@@ -1713,7 +1718,7 @@ export default function ExportPage() {
                     </div>
                     <div>
                       <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-purple-600">Microsoft 365</div>
-                      <div className="text-[9px] text-slate-500 dark:text-slate-400">University Account</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">University Account</div>
                     </div>
                   </div>
                   <ExternalLink className="w-3.5 h-3.5 text-purple-500 opacity-70 group-hover:opacity-100" />
@@ -1752,7 +1757,7 @@ export default function ExportPage() {
                     )}
                   </button>
                 </div>
-                <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 truncate select-all">
+                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 truncate select-all">
                   {getFeedDetails(activeCalendarModal.type).httpUrl}
                 </div>
               </div>

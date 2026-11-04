@@ -4,9 +4,9 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import '@/components/agent/studio.css';
 import {
-  Activity, AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, RotateCcw,
+  Activity, AlertTriangle, CheckCircle2, ShieldCheck, RotateCcw,
   Bot, Zap, UserCheck, Calendar, Radio, Compass,
-  Cpu, Database, Users, Workflow, ChevronUp, ChevronDown, X, AlertCircle
+  Cpu, Database, Users, Workflow, ChevronUp, X, AlertCircle
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
@@ -190,23 +190,6 @@ export default function AgentConsolePage() {
     }
   };
 
-  const observeState = async () => {
-    if (!session?.id) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`${apiBase}/api/v1/agent/sessions/${session.id}/observe`, {
-        method: 'POST',
-      });
-      if (!res.ok) throw new Error('Observe state failed');
-      const reloaded = await loadSession(session.id);
-      setSession(reloaded ?? session);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Observe state failed');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const decideRepair = async (decision: 'approved' | 'rejected') => {
     if (!session?.id) return;
     setLoading(true);
@@ -301,17 +284,9 @@ export default function AgentConsolePage() {
 
   return (
     <div className="studio space-y-4 w-full max-w-full pb-12 font-sans">
-      <header className="studio-heading">
-        <div><h1>Smart Timetable Management</h1><p>Create, manage and improve academic schedules.</p></div>
-        <details className="relative"><summary className="studio-button">Workspace options</summary>
-          <div className="studio-panel absolute right-0 z-20 w-64 studio-stack">
-            <button className="studio-button" onClick={() => setShowAgentTopology(true)}>Agent network</button>
-            <button className="studio-button" disabled={loading} onClick={() => createSession()}>New session</button>
-            <button className="studio-button" disabled={loading} onClick={observeState}>Refresh session</button>
-            <button className="studio-button" disabled={loading} onClick={() => setIsRollbackModalOpen(true)}>Review session rollback</button>
-          </div>
-        </details>
-      </header>
+      <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">
+        Smart Timetable Management
+      </h1>
 
       {/* ── Apple HIG Collapsible Agent Topology Modal Sheet ── */}
       {showAgentTopology && (
@@ -442,19 +417,51 @@ export default function AgentConsolePage() {
       )}
 
       {/* ── Apple HIG Segmented Control Navigation ── */}
-      <nav className="studio-nav" role="tablist" aria-label="Scheduling modules" onKeyDown={event => {
-        const keys: AgentWorkspaceTab[] = ['synthesis', 'simulation', 'substitute', 'exam', 'pareto'];
-        let next = keys.indexOf(activeTab);
-        if (event.key === 'ArrowRight') next = (next + 1) % keys.length;
-        else if (event.key === 'ArrowLeft') next = (next + keys.length - 1) % keys.length;
-        else if (event.key === 'Home') next = 0;
-        else if (event.key === 'End') next = keys.length - 1;
-        else return;
-        event.preventDefault(); setActiveTab(keys[next]); document.getElementById(`tab-${keys[next]}`)?.focus();
-      }}>
-        {([{ id: 'synthesis', label: 'Timetable Builder', Icon: Calendar }, { id: 'simulation', label: 'Disruptions', Icon: Zap }, { id: 'substitute', label: 'Substitutes', Icon: UserCheck }, { id: 'exam', label: 'Exams', Icon: Calendar }, { id: 'pareto', label: 'Quality', Icon: Compass }] as const).map(({id, label, Icon}) =>
-          <button key={id} id={`tab-${id}`} role="tab" aria-controls={`panel-${id}`} aria-selected={activeTab === id} tabIndex={activeTab === id ? 0 : -1} onClick={() => setActiveTab(id)}><Icon size={16} aria-hidden="true" />{label}</button>
-        )}
+      <nav
+        className="flex items-center gap-1.5 p-1.5 bg-muted/60 border border-border rounded-2xl overflow-x-auto shadow-2xs"
+        role="tablist"
+        aria-label="Scheduling modules"
+        onKeyDown={(event) => {
+          const keys: AgentWorkspaceTab[] = ['synthesis', 'simulation', 'substitute', 'exam', 'pareto'];
+          let next = keys.indexOf(activeTab);
+          if (event.key === 'ArrowRight') next = (next + 1) % keys.length;
+          else if (event.key === 'ArrowLeft') next = (next + keys.length - 1) % keys.length;
+          else if (event.key === 'Home') next = 0;
+          else if (event.key === 'End') next = keys.length - 1;
+          else return;
+          event.preventDefault();
+          setActiveTab(keys[next]);
+          document.getElementById(`tab-${keys[next]}`)?.focus();
+        }}
+      >
+        {([
+          { id: 'synthesis', label: 'Timetable Builder', Icon: Calendar },
+          { id: 'simulation', label: 'Disruptions', Icon: Zap },
+          { id: 'substitute', label: 'Substitutes', Icon: UserCheck },
+          { id: 'exam', label: 'Exams', Icon: Calendar },
+          { id: 'pareto', label: 'Quality', Icon: Compass },
+        ] as const).map(({ id, label, Icon }) => {
+          const isSelected = activeTab === id;
+          return (
+            <button
+              key={id}
+              id={`tab-${id}`}
+              role="tab"
+              aria-controls={`panel-${id}`}
+              aria-selected={isSelected}
+              tabIndex={isSelected ? 0 : -1}
+              onClick={() => setActiveTab(id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer shrink-0 ${
+                isSelected
+                  ? 'bg-card text-foreground shadow-xs border border-border font-extrabold'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-card/50 border border-transparent'
+              }`}
+            >
+              <Icon size={15} className={isSelected ? 'text-primary' : 'text-muted-foreground'} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       {/* ── Tab Panels ── */}

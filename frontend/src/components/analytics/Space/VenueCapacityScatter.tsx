@@ -56,7 +56,7 @@ function CustomTooltip({ active, payload }: any) {
           <div><strong className="text-white">Room Capacity:</strong> {item.capacity} seats</div>
           <div><strong className="text-white">Course:</strong> {item.subject_code}</div>
           <div><strong className="text-white">Fill Efficiency:</strong> {Math.round((item.strength / item.capacity) * 100)}%</div>
-          <div className="text-[10px] text-slate-400">{item.block}</div>
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">{item.block}</div>
         </div>
       </div>
     );

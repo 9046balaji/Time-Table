@@ -11,6 +11,7 @@ import {
   Trash2
 } from "lucide-react";
 import { Section } from "@/lib/types";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 interface SectionEditModalProps {
   isOpen: boolean;
@@ -85,14 +86,21 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
     }
   };
 
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
+
   return (
     <div 
       onClick={onClose}
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
     >
       <div 
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="section-edit-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto"
+        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -113,7 +121,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
 
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="font-extrabold text-slate-900 dark:text-white text-lg tracking-tight">
+                <h3 id="section-edit-title" className="font-extrabold text-slate-900 dark:text-white text-lg tracking-tight">
                   {editingSection ? "Edit Section Cohort" : "Register Student Section"}
                 </h3>
                 {formData.name && (
@@ -136,7 +144,8 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
           <button 
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Close modal"
+            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -157,7 +166,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                 Section Name / Designation <span className="text-red-500">*</span>
               </label>
               <div className="relative">
-                <GraduationCap className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                <GraduationCap className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                 <input
                   type="text"
                   required
@@ -171,7 +180,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
 
             {/* Quick Section Name Suggestions */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-[10px] text-slate-400 font-bold">Quick Presets:</span>
+              <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold">Quick Presets:</span>
               {(() => {
                 const yr = formData.year_level === 2 ? "II" : formData.year_level === 3 ? "III" : formData.year_level === 4 ? "IV" : "I";
                 const lbl = formData.label || "A";
@@ -291,7 +300,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
               {/* Quick Strength Presets */}
               <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] text-slate-400 font-bold">Presets:</span>
+                  <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold">Presets:</span>
                   {[
                     { label: "50 Students", val: 50 },
                     { label: "60 Students", val: 60 },

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { TimetableGrid, SlotEntry } from '../TimetableGrid';
 
@@ -62,5 +62,24 @@ describe('TimetableGrid Component', () => {
 
     expect(handleCellClick).toHaveBeenCalledTimes(1);
     expect(handleCellClick).toHaveBeenCalledWith(sampleEntries[0]);
+  });
+
+  it('filters the matrix to the selected slot category', () => {
+    render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lectures (L)' }));
+
+    expect(within(screen.getByTestId('slot-cell-MON-1')).getByText('DS')).toBeInTheDocument();
+    expect(within(screen.getByTestId('slot-cell-WED-1')).queryByText('OOPS(P)')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lectures (L)' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('applies the selected row density to timetable cells', () => {
+    render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'S - spacious row height' }));
+
+    expect(screen.getByTestId('slot-cell-MON-1').className).toContain('h-[72px]');
+    expect(screen.getByRole('button', { name: 'S - spacious row height' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

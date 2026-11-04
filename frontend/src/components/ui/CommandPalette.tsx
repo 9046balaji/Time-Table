@@ -29,6 +29,7 @@ import {
 import { timetableApi } from '@/lib/api';
 import { toast } from '@/hooks/useToast';
 import { useTheme } from '@/hooks/useTheme';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -342,6 +343,8 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     setSelectedIndex(0);
   }, [query, activeCategory]);
 
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
+
   if (!isOpen) return null;
 
   const categories: CategoryType[] = [
@@ -355,8 +358,19 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-slate-950/70 backdrop-blur-md transition-opacity">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-slate-950/70 backdrop-blur-md transition-opacity"
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command Palette"
+        onClick={(e) => e.stopPropagation()}
+        tabIndex={-1}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150 focus:outline-none"
+      >
         {/* Input Header */}
         <div className="flex items-center px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 gap-3">
           <Search className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -365,20 +379,20 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Type command or search sections (II AIML-A), faculty (Dr. Rao), room (604)..."
-            className="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none font-medium"
+            className="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none font-medium"
             autoFocus
           />
           {query && (
             <button
               onClick={() => setQuery('')}
-              className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-white font-bold text-xs"
+              className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-white font-bold text-xs"
             >
               ✕
             </button>
           )}
           <button
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-md text-xs font-bold"
+            className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-md text-xs font-bold"
           >
             Esc
           </button>
@@ -407,8 +421,8 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         {/* Recent Searches (when query is empty) */}
         {!query && recentSearches.length > 0 && (
           <div className="px-4 py-2 bg-slate-50/50 dark:bg-slate-950/30 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto text-[11px]">
-            <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-slate-400 font-semibold shrink-0">Recent:</span>
+            <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+            <span className="text-slate-500 dark:text-slate-400 font-semibold shrink-0">Recent:</span>
             {recentSearches.map((term, i) => (
               <button
                 key={i}
@@ -467,7 +481,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 ml-3">
-                    <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] uppercase font-black tracking-wider text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
                       {item.category}
                     </span>
                     {isSelected && <ArrowRight className="w-4 h-4 text-blue-600 dark:text-blue-400" />}

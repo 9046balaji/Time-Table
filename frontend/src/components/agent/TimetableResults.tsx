@@ -1,4 +1,5 @@
 'use client';
+import { Download } from 'lucide-react';
 import { downloadRows, StudioResultsTable, type ResultColumn } from './StudioResultsTable';
 import { StudioReportPackage } from './StudioReportPackage';
 import type { TimetableSlot } from './drills/types';
@@ -10,7 +11,17 @@ export const timetableColumns:ResultColumn<TimetableSlot>[] = [
   {key:'type',label:'Class type',value:r=>r.type || r.entry_type || ''}
 ];
 export function TimetableExport({entries,label='Export assignments CSV',filename='VFSTR_assignments'}:{entries:TimetableSlot[];label?:string;filename?:string}) {
-  return <button className="studio-button" disabled={!entries.length} onClick={()=>downloadRows(filename,entries,timetableColumns)}>{label} ({entries.length})</button>;
+  return (
+    <button
+      type="button"
+      disabled={!entries.length}
+      onClick={()=>downloadRows(filename,entries,timetableColumns)}
+      className="px-3.5 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+    >
+      <Download className="w-3.5 h-3.5 text-primary" />
+      <span>{label} ({entries.length})</span>
+    </button>
+  );
 }
 export function TimetableResults({entries}:{entries:TimetableSlot[]}) {
   return <StudioResultsTable title="Timetable assignments" rows={entries} columns={timetableColumns} filename="VFSTR_timetable_assignments"/>;

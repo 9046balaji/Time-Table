@@ -157,14 +157,14 @@ export default function DashboardPage() {
               <VfstrLogo className="w-8 h-8" />
             </div>
             <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-white/10 backdrop-blur border border-white/20 rounded-full text-[10px] font-semibold mb-1 text-blue-200">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-white/10 backdrop-blur border border-white/20 rounded-full text-[11px] font-semibold mb-1 text-blue-200">
                 <Sparkles className="w-3 h-3 text-amber-400" />
                 <span>VFSTR ACSE Automated Timetable Scheduler</span>
                 <span>•</span>
                 <span>AY 2026-27 Semester I</span>
               </div>
               <h1 className="text-xl md:text-2xl font-black tracking-tight mb-1">
-                Department Operations & Timetable Overview
+                Department Operations &amp; Timetable Overview
               </h1>
               <p className="text-blue-200 text-xs max-w-2xl font-medium leading-relaxed">
                 Autonomous constraint satisfaction engine powering zero-clash scheduling operations for {(stats.totalStudents || 0).toLocaleString()} students, {stats.facultyCount} faculty members, and {stats.roomsCount} physical venues.
@@ -174,32 +174,26 @@ export default function DashboardPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href="/constraints"
-              className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-white font-black px-3.5 py-2 rounded-xl text-xs shadow-md transition-all cursor-pointer shrink-0"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-cyan-200" /> Rules Engine
-            </Link>
-            <Link
               href="/ai-scheduler"
-              className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black px-3.5 py-2 rounded-xl text-xs shadow-md transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs shadow-xs transition-all cursor-pointer shrink-0"
             >
-              <Zap className="w-3.5 h-3.5" /> Launch Solver
+              <Sparkles className="w-3.5 h-3.5" /> Launch AI Scheduler
             </Link>
             <Link
               href="/schedule"
-              className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black px-3.5 py-2 rounded-xl text-xs shadow-md transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 bg-white/10 hover:bg-white/20 text-white font-semibold px-3 py-2 rounded-xl text-xs backdrop-blur border border-white/20 transition-all cursor-pointer shrink-0"
             >
-              <Bot className="w-3.5 h-3.5" /> Workbench
+              <Bot className="w-3.5 h-3.5 text-blue-200" /> Workbench
             </Link>
             <Link
               href="/analytics"
-              className="inline-flex items-center justify-center gap-1.5 bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs backdrop-blur border border-white/20 transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 bg-white/10 hover:bg-white/20 text-white font-semibold px-3 py-2 rounded-xl text-xs backdrop-blur border border-white/20 transition-all cursor-pointer shrink-0"
             >
-              <BarChart3 className="w-3.5 h-3.5 text-blue-300" /> Analytics
+              <BarChart3 className="w-3.5 h-3.5 text-blue-200" /> Analytics
             </Link>
             <Link
               href="/export"
-              className="inline-flex items-center justify-center gap-1.5 bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs backdrop-blur border border-white/20 transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 bg-white/10 hover:bg-white/20 text-white font-semibold px-3 py-2 rounded-xl text-xs backdrop-blur border border-white/20 transition-all cursor-pointer shrink-0"
             >
               <Download className="w-3.5 h-3.5 text-emerald-300" /> Exports
             </Link>
@@ -208,7 +202,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Live Master Entity KPI Strip - 5 Balanced Columns */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         <StatCard
           label="Total Sections"
           value={stats.loading ? "..." : String(stats.sectionsCount)}
@@ -257,7 +251,7 @@ export default function DashboardPage() {
                 <h2 className="text-sm font-extrabold text-slate-900 dark:text-white tracking-tight">
                   Active Schedule Version Selection
                 </h2>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60">
                   Global System Active Default
                 </span>
               </div>
@@ -303,7 +297,7 @@ export default function DashboardPage() {
         {/* Quick-Select Version Pills */}
         {availableVersions.length > 0 && (
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider shrink-0 mr-1">
+            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider shrink-0 mr-1">
               Available Versions:
             </span>
             {availableVersions.map((v) => {
@@ -331,10 +325,10 @@ export default function DashboardPage() {
                 >
                   <span>{displayLabel}</span>
                   {dateStr && (
-                    <span className={`hidden 2xl:inline text-[9px] font-semibold opacity-70`}>{dateStr}</span>
+                    <span className={`hidden 2xl:inline text-[11px] font-semibold opacity-70`}>{dateStr}</span>
                   )}
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-md font-extrabold ${
+                    className={`text-[11px] px-1.5 py-0.2 rounded-md font-extrabold ${
                       isSelected
                         ? 'bg-blue-500 text-white'
                         : clashes === 0
@@ -390,7 +384,7 @@ export default function DashboardPage() {
                   {stats.hardViolations}
                 </div>
                 <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">Hard Violations</div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">HC-01..15 Invariants</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">HC-01..15 Invariants</div>
               </div>
 
               <div className="p-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-left">
@@ -398,7 +392,7 @@ export default function DashboardPage() {
                   {stats.roomClashes}
                 </div>
                 <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">Physical Room Clashes</div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">HC-01 Venue Exclusivity</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">HC-01 Venue Exclusivity</div>
               </div>
 
               <div className="p-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-left">
@@ -406,7 +400,7 @@ export default function DashboardPage() {
                   {stats.facultyClashes}
                 </div>
                 <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">Faculty Clashes</div>
-                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">0 Double-Bookings (Safe)</div>
+                <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">0 Double-Bookings (Safe)</div>
               </div>
             </div>
 
@@ -427,7 +421,7 @@ export default function DashboardPage() {
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-slate-400" />
+                  <History className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                   <span>Revision Trajectory (V1 → V6 AUTO)</span>
                 </span>
                 <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
@@ -490,7 +484,7 @@ export default function DashboardPage() {
                 <Cpu className="w-4 h-4 text-purple-600" />
                 <h3 className="font-extrabold text-slate-900 dark:text-white text-sm">Venue Infrastructure &amp; IoT Pulse</h3>
               </div>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold border border-emerald-200 dark:border-emerald-800">
                 <Radio className="w-3 h-3 text-emerald-500 animate-pulse" />
                 <span>Sensors Online</span>
               </span>
@@ -501,9 +495,9 @@ export default function DashboardPage() {
               <div className="p-2 rounded-xl bg-purple-50/70 dark:bg-purple-950/40 border border-purple-200/80 dark:border-purple-800 flex items-center justify-between">
                 <div>
                   <div className="text-[11px] font-black text-purple-900 dark:text-purple-200">High-GPU Compute Clusters</div>
-                  <div className="text-[9.5px] text-purple-700 dark:text-purple-300">AFTF-12..14 • {stats.gpuLabsCount > 0 ? stats.gpuLabsCount * 72 : 0} Dedicated GPU Nodes • DL/CV &amp; AI Courses</div>
+                  <div className="text-[11px] text-purple-700 dark:text-purple-300">AFTF-12..14 • {stats.gpuLabsCount > 0 ? stats.gpuLabsCount * 72 : 0} Dedicated GPU Nodes • DL/CV &amp; AI Courses</div>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-purple-200 dark:bg-purple-900/60 text-purple-900 dark:text-purple-100 font-extrabold text-[10px]">
+                <span className="px-2 py-0.5 rounded bg-purple-200 dark:bg-purple-900/60 text-purple-900 dark:text-purple-100 font-extrabold text-[11px]">
                   {stats.gpuLabsCount} Labs
                 </span>
               </div>
@@ -511,9 +505,9 @@ export default function DashboardPage() {
               <div className="p-2 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800 flex items-center justify-between">
                 <div>
                   <div className="text-[11px] font-black text-blue-900 dark:text-blue-200">Computer Programming Labs</div>
-                  <div className="text-[9.5px] text-blue-700 dark:text-blue-300">New Block &amp; Central Labs • {stats.computerLabsCount > 0 ? stats.computerLabsCount * 60 : 0} Workstations</div>
+                  <div className="text-[11px] text-blue-700 dark:text-blue-300">New Block &amp; Central Labs • {stats.computerLabsCount > 0 ? stats.computerLabsCount * 60 : 0} Workstations</div>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-blue-200 dark:bg-blue-900/60 text-blue-900 dark:text-blue-100 font-extrabold text-[10px]">
+                <span className="px-2 py-0.5 rounded bg-blue-200 dark:bg-blue-900/60 text-blue-900 dark:text-blue-100 font-extrabold text-[11px]">
                   {stats.computerLabsCount} Labs
                 </span>
               </div>
@@ -521,9 +515,9 @@ export default function DashboardPage() {
               <div className="p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800 flex items-center justify-between">
                 <div>
                   <div className="text-[11px] font-black text-emerald-900 dark:text-emerald-200">Lecture Classrooms</div>
-                  <div className="text-[9.5px] text-emerald-700 dark:text-emerald-300">Aryabhatta &amp; Divisional Blocks • {stats.classroomsCount > 0 ? stats.classroomsCount * 63 : 0}+ Capacity</div>
+                  <div className="text-[11px] text-emerald-700 dark:text-emerald-300">Aryabhatta &amp; Divisional Blocks • {stats.classroomsCount > 0 ? stats.classroomsCount * 63 : 0}+ Capacity</div>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-emerald-200 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-100 font-extrabold text-[10px]">
+                <span className="px-2 py-0.5 rounded bg-emerald-200 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-100 font-extrabold text-[11px]">
                   {stats.classroomsCount} Rooms
                 </span>
               </div>
@@ -536,7 +530,7 @@ export default function DashboardPage() {
                   <Layers className="w-3.5 h-3.5 text-blue-500" />
                   <span>Program Cohort Distribution</span>
                 </span>
-                <span className="text-[10px] font-bold text-slate-400">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                   {stats.sectionsCount} Sections
                 </span>
               </div>
@@ -646,13 +640,13 @@ function StatCard({ label, value, subtext, icon, badge, highlight }: { label: st
   return (
     <div className={`bg-white dark:bg-slate-900 border ${highlight ? 'border-red-200 dark:border-red-900/60' : 'border-slate-200/90 dark:border-slate-800'} rounded-xl p-3 shadow-xs space-y-1 hover:border-slate-300 dark:hover:border-slate-700 transition-all`}>
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">{label}</span>
+        <span className="text-[11px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">{label}</span>
         <div className="p-1.5 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-100 dark:border-slate-700/80">{icon}</div>
       </div>
       <div className={`text-xl font-black tracking-tight ${highlight ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>{value}</div>
-      <div className="flex items-center justify-between text-[10.5px] pt-0.5 border-t border-slate-100 dark:border-slate-800/80">
+      <div className="flex items-center justify-between text-xs pt-0.5 border-t border-slate-100 dark:border-slate-800/80">
         <span className="text-slate-500 font-medium truncate max-w-[110px]">{subtext}</span>
-        <span className={`px-1.5 py-0.2 rounded font-bold text-[9px] shrink-0 ${highlight ? 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>
+        <span className={`px-1.5 py-0.2 rounded font-bold text-[11px] shrink-0 ${highlight ? 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>
           {badge}
         </span>
       </div>
@@ -662,9 +656,9 @@ function StatCard({ label, value, subtext, icon, badge, highlight }: { label: st
 
 function BranchMiniPill({ code, label, count, color }: { code: string; label: string; count: string; color: string }) {
   return (
-    <div className={`p-1.5 rounded-lg border flex items-center justify-between text-[10px] ${color}`}>
+    <div className={`p-1.5 rounded-lg border flex items-center justify-between text-[11px] ${color}`}>
       <span className="font-extrabold truncate mr-1">{label}</span>
-      <span className="px-1 py-0.2 rounded bg-white/70 dark:bg-black/30 font-black text-[9px] shrink-0">{count}</span>
+      <span className="px-1 py-0.2 rounded bg-white/70 dark:bg-black/30 font-black text-[11px] shrink-0">{count}</span>
     </div>
   );
 }
@@ -681,7 +675,7 @@ function MiniVersionStep({ label, fullLabel, date, clashes, current, pending }: 
           : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/70'
       }`}
     >
-      <div className="flex items-center justify-between text-[10px] font-extrabold gap-1">
+      <div className="flex items-center justify-between text-[11px] font-extrabold gap-1">
         <span className={`truncate ${current ? 'text-blue-700 dark:text-blue-300' : pending ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-400'}`}>
           {label}
         </span>
@@ -691,7 +685,7 @@ function MiniVersionStep({ label, fullLabel, date, clashes, current, pending }: 
       <div className={`text-xs font-black my-0.5 ${pending || clashes === 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
         {clashes}
       </div>
-      <div className="text-[9px] text-slate-400 dark:text-slate-500 font-medium truncate">{date}</div>
+      <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">{date}</div>
     </div>
   );
 }
@@ -704,7 +698,7 @@ function WorkflowCard({ href, icon, title, desc, badge }: { href: string; icon: 
     >
       <div className="flex items-start justify-between">
         <div className="p-2 bg-white dark:bg-slate-900 rounded-lg shadow-2xs border border-slate-100 dark:border-slate-800 group-hover:scale-105 transition-transform">{icon}</div>
-        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 group-hover:text-blue-600 transition-colors">
+        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 group-hover:text-blue-600 transition-colors">
           {badge}
         </span>
       </div>
@@ -713,7 +707,7 @@ function WorkflowCard({ href, icon, title, desc, badge }: { href: string; icon: 
           <span>{title}</span>
           <ArrowRight className="w-3 h-3 opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all" />
         </div>
-        <div className="text-[10px] text-slate-500 font-medium leading-relaxed mt-0.5">{desc}</div>
+        <div className="text-[11px] text-slate-500 font-medium leading-relaxed mt-0.5">{desc}</div>
       </div>
     </Link>
   );

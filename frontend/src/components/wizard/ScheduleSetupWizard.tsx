@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
-  Sparkles, Loader2, CheckCircle2, Zap, ShieldCheck,
+  Loader2, CheckCircle2, Zap, ShieldCheck,
   RefreshCw, ChevronDown, ChevronUp, X, AlertCircle,
-  ArrowRight, Lock, Layers, Database, Check, SlidersHorizontal,
-  Search, Cpu, Clock, Building2, CheckSquare, Square
+  ArrowRight, ArrowLeftRight, Lock, Layers, Database, Check, SlidersHorizontal,
+  Search, Clock, CheckSquare, Square
 } from "lucide-react";
 import { timetableApi } from "@/lib/api";
 import {
@@ -89,6 +89,36 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     saveState("vfstr_wizard_gen_mode", mode, "mode");
   };
   const [branchNewVersion, setBranchNewVersion] = useState(false);
+  const [splitRatio, setSplitRatio] = useState(2);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+
+  const updateSplitFromPointer = (clientX: number) => {
+    const bounds = splitContainerRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+
+    const dividerWidth = 24;
+    const leftWidth = clientX - bounds.left - dividerWidth / 2;
+    const rightWidth = bounds.width - dividerWidth - leftWidth;
+    if (leftWidth <= 0 || rightWidth <= 0) return;
+
+    setSplitRatio(Math.min(3.5, Math.max(1, leftWidth / rightWidth)));
+  };
+
+  const adjustSplitFromKeyboard = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setSplitRatio((ratio) => Math.max(1, ratio - 0.2));
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setSplitRatio((ratio) => Math.min(3.5, ratio + 0.2));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setSplitRatio(1);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setSplitRatio(3.5);
+    }
+  };
 
   // Selection & filter state
   const [selectedSections, setSelectedSections] = useState<string[]>([]);
@@ -110,7 +140,6 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   };
 
   // Automated engine telemetry state
-  const [showEngineDetails, setShowEngineDetails] = useState(false);
 
   // Solve state
   const [loading, setLoading] = useState(false);
@@ -553,13 +582,17 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start w-full">
+    <div
+      ref={splitContainerRef}
+      style={{ "--wizard-left-track": `${splitRatio}fr` } as React.CSSProperties}
+      className="grid grid-cols-1 gap-y-5 lg:grid-cols-[minmax(0,var(--wizard-left-track))_1.5rem_minmax(18rem,1fr)] lg:gap-x-0 lg:items-start w-full"
+    >
       {/* ─────────────────────────────────────────────────────────────
           LEFT COLUMN (Main Canvas, 8 Cols):
           1. Interactive Cohort Section Selector with Quick Filters & Search
           2. Generated Timetable Preview & Multi-Model HUD (when generated)
          ───────────────────────────────────────────────────────────── */}
-      <div className="lg:col-span-8 space-y-5">
+      <div id="wizard-sections-pane" className="min-w-0 space-y-5">
         {/* Section Picker Card */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
           {/* Header */}
@@ -569,7 +602,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   Student Cohorts & Sections
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                   {selectedSections.length} of {availableSections.length} Selected
                 </span>
               </div>
@@ -612,7 +645,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <span className="text-xs font-black text-slate-900 dark:text-white">
                     Base Timetable Version:
                   </span>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
                     (Lock and generate incremental versions upon)
                   </span>
                 </div>
@@ -645,18 +678,18 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
               {/* Search Bar */}
               <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                 <input
                   type="text"
                   placeholder="Filter sections (e.g. AIML, DS, III)..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
                 {searchQuery && (
                   <button
                     onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -683,14 +716,14 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
 
             {/* Branch Filter Pills */}
             <div className="flex items-center gap-1 overflow-x-auto pb-1 shrink-0">
-              <span className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-wider mr-1">
+              <span className="text-[11px] font-black uppercase text-slate-600 dark:text-slate-400 tracking-wider mr-1">
                 Branch:
               </span>
               {BRANCH_FILTERS.map((b) => (
                 <button
                   key={b}
                   onClick={() => setBranchFilter(b)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer shrink-0 ${
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
                     branchFilter === b
                       ? "bg-indigo-600 text-white shadow-xs"
                       : "bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
@@ -715,7 +748,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <span className="text-blue-700 dark:text-blue-300 font-bold">
                     Selected for Generation ({selectedSections.length})
                   </span>
-                  <span className="text-[10px] text-slate-400 font-normal">(no green)</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">(no green)</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600 shadow-xs" />
@@ -726,7 +759,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
 
             {/* Section Grid */}
             {visibleSections.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-400 dark:text-slate-600 font-medium bg-slate-50/50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+              <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400 font-medium bg-slate-50/50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
                 No sections match &quot;{searchQuery || `${yearFilter} · ${branchFilter}`}&quot;
               </div>
             ) : (
@@ -753,6 +786,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   return (
                     <button
                       key={sec}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={isSelected}
                       onClick={() => toggleSection(sec)}
                       title={
                         isSelected
@@ -778,7 +814,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                         ) : null}
                       </div>
 
-                      <div className="mt-1.5 flex items-center justify-between w-full text-[10px] font-semibold gap-1">
+                      <div className="mt-1.5 flex items-center justify-between w-full text-[11px] font-semibold gap-1">
                         {isSelected ? (
                           <span className="text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-900/60 px-1.5 py-0.5 rounded-md shrink-0 font-bold">
                             {isScheduled ? `${slotsCount}s (Selected)` : "Selected"}
@@ -788,7 +824,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                             {slotsCount} slots · Completed
                           </span>
                         ) : (
-                          <span className="text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-700/50 px-1.5 py-0.5 rounded-md shrink-0">
+                          <span className="text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-700/50 px-1.5 py-0.5 rounded-md shrink-0">
                             Pending
                           </span>
                         )}
@@ -799,7 +835,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                               ? "text-blue-600 dark:text-blue-400 font-bold"
                               : isScheduled
                               ? "text-emerald-700 dark:text-emerald-400 font-bold"
-                              : "text-slate-400 dark:text-slate-500"
+                              : "text-slate-600 dark:text-slate-400"
                           }`}>
                             {coreCount} subj
                           </span>
@@ -815,13 +851,13 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             {selectedSections.length > 0 && (
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-1.5 flex-wrap max-h-20 overflow-y-auto pr-1">
-                  <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider shrink-0">
+                  <span className="text-[11px] font-black text-slate-600 dark:text-slate-400 uppercase tracking-wider shrink-0">
                     Selected:
                   </span>
                   {selectedSections.map((sec) => (
                     <span
                       key={sec}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-100 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
                     >
                       <span>{sec}</span>
                       <button onClick={() => toggleSection(sec)} className="hover:text-red-500 cursor-pointer">
@@ -854,11 +890,11 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 <div>
                   <div className="text-sm font-black text-emerald-900 dark:text-emerald-200 flex items-center gap-2 flex-wrap">
                     <span>100% Zero-Clash Timetable Generated</span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-200 dark:bg-emerald-800 text-emerald-900 dark:text-emerald-100 text-[10px] font-extrabold uppercase tracking-wider">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-200 dark:bg-emerald-800 text-emerald-900 dark:text-emerald-100 text-[11px] font-extrabold uppercase tracking-wider">
                       {result.hard_violations ?? 0} Hard Violations
                     </span>
                     {result.generation_mode === "incremental" && (
-                      <span className="px-2 py-0.5 rounded-full bg-blue-200 dark:bg-blue-800 text-blue-900 dark:text-blue-100 text-[10px] font-extrabold uppercase tracking-wider">
+                      <span className="px-2 py-0.5 rounded-full bg-blue-200 dark:bg-blue-800 text-blue-900 dark:text-blue-100 text-[11px] font-extrabold uppercase tracking-wider">
                         Appended to Locked V#{result.version_id}
                       </span>
                     )}
@@ -875,7 +911,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                         <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span>Created: {formatIndian12Hour(result.created_at_ist || result.version_created_at_ist)} IST</span>
                         {result.locked_sections_count ? (
-                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 opacity-90">
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 opacity-90">
                             (Preserved {result.locked_sections_count} sections under same locked version)
                           </span>
                         ) : null}
@@ -910,24 +946,24 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             {/* Multi-Model Multi-Agent Verification HUD */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="p-3 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/30 flex items-start gap-2">
-                <span className="p-1 rounded-md bg-blue-600 text-white text-[10px] font-bold shrink-0">⚡</span>
+                <span className="p-1 rounded-md bg-blue-600 text-white text-[11px] font-bold shrink-0">⚡</span>
                 <div>
                   <div className="text-[11px] font-black text-blue-900 dark:text-blue-200">
                     Laya ModernBERT 421M
                   </div>
-                  <p className="text-[10px] text-blue-700 dark:text-blue-300 mt-0.5">
+                  <p className="text-[11px] text-blue-700 dark:text-blue-300 mt-0.5">
                     {result.laya_hints_count ?? 0} warm start hints injected
                   </p>
                 </div>
               </div>
 
               <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/30 flex items-start gap-2">
-                <span className="p-1 rounded-md bg-indigo-600 text-white text-[10px] font-bold shrink-0">🛡️</span>
+                <span className="p-1 rounded-md bg-indigo-600 text-white text-[11px] font-bold shrink-0">🛡️</span>
                 <div>
                   <div className="text-[11px] font-black text-indigo-900 dark:text-indigo-200">
                     15-Agent Consensus
                   </div>
-                  <p className="text-[10px] text-indigo-700 dark:text-indigo-300 mt-0.5">
+                  <p className="text-[11px] text-indigo-700 dark:text-indigo-300 mt-0.5">
                     {result.agent_audit
                       ? `${result.agent_audit.agents_passed ?? 0}/${result.agent_audit.total_agents ?? 7} Passed · ${result.agent_audit.hard_vetoes ?? 0} Vetoes`
                       : '0 Hard Vetoes Verified'}
@@ -936,12 +972,12 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               </div>
 
               <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/30 flex items-start gap-2">
-                <span className="p-1 rounded-md bg-emerald-600 text-white text-[10px] font-bold shrink-0">📊</span>
+                <span className="p-1 rounded-md bg-emerald-600 text-white text-[11px] font-bold shrink-0">📊</span>
                 <div>
                   <div className="text-[11px] font-black text-emerald-900 dark:text-emerald-200">
                     48/48 Period Integrity
                   </div>
-                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300 mt-0.5">
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
                     Full diurnal rhythm & quiet hours active
                   </p>
                 </div>
@@ -980,7 +1016,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
                       Generated Timetable — {previewSection}
                     </span>
-                    <span className="text-[11px] text-slate-400 font-medium">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
                       {previewEntries.length} scheduled slots
                     </span>
                   </div>
@@ -991,7 +1027,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                         entries={previewEntries}
                       />
                     ) : (
-                      <div className="py-8 text-center text-xs text-slate-400 font-medium">
+                      <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
                         No timetable entries found for {previewSection}.
                       </div>
                     )}
@@ -1010,7 +1046,42 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           3. Generation Scope KPI Summary + Generate Button
           4. Autonomous Engine Specs & Hard Constraints
          ───────────────────────────────────────────────────────────── */}
-      <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-14">
+      <div
+        role="separator"
+        aria-label="Resize section picker and pipeline panes"
+        aria-orientation="vertical"
+        aria-valuemin={50}
+        aria-valuemax={78}
+        aria-valuenow={Math.round((splitRatio / (splitRatio + 1)) * 100)}
+        aria-valuetext={`${Math.round((splitRatio / (splitRatio + 1)) * 100)}% sections, ${Math.round((1 / (splitRatio + 1)) * 100)}% pipeline`}
+        aria-controls="wizard-sections-pane wizard-pipeline-pane"
+        tabIndex={0}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            updateSplitFromPointer(event.clientX);
+          }
+        }}
+        onPointerUp={(event) => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }}
+        onKeyDown={adjustSplitFromKeyboard}
+        onDoubleClick={() => setSplitRatio(2)}
+        title="Drag to resize. Use left and right arrow keys to adjust; double-click to reset."
+        className="group relative hidden h-full min-h-[24rem] w-6 self-stretch touch-none select-none items-center justify-center justify-self-center cursor-col-resize lg:flex"
+      >
+        <span className="absolute inset-y-3 left-1/2 w-px -translate-x-1/2 bg-slate-200 transition-colors group-hover:bg-blue-400 dark:bg-slate-700 dark:group-hover:bg-blue-500" />
+        <span className="relative z-10 flex h-10 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm transition-all group-hover:border-blue-400 group-hover:text-blue-600 group-focus-visible:outline-none group-focus-visible:ring-2 group-focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:group-hover:text-blue-400">
+          <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+      </div>
+
+      <div id="wizard-pipeline-pane" className="min-w-0 space-y-4 lg:sticky lg:top-14">
         {/* Card 1: Working Timetable Pipeline Context */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -1036,7 +1107,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 ))}
               </select>
               {workingVersion?.created_at_ist && (
-                <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
                   <Clock className="w-2.5 h-2.5 text-blue-500 shrink-0" />
                   {formatIndian12Hour(workingVersion.created_at_ist, false)}
                 </span>
@@ -1080,15 +1151,15 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                     return (
                       <div
                         key={item.name}
-                        className="flex items-center justify-between p-1.5 rounded-lg text-[10px] font-semibold bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/80"
+                        className="flex items-center justify-between p-1.5 rounded-lg text-[11px] font-semibold bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/80"
                       >
                         <div className="flex items-center gap-1.5">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
                           <span className="font-bold">{item.name}</span>
-                          <span className="text-[9px] text-emerald-600 dark:text-emerald-400 opacity-80">({item.slots_count ?? item.slots ?? 0}s)</span>
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400 opacity-80">({item.slots_count ?? item.slots ?? 0}s)</span>
                         </div>
                         {secTs && (
-                          <span className="flex items-center gap-1 text-[9px] font-mono text-emerald-700 dark:text-emerald-300 bg-white/80 dark:bg-slate-900/80 px-1.5 py-0.5 rounded border border-emerald-300/40 dark:border-emerald-700/40">
+                          <span className="flex items-center gap-1 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 bg-white/80 dark:bg-slate-900/80 px-1.5 py-0.5 rounded border border-emerald-300/40 dark:border-emerald-700/40">
                             <Clock className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
                             {formatIndian12Hour(secTs, false)}
                           </span>
@@ -1147,15 +1218,15 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <Lock className="w-3.5 h-3.5 text-blue-600" />
                   <span>Incremental Mode (Lock &amp; Append)</span>
                 </div>
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                <span className="px-1.5 py-0.5 rounded text-[11px] font-extrabold uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                   Zero Clashes
                 </span>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-normal">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-normal">
                 Locks all {scheduledCount} previously scheduled section(s) in V#{workingVersion?.version_id ?? 72} at their exact slots, rooms, and faculty. Generates the new sections around them with ZERO clashes and appends them to this locked version. Each section retains its own recorded creation timestamp.
               </p>
               {generationMode === "incremental" && (
-                <label className="mt-2 pt-2 border-t border-blue-200/60 dark:border-blue-800/60 flex items-center gap-2 text-[10px] font-bold text-blue-800 dark:text-blue-300 cursor-pointer">
+                <label className="mt-2 pt-2 border-t border-blue-200/60 dark:border-blue-800/60 flex items-center gap-2 text-[11px] font-bold text-blue-800 dark:text-blue-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={branchNewVersion}
@@ -1181,11 +1252,11 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <Layers className="w-3.5 h-3.5 text-indigo-600" />
                   <span>Fresh Timetable (New Version)</span>
                 </div>
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                <span className="px-1.5 py-0.5 rounded text-[11px] font-extrabold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
                   Clean Slate
                 </span>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-normal">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-normal">
                 Generates a completely independent new timetable version from scratch with a new version number. Existing versions remain untouched.
               </p>
             </div>
@@ -1198,7 +1269,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
               Solver Launchpad
             </span>
-            <span className="text-[10px] font-bold text-slate-400">
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
               OR-Tools CP-SAT
             </span>
           </div>
@@ -1207,19 +1278,19 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           <div className="grid grid-cols-4 gap-2">
             <div className="bg-blue-50 dark:bg-blue-950/40 rounded-xl p-2 text-center border border-blue-100 dark:border-blue-900/60">
               <div className="text-base font-black text-blue-700 dark:text-blue-300">{scopeSummary.sections}</div>
-              <div className="text-[9px] font-bold text-blue-600/80 dark:text-blue-400">Sections</div>
+              <div className="text-[11px] font-bold text-blue-600/80 dark:text-blue-400">Sections</div>
             </div>
             <div className="bg-purple-50 dark:bg-purple-950/40 rounded-xl p-2 text-center border border-purple-100 dark:border-purple-900/60">
               <div className="text-base font-black text-purple-700 dark:text-purple-300">{scopeSummary.subjects || "~8"}</div>
-              <div className="text-[9px] font-bold text-purple-600/80 dark:text-purple-400">Subjects</div>
+              <div className="text-[11px] font-bold text-purple-600/80 dark:text-purple-400">Subjects</div>
             </div>
             <div className="bg-indigo-50 dark:bg-indigo-950/40 rounded-xl p-2 text-center border border-indigo-100 dark:border-indigo-900/60">
               <div className="text-base font-black text-indigo-700 dark:text-indigo-300">{scopeSummary.faculty || "~" + Math.round(selectedSections.length * 1.5)}</div>
-              <div className="text-[9px] font-bold text-indigo-600/80 dark:text-indigo-400">Faculty</div>
+              <div className="text-[11px] font-bold text-indigo-600/80 dark:text-indigo-400">Faculty</div>
             </div>
             <div className="bg-emerald-50 dark:bg-emerald-950/40 rounded-xl p-2 text-center border border-emerald-100 dark:border-emerald-900/60">
               <div className="text-base font-black text-emerald-700 dark:text-emerald-300">~{scopeSummary.slots}</div>
-              <div className="text-[9px] font-bold text-emerald-600/80 dark:text-emerald-400">Slots</div>
+              <div className="text-[11px] font-bold text-emerald-600/80 dark:text-emerald-400">Slots</div>
             </div>
           </div>
 
@@ -1229,7 +1300,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0 mt-0.5" />
               <div className="flex-1 space-y-1">
                 <div className="font-bold">{recoveryMessage}</div>
-                <div className="text-[10px] text-blue-600 dark:text-blue-400">
+                <div className="text-[11px] text-blue-600 dark:text-blue-400">
                   Please wait — the timetable is being finalized and will load automatically once ready.
                 </div>
               </div>
@@ -1304,58 +1375,10 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               <ShieldCheck className="w-3.5 h-3.5" />
               10/10 Hard Constraints Locked
             </span>
-            <span className="text-slate-400">Zero-Clash Verified</span>
+            <span className="text-slate-500 dark:text-slate-400">Zero-Clash Verified</span>
           </div>
         </div>
 
-        {/* Card 4: Autonomous Engine Specs (Collapsible Accordion) */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4">
-          <button
-            type="button"
-            onClick={() => setShowEngineDetails((v) => !v)}
-            className="w-full flex items-center justify-between text-xs font-black text-slate-800 dark:text-slate-200 cursor-pointer"
-          >
-            <div className="flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-blue-600" />
-              <span>Optimization Engine Specs</span>
-            </div>
-            {showEngineDetails ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
-          </button>
-
-          {showEngineDetails && (
-            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-[11px]">
-              <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60">
-                <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-amber-500" />
-                  <span>OR-Tools CP-SAT + Laya System 1</span>
-                </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Non-autoregressive ModernBERT 421M warm-starts the CP-SAT Lazy Clause Generation graph.
-                </p>
-              </div>
-
-              <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60">
-                <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-indigo-500" />
-                  <span>AICTE Standard & SC-08 Lab Rotation</span>
-                </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  5h daily faculty fatigue limit; 3h labs locked to P3 or P6 with lunch guard (12:40–13:40).
-                </p>
-              </div>
-
-              <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60">
-                <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
-                  <Building2 className="w-3 h-3 text-purple-500" />
-                  <span>Campus Graph & GPU Lab Routing</span>
-                </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Auto-routes DL/CV courses to AFTF-12..14 and anchors student theory sessions in Block-VI.
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );

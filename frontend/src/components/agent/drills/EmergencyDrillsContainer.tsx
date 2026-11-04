@@ -1,6 +1,18 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Building2,
+  UserX,
+  BookOpen,
+  Table,
+  Columns,
+  RotateCcw,
+  ShieldCheck,
+  CheckCircle2,
+  RefreshCw,
+  AlertTriangle,
+} from 'lucide-react';
 import { AdvancedDiagnostics, WorkspaceHeading } from '../StudioUI';
 import { DiffView } from '../DiffView';
 import { RelocatedSlotsTable } from './RelocatedSlotsTable';
@@ -209,25 +221,206 @@ export function EmergencyDrillsContainer({
     } catch(error) {setValidationError(error instanceof Error ? error.message : 'Validation failed.');} finally {setChecking(false);}
   }
 
-  return <div className="studio-stack">
-    <section className="studio-panel studio-stack">
-      <WorkspaceHeading title="Manage disruptions" description="Choose a room, faculty member or policy scenario, then preview its repair." />
-      <div className="studio-toolbar"><div className="studio-segments" aria-label="Incident category">
-        {([{id:'venues',label:'Rooms & equipment'},{id:'faculty',label:'Faculty absence'},{id:'policy',label:'Academic policies'}] as const).map(category => <button type="button" key={category.id} aria-pressed={presetDomain === category.id} onClick={() => setPresetDomain(category.id)}>{category.label}</button>)}
-      </div><span className="studio-toolbar-spacer" /><span className="studio-badge">Simulation · Apply requires approval</span></div>
-      {presetDomain === 'venues' && <VenueIncidentPanel rooms={roomEntities} selectedClassroom={selectedClassroom} setSelectedClassroom={setSelectedClassroom} selectedGpuLab={selectedGpuLab} setSelectedGpuLab={setSelectedGpuLab} onTriggerScenario={handleTrigger} loading={loading} activeScenarioId={activeScenarioId} assignments={originalEntries} />}
-      {presetDomain === 'faculty' && <FacultyIncidentPanel facultyList={facultyEntities} selectedFacultyName={selectedFacultyName} setSelectedFacultyName={setSelectedFacultyName} onTriggerScenario={handleTrigger} loading={loading} activeScenarioId={activeScenarioId} onNavigateToSubstituteTab={onNavigateToSubstituteTab} assignments={originalEntries} />}
-      {presetDomain === 'policy' && <PedagogicalIncidentPanel versionId={versionId} sections={sectionEntities} selectedCohort={selectedCohort} setSelectedCohort={setSelectedCohort} onTriggerScenario={handleTrigger} loading={loading} activeScenarioId={activeScenarioId} />}
-    </section>
-    {loading && <div className="studio-panel" role="status">Preparing the repair preview. Your live timetable has not been changed.</div>}
-    {hasActiveResults && !loading && <section className="studio-panel studio-stack">
-      <WorkspaceHeading title="Repair preview" description="Review affected classes and compare the proposed assignments before applying." />
-      <div className="studio-segments" aria-label="Repair display"><button aria-pressed={repairView === 'table'} onClick={()=>setRepairView('table')}>Relocation table</button><button aria-pressed={repairView === 'comparison'} onClick={()=>setRepairView('comparison')}>Before / after comparison</button></div>
-      {repairView === 'table' ? <RelocatedSlotsTable originalEntries={originalEntries} repairedEntries={repairedEntries} /> : <DiffView originalEntries={originalEntries} repairedEntries={repairedEntries} stabilityScore={repairMetrics?.stability_score} movedCount={repairMetrics?.moved_count} displacedSections={repairMetrics?.displaced_sections} />}
-      {validationError && <div className="studio-error" role="alert">{validationError}</div>}
-      <div className="studio-toolbar"><button className="studio-button" disabled={checking} onClick={onRollback}>Discard repair</button><span className="studio-toolbar-spacer" /><button className="studio-button" disabled={checking} onClick={checkRepair}>{checking ? 'Validating…' : 'Validate repair'}</button><button className="studio-button studio-button-primary" disabled={checking || !repairValidated} onClick={() => {if (window.confirm('Apply this validated repair to the live timetable?')) onApproveRepair?.();}}>Approve & apply</button></div>
-      {validation && <AdvancedDiagnostics title="Repair validation details"><div className="studio-stack">{validation.votes.map(vote=><article key={vote.agent}><strong>{vote.label || vote.agent} · {vote.vote}</strong><p>{vote.rationale}</p></article>)}</div></AdvancedDiagnostics>}
-    </section>}
-    <AdvancedDiagnostics title="Solver trace & diagnostics"><DrillTelemetryFeed events={events} session={session} /></AdvancedDiagnostics>
-  </div>;
+  return (
+    <div className="space-y-6 font-sans">
+      <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
+        <WorkspaceHeading
+          title="Manage disruptions"
+          description="Choose a room, faculty member or policy scenario, then preview its repair."
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3 p-1.5 bg-muted/40 rounded-2xl border border-border">
+          <div className="flex items-center gap-1 p-1 bg-card rounded-xl border border-border shadow-2xs">
+            {([
+              { id: 'venues', label: 'Rooms & equipment', Icon: Building2 },
+              { id: 'faculty', label: 'Faculty absence', Icon: UserX },
+              { id: 'policy', label: 'Academic policies', Icon: BookOpen },
+            ] as const).map(({ id, label, Icon }) => (
+              <button
+                type="button"
+                key={id}
+                aria-pressed={presetDomain === id}
+                onClick={() => setPresetDomain(id)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  presetDomain === id
+                    ? 'bg-primary text-primary-foreground shadow-xs font-extrabold'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <span className="text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+            Simulation · Live Timetable Protected
+          </span>
+        </div>
+
+        {presetDomain === 'venues' && (
+          <VenueIncidentPanel
+            rooms={roomEntities}
+            selectedClassroom={selectedClassroom}
+            setSelectedClassroom={setSelectedClassroom}
+            selectedGpuLab={selectedGpuLab}
+            setSelectedGpuLab={setSelectedGpuLab}
+            onTriggerScenario={handleTrigger}
+            loading={loading}
+            activeScenarioId={activeScenarioId}
+            assignments={originalEntries}
+          />
+        )}
+        {presetDomain === 'faculty' && (
+          <FacultyIncidentPanel
+            facultyList={facultyEntities}
+            selectedFacultyName={selectedFacultyName}
+            setSelectedFacultyName={setSelectedFacultyName}
+            onTriggerScenario={handleTrigger}
+            loading={loading}
+            activeScenarioId={activeScenarioId}
+            onNavigateToSubstituteTab={onNavigateToSubstituteTab}
+            assignments={originalEntries}
+          />
+        )}
+        {presetDomain === 'policy' && (
+          <PedagogicalIncidentPanel
+            versionId={versionId}
+            sections={sectionEntities}
+            selectedCohort={selectedCohort}
+            setSelectedCohort={setSelectedCohort}
+            onTriggerScenario={handleTrigger}
+            loading={loading}
+            activeScenarioId={activeScenarioId}
+          />
+        )}
+      </section>
+
+      {loading && (
+        <div
+          className="p-8 rounded-2xl bg-card border border-border shadow-sm flex flex-col items-center justify-center gap-3 text-center"
+          role="status"
+        >
+          <RefreshCw className="w-6 h-6 animate-spin text-primary" />
+          <div className="space-y-1">
+            <h4 className="text-sm font-bold text-foreground">Preparing Repair Simulation</h4>
+            <p className="text-xs text-muted-foreground">
+              Evaluating CP-SAT local repair alternatives. Your live timetable has not been modified.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {hasActiveResults && !loading && (
+        <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5 animate-in fade-in duration-200">
+          <WorkspaceHeading
+            title="Repair preview"
+            description="Review affected classes and compare the proposed assignments before applying."
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border">
+            <div className="flex items-center gap-1 p-1 bg-muted rounded-xl border border-border">
+              <button
+                type="button"
+                aria-pressed={repairView === 'table'}
+                onClick={() => setRepairView('table')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  repairView === 'table'
+                    ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Table className="w-3.5 h-3.5 text-primary" />
+                <span>Relocation table</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={repairView === 'comparison'}
+                onClick={() => setRepairView('comparison')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  repairView === 'comparison'
+                    ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Columns className="w-3.5 h-3.5 text-primary" />
+                <span>Before / after comparison</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={checking}
+                onClick={onRollback}
+                className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-muted-foreground" />
+                <span>Discard repair</span>
+              </button>
+              <button
+                type="button"
+                disabled={checking}
+                onClick={checkRepair}
+                className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-primary" />
+                <span>{checking ? 'Validating…' : 'Validate repair'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={checking || !repairValidated}
+                onClick={() => {
+                  if (window.confirm('Apply this validated repair to the live timetable?')) onApproveRepair?.();
+                }}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-extrabold shadow-md shadow-emerald-600/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Approve & apply</span>
+              </button>
+            </div>
+          </div>
+
+          {repairView === 'table' ? (
+            <RelocatedSlotsTable originalEntries={originalEntries} repairedEntries={repairedEntries} />
+          ) : (
+            <DiffView
+              originalEntries={originalEntries}
+              repairedEntries={repairedEntries}
+              stabilityScore={repairMetrics?.stability_score}
+              movedCount={repairMetrics?.moved_count}
+              displacedSections={repairMetrics?.displaced_sections}
+            />
+          )}
+
+          {validationError && (
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs font-semibold text-red-700 dark:text-red-300 flex items-center gap-2" role="alert">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{validationError}</span>
+            </div>
+          )}
+
+          {validation && (
+            <AdvancedDiagnostics title="Repair validation details">
+              <div className="space-y-2">
+                {validation.votes.map((vote) => (
+                  <article key={vote.agent} className="p-3 rounded-xl border border-border bg-muted/30">
+                    <strong className="text-xs font-bold text-foreground block">
+                      {vote.label || vote.agent} · {vote.vote}
+                    </strong>
+                    <p className="text-xs text-muted-foreground mt-0.5">{vote.rationale}</p>
+                  </article>
+                ))}
+              </div>
+            </AdvancedDiagnostics>
+          )}
+        </section>
+      )}
+
+      <AdvancedDiagnostics title="Solver trace & diagnostics">
+        <DrillTelemetryFeed events={events} session={session} />
+      </AdvancedDiagnostics>
+    </div>
+  );
 }

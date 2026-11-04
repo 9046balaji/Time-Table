@@ -125,7 +125,7 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
             <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               {card.badge}
             </span>
-            <span className="text-[9.5px] text-slate-400 font-medium">Live</span>
+            <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-medium">Live</span>
           </div>
         </div>
       ))}

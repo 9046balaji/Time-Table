@@ -3,6 +3,9 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { AppShell } from '@/components/layout/AppShell';
 
+const inter = { variable: 'font-sans' };
+const jetbrainsMono = { variable: 'font-mono' };
+
 export const metadata: Metadata = {
   title: {
     default: 'VFSTR ACSE Timetable Scheduler',
@@ -46,7 +49,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

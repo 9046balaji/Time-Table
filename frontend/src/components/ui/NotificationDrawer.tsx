@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { getApiBaseUrl } from '@/lib/api';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 export interface NotificationItem {
   id: string;
@@ -106,12 +107,25 @@ export function NotificationDrawer({
     }
   };
 
+  const drawerRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-950/40 backdrop-blur-xs transition-opacity print:hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 overflow-hidden bg-slate-950/40 backdrop-blur-xs transition-opacity print:hidden"
+    >
       <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-md bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+        <div
+          ref={drawerRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="notification-drawer-title"
+          onClick={(e) => e.stopPropagation()}
+          tabIndex={-1}
+          className="w-screen max-w-md bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col animate-in slide-in-from-right duration-200 focus:outline-none"
+        >
           {/* Header */}
           <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -119,7 +133,10 @@ export function NotificationDrawer({
                 <Bell className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                <h3
+                  id="notification-drawer-title"
+                  className="text-sm font-extrabold text-slate-900 dark:text-slate-100"
+                >
                   System Activity &amp; Alerts
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -132,7 +149,7 @@ export function NotificationDrawer({
               <button
                 onClick={fetchEvents}
                 disabled={loading}
-                className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
                 title="Refresh notifications"
               >
                 <Loader2 className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -149,7 +166,8 @@ export function NotificationDrawer({
               )}
               <button
                 onClick={onClose}
-                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                aria-label="Close notifications"
+                className="p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -176,7 +194,7 @@ export function NotificationDrawer({
           {/* Notifications List */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {loading && notifications.length === 0 ? (
-              <div className="py-16 flex flex-col items-center gap-3 text-slate-400 dark:text-slate-500">
+              <div className="py-16 flex flex-col items-center gap-3 text-slate-600 dark:text-slate-400">
                 <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
                 <span className="text-xs">Loading live events…</span>
               </div>
@@ -185,7 +203,7 @@ export function NotificationDrawer({
                 {error}
               </div>
             ) : filtered.length === 0 ? (
-              <div className="py-16 text-center text-xs text-slate-400 dark:text-slate-500">
+              <div className="py-16 text-center text-xs text-slate-600 dark:text-slate-400">
                 {notifications.length === 0
                   ? 'No system events recorded yet. Run the solver to see activity here.'
                   : 'No notifications in this category.'}
@@ -216,7 +234,7 @@ export function NotificationDrawer({
                         >
                           {item.title}
                         </h4>
-                        <span className="text-[10px] text-slate-400 shrink-0 font-medium">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0 font-medium">
                           {item.timestamp}
                         </span>
                       </div>
@@ -248,7 +266,7 @@ export function NotificationDrawer({
 
           {/* Footer */}
           <div className="p-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 text-center">
-            <span className="text-[11px] text-slate-400 font-medium">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
               Live events synced from solver runs, IoT sensors &amp; dispatch logs
             </span>
           </div>

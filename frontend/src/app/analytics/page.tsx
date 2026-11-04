@@ -179,7 +179,7 @@ export default function AnalyticsPage() {
   };
 
   return (
-    <div className="container mx-auto px-4 py-6 max-w-7xl">
+    <div className="mx-auto w-full min-w-0 max-w-none px-0 py-2">
       {/* Top Header & Navigation */}
       <AnalyticsHeader
         activeTab={activeTab}
@@ -227,32 +227,32 @@ export default function AnalyticsPage() {
           {overviewData?.key_ratios && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
               <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Student-Faculty Ratio</span>
+                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Student-Faculty Ratio</span>
                 <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.student_faculty_ratio}
                 </div>
-                <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">AICTE Benchmark: ≤15:1</div>
+                <div className="text-[11px] text-emerald-600 font-semibold mt-0.5">AICTE Benchmark: &le; 15:1</div>
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Avg Seat Fit Efficiency</span>
+                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Avg Seat Fit Efficiency</span>
                 <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.avg_seat_utilization}
                 </div>
-                <div className="text-[10px] text-blue-600 font-semibold mt-0.5">Corridor: 80% - 120%</div>
+                <div className="text-[11px] text-blue-600 font-semibold mt-0.5">Corridor: 80% - 120%</div>
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Weekly Total Periods</span>
+                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Weekly Total Periods</span>
                 <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.weekly_total_periods}
                 </div>
-                <div className="text-[10px] text-indigo-600 font-semibold mt-0.5">Across 44 Sections</div>
+                <div className="text-[11px] text-indigo-600 font-semibold mt-0.5">Across 44 Sections</div>
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
+                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
                 <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.sl_el_protected_hours} hrs
                 </div>
-                <div className="text-[10px] text-amber-600 font-semibold mt-0.5">100% Locked P1-P2</div>
+                <div className="text-[11px] text-amber-600 font-semibold mt-0.5">100% Locked P1-P2</div>
               </div>
             </div>
           )}
@@ -269,16 +269,16 @@ export default function AnalyticsPage() {
                   <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
                     <Building2 className="w-4 h-4" />
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100/70 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100/70 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300">
                     {overviewData?.total_rooms !== undefined ? `${overviewData.total_rooms} Venues` : '... Venues'}
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Space &amp; Venues</h4>
-                <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                   {overviewData?.total_rooms ?? 0} physical venues across campus blocks. Zero double-bookings.
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold text-blue-600 dark:text-blue-400 group-hover:translate-x-0.5 transition-transform">
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-blue-600 dark:text-blue-400 group-hover:translate-x-0.5 transition-transform">
                 <span>View Space Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
@@ -294,16 +294,16 @@ export default function AnalyticsPage() {
                   <div className="p-2 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400">
                     <Users className="w-4 h-4" />
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100/70 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-100/70 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300">
                     {overviewData?.total_faculty !== undefined ? `${overviewData.total_faculty} Faculty` : '... Faculty'}
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Faculty Workload</h4>
-                <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                   100% within AICTE caps. Deans &amp; HoDs 0% morning teaching (HC-11 satisfied).
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold text-purple-600 dark:text-purple-400 group-hover:translate-x-0.5 transition-transform">
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-purple-600 dark:text-purple-400 group-hover:translate-x-0.5 transition-transform">
                 <span>View Faculty Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
@@ -319,16 +319,16 @@ export default function AnalyticsPage() {
                   <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
                     <BookOpen className="w-4 h-4" />
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100/70 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100/70 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">
                     {overviewData?.total_sections !== undefined ? `${overviewData.total_sections} Sections` : '... Sections'}
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Curriculum &amp; Locks</h4>
-                <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                   Weekly quotas met (Yr 2: 36h, Yr 3: 45h, Yr 4: 39h). Minors &amp; SL/EL locked.
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold text-emerald-600 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform">
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-emerald-600 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform">
                 <span>View Curriculum Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
@@ -344,16 +344,16 @@ export default function AnalyticsPage() {
                   <div className="p-2 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400">
                     <HeartHandshake className="w-4 h-4" />
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100/70 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-100/70 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
                     {overviewData?.total_students !== undefined ? `${overviewData.total_students.toLocaleString()} Students` : '... Students'}
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Student Welfare</h4>
-                <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                   Swiss-cheese idle gaps minimized. Campus block transit decoupled by lunch.
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold text-teal-600 dark:text-teal-400 group-hover:translate-x-0.5 transition-transform">
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-teal-600 dark:text-teal-400 group-hover:translate-x-0.5 transition-transform">
                 <span>View Welfare Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
@@ -369,16 +369,16 @@ export default function AnalyticsPage() {
                   <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
                     <Cpu className="w-4 h-4" />
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100/70 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100/70 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300">
                     {overviewData?.total_clashes === 0 ? '0 Clashes · Optimal' : `${overviewData?.total_clashes ?? 0} Clashes`}
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Solver Telemetry</h4>
-                <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                   0 Hard Violations (HC-01..15). Asynchronous solving with Laya System 1 arbiter.
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold text-indigo-600 dark:text-indigo-400 group-hover:translate-x-0.5 transition-transform">
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-indigo-600 dark:text-indigo-400 group-hover:translate-x-0.5 transition-transform">
                 <span>View Solver Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
@@ -402,7 +402,7 @@ export default function AnalyticsPage() {
                   All 15 Hard Constraints are strictly validated by the neuro-symbolic ConflictChecker gate before persistent database commit.
                 </p>
 
-                <div className="space-y-1.5 text-[10.5px]">
+                <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                     <span className="font-bold text-slate-700 dark:text-slate-300">HC-01 Venue Exclusivity</span>
                     <span className={`font-extrabold ${(overviewData?.room_clashes ?? 0) > 0 ? "text-red-600" : "text-emerald-600"}`}>
@@ -500,7 +500,7 @@ export default function AnalyticsPage() {
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{item.pattern}</span>
                     <div className="flex items-baseline gap-2 mt-2">
                       <span className="text-2xl font-black text-blue-600 dark:text-blue-400">{item.percentage}%</span>
-                      <span className="text-[10px] text-slate-500">Target: {item.target}%</span>
+                      <span className="text-[11px] text-slate-500">Target: {item.target}%</span>
                     </div>
                     <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full mt-2.5 overflow-hidden">
                       <div
@@ -583,7 +583,7 @@ export default function AnalyticsPage() {
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
               Every candidate schedule generated by the automated engine is subjected to the mathematical ConflictChecker validator. All 15 Hard Constraints (HC-01 to HC-15) are strictly zero-tolerance invariants. Asynchronous solving runs via Celery workers with real-time WebSocket progress telemetry, and targeted repair arbitration is triaged in sub-35ms by the local Laya ModernBERT System 1 model.
             </p>
-            <div className="flex flex-wrap gap-2 text-[10px] font-mono">
+            <div className="flex flex-wrap gap-2 text-[11px] font-mono">
               <span className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
                 HC-01 Room Exclusivity: 0 Clashes
               </span>

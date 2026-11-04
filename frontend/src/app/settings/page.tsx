@@ -42,10 +42,14 @@ import {
   Plus,
   ChevronRight,
   ArrowLeft,
+  ArrowRight,
   History,
   ShieldCheck,
-  CheckCheck
+  CheckCheck,
+  Search,
+  ArrowDownUp,
 } from 'lucide-react';
+import Link from 'next/link';
 import { timetableApi } from '@/lib/api';
 import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
@@ -53,8 +57,21 @@ import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
 import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { getSavedState, saveState } from '@/lib/persistence';
+import { toast } from '@/hooks/useToast';
+import type { TimetableVersionInfo } from '@/lib/types';
 
 type SettingsTab = 'profile' | 'versions' | 'webhooks' | 'telemetry';
+type ArchivedVersionRecord = {
+  backup_id: number;
+  original_version_id: number;
+  version_label: string;
+  source?: string;
+  notes?: string;
+  slots_count?: number;
+  deleted_at?: string | null;
+  deleted_at_ist?: string;
+  deleted_by?: string;
+};
 
 export default function SettingsPage() {
   const [activeTab, setActiveTabState] = useState<SettingsTab>('profile');
@@ -68,15 +85,106 @@ export default function SettingsPage() {
     setActiveTabState(tab);
     saveState('vfstr_settings_tab', tab, 'tab');
   };
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Telemetry Store
+  const {
+    snapshot: liveTelemetry,
+    rollingHistory,
+    connect: connectTelemetry,
+    disconnect: disconnectTelemetry,
+    fetchFallbackSnapshot,
+    connectionStatus,
+    latencyRttMs,
+  } = useTelemetryStore();
+
+  useEffect(() => {
+    if (activeTab === 'telemetry') {
+      connectTelemetry();
+      return () => {
+        disconnectTelemetry();
+      };
+    }
+  }, [activeTab, connectTelemetry, disconnectTelemetry]);
+
+  const [telemetry, setTelemetry] = useState<any>(null);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+
+  const fetchTelemetry = async () => {
+    setLoadingTelemetry(true);
+    try {
+      const [res] = await Promise.all([
+        timetableApi.getTelemetryMetrics(),
+        fetchFallbackSnapshot(),
+      ]);
+      setTelemetry(res.data);
+    } catch {
+      setTelemetry(null);
+    } finally {
+      setLoadingTelemetry(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchTelemetry();
+  }, []);
 
   // Timetable Versions Deletion & Archival State
   const [versionsSubTab, setVersionsSubTab] = useState<'active' | 'archived'>('active');
-  const [versionsList, setVersionsList] = useState<any[]>([]);
-  const [archivedList, setArchivedList] = useState<any[]>([]);
+  const [versionsList, setVersionsList] = useState<(TimetableVersionInfo & { source?: string })[]>([]);
+  const [archivedList, setArchivedList] = useState<ArchivedVersionRecord[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [loadingArchived, setLoadingArchived] = useState(false);
+  const [versionSearch, setVersionSearch] = useState('');
+  const [versionFilter, setVersionFilter] = useState<'all' | 'protected' | 'deletable'>('all');
+  const [versionSort, setVersionSort] = useState<'newest' | 'oldest' | 'most-slots' | 'fewest-slots'>('newest');
+  const [archivedSearch, setArchivedSearch] = useState('');
+  const [archivedSort, setArchivedSort] = useState<'newest' | 'oldest' | 'most-slots' | 'fewest-slots'>('newest');
+
+  const visibleVersions = versionsList
+    .filter((version) => {
+      const isProtected = Boolean(version.is_active || version.is_current);
+      const matchesFilter = versionFilter === 'all'
+        || (versionFilter === 'protected' && isProtected)
+        || (versionFilter === 'deletable' && !isProtected);
+      const searchText = [version.version_label, version.notes, version.id, version.effective_date]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return matchesFilter && searchText.includes(versionSearch.trim().toLowerCase());
+    })
+    .sort((a, b) => {
+      if (versionSort === 'most-slots') return (b.slots_count ?? 0) - (a.slots_count ?? 0);
+      if (versionSort === 'fewest-slots') return (a.slots_count ?? 0) - (b.slots_count ?? 0);
+      const aCreated = Date.parse(a.created_at ?? '');
+      const bCreated = Date.parse(b.created_at ?? '');
+      const dateOrder = Number.isNaN(aCreated) || Number.isNaN(bCreated) ? b.id - a.id : bCreated - aCreated;
+      return versionSort === 'newest' ? dateOrder : -dateOrder;
+    });
+  const deletableVisibleVersions = visibleVersions.filter((version) => !version.is_active && !version.is_current);
+  const visibleArchivedList = archivedList
+    .filter((backup) => {
+      const searchText = [
+        backup.version_label,
+        backup.backup_id,
+        backup.original_version_id,
+        backup.source,
+        backup.notes,
+        backup.deleted_by,
+        backup.deleted_at_ist,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return searchText.includes(archivedSearch.trim().toLowerCase());
+    })
+    .sort((a, b) => {
+      if (archivedSort === 'most-slots') return (b.slots_count ?? 0) - (a.slots_count ?? 0);
+      if (archivedSort === 'fewest-slots') return (a.slots_count ?? 0) - (b.slots_count ?? 0);
+      const aDeleted = Date.parse(a.deleted_at ?? '');
+      const bDeleted = Date.parse(b.deleted_at ?? '');
+      const dateOrder = Number.isNaN(aDeleted) || Number.isNaN(bDeleted)
+        ? b.backup_id - a.backup_id
+        : bDeleted - aDeleted;
+      return archivedSort === 'newest' ? dateOrder : -dateOrder;
+    });
 
   // Batch Selection State
   const [selectedVersionIds, setSelectedVersionIds] = useState<number[]>([]);
@@ -152,12 +260,12 @@ export default function SettingsPage() {
       if (deleteActionType === 'archive') {
         const ids = versionsToProcess.map((v) => v.id);
         await timetableApi.batchDeleteVersions(ids, 'Coordinator');
-        showToast(`✅ Successfully moved ${ids.length} version(s) to secure backup storage!`);
+        toast.success('Archived Versions', `Successfully moved ${ids.length} version(s) to secure backup storage!`);
         setSelectedVersionIds([]);
       } else {
         const backupIds = versionsToProcess.map((b) => b.backup_id);
         await timetableApi.batchPermanentlyDeleteArchived(backupIds);
-        showToast(`🗑️ Permanently purged ${backupIds.length} backup record(s) from database!`);
+        toast.success('Versions Purged', `Permanently purged ${backupIds.length} backup record(s) from database!`);
         setSelectedArchivedIds([]);
       }
       setIsDeleteModalOpen(false);
@@ -166,7 +274,7 @@ export default function SettingsPage() {
       fetchVersions();
       fetchArchivedVersions();
     } catch (err: any) {
-      showToast(`❌ Failed to ${deleteActionType === 'archive' ? 'archive' : 'permanently purge'}: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+      toast.error('Operation Failed', `Failed to ${deleteActionType === 'archive' ? 'archive' : 'permanently purge'}: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
     } finally {
       setDeletingVersions(false);
     }
@@ -176,11 +284,11 @@ export default function SettingsPage() {
     setRestoringId(backupId);
     try {
       await timetableApi.restoreVersion(backupId);
-      showToast(`✅ Version '${versionLabel}' successfully restored from backup!`);
+      toast.success('Version Restored', `Version '${versionLabel}' successfully restored from backup!`);
       fetchVersions();
       fetchArchivedVersions();
     } catch (err: any) {
-      showToast(`❌ Failed to restore version: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+      toast.error('Restore Failed', `Failed to restore version: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
     } finally {
       setRestoringId(null);
     }
@@ -190,12 +298,12 @@ export default function SettingsPage() {
     if (selectedArchivedIds.length === 0) return;
     try {
       await timetableApi.batchRestoreVersions(selectedArchivedIds);
-      showToast(`✅ Successfully restored ${selectedArchivedIds.length} version(s) from backup storage!`);
+      toast.success('Batch Restore Complete', `Successfully restored ${selectedArchivedIds.length} version(s) from backup storage!`);
       setSelectedArchivedIds([]);
       fetchVersions();
       fetchArchivedVersions();
     } catch (err: any) {
-      showToast(`❌ Failed to batch restore: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+      toast.error('Batch Restore Failed', `Failed to batch restore: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
     }
   };
 
@@ -209,10 +317,10 @@ export default function SettingsPage() {
         `DUMMY-TEST-V${ts}-C`
       ];
       await timetableApi.createDummyVersions(names);
-      showToast(`✨ Created 3 dummy test versions for batch testing!`);
+      toast.success('Test Versions Created', `Created 3 dummy test versions for batch testing!`);
       fetchVersions();
     } catch (err: any) {
-      showToast(`❌ Failed to create dummy versions: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+      toast.error('Creation Failed', `Failed to create dummy versions: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
     } finally {
       setCreatingDummies(false);
     }
@@ -295,10 +403,10 @@ export default function SettingsPage() {
     setGatewayMode(mode);
     try {
       await timetableApi.setWhatsAppMode(mode);
-      setToastMessage(`Switched WhatsApp Gateway to ${mode.toUpperCase()} mode.`);
+      toast.success('Gateway Mode Updated', `Switched WhatsApp Gateway to ${mode.toUpperCase()} mode.`);
       fetchGatewayStatus();
     } catch (err: any) {
-      setToastMessage(`Failed to switch gateway mode: ${err.message}`);
+      toast.error('Gateway Error', `Failed to switch gateway mode: ${err.message || 'Unknown error'}`);
     }
   };
 
@@ -306,11 +414,11 @@ export default function SettingsPage() {
     setRestartingSession(true);
     try {
       await timetableApi.restartWhatsAppSession();
-      setToastMessage('WhatsApp session restart requested. Generating new QR...');
+      toast.info('Session Restart Requested', 'WhatsApp session restart requested. Generating new QR...');
       setQrKey(Date.now());
       setTimeout(fetchGatewayStatus, 2500);
     } catch (err: any) {
-      setToastMessage(`Error restarting session: ${err.message}`);
+      toast.error('Session Restart Failed', `Error restarting session: ${err.message || 'Unknown error'}`);
     } finally {
       setRestartingSession(false);
     }
@@ -318,15 +426,15 @@ export default function SettingsPage() {
 
   const handleSendTestMessage = async () => {
     if (!testPhone.trim() || testPhone.trim() === '+91') {
-      setToastMessage('Please enter a 10-digit mobile number (+91...) for the test message.');
+      toast.warning('Input Required', 'Please enter a 10-digit mobile number (+91...) for the test message.');
       return;
     }
     setSendingTest(true);
     try {
       await timetableApi.sendTestWhatsApp(testPhone.trim());
-      setToastMessage(`Test WhatsApp message dispatched to ${testPhone.trim()}!`);
+      toast.success('Test Dispatched', `Test WhatsApp message dispatched to ${testPhone.trim()}!`);
     } catch (err: any) {
-      setToastMessage(`Failed to dispatch test message: ${err.message}`);
+      toast.error('Dispatch Failed', `Failed to dispatch test message: ${err.message || 'Unknown error'}`);
     } finally {
       setSendingTest(false);
     }
@@ -335,15 +443,15 @@ export default function SettingsPage() {
   const handleSendTestFile = async (fileType: 'pdf' | 'xlsx' | 'image') => {
     const target = (testPhone.trim() && testPhone.trim() !== '+91') ? testPhone.trim() : pdfTestOverride.trim();
     if (!target) {
-      setToastMessage('Please enter a target mobile number.');
+      toast.warning('Input Required', 'Please enter a target mobile number.');
       return;
     }
     setSendingTestFile(fileType);
     try {
       await timetableApi.sendWhatsAppTestFile(target, fileType);
-      setToastMessage(`Dispatched test ${fileType.toUpperCase()} file to ${target} via WhatsApp!`);
+      toast.success('File Dispatched', `Dispatched test ${fileType.toUpperCase()} file to ${target} via WhatsApp!`);
     } catch (err: any) {
-      setToastMessage(`Failed to send test ${fileType}: ${err?.message || 'Unknown error'}`);
+      toast.error('Send Failed', `Failed to send test ${fileType}: ${err?.message || 'Unknown error'}`);
     } finally {
       setSendingTestFile(null);
     }
@@ -351,7 +459,7 @@ export default function SettingsPage() {
 
   const handleDispatchPdf = async () => {
     if (pdfTestOnly && !pdfTestOverride.trim()) {
-      setToastMessage('Please enter your mobile number for test dispatch.');
+      toast.warning('Input Required', 'Please enter your mobile number for test dispatch.');
       return;
     }
     setDispatchingPdf(true);
@@ -366,22 +474,18 @@ export default function SettingsPage() {
       });
       const data = res.data || res;
       setPdfDispatchResult(data);
-      setToastMessage(
+      toast.success(
+        'Schedule Dispatched',
         data.mode === 'NEW_TIMETABLE_BROADCAST'
           ? `Dispatched schedule files to ${data.dispatched_count} faculty via WhatsApp!`
           : `Dispatched schedule files to ${data.dispatched_count} modified faculty via WhatsApp!`
       );
     } catch (err: any) {
-      setToastMessage(`Dispatch failed: ${err.message || 'Unknown error'}`);
+      toast.error('Dispatch Failed', `Dispatch failed: ${err.message || 'Unknown error'}`);
     } finally {
       setDispatchingPdf(false);
     }
   };
-
-  // Venue Maintenance Thresholds
-  const [maintenance, setMaintenance] = useState({
-    gpu_lab_maintenance_window: 'WED_P7_P8',
-  });
 
   // Fetch initial settings from backend API
   useEffect(() => {
@@ -393,52 +497,6 @@ export default function SettingsPage() {
       .catch(() => {});
   }, []);
 
-  // Telemetry Store
-  const {
-    snapshot: liveTelemetry,
-    rollingHistory,
-    connect: connectTelemetry,
-    disconnect: disconnectTelemetry,
-    fetchFallbackSnapshot,
-    connectionStatus,
-    latencyRttMs,
-  } = useTelemetryStore();
-
-  useEffect(() => {
-    if (activeTab === 'telemetry') {
-      connectTelemetry();
-      return () => {
-        disconnectTelemetry();
-      };
-    }
-  }, [activeTab, connectTelemetry, disconnectTelemetry]);
-
-  const [telemetry, setTelemetry] = useState<any>(null);
-  const [loadingTelemetry, setLoadingTelemetry] = useState(false);
-
-  const fetchTelemetry = async () => {
-    setLoadingTelemetry(true);
-    try {
-      const [res] = await Promise.all([
-        timetableApi.getTelemetryMetrics(),
-        fetchFallbackSnapshot(),
-      ]);
-      setTelemetry(res.data);
-    } catch {
-      setTelemetry(null);
-    } finally {
-      setLoadingTelemetry(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchTelemetry();
-  }, []);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
-  };
 
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -448,40 +506,28 @@ export default function SettingsPage() {
         profile,
         webhooks,
         whatsapp,
-        maintenance,
       });
-      showToast('✅ All System Settings updated successfully!');
+      toast.success('Settings Saved', 'All System Settings updated successfully!');
     } catch {
-      showToast('✅ Settings applied locally to active session!');
+      toast.info('Settings Applied', 'Settings applied locally to active session!');
     } finally {
       setSaving(false);
     }
   };
 
-
   return (
     <div className="space-y-4 w-full max-w-full pb-8">
-      {/* Toast Notification Banner */}
-      {toastMessage && (
-        <div className="fixed top-4 right-4 z-50 flex items-center gap-2 px-3.5 py-2.5 bg-emerald-900 text-white rounded-xl shadow-xl border border-emerald-700 text-xs font-bold transition-all">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
 
       {/* Unified Settings Header & Navigation Bar */}
-      <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+      <div className="bg-white dark:bg-slate-900 p-3 sm:p-3.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
           <div>
             <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-full text-[11px] font-bold border border-blue-100 dark:border-blue-800">
               <Shield className="w-3 h-3" /> System Settings &amp; Resource Registry
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-1">
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
               System Settings &amp; Operations Control
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Configure Coordinator Profile, Soft Constraint Weights, Outbound Webhooks, WhatsApp Dispatch, and Exam Rules
-            </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -489,35 +535,39 @@ export default function SettingsPage() {
               <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono">
                 <span className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'}`} />
                 <span className="font-bold text-slate-700 dark:text-slate-200">
-                  {connectionStatus === 'connected' ? 'LIVE (1s)' : 'POLLING (2s)'}
+                  {connectionStatus.toUpperCase()}
                 </span>
                 <span className="text-slate-400 text-[10px]">RTT: {latencyRttMs}ms</span>
               </div>
             )}
-            <button
-              onClick={fetchTelemetry}
-              disabled={loadingTelemetry}
-              className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-xl font-bold text-xs cursor-pointer transition-all shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-blue-500 ${loadingTelemetry ? 'animate-spin' : ''}`} />
-              <span>Refresh Telemetry</span>
-            </button>
-            <button
-              onClick={handleSaveAll}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs shadow-xs cursor-pointer transition-all shrink-0"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{saving ? 'Saving...' : 'Save All Settings'}</span>
-            </button>
+            {activeTab === 'telemetry' && (
+              <button
+                onClick={fetchTelemetry}
+                disabled={loadingTelemetry}
+                className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-xl font-bold text-xs cursor-pointer transition-all shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-blue-500 ${loadingTelemetry ? 'animate-spin' : ''}`} />
+                <span>Refresh Telemetry</span>
+              </button>
+            )}
+            {activeTab !== 'webhooks' && (
+              <button
+                onClick={handleSaveAll}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs shadow-xs cursor-pointer transition-all shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'Saving...' : 'Save All Settings'}</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Integrated Settings Tab Pill Selector */}
-        <div className="flex items-center gap-1.5 pt-2.5 overflow-x-auto scrollbar-none flex-wrap">
+        <div className="flex items-center gap-1.5 pt-2 overflow-x-auto scrollbar-none flex-wrap">
           <button
             onClick={() => setActiveTab('profile')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
               activeTab === 'profile' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -526,7 +576,7 @@ export default function SettingsPage() {
 
           <button
             onClick={() => setActiveTab('versions')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
               activeTab === 'versions' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -535,7 +585,7 @@ export default function SettingsPage() {
 
           <button
             onClick={() => setActiveTab('webhooks')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
               activeTab === 'webhooks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -544,7 +594,7 @@ export default function SettingsPage() {
 
           <button
             onClick={() => setActiveTab('telemetry')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
               activeTab === 'telemetry' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -639,11 +689,11 @@ export default function SettingsPage() {
 
       {/* TAB 2: TIMETABLE VERSIONS & ARCHIVE MANAGEMENT */}
       {activeTab === 'versions' && (
-        <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
+        <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-3">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/60 rounded-2xl text-indigo-600 dark:text-indigo-400">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 rounded-xl text-indigo-600 dark:text-indigo-400">
                 <Layers className="w-5 h-5" />
               </div>
               <div>
@@ -680,11 +730,11 @@ export default function SettingsPage() {
           </div>
 
           {/* Sub-Tab Navigation: Active Versions vs Backup & Recycle Bin */}
-          <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+          <div className="flex items-center gap-1.5 border-b border-slate-100 dark:border-slate-800 pb-1.5">
             <button
               type="button"
               onClick={() => setVersionsSubTab('active')}
-              className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer ${
+              className={`px-3 py-1 rounded-xl font-extrabold text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
                 versionsSubTab === 'active'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -692,7 +742,7 @@ export default function SettingsPage() {
             >
               <Layers className="w-3.5 h-3.5" />
               <span>Active Versions</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+              <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${
                 versionsSubTab === 'active' ? 'bg-indigo-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
               }`}>
                 {versionsList.length}
@@ -702,7 +752,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => setVersionsSubTab('archived')}
-              className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer ${
+              className={`px-3 py-1 rounded-xl font-extrabold text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
                 versionsSubTab === 'archived'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -710,7 +760,7 @@ export default function SettingsPage() {
             >
               <Archive className="w-3.5 h-3.5" />
               <span>Backup Storage &amp; Recycle Bin</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+              <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${
                 versionsSubTab === 'archived' ? 'bg-indigo-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
               }`}>
                 {archivedList.length}
@@ -720,7 +770,7 @@ export default function SettingsPage() {
 
           {/* VIEW A: ACTIVE VERSIONS */}
           {versionsSubTab === 'active' && (
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               {/* Batch Action Bar (Sticky / Prominent when items selected) */}
               {selectedVersionIds.length > 0 && (
                 <div className="p-3.5 rounded-2xl bg-gradient-to-r from-red-50 to-amber-50 dark:from-red-950/40 dark:to-amber-950/40 border border-red-200 dark:border-red-800/80 flex items-center justify-between gap-3 shadow-xs animate-in fade-in">
@@ -749,49 +799,110 @@ export default function SettingsPage() {
                 </div>
               )}
 
+              {/* Search, filter, and sort */}
+              {versionsList.length > 0 && (
+                <div className="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-800/30 md:grid-cols-[minmax(12rem,1fr)_auto_auto] md:items-center">
+                  <label className="relative block min-w-0">
+                    <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={versionSearch}
+                      onChange={(event) => setVersionSearch(event.target.value)}
+                      placeholder="Search name, ID, notes, or date"
+                      aria-label="Search timetable versions"
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </label>
+
+                  <label className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+                    <span>Show</span>
+                    <select
+                      value={versionFilter}
+                      onChange={(event) => setVersionFilter(event.target.value as typeof versionFilter)}
+                      aria-label="Filter timetable versions by status"
+                      className="min-w-0 flex-1 bg-transparent font-bold text-slate-800 outline-none dark:text-slate-100"
+                    >
+                      <option value="all">All versions</option>
+                      <option value="protected">Active only</option>
+                      <option value="deletable">Deletable only</option>
+                    </select>
+                  </label>
+
+                  <label className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+                    <ArrowDownUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    <span>Sort</span>
+                    <select
+                      value={versionSort}
+                      onChange={(event) => setVersionSort(event.target.value as typeof versionSort)}
+                      aria-label="Sort timetable versions"
+                      className="min-w-0 flex-1 bg-transparent font-bold text-slate-800 outline-none dark:text-slate-100"
+                    >
+                      <option value="newest">Newest first</option>
+                      <option value="oldest">Oldest first</option>
+                      <option value="most-slots">Most slots</option>
+                      <option value="fewest-slots">Fewest slots</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+
               {/* Master Select All Row */}
               {versionsList.length > 0 && (
-                <div className="flex items-center justify-between px-3 py-2 bg-slate-50/70 dark:bg-slate-800/30 rounded-xl border border-slate-200/60 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+                <div className="flex items-center justify-between px-2.5 py-1.5 bg-slate-50/70 dark:bg-slate-800/30 rounded-xl border border-slate-200/60 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
                   <label className="flex items-center gap-2 cursor-pointer font-bold select-none">
                     <input
                       type="checkbox"
                       checked={
-                        selectedVersionIds.length > 0 &&
-                        selectedVersionIds.length === versionsList.filter((v) => !v.is_active && !v.is_current).length
+                        deletableVisibleVersions.length > 0 &&
+                        deletableVisibleVersions.every((version) => selectedVersionIds.includes(version.id))
                       }
                       onChange={(e) => {
                         if (e.target.checked) {
-                          // Select all non-active versions
-                          const deletable = versionsList
-                            .filter((v) => !v.is_active && !v.is_current)
-                            .map((v) => v.id);
-                          setSelectedVersionIds(deletable);
+                          const visibleIds = new Set(deletableVisibleVersions.map((version) => version.id));
+                          setSelectedVersionIds((selected) => [...new Set([...selected, ...visibleIds])]);
                         } else {
-                          setSelectedVersionIds([]);
+                          const visibleIds = new Set(deletableVisibleVersions.map((version) => version.id));
+                          setSelectedVersionIds((selected) => selected.filter((id) => !visibleIds.has(id)));
                         }
                       }}
                       className="rounded border-slate-300 text-red-600 focus:ring-red-500 w-4 h-4 cursor-pointer"
                     />
-                    <span>Select All Deletable Versions</span>
+                    <span>Select all {deletableVisibleVersions.length} deletable results</span>
                   </label>
-                  <span className="text-[11px] font-semibold text-slate-400">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                     Active production version is protected from deletion
                   </span>
                 </div>
               )}
 
               {loadingVersions ? (
-                <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 text-xs gap-2">
                   <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
                   <span>Loading saved timetable versions...</span>
                 </div>
               ) : versionsList.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 text-xs">
+                <div className="py-12 text-center text-slate-500 dark:text-slate-400 text-xs">
                   No saved timetable versions found in database.
                 </div>
+              ) : visibleVersions.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 px-6 py-10 text-center dark:border-slate-700">
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100">No versions match these filters</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Try a different search or show all versions.</p>
+                  <button
+                    type="button"
+                    onClick={() => { setVersionSearch(''); setVersionFilter('all'); }}
+                    className="mt-3 rounded-lg px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
+                  >
+                    Clear search and filters
+                  </button>
+                </div>
               ) : (
-                <div className="grid grid-cols-1 gap-2.5">
-                  {versionsList.map((ver) => {
+                <>
+                  <p className="text-xs text-slate-500 dark:text-slate-400" aria-live="polite">
+                    Showing <span className="font-bold text-slate-700 dark:text-slate-200">{visibleVersions.length}</span> of {versionsList.length} versions
+                  </p>
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,47rem),1fr))] gap-2.5">
+                  {visibleVersions.map((ver) => {
                     const isProtected = Boolean(ver.is_active || ver.is_current);
                     const isChecked = selectedVersionIds.includes(ver.id);
 
@@ -804,7 +915,7 @@ export default function SettingsPage() {
                             : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
-                        <div className="flex items-start gap-3">
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
                           {/* Checkbox */}
                           <div className="pt-0.5">
                             <input
@@ -824,21 +935,21 @@ export default function SettingsPage() {
                             />
                           </div>
 
-                          <div className="space-y-1">
+                          <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-extrabold text-slate-900 dark:text-white text-sm">
                                 {ver.version_label || `Version #${ver.id}`}
                               </span>
                               {isProtected && (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[10px] border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[11px] border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
                                   <Check className="w-2.5 h-2.5" /> Active Version
                                 </span>
                               )}
-                              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
+                              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
                                 ID #{ver.id}
                               </span>
                               {ver.source && (
-                                <span className="px-2 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-mono text-[9px] uppercase border border-indigo-100 dark:border-indigo-900">
+                                <span className="px-2 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-mono text-[11px] uppercase border border-indigo-100 dark:border-indigo-900">
                                   {ver.source}
                                 </span>
                               )}
@@ -865,7 +976,8 @@ export default function SettingsPage() {
                       </div>
                     );
                   })}
-                </div>
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -909,6 +1021,44 @@ export default function SettingsPage() {
                 </div>
               )}
 
+              {/* Search and sort archived backups */}
+              {archivedList.length > 0 && (
+                <div className="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/30 md:grid-cols-[minmax(12rem,1fr)_auto] md:items-center">
+                  <label className="relative block min-w-0">
+                    <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={archivedSearch}
+                      onChange={(event) => setArchivedSearch(event.target.value)}
+                      placeholder="Search label, ID, notes, or archived by"
+                      aria-label="Search archived timetable backups"
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </label>
+                  <label className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+                    <ArrowDownUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    <span>Sort</span>
+                    <select
+                      value={archivedSort}
+                      onChange={(event) => setArchivedSort(event.target.value as typeof archivedSort)}
+                      aria-label="Sort archived timetable backups"
+                      className="min-w-0 flex-1 bg-transparent font-bold text-slate-800 outline-none dark:text-slate-100"
+                    >
+                      <option value="newest">Newest archived</option>
+                      <option value="oldest">Oldest archived</option>
+                      <option value="most-slots">Most slots</option>
+                      <option value="fewest-slots">Fewest slots</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+
+              {archivedList.length > 0 && (
+                <p className="text-xs text-slate-500 dark:text-slate-400" aria-live="polite">
+                  Showing <span className="font-bold text-slate-700 dark:text-slate-200">{visibleArchivedList.length}</span> of {archivedList.length} archived backups
+                </p>
+              )}
+
               {/* Master Select All Row for Archived */}
               {archivedList.length > 0 && (
                 <div className="flex items-center justify-between px-3 py-2 bg-slate-50/70 dark:bg-slate-800/30 rounded-xl border border-slate-200/60 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
@@ -916,28 +1066,30 @@ export default function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={
-                        selectedArchivedIds.length > 0 &&
-                        selectedArchivedIds.length === archivedList.length
+                        visibleArchivedList.length > 0 &&
+                        visibleArchivedList.every((backup) => selectedArchivedIds.includes(backup.backup_id))
                       }
                       onChange={(e) => {
                         if (e.target.checked) {
-                          setSelectedArchivedIds(archivedList.map((b) => b.backup_id));
+                          const visibleIds = new Set(visibleArchivedList.map((backup) => backup.backup_id));
+                          setSelectedArchivedIds((selected) => [...new Set([...selected, ...visibleIds])]);
                         } else {
-                          setSelectedArchivedIds([]);
+                          const visibleIds = new Set(visibleArchivedList.map((backup) => backup.backup_id));
+                          setSelectedArchivedIds((selected) => selected.filter((id) => !visibleIds.has(id)));
                         }
                       }}
                       className="rounded border-slate-300 text-red-600 focus:ring-red-500 w-4 h-4 cursor-pointer"
                     />
-                    <span>Select All Archived Backups</span>
+                    <span>Select all {visibleArchivedList.length} matching backups</span>
                   </label>
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    {selectedArchivedIds.length} of {archivedList.length} selected
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    {selectedArchivedIds.length} selected total
                   </span>
                 </div>
               )}
 
               {loadingArchived ? (
-                <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 text-xs gap-2">
                   <RefreshCw className="w-6 h-6 animate-spin text-emerald-500" />
                   <span>Loading backup storage records...</span>
                 </div>
@@ -947,13 +1099,25 @@ export default function SettingsPage() {
                   <h4 className="font-bold text-sm text-slate-700 dark:text-slate-300">
                     Backup Storage is Empty
                   </h4>
-                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                     When versions are deleted, they are securely preserved in the PostgreSQL backup table and will appear here so you can restore them at any time.
                   </p>
                 </div>
+              ) : visibleArchivedList.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 px-6 py-10 text-center dark:border-slate-700">
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100">No backups match this search</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Try another label, ID, note, or archived-by name.</p>
+                  <button
+                    type="button"
+                    onClick={() => setArchivedSearch('')}
+                    className="mt-3 rounded-lg px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
+                  >
+                    Clear search
+                  </button>
+                </div>
               ) : (
-                <div className="grid grid-cols-1 gap-2.5">
-                  {archivedList.map((backup) => {
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,47rem),1fr))] gap-2.5">
+                  {visibleArchivedList.map((backup) => {
                     const isChecked = selectedArchivedIds.includes(backup.backup_id);
                     const isRestoring = restoringId === backup.backup_id;
 
@@ -966,7 +1130,7 @@ export default function SettingsPage() {
                             : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
-                        <div className="flex items-start gap-3">
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
                           <div className="pt-0.5">
                             <input
                               type="checkbox"
@@ -982,18 +1146,18 @@ export default function SettingsPage() {
                             />
                           </div>
 
-                          <div className="space-y-1">
+                          <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-extrabold text-slate-900 dark:text-white text-sm">
                                 {backup.version_label}
                               </span>
-                              <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-bold text-[10px] border border-amber-200 dark:border-amber-800">
+                              <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-bold text-[11px] border border-amber-200 dark:border-amber-800">
                                 Archived Backup
                               </span>
-                              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
+                              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
                                 Orig ID #{backup.original_version_id}
                               </span>
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
                                 {backup.slots_count || 0} Slots Backed Up
                               </span>
                             </div>
@@ -1020,7 +1184,7 @@ export default function SettingsPage() {
                           <button
                             type="button"
                             onClick={() => handleOpenPermanentDeleteModal([backup])}
-                            className="p-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-all cursor-pointer"
+                            className="p-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-all cursor-pointer"
                             title="Permanently Delete (Cannot be undone)"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1056,7 +1220,7 @@ export default function SettingsPage() {
                       ? (deleteModalStep === 1 ? 'Step 1: Review Backups to Permanently Purge' : 'Step 2: Authorize Permanent Purge')
                       : (deleteModalStep === 1 ? 'Step 1: Review Selected Versions' : 'Step 2: Authorize Archival Deletion')}
                   </h3>
-                  <span className="text-[11px] font-semibold text-slate-400 block">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 block">
                     {deleteActionType === 'permanent'
                       ? (deleteModalStep === 1
                           ? `Review the ${versionsToProcess.length} backup record(s) targeted for permanent destruction`
@@ -1071,7 +1235,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 onClick={() => setIsDeleteModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+                className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1105,23 +1269,23 @@ export default function SettingsPage() {
                               {ver.version_label || `Version #${ver.id || ver.backup_id}`}
                             </span>
                             {isBackup ? (
-                              <span className="px-1.5 py-0.2 rounded font-mono text-[9px] bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                              <span className="px-1.5 py-0.2 rounded font-mono text-[11px] bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
                                 Backup #{ver.backup_id} (Orig #{ver.original_version_id})
                               </span>
                             ) : (
-                              <span className="px-1.5 py-0.2 rounded font-mono text-[9px] bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                              <span className="px-1.5 py-0.2 rounded font-mono text-[11px] bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                                 ID #{ver.id}
                               </span>
                             )}
                           </div>
-                          <span className="text-[10px] text-slate-400 block">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
                             {isBackup
                               ? `Archived: ${ver.deleted_at_ist || 'N/A'} (by ${ver.deleted_by || 'Coordinator'})`
                               : `Created: ${ver.created_at_ist || ver.effective_date || 'N/A'}`}
                           </span>
                         </div>
 
-                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold text-[10px] border border-indigo-200 dark:border-indigo-800 shrink-0">
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold text-[11px] border border-indigo-200 dark:border-indigo-800 shrink-0">
                           {ver.slots_count || 0} Slots
                         </span>
                       </div>
@@ -1200,11 +1364,11 @@ export default function SettingsPage() {
                       Type authorization word:
                     </label>
                     {confirmInput.trim().toLowerCase() === 'confirm' ? (
-                      <span className="text-emerald-600 dark:text-emerald-400 font-black text-[10px] flex items-center gap-1">
+                      <span className="text-emerald-600 dark:text-emerald-400 font-black text-[11px] flex items-center gap-1">
                         <CheckCheck className="w-3.5 h-3.5" /> Authorization Phrase Verified
                       </span>
                     ) : (
-                      <span className="text-slate-400 font-medium text-[10px]">
+                      <span className="text-slate-500 dark:text-slate-400 font-medium text-[11px]">
                         Must type: &apos;confirm&apos;
                       </span>
                     )}
@@ -1274,54 +1438,64 @@ export default function SettingsPage() {
 
       {/* TAB 4: WEBHOOKS & WHATSAPP GATEWAY */}
       {activeTab === 'webhooks' && (
-        <form onSubmit={handleSaveAll} className="space-y-6">
+        <form onSubmit={handleSaveAll} className="space-y-4">
           {/* Outbound Webhooks Card */}
-          <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+          <section className="min-w-0 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-4">
+            <div className="flex items-start gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/60 rounded-2xl text-indigo-600 dark:text-indigo-400">
-                  <Bell className="w-5 h-5" />
+                <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 rounded-xl text-indigo-600 dark:text-indigo-400 shrink-0">
+                  <Bell className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Outbound Event Webhooks</h3>
-                  <p className="text-xs text-slate-500">Push real-time JSON payloads to Slack, Teams, or ERP systems on timetable mutations</p>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">Outbound Event Webhooks</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Send timetable updates to Slack, Teams, or the university ERP.</p>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Slack / Teams Webhook Target URL</label>
+                <label htmlFor="slack-webhook-url" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Slack / Teams Webhook URL</label>
                 <input
-                  type="text" value={webhooks.slack_url}
+                  id="slack-webhook-url"
+                  type="url"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={webhooks.slack_url}
                   onChange={e => setWebhooks({ ...webhooks, slack_url: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white"
+                  className="w-full min-w-0 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">University ERP Sync Endpoint</label>
+                <label htmlFor="erp-sync-endpoint" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">University ERP Endpoint</label>
                 <input
-                  type="text" value={webhooks.erp_endpoint}
+                  id="erp-sync-endpoint"
+                  type="url"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={webhooks.erp_endpoint}
                   onChange={e => setWebhooks({ ...webhooks, erp_endpoint: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white"
+                  className="w-full min-w-0 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
             </div>
-          </div>
+          </section>
 
           {/* WhatsApp Substitute Gateway Card */}
-          <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
-            <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4 gap-3">
+          <section className="min-w-0 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-4">
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 gap-3">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 rounded-2xl text-emerald-600 dark:text-emerald-400">
-                  <MessageSquare className="w-5 h-5" />
+                <div className="p-2 bg-emerald-50 dark:bg-emerald-950/60 rounded-xl text-emerald-600 dark:text-emerald-400 shrink-0">
+                  <MessageSquare className="w-4 h-4" />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-extrabold text-base text-slate-900 dark:text-white">WhatsApp Emergency Substitute Dispatcher</h3>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">WhatsApp Substitute Dispatcher</h3>
                     {gatewayMode === 'waha' && (
-                      <span className={`px-2.5 py-0.5 rounded-full font-mono text-[11px] font-bold flex items-center gap-1.5 ${
+                      <span aria-live="polite" className={`px-2.5 py-0.5 rounded-full font-mono text-[11px] font-bold flex items-center gap-1.5 ${
                         gatewayStatus?.status === 'WORKING'
                           ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                           : gatewayStatus?.status === 'SCAN_QR_CODE'
@@ -1335,19 +1509,20 @@ export default function SettingsPage() {
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-500">Autonomous WhatsApp dispatching, interactive two-way smartphone replies, and auto-cascading</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Manage gateway access, test delivery, and configure substitute dispatch.</p>
                 </div>
               </div>
 
               {/* Mode Switcher Tabs */}
-              <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl text-xs font-semibold">
+              <div className="flex w-full flex-wrap items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl text-xs font-semibold xl:w-auto">
                 <button
                   type="button"
                   onClick={() => handleModeChange('waha')}
-                  className={`px-3 py-1.5 rounded-xl transition-all ${
+                  aria-pressed={gatewayMode === 'waha'}
+                  className={`flex-1 px-2.5 py-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:flex-none ${
                     gatewayMode === 'waha'
                       ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   WAHA (Free Docker)
@@ -1355,10 +1530,11 @@ export default function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => handleModeChange('console')}
-                  className={`px-3 py-1.5 rounded-xl transition-all ${
+                  aria-pressed={gatewayMode === 'console'}
+                  className={`flex-1 px-2.5 py-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:flex-none ${
                     gatewayMode === 'console'
                       ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   Console Sim
@@ -1366,10 +1542,11 @@ export default function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => handleModeChange('twilio')}
-                  className={`px-3 py-1.5 rounded-xl transition-all ${
+                  aria-pressed={gatewayMode === 'twilio'}
+                  className={`flex-1 px-2.5 py-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:flex-none ${
                     gatewayMode === 'twilio'
                       ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   Twilio API
@@ -1379,10 +1556,10 @@ export default function SettingsPage() {
 
             {/* WAHA SELF-HOSTED GATEWAY PANEL */}
             {gatewayMode === 'waha' && (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 {gatewayStatus?.status === 'WORKING' ? (
                   /* Connected State Card */
-                  <div className="p-5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                  <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5">
                       <div className="p-3 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-2xl shrink-0">
                         <CheckCircle2 className="w-6 h-6" />
@@ -1390,14 +1567,14 @@ export default function SettingsPage() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">Department Gateway Connected</h4>
-                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono font-bold">
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] font-mono font-bold">
                             ONLINE
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-300 font-mono mt-0.5">
                           Linked Phone: +{gatewayStatus.phone || '91XXXXXXXXXX'} {gatewayStatus.push_name ? `(${gatewayStatus.push_name})` : ''}
                         </p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                           Engine: {gatewayStatus.engine || 'WEBJS'} • Zero per-message API fees • Unlimited two-way dispatching
                         </p>
                       </div>
@@ -1408,7 +1585,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={handleRestartSession}
                         disabled={restartingSession}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 transition-colors"
+                        className="min-h-10 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                       >
                         {restartingSession ? 'Restarting...' : 'Unlink / Re-pair'}
                       </button>
@@ -1416,8 +1593,8 @@ export default function SettingsPage() {
                   </div>
                 ) : (
                   /* QR Code Pairing Card */
-                  <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-4">
-                    <div className="flex items-center justify-between">
+                  <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
                         <QrCode className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                         <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">Pair Department WhatsApp Account</h4>
@@ -1425,7 +1602,7 @@ export default function SettingsPage() {
                       <button
                         type="button"
                         onClick={() => { setQrKey(Date.now()); fetchGatewayStatus(); }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
+                        className="inline-flex min-h-10 items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         Refresh QR
@@ -1447,18 +1624,18 @@ export default function SettingsPage() {
 
                       <div className="space-y-3 max-w-sm text-xs text-slate-600 dark:text-slate-300">
                         <div className="flex items-start gap-2.5">
-                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">1</span>
+                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[11px] shrink-0 mt-0.5">1</span>
                           <p>Open <b>WhatsApp</b> on the designated department smartphone.</p>
                         </div>
                         <div className="flex items-start gap-2.5">
-                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">2</span>
+                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[11px] shrink-0 mt-0.5">2</span>
                           <p>Go to <b>Settings</b> or <b>⋮ (Menu)</b> and tap <b>Linked Devices</b>.</p>
                         </div>
                         <div className="flex items-start gap-2.5">
-                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">3</span>
+                          <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[11px] shrink-0 mt-0.5">3</span>
                           <p>Tap <b>Link a Device</b> and point your phone at this screen.</p>
                         </div>
-                        <p className="text-[11px] text-slate-400 pt-1">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
                           * Session tokens are persisted securely in <code>waha_sessions/</code> and automatically restore across server reboots.
                         </p>
                       </div>
@@ -1467,25 +1644,27 @@ export default function SettingsPage() {
                 )}
 
                 {/* Test Dispatch Sub-Bar */}
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 flex flex-col gap-3 text-xs">
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                <div className="p-3 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 flex flex-col gap-3 text-xs">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="flex min-w-0 flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto">
                       <Smartphone className="w-4 h-4 text-slate-500" />
-                      <span className="font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">Test Phone:</span>
+                      <label htmlFor="whatsapp-test-phone" className="font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">Test Phone</label>
                       <input
-                        type="text"
+                        id="whatsapp-test-phone"
+                        type="tel"
+                        inputMode="tel"
                         placeholder="8309636226"
                         value={testPhone}
                         onChange={e => setTestPhone(e.target.value)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-white w-44"
+                        className="w-full sm:w-48 min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                       />
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
                       <button
                         type="button"
                         onClick={handleSendTestMessage}
                         disabled={sendingTest}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-all shadow-xs text-xs"
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Send className="w-3.5 h-3.5" />
                         {sendingTest ? 'Sending...' : 'Send Text'}
@@ -1494,7 +1673,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => handleSendTestFile('pdf')}
                         disabled={!!sendingTestFile}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold transition-all shadow-xs text-xs"
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <FileText className="w-3.5 h-3.5" />
                         {sendingTestFile === 'pdf' ? 'Sending...' : 'Test PDF'}
@@ -1503,7 +1682,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => handleSendTestFile('xlsx')}
                         disabled={!!sendingTestFile}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all shadow-xs text-xs"
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <FileText className="w-3.5 h-3.5" />
                         {sendingTestFile === 'xlsx' ? 'Sending...' : 'Test Excel (.xlsx)'}
@@ -1512,7 +1691,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => handleSendTestFile('image')}
                         disabled={!!sendingTestFile}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold transition-all shadow-xs text-xs"
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <FileText className="w-3.5 h-3.5" />
                         {sendingTestFile === 'image' ? 'Sending...' : 'Test Image (.png)'}
@@ -1540,37 +1719,44 @@ export default function SettingsPage() {
             {gatewayMode === 'twilio' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Twilio Account SID / Auth</label>
+                  <label htmlFor="twilio-account-sid" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Twilio Account SID / Auth</label>
                   <input
-                    type="password" value={whatsapp.account_sid}
+                    id="twilio-account-sid"
+                    type="password"
+                    autoComplete="new-password"
+                    value={whatsapp.account_sid}
                     onChange={e => setWhatsapp({ ...whatsapp, account_sid: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Sender Phone Number</label>
+                  <label htmlFor="twilio-sender-phone" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Sender Phone Number</label>
                   <input
-                    type="text" value={whatsapp.sender_phone}
+                    id="twilio-sender-phone"
+                    type="tel"
+                    inputMode="tel"
+                    value={whatsapp.sender_phone}
                     onChange={e => setWhatsapp({ ...whatsapp, sender_phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               </div>
             )}
 
             {/* Auto-Cascade Timeout Configuration */}
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4 text-xs">
-              <div className="flex items-center gap-3">
-                <Clock className="w-4 h-4 text-slate-500" />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/40 px-4 py-3 text-xs">
+              <div className="flex min-w-0 items-start gap-3">
+                <Clock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
                 <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300">Auto-Cascade Response Timeout</label>
-                  <p className="text-[11px] text-slate-400">If substitute faculty does not respond within this window, the system automatically dispatches to candidate #2</p>
+                  <label htmlFor="auto-cascade-timeout" className="font-bold text-slate-700 dark:text-slate-300">Auto-Cascade Response Timeout</label>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Time to wait before inviting the next substitute candidate.</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
                 <input
+                  id="auto-cascade-timeout"
                   type="number"
                   min={2}
                   max={60}
@@ -1583,25 +1769,25 @@ export default function SettingsPage() {
             </div>
 
             {/* Targeted Faculty Timetable PDF Dispatch Card */}
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
-              <div className="flex items-center justify-between">
+            <section className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-4 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 rounded-xl text-indigo-600 dark:text-indigo-400">
+                  <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 rounded-xl text-indigo-600 dark:text-indigo-400 shrink-0">
                     <FileText className="w-4 h-4" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">Targeted Timetable PDF Dispatch</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">Agent 10 • PDF Engine</span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">Agent 10 • PDF Engine</span>
                     </div>
-                    <p className="text-[11px] text-slate-400">Generate and dispatch personalized A4 schedule PDFs directly to faculty via WhatsApp.</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Generate and dispatch personalized A4 schedule PDFs directly to faculty via WhatsApp.</p>
                   </div>
                 </div>
               </div>
 
-              <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="bg-slate-50 dark:bg-slate-800/60 p-3 sm:p-4 rounded-xl border border-slate-200/70 dark:border-slate-700/70 space-y-3">
                 <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
-                  <div className="flex items-center gap-4 text-xs font-semibold">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap items-start gap-3 text-xs font-semibold">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="radio"
@@ -1637,20 +1823,21 @@ export default function SettingsPage() {
 
                 {pdfTestOnly && (
                   <div className="flex flex-col sm:flex-row items-center gap-2 pt-2">
-                    <span className="text-xs text-slate-500 font-semibold shrink-0">Test Phone:</span>
+                    <label htmlFor="pdf-dispatch-test-phone" className="text-xs text-slate-500 font-semibold shrink-0">Test Phone</label>
                     <input
+                      id="pdf-dispatch-test-phone"
                       type="text"
                       value={pdfTestOverride}
                       onChange={e => setPdfTestOverride(e.target.value)}
                       placeholder="e.g. 8309636226"
                       className="w-full sm:w-64 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono text-xs font-bold"
                     />
-                    <span className="text-[11px] text-slate-400">All faculty schedules will be sent only to this number with faculty header tags.</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">All faculty schedules will be sent only to this number with faculty header tags.</span>
                   </div>
                 )}
 
                 {/* Schedule Format Selection */}
-                <div className="flex flex-wrap items-center gap-4 text-xs font-semibold pt-2 border-t border-slate-200/50 dark:border-slate-700/50">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold pt-3 border-t border-slate-200/70 dark:border-slate-700/70">
                   <span className="text-slate-500 font-bold shrink-0">File Format:</span>
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -1660,7 +1847,7 @@ export default function SettingsPage() {
                       onChange={() => setPdfDispatchFormat('pdf')}
                       className="text-indigo-600 focus:ring-indigo-500"
                     />
-                    <span>📄 PDF (.pdf)</span>
+                    <span>PDF (.pdf)</span>
                   </label>
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -1670,7 +1857,7 @@ export default function SettingsPage() {
                       onChange={() => setPdfDispatchFormat('xlsx')}
                       className="text-indigo-600 focus:ring-indigo-500"
                     />
-                    <span>📊 Excel (.xlsx)</span>
+                    <span>Excel (.xlsx)</span>
                   </label>
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -1680,12 +1867,12 @@ export default function SettingsPage() {
                       onChange={() => setPdfDispatchFormat('both')}
                       className="text-indigo-600 focus:ring-indigo-500"
                     />
-                    <span>📦 Both (PDF & Excel)</span>
+                    <span>Both (PDF &amp; Excel)</span>
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between pt-2">
-                  <p className="text-[11px] text-slate-500">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                  <p className="min-w-0 text-[11px] text-slate-500 dark:text-slate-400">
                     {pdfDispatchMode === 'modified'
                       ? 'Diff engine checks slot relocations and sends revised schedules only to affected instructors.'
                       : 'Initial timetable publish: Generates and dispatches schedules for all teaching faculty.'}
@@ -1694,7 +1881,7 @@ export default function SettingsPage() {
                     type="button"
                     onClick={handleDispatchPdf}
                     disabled={dispatchingPdf}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs flex items-center gap-2 shrink-0 disabled:opacity-50"
+                    className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {dispatchingPdf ? (
                       <>
@@ -1712,7 +1899,7 @@ export default function SettingsPage() {
 
                 {pdfDispatchResult && (
                   <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 text-xs space-y-1">
-                    <div className="flex items-center justify-between font-bold text-slate-800 dark:text-slate-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-800 dark:text-slate-200">
                       <span>Status: {pdfDispatchResult.status} ({pdfDispatchResult.mode})</span>
                       <span className="text-emerald-600 dark:text-emerald-400">{pdfDispatchResult.dispatched_count} PDF(s) Dispatched</span>
                     </div>
@@ -1724,50 +1911,24 @@ export default function SettingsPage() {
                   </div>
                 )}
               </div>
-            </div>
+            </section>
 
-            <div className="flex justify-end pt-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 border-t border-slate-100 dark:border-slate-800 pt-4">
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs"
+                disabled={saving}
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Save Webhook & WhatsApp Gateway
+                {saving ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Saving Settings...</> : 'Save Webhook & WhatsApp Settings'}
               </button>
             </div>
-          </div>
+          </section>
         </form>
       )}
 
-      {/* TAB 6: SYSTEM TELEMETRY & ROOM MAINTENANCE BLACKOUTS */}
+      {/* TAB 4: SYSTEM TELEMETRY */}
       {activeTab === 'telemetry' && (
         <div className="space-y-6">
-          {/* Room Blackouts & Maintenance Config */}
-          <form onSubmit={handleSaveAll} className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 rounded-2xl text-emerald-600 dark:text-emerald-400">
-                  <Activity className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Venue Maintenance & Lab Blackout Thresholds</h3>
-                  <p className="text-xs text-slate-500">Hardware maintenance windows and facility operational controls</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">GPU Lab Maintenance Lock</label>
-                <input
-                  type="text" value={maintenance.gpu_lab_maintenance_window}
-                  onChange={e => setMaintenance({ ...maintenance, gpu_lab_maintenance_window: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
-                />
-                <span className="text-[10px] text-slate-400 mt-1 block">AFTF-12..14 thermal rest window</span>
-              </div>
-            </div>
-          </form>
-
           {/* Live Telemetry Stream Charts */}
           {(() => {
             const sys = liveTelemetry?.system;

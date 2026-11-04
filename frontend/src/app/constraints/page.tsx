@@ -47,6 +47,7 @@ import {
 } from 'lucide-react';
 import { constraintsApi } from '@/lib/api';
 import { getSavedState, saveState } from '@/lib/persistence';
+import { toast } from '@/hooks/useToast';
 import {
   RULE_METADATA_MAP,
   DOMAIN_SECTIONS,
@@ -94,21 +95,10 @@ export interface ConstraintItem {
   parameters: Record<string, any>;
 }
 
-export interface SummaryStats {
-  total_count: number;
-  hard_count: number;
-  soft_count: number;
-  active_count: number;
-  locked_count: number;
-  custom_count: number;
-}
-
 export default function ConstraintsManagementPage() {
   const [constraints, setConstraints] = useState<ConstraintItem[]>([]);
-  const [stats, setStats] = useState<SummaryStats | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // View Layout: 'grouped' (domain cards) | 'matrix' (compact table) | 'cards' (3-col cards)
   const [viewMode, setViewModeState] = useState<'grouped' | 'matrix' | 'cards'>('grouped');
@@ -189,20 +179,21 @@ export default function ConstraintsManagementPage() {
   });
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    if (type === 'error') {
+      toast.error('Constraint Violation / Error', message);
+    } else if (type === 'info') {
+      toast.info('Rule Update', message);
+    } else {
+      toast.success('Rules Synchronized', message);
+    }
   };
 
   const fetchConstraintsData = async () => {
     try {
       setLoading(true);
-      const [listRes, statsRes] = await Promise.all([
-        constraintsApi.list(),
-        constraintsApi.getStats(),
-      ]);
+      const listRes = await constraintsApi.list();
       const listData = Array.isArray(listRes.data) ? listRes.data : [];
       setConstraints(listData);
-      setStats(statsRes.data || null);
     } catch (err: any) {
       console.error('Failed to fetch constraint rules:', err);
       showToast('Error loading constraints from database.', 'error');
@@ -558,32 +549,10 @@ export default function ConstraintsManagementPage() {
 
   return (
     <div className="w-full space-y-4 font-sans text-slate-900 dark:text-slate-100">
-      {/* Toast Notification */}
-      {toast && (
-        <div
-          className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border transition-all animate-in slide-in-from-top-4 duration-300 ${
-            toast.type === 'error'
-              ? 'bg-rose-50 dark:bg-rose-950/95 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
-              : toast.type === 'info'
-              ? 'bg-amber-50 dark:bg-amber-950/95 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
-              : 'bg-emerald-50 dark:bg-emerald-950/95 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
-          }`}
-        >
-          {toast.type === 'error' ? (
-            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-          ) : toast.type === 'info' ? (
-            <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          )}
-          <span className="text-xs font-semibold">{toast.message}</span>
-        </div>
-      )}
-
       {/* TOP HEADER: Compact & Action-Oriented */}
-      <div className="bg-white dark:bg-slate-900 px-5 py-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 px-4 py-3 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col gap-2">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-0.5">
             <Link
               href="/settings"
               className="p-1 px-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors inline-flex items-center gap-1.5 text-xs font-bold"
@@ -601,16 +570,13 @@ export default function ConstraintsManagementPage() {
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
             Rules &amp; Constraints Engine
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-3xl">
-            Configure academic policies, AICTE faculty limits, venue allocations, and solver optimization weights evaluated by Google OR-Tools CP-SAT.
-          </p>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
+        <div className="flex items-center justify-end gap-2 flex-wrap border-t border-slate-100 pt-2 dark:border-slate-800">
           <button
             onClick={handleExportJson}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
             title="Download full rules configuration as JSON"
           >
             <Download className="w-3.5 h-3.5 text-slate-500" />
@@ -619,7 +585,7 @@ export default function ConstraintsManagementPage() {
 
           <button
             onClick={() => setResetConfirmOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
             title="Reset all 64 rules to factory baseline"
           >
             <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
@@ -628,161 +594,12 @@ export default function ConstraintsManagementPage() {
 
           <button
             onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Custom Rule</span>
           </button>
         </div>
-      </div>
-
-      {/* SPACE-EFFICIENT INTERACTIVE STATS STRIP (Replaces 6 bulky boxes) */}
-      <div className="bg-slate-50/80 dark:bg-slate-900/70 p-1.5 sm:p-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs">
-        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider pl-1 pr-2 shrink-0">
-          Summary:
-        </span>
-
-        {/* Total Badge */}
-        <button
-          onClick={() => {
-            setSelectedDomain('ALL');
-            setStrictnessFilter('ALL');
-          }}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-            selectedDomain === 'ALL' && strictnessFilter === 'ALL'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs ring-1 ring-slate-900/10 dark:ring-slate-100/10'
-              : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <span>All Rules</span>
-          <span
-            className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
-              selectedDomain === 'ALL' && strictnessFilter === 'ALL'
-                ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            {stats?.total_count ?? constraints.length}
-          </span>
-        </button>
-
-        {/* Hard Invariants Badge */}
-        <button
-          onClick={() => {
-            setSelectedDomain('INVARIANTS');
-            setStrictnessFilter('HARD');
-          }}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-            selectedDomain === 'INVARIANTS' && strictnessFilter === 'HARD'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs ring-1 ring-rose-500/30'
-              : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
-          <span>Zero-Clash Invariants</span>
-          <span
-            className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
-              selectedDomain === 'INVARIANTS' && strictnessFilter === 'HARD'
-                ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-            }`}
-          >
-            {stats?.hard_count ?? constraints.filter((c) => c.type === 'HARD').length}
-          </span>
-        </button>
-
-        {/* Soft Preferences Badge */}
-        <button
-          onClick={() => {
-            setSelectedDomain('PREFERENCES');
-            setStrictnessFilter('SOFT');
-          }}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-            selectedDomain === 'PREFERENCES' && strictnessFilter === 'SOFT'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs ring-1 ring-indigo-500/30'
-              : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0"></span>
-          <span>Optimization Preferences</span>
-          <span
-            className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
-              selectedDomain === 'PREFERENCES' && strictnessFilter === 'SOFT'
-                ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-            }`}
-          >
-            {stats?.soft_count ?? constraints.filter((c) => c.type === 'SOFT').length}
-          </span>
-        </button>
-
-        {/* Active Badge */}
-        <button
-          onClick={() => setStatusFilter(statusFilter === 'ACTIVE' ? 'ALL' : 'ACTIVE')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-            statusFilter === 'ACTIVE'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs ring-1 ring-emerald-500/30'
-              : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-          <span>Active in Solver</span>
-          <span
-            className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
-              statusFilter === 'ACTIVE'
-                ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-            }`}
-          >
-            {stats?.active_count ?? constraints.filter((c) => c.is_active).length}
-          </span>
-        </button>
-
-        {/* Locked Badge */}
-        <button
-          onClick={() => setLockFilter(lockFilter === 'LOCKED' ? 'ALL' : 'LOCKED')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-            lockFilter === 'LOCKED'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs ring-1 ring-amber-500/30'
-              : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Lock className="w-3 h-3 text-amber-500 shrink-0" />
-          <span>Locked Invariants</span>
-          <span
-            className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
-              lockFilter === 'LOCKED'
-                ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-            }`}
-          >
-            {stats?.locked_count ?? constraints.filter((c) => c.is_locked).length}
-          </span>
-        </button>
-
-        {/* Custom Rules Badge */}
-        {(stats?.custom_count || constraints.some((c) => c.is_custom)) ? (
-          <button
-            onClick={() => setSelectedDomain('CUSTOM')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-              selectedDomain === 'CUSTOM'
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs ring-1 ring-purple-500/30'
-                : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Sparkles className="w-3 h-3 text-purple-500 shrink-0" />
-            <span>Custom Rules</span>
-            <span
-              className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
-                selectedDomain === 'CUSTOM'
-                  ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                  : 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300'
-              }`}
-            >
-              {stats?.custom_count ?? constraints.filter((c) => c.is_custom).length}
-            </span>
-          </button>
-        ) : null}
       </div>
 
       {/* FILTER, SEARCH & VIEW TOOLBAR */}
@@ -791,18 +608,18 @@ export default function ConstraintsManagementPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Search Box */}
           <div className="relative flex-1 max-w-lg">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
             <input
               type="text"
               placeholder="Search by code (HC-01), rule name, what it does, or parameters..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 pl-9 pr-8 py-2 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-slate-400"
+              className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 pl-9 pr-8 py-2 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-slate-500 dark:placeholder:text-slate-400"
             />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5"
                 title="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -814,7 +631,7 @@ export default function ConstraintsManagementPage() {
           <div className="flex items-center gap-2 flex-wrap">
             {/* Strictness Filter */}
             <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-400 font-bold">Type:</span>
+              <span className="text-slate-500 dark:text-slate-400 font-bold">Type:</span>
               <select
                 value={strictnessFilter}
                 onChange={(e) => setStrictnessFilter(e.target.value as any)}
@@ -828,7 +645,7 @@ export default function ConstraintsManagementPage() {
 
             {/* Lock Filter */}
             <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-400 font-bold">Lock:</span>
+              <span className="text-slate-500 dark:text-slate-400 font-bold">Lock:</span>
               <select
                 value={lockFilter}
                 onChange={(e) => setLockFilter(e.target.value as any)}
@@ -842,7 +659,7 @@ export default function ConstraintsManagementPage() {
 
             {/* Status Filter */}
             <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-400 font-bold">Status:</span>
+              <span className="text-slate-500 dark:text-slate-400 font-bold">Status:</span>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as any)}
@@ -856,7 +673,7 @@ export default function ConstraintsManagementPage() {
 
             {/* Sort Control */}
             <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-400 font-bold">Sort:</span>
+              <span className="text-slate-500 dark:text-slate-400 font-bold">Sort:</span>
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
@@ -1173,7 +990,7 @@ export default function ConstraintsManagementPage() {
                                 className={`p-1 mt-0.5 rounded-lg border text-xs font-bold transition-all cursor-pointer shrink-0 ${
                                   item.is_locked
                                     ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
-                                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-600'
+                                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                                 }`}
                                 title={item.is_locked ? 'Institutional governance lock. Click to unlock.' : 'Unlocked rule. Click to lock.'}
                               >
@@ -1205,7 +1022,7 @@ export default function ConstraintsManagementPage() {
 
                                   {/* Secondary Technical Name if different */}
                                   {item.meta.friendlyName !== item.name && (
-                                    <span className="text-[10px] text-slate-400 font-mono hidden md:inline">
+                                    <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono hidden md:inline">
                                       ({item.name})
                                     </span>
                                   )}
@@ -1230,7 +1047,7 @@ export default function ConstraintsManagementPage() {
                                       key={idx}
                                       className="text-[10px] font-medium bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700/70"
                                     >
-                                      <span className="text-slate-400 font-normal">{pill.label}:</span>{' '}
+                                      <span className="text-slate-500 dark:text-slate-400 font-normal">{pill.label}:</span>{' '}
                                       <strong>{pill.value}</strong>
                                     </span>
                                   ))}
@@ -1534,7 +1351,7 @@ export default function ConstraintsManagementPage() {
                           className={`p-1 rounded-lg border text-xs font-bold transition-all cursor-pointer inline-flex items-center ${
                             item.is_locked
                               ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
-                              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-600'
+                              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                           }`}
                           title={item.is_locked ? 'Locked' : 'Unlocked'}
                         >
@@ -1637,7 +1454,7 @@ export default function ConstraintsManagementPage() {
                       className={`p-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
                         item.is_locked
                           ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
-                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 hover:bg-slate-200'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
                     >
                       {item.is_locked ? <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" /> : <Unlock className="w-3.5 h-3.5" />}
@@ -1759,12 +1576,12 @@ export default function ConstraintsManagementPage() {
                 </span>
                 <div>
                   <h3 className="font-black text-sm text-slate-900 dark:text-white">Edit Rule Specifications</h3>
-                  <span className="text-[11px] text-slate-400 font-medium">Configure weights, parameter payloads, and active status</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Configure weights, parameter payloads, and active status</span>
                 </div>
               </div>
               <button
                 onClick={() => setEditingItem(null)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+                className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1816,7 +1633,7 @@ export default function ConstraintsManagementPage() {
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
                   <span>Parameters (JSON Format)</span>
-                  <span className="text-[10px] text-slate-400 font-normal">Valid JSON dictionary required</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">Valid JSON dictionary required</span>
                 </label>
                 <textarea
                   rows={4}
@@ -1938,7 +1755,7 @@ export default function ConstraintsManagementPage() {
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+                className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>

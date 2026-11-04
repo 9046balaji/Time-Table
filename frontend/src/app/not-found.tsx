@@ -75,7 +75,7 @@ export default function NotFound() {
       {/* Embedded Search Box */}
       <form onSubmit={handleSearchSubmit} className="mt-6 w-full max-w-md relative">
         <div className="relative flex items-center">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+          <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3.5 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
@@ -108,7 +108,7 @@ export default function NotFound() {
                 <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
                   {link.title}
                 </h4>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
+                <ArrowRight className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 group-hover:translate-x-0.5 transition-transform" />
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
                 {link.description}

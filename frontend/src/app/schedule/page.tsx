@@ -33,6 +33,7 @@ import {
 import { TimetableGrid, SlotEntry } from "@/components/timetable/TimetableGrid";
 import { SlotEditorModal } from "@/components/timetable/SlotEditorModal";
 import { timetableApi } from "@/lib/api";
+import { toast } from "@/hooks/useToast";
 
 
 import { Faculty } from "@/lib/types";
@@ -105,7 +106,7 @@ export default function SchedulePage() {
   const [allVersionSlots, setAllVersionSlots] = useState<any[]>([]);
   const [inspectorRoomTypeFilter, setInspectorRoomTypeFilter] = useState<'ALL' | 'CLASSROOM' | 'LAB' | 'GPU'>('ALL');
 
-  // Drag & Drop Toast / Undo state
+  // Drag & Drop Undo state
   const [lastSwapHistory, setLastSwapHistory] = useState<{
     slotId: string;
     fromDay: string;
@@ -113,7 +114,6 @@ export default function SchedulePage() {
     toDay: string;
     toPeriod: number;
   } | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const searchParams = useSearchParams();
   const urlVersionId = searchParams?.get("version_id");
@@ -325,20 +325,20 @@ export default function SchedulePage() {
   const getSectionYearLevel = (s: any): string => {
     const sName = typeof s === 'string' ? s : (s?.name || s?.section_name || s?.sectionName || '');
     const cleanName = sName.trim().toUpperCase();
-    if (cleanName.startsWith('IV') && (cleanName.length === 2 || /[\s\-_]/.test(cleanName[2]))) return 'IV';
-    if (cleanName.startsWith('III') && (cleanName.length === 3 || /[\s\-_]/.test(cleanName[3]))) return 'III';
-    if (cleanName.startsWith('II') && (cleanName.length === 2 || /[\s\-_]/.test(cleanName[2]))) return 'II';
-    if (cleanName.startsWith('I') && (cleanName.length === 1 || /[\s\-_]/.test(cleanName[1]))) return 'I';
-
     if (typeof s === 'object' && s !== null) {
-      const rawYear = String(s.year ?? '');
-      const rawLevel = String(s.year_level ?? '');
-      if (rawYear === '4' || rawLevel.includes('4')) return 'IV';
-      if (rawYear === '3' || rawLevel.includes('3')) return 'III';
-      if (rawYear === '2' || rawLevel.includes('2')) return 'II';
-      if (rawYear === '1' || rawLevel.includes('1')) return 'I';
+      const explicitYear = `${s.year ?? ''} ${s.year_level ?? ''}`.trim().toUpperCase();
+      const yearToken = explicitYear.match(/\b(IV|III|II|I|4(?:TH)?|3(?:RD)?|2(?:ND)?|1(?:ST)?)\b/);
+      if (yearToken) {
+        const token = yearToken[1];
+        if (token === 'IV' || token.startsWith('4')) return 'IV';
+        if (token === 'III' || token.startsWith('3')) return 'III';
+        if (token === 'II' || token.startsWith('2')) return 'II';
+        return 'I';
+      }
     }
-    return 'II';
+
+    const sectionYear = cleanName.match(/^(IV|III|II|I)(?=$|[\s\-_])/);
+    return sectionYear?.[1] || '';
   };
 
   // Helper to extract true branch specialization from section name or properties
@@ -394,8 +394,8 @@ export default function SchedulePage() {
       const nameB = typeof b === 'string' ? b : (b.name || b.section_name || String(b));
       const yearA = getSectionYearLevel(a);
       const yearB = getSectionYearLevel(b);
-      const rankA = ROMAN_YEAR_RANK[yearA] || 2;
-      const rankB = ROMAN_YEAR_RANK[yearB] || 2;
+      const rankA = ROMAN_YEAR_RANK[yearA] || 5;
+      const rankB = ROMAN_YEAR_RANK[yearB] || 5;
 
       if (sectionSortBy === "NAME_ASC") return nameA.localeCompare(nameB, undefined, { numeric: true });
       if (sectionSortBy === "NAME_DESC") return nameB.localeCompare(nameA, undefined, { numeric: true });
@@ -453,34 +453,8 @@ export default function SchedulePage() {
     }
   };
 
-  // Active Section Sort handler that updates sort order AND auto-focuses the top section of the new order
-  const handleSelectSectionSortBy = (newSort: string) => {
-    setSectionSortBy(newSort);
-    if (filteredAndSortedSections.length > 0) {
-      const sorted = [...filteredAndSortedSections].sort((a, b) => {
-        const nameA = typeof a === 'string' ? a : (a.name || a.section_name || String(a));
-        const nameB = typeof b === 'string' ? b : (b.name || b.section_name || String(b));
-        const yearA = getSectionYearLevel(a);
-        const yearB = getSectionYearLevel(b);
-        const rankA = ROMAN_YEAR_RANK[yearA] || 2;
-        const rankB = ROMAN_YEAR_RANK[yearB] || 2;
-
-        if (newSort === "NAME_ASC") return nameA.localeCompare(nameB, undefined, { numeric: true });
-        if (newSort === "NAME_DESC") return nameB.localeCompare(nameA, undefined, { numeric: true });
-        if (newSort === "YEAR_ASC") return (rankA - rankB) || nameA.localeCompare(nameB, undefined, { numeric: true });
-        if (newSort === "YEAR_DESC") return (rankB - rankA) || nameA.localeCompare(nameB, undefined, { numeric: true });
-        return 0;
-      });
-      const topSec = typeof sorted[0] === 'string' ? sorted[0] : (sorted[0].name || sorted[0].section_name || String(sorted[0]));
-      if (topSec) {
-        setSelectedSection(topSec);
-        if (sorted.length > 1) {
-          const secondSec = typeof sorted[1] === 'string' ? sorted[1] : (sorted[1].name || sorted[1].section_name || String(sorted[1]));
-          setCompareSection(secondSec);
-        }
-      }
-    }
-  };
+  // Sorting reorders selector options without changing the user's current section.
+  const handleSelectSectionSortBy = (newSort: string) => setSectionSortBy(newSort);
 
   // Auto-sync selectedSection & compareSection if current selection is filtered out
   useEffect(() => {
@@ -599,8 +573,10 @@ export default function SchedulePage() {
           reverted[idx] = { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: valRes.data.conflict_reason };
           return reverted;
         });
-        setToastMessage(`⚠️ Conflict Detected: ${valRes.data.conflict_reason || "Room or Faculty double-booked"}. Slot swap rolled back!`);
-        setTimeout(() => setToastMessage(null), 5000);
+        toast.warning(
+          "Conflict Detected",
+          `${valRes.data.conflict_reason || "Room or Faculty double-booked"}. Slot swap rolled back!`
+        );
         return;
       }
 
@@ -625,8 +601,10 @@ export default function SchedulePage() {
           reverted[idx] = { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: updateRes.data.message };
           return reverted;
         });
-        setToastMessage(`⚠️ Cannot move: ${updateRes.data.message || "Conflict detected with another room or faculty"}. Changes rolled back!`);
-        setTimeout(() => setToastMessage(null), 5000);
+        toast.warning(
+          "Cannot Move Slot",
+          `${updateRes.data.message || "Conflict detected with another room or faculty"}. Changes rolled back!`
+        );
         return;
       }
 
@@ -646,8 +624,10 @@ export default function SchedulePage() {
         })
         .catch(() => {});
 
-      setToastMessage(`✅ Successfully moved ${targetEntry.subjectCode} to ${targetDay} Period ${targetPeriod}.`);
-      setTimeout(() => setToastMessage(null), 4000);
+      toast.success(
+        "Slot Moved",
+        `Successfully moved ${targetEntry.subjectCode} to ${targetDay} Period ${targetPeriod}.`
+      );
     } catch (err) {
       // Rollback on Network / Server Error
       setEntries((prevEntries) => {
@@ -657,8 +637,10 @@ export default function SchedulePage() {
         reverted[idx] = { ...targetEntry, day: oldDay, period: oldPeriod };
         return reverted;
       });
-      setToastMessage(`❌ Error saving slot move: ${(err as any)?.response?.data?.detail || "Changes rolled back."}`);
-      setTimeout(() => setToastMessage(null), 4000);
+      toast.error(
+        "Error Saving Slot Move",
+        (err as any)?.response?.data?.detail || "Changes rolled back."
+      );
     }
   };
 
@@ -676,9 +658,11 @@ export default function SchedulePage() {
       };
       return updated;
     });
-    setToastMessage(`Reverted slot swap back to ${lastSwapHistory.fromDay} Period ${lastSwapHistory.fromPeriod}`);
+    toast.info(
+      "Slot Move Reverted",
+      `Reverted slot swap back to ${lastSwapHistory.fromDay} Period ${lastSwapHistory.fromPeriod}`
+    );
     setLastSwapHistory(null);
-    setTimeout(() => setToastMessage(null), 4000);
   };
 
   // Free Slot & Room Inspector Calculation — computed eagerly whenever data or filters change
@@ -794,13 +778,14 @@ export default function SchedulePage() {
     });
 
     return list.sort((a, b) => {
-      if (facultySortBy === "NAME_ASC") return a.name.localeCompare(b.name);
-      if (facultySortBy === "NAME_DESC") return b.name.localeCompare(a.name);
-      if (facultySortBy === "HOURS_DESC") return b.hours - a.hours;
-      if (facultySortBy === "HOURS_ASC") return a.hours - b.hours;
+      const nameOrder = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      if (facultySortBy === "NAME_ASC") return nameOrder;
+      if (facultySortBy === "NAME_DESC") return -nameOrder;
+      if (facultySortBy === "HOURS_DESC") return (b.hours - a.hours) || nameOrder;
+      if (facultySortBy === "HOURS_ASC") return (a.hours - b.hours) || nameOrder;
       // Default: prioritize faculty with active teaching hours first, then alphabetical
       if (b.hours !== a.hours) return b.hours - a.hours;
-      return a.name.localeCompare(b.name);
+      return nameOrder;
     });
   }, [facultyList, facultyHoursMap, facultyBranchesMap, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultySortBy]);
 
@@ -814,23 +799,8 @@ export default function SchedulePage() {
     }
   }, [processedFacultyList, selectedFacultyId]);
 
-  // Active Faculty Sort handler that updates sort order AND auto-focuses the top faculty of the new order
-  const handleSelectFacultySortBy = (newSort: string) => {
-    setFacultySortBy(newSort);
-    if (processedFacultyList.length > 0) {
-      const sorted = [...processedFacultyList].sort((a, b) => {
-        if (newSort === "NAME_ASC") return a.name.localeCompare(b.name);
-        if (newSort === "NAME_DESC") return b.name.localeCompare(a.name);
-        if (newSort === "HOURS_DESC") return b.hours - a.hours;
-        if (newSort === "HOURS_ASC") return a.hours - b.hours;
-        if (b.hours !== a.hours) return b.hours - a.hours;
-        return a.name.localeCompare(b.name);
-      });
-      if (sorted[0] && sorted[0].id !== selectedFacultyId) {
-        setSelectedFacultyId(sorted[0].id);
-      }
-    }
-  };
+  // Sorting reorders faculty selector options without changing the selected instructor.
+  const handleSelectFacultySortBy = (newSort: string) => setFacultySortBy(newSort);
   // Active entries filtered strictly to selectedSection with instant fallback to allVersionSlots
   const activeEntries = useMemo(() => {
     if (!selectedSection) return [];
@@ -892,12 +862,16 @@ export default function SchedulePage() {
     try {
       const res = await timetableApi.updateSlot(updatedData);
       if (res?.data && (res.data.success === false || res.data.status === "conflict")) {
-        setToastMessage(`⚠️ ${res.data.message || "Failed to update slot due to room/faculty conflict"}`);
-        setTimeout(() => setToastMessage(null), 5000);
+        toast.warning(
+          "Conflict Detected",
+          res.data.message || "Failed to update slot due to room or faculty conflict"
+        );
         return;
       }
-      setToastMessage(`Updated slot for ${updatedData.section_name} on ${updatedData.day} Period ${updatedData.period}`);
-      setTimeout(() => setToastMessage(null), 4000);
+      toast.success(
+        "Slot Updated",
+        `Updated slot for ${updatedData.section_name} on ${updatedData.day} Period ${updatedData.period}`
+      );
 
       // Refresh slots for current section
       const targetSecName = mode === 'stack' ? 'ALL' : selectedSection;
@@ -915,8 +889,10 @@ export default function SchedulePage() {
         .catch(() => {});
     } catch (err) {
       console.error("Failed to update slot:", err);
-      setToastMessage(`❌ Failed to update slot: ${(err as any)?.response?.data?.detail || "Network/Server Error"}`);
-      setTimeout(() => setToastMessage(null), 5000);
+      toast.error(
+        "Failed to Update Slot",
+        (err as any)?.response?.data?.detail || "Network/Server Error"
+      );
     }
   };
 
@@ -931,8 +907,7 @@ export default function SchedulePage() {
     setEntries(prev => prev.filter(e => e.id !== entryId));
     setCohortAllSlots(prev => prev.filter(e => String(e.id) !== String(entryId)));
     setAllVersionSlots(prev => prev.filter((e: any) => String(e.id) !== String(entryId)));
-    setToastMessage("Slot assignment cleared.");
-    setTimeout(() => setToastMessage(null), 4000);
+    toast.info("Slot Cleared", "Slot assignment has been cleared.");
   };
 
   // Active faculty object & entries fallback calculation
@@ -1029,20 +1004,24 @@ export default function SchedulePage() {
   return (
     <div className="space-y-2 w-full max-w-full pb-4">
 
-      {/* Floating Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-bottom-5 duration-300">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span className="text-xs font-semibold">{toastMessage}</span>
-          {lastSwapHistory && (
-            <button
-              onClick={handleUndoSwap}
-              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 rounded-lg text-[11px] font-bold flex items-center gap-1 text-white shadow-sm"
-            >
-              <Undo2 className="w-3 h-3" /> Undo
-            </button>
-          )}
-          <button onClick={() => setToastMessage(null)} className="text-slate-400 hover:text-white text-xs font-bold ml-1">
+      {/* Floating Undo Action Pill */}
+      {lastSwapHistory && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 bg-card text-foreground px-4 py-2.5 rounded-2xl shadow-xl border border-border backdrop-blur-md animate-in slide-in-from-bottom-4 duration-200">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+            <span className="text-xs font-semibold">Slot moved</span>
+          </div>
+          <button
+            onClick={handleUndoSwap}
+            className="px-2.5 py-1 bg-primary hover:bg-primary-hover text-primary-foreground rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" /> Undo
+          </button>
+          <button
+            onClick={() => setLastSwapHistory(null)}
+            aria-label="Dismiss Undo"
+            className="text-muted-foreground hover:text-foreground p-1 text-xs font-bold rounded-lg transition-colors cursor-pointer"
+          >
             ✕
           </button>
         </div>
@@ -1054,7 +1033,6 @@ export default function SchedulePage() {
         versions={versions}
         selectedVersionId={selectedVersionId}
         setSelectedVersionId={setSelectedVersionId}
-        onOpenInspector={() => setMode('inspector')}
         onExportICal={handleExportICalFeed}
         sectionYearFilter={sectionYearFilter}
         setSectionYearFilter={handleSelectYearFilter}
@@ -1090,8 +1068,8 @@ export default function SchedulePage() {
           {/* Full-Width Master Timetable Matrix */}
           <div className="w-full">
             {loading && activeEntries.length === 0 ? (
-              <div className="w-full h-80 rounded-3xl border border-slate-200 bg-white flex flex-col items-center justify-center text-slate-400 gap-2">
-                <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+              <div className="w-full h-80 rounded-3xl border border-border bg-card flex flex-col items-center justify-center text-muted-foreground gap-2">
+                <Loader2 className="w-8 h-8 animate-spin text-primary" />
                 <p className="text-xs font-semibold">Loading {selectedSection} Schedule...</p>
               </div>
             ) : (
@@ -1166,6 +1144,8 @@ export default function SchedulePage() {
           stackSections={stackSections}
           entries={entries}
           onCellClick={handleCellClick}
+          availableCohorts={Object.keys(cohortSectionsMap)}
+          subjectList={subjectList}
         />
       )}
 

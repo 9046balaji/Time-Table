@@ -192,7 +192,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
       {/* HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
           <input
             type="text"
             placeholder="Search venue code, block, floor..."
@@ -279,7 +279,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               className={`p-1 rounded-md transition-all ${
                 viewMode === "grid"
                   ? "bg-white dark:bg-slate-900 text-emerald-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -290,7 +290,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               className={`p-1 rounded-md transition-all ${
                 viewMode === "table"
                   ? "bg-white dark:bg-slate-900 text-emerald-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <List className="w-3.5 h-3.5" />
@@ -365,7 +365,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       {rm.occupied_slots !== undefined && (
                         <div className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black border ${
                           rm.occupied_slots === 0
-                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
                             : rm.occupied_slots > 48
                             ? 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
                             : 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
@@ -454,7 +454,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       </td>
                       <td className="py-3.5 px-4 font-bold">
                         <div className="flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5 text-slate-400" />
+                          <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                           <span>{rm.capacity || 66} seats</span>
                         </div>
                       </td>
@@ -478,14 +478,14 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                             <Cpu className="w-3 h-3 text-amber-600" /> GPU Compute Rig
                           </span>
                         ) : (
-                          <span className="text-slate-400 text-[11px]">Standard Rig</span>
+                          <span className="text-slate-500 dark:text-slate-400 text-[11px]">Standard Rig</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             onClick={() => handleOpenEditModal(rm)}
-                            className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors cursor-pointer"
+                            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors cursor-pointer"
                             title="Edit Venue"
                           >
                             <Edit className="w-3.5 h-3.5" />
@@ -493,7 +493,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                           {onDeleteRoom && (
                             <button
                               onClick={() => rm.id && onDeleteRoom(rm.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
                               title="Delete Venue"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -533,7 +533,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-slate-400">...</span>
+                        <span className="px-1 text-slate-500 dark:text-slate-400">...</span>
                       )}
                       <button
                         onClick={() => setCurrentPage(page)}

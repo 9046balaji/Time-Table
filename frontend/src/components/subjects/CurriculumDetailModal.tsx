@@ -13,6 +13,7 @@ import {
   Cpu
 } from "lucide-react";
 import { Subject } from "@/lib/types";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 interface CurriculumDetailModalProps {
   selectedSubject: Subject | null;
@@ -49,14 +50,21 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
     setTimeout(() => setCopiedSummary(false), 2000);
   };
 
+  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose);
+
   return (
     <div 
       onClick={onClose}
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
     >
       <div 
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="curriculum-detail-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto"
+        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto focus:outline-none"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -73,7 +81,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
                   {selectedSubject.slot_type === "P" ? "Practical Lab" : selectedSubject.slot_type === "T" ? "Tutorial" : "Lecture Course"} • {activeVersionLabel || "Current Curriculum"}
                 </span>
               </div>
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <h2 id="curriculum-detail-title" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
                 {selectedSubject.full_name || (selectedSubject as any).name}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -125,7 +133,8 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
 
             <button
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              aria-label="Close course details"
+              className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -265,7 +274,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
 
         {/* Modal Bottom Actions */}
         <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <span className="text-xs text-slate-400 font-medium">
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
             Syllabus & credit allocations sync automatically with the scheduling engine.
           </span>
           <div className="flex gap-2">

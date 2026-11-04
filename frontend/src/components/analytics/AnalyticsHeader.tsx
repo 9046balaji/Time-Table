@@ -51,47 +51,46 @@ export function AnalyticsHeader({
   loading,
   onExport,
   versions = [],
-  metrics,
 }: AnalyticsHeaderProps) {
-  const tabs: { id: AnalyticsTab; label: string; icon: React.ReactNode; count?: string }[] = [
-    { id: 'overview', label: 'Executive Overview', icon: <BarChart3 className="w-4 h-4" /> },
+  const tabs: { id: AnalyticsTab; label: string; compactLabel: string; icon: React.ReactNode }[] = [
+    { id: 'overview', label: 'Executive Overview', compactLabel: 'Overview', icon: <BarChart3 className="w-4 h-4" /> },
     {
       id: 'space',
       label: 'Space & Venues',
+      compactLabel: 'Venues',
       icon: <Building2 className="w-4 h-4" />,
-      count: metrics?.total_rooms !== undefined ? `${metrics.total_rooms} Venues` : undefined,
     },
     {
       id: 'faculty',
       label: 'Faculty Workload',
+      compactLabel: 'Faculty',
       icon: <Users className="w-4 h-4" />,
-      count: metrics?.total_faculty !== undefined ? `${metrics.total_faculty} Faculty` : undefined,
     },
     {
       id: 'curriculum',
       label: 'Curriculum & Locks',
+      compactLabel: 'Curriculum',
       icon: <BookOpen className="w-4 h-4" />,
-      count: metrics?.total_sections !== undefined ? `${metrics.total_sections} Sections` : undefined,
     },
     {
       id: 'welfare',
       label: 'Student Welfare',
+      compactLabel: 'Welfare',
       icon: <HeartHandshake className="w-4 h-4" />,
-      count: metrics?.total_students !== undefined ? `${metrics.total_students.toLocaleString()} Students` : undefined,
     },
     {
       id: 'solver',
       label: 'Solver Telemetry',
+      compactLabel: 'Solver',
       icon: <Cpu className="w-4 h-4" />,
-      count: metrics?.total_clashes !== undefined ? `${metrics.total_clashes} Clashes` : undefined,
     },
   ];
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 mb-4 shadow-2xs">
+    <div className="w-full min-w-0 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 mb-3 shadow-2xs">
       {/* Top row: Title, Academic Badge, Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold border border-blue-200 dark:border-blue-800/80 flex items-center gap-1.5">
               <Calendar className="w-3 h-3" />
@@ -103,16 +102,13 @@ export function AnalyticsHeader({
             </span>
           </div>
 
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight mt-1">
+          <h1 className="max-w-full text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight mt-0.5 break-words">
             Institutional Analytics &amp; Optimization Observatory
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-3xl">
-            Mathematical proof-of-correctness, space saturation, AICTE faculty limits, and student cognitive welfare grounded 100% in live PostgreSQL records.
-          </p>
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2 self-start lg:self-center flex-wrap shrink-0">
+        <div className="flex max-w-full items-center gap-2 self-start lg:self-center flex-wrap">
           {/* Version Selector */}
           <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
             <span className="text-slate-500 font-medium text-[11px]">Version:</span>
@@ -157,37 +153,33 @@ export function AnalyticsHeader({
         </div>
       </div>
 
-      {/* Domain Navigation Tabs */}
-      <div className="flex items-center gap-1 overflow-x-auto pt-2.5 scrollbar-none">
+      {/* Analytics Section Navigation */}
+      <nav
+        aria-label="Analytics sections"
+        className="mt-2 grid min-w-0 grid-cols-6 gap-1 rounded-2xl bg-slate-50 p-1 dark:bg-slate-950/50"
+      >
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              type="button"
               onClick={() => onTabChange(tab.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              aria-pressed={isActive}
+              aria-label={tab.label}
+              className={`flex min-h-9 min-w-0 items-center justify-center gap-1 rounded-lg border px-1 py-1 text-center text-[9px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 cursor-pointer sm:text-[10px] md:min-h-10 md:rounded-xl md:px-2 md:text-[10px] lg:justify-start lg:gap-1.5 lg:text-left lg:text-[11px] ${
                 isActive
-                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                  ? 'border-slate-900 bg-slate-900 text-white shadow-xs dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                  : 'border-transparent text-slate-600 hover:border-slate-200 hover:bg-white hover:text-slate-900 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-100'
               }`}
             >
-              {tab.icon}
-              <span>{tab.label}</span>
-              {tab.count && (
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    isActive
-                      ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                  }`}
-                >
-                  {tab.count}
-                </span>
-              )}
+              <span className="hidden shrink-0 lg:block">{tab.icon}</span>
+              <span className="min-w-0 whitespace-nowrap leading-tight sm:hidden">{tab.compactLabel}</span>
+              <span className="min-w-0 whitespace-nowrap leading-tight hidden sm:inline">{tab.label}</span>
             </button>
           );
         })}
-      </div>
+      </nav>
     </div>
   );
 }

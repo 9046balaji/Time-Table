@@ -48,8 +48,8 @@ export default function ImportPage() {
     <div className="space-y-6 w-full max-w-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Excel Timetable Ingestion & Clash Inspector</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">Excel Timetable Ingestion &amp; Clash Inspector</h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Upload any VFSTR university timetable spreadsheet (.xlsx) for real-time conflict inspection, section audits, faculty workload dossiers, and venue capacity reporting.
           </p>
         </div>
@@ -59,13 +59,14 @@ export default function ImportPage() {
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
-        className="border-2 border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-500 dark:hover:border-blue-500 rounded-2xl p-8 text-center transition-all cursor-pointer shadow-sm relative"
+        className="border-2 border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-500 dark:hover:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 rounded-2xl p-8 text-center transition-all cursor-pointer shadow-xs relative"
       >
         <input
           type="file"
           accept=".xlsx, .xls"
           onChange={handleFileSelect}
-          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+          aria-label="Upload Excel Timetable File"
+          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full focus:outline-none"
         />
 
         {loading ? (

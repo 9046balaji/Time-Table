@@ -44,7 +44,7 @@ export function RoomTypeDistribution({
     <div className={`grid grid-cols-1 lg:grid-cols-2 gap-4 ${className}`}>
       {/* Chart 1: Room Types */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
           Instructional Hours by Venue Category
         </h4>
         <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-4">
@@ -74,7 +74,7 @@ export function RoomTypeDistribution({
 
       {/* Chart 2: Campus Building Blocks */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
           Campus Zone Allocation Distribution
         </h4>
         <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-4">

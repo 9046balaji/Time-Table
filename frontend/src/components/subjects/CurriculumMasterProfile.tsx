@@ -178,7 +178,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       {/* HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
           <input
             type="text"
             placeholder="Search course code, full title..."
@@ -257,7 +257,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               className={`p-1 rounded-md transition-all ${
                 viewMode === "grid"
                   ? "bg-white dark:bg-slate-900 text-purple-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -268,7 +268,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               className={`p-1 rounded-md transition-all ${
                 viewMode === "table"
                   ? "bg-white dark:bg-slate-900 text-purple-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <List className="w-3.5 h-3.5" />
@@ -387,7 +387,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                         <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-200">
                           {sub.lecture_hours || 0}-{sub.tutorial_hours || 0}-{sub.lab_hours || 0}
                         </span>
-                        <span className="text-slate-400 text-[10px] ml-1.5 font-medium">
+                        <span className="text-slate-500 dark:text-slate-400 text-[10px] ml-1.5 font-medium">
                           ({(sub.lecture_hours || 0) + (sub.tutorial_hours || 0) + (sub.lab_hours || 0)}h/wk)
                         </span>
                       </td>
@@ -397,14 +397,14 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                             <Cpu className="w-3 h-3 text-amber-600" /> GPU Required
                           </span>
                         ) : (
-                          <span className="text-slate-400 text-[11px]">Standard Venue</span>
+                          <span className="text-slate-500 dark:text-slate-400 text-[11px]">Standard Venue</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             onClick={() => handleOpenEditModal(sub)}
-                            className="p-1.5 text-slate-400 hover:text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950/40 rounded-lg transition-colors cursor-pointer"
+                            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950/40 rounded-lg transition-colors cursor-pointer"
                             title="Edit Course"
                           >
                             <Edit className="w-3.5 h-3.5" />
@@ -412,7 +412,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                           {onDeleteSubject && (
                             <button
                               onClick={() => sub.id && onDeleteSubject(sub.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
                               title="Delete Course"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -452,7 +452,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-slate-400">...</span>
+                        <span className="px-1 text-slate-500 dark:text-slate-400">...</span>
                       )}
                       <button
                         onClick={() => setCurrentPage(page)}

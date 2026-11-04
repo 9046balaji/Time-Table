@@ -62,20 +62,20 @@ export const TimetableRoster = React.memo(function TimetableRoster({
       return <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 inline ml-1 shrink-0" />;
     }
     return sortDirection === 'asc' ? (
-      <ArrowUp className="w-3 h-3 text-indigo-600 dark:text-indigo-400 inline ml-1 shrink-0" />
+      <ArrowUp className="w-3 h-3 text-blue-600 dark:text-blue-400 inline ml-1 shrink-0" />
     ) : (
-      <ArrowDown className="w-3 h-3 text-indigo-600 dark:text-indigo-400 inline ml-1 shrink-0" />
+      <ArrowDown className="w-3 h-3 text-blue-600 dark:text-blue-400 inline ml-1 shrink-0" />
     );
   };
 
   return (
-    <div className="border-t border-slate-300 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60">
+    <div className="border-t border-border bg-slate-50/90 dark:bg-slate-900/60">
       <div
         onClick={() => setShowRoster(!showRoster)}
-        className="px-4 sm:px-6 py-3.5 flex items-center justify-between cursor-pointer hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-colors"
+        className="px-4 sm:px-6 py-3 flex items-center justify-between cursor-pointer hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-colors"
       >
         <div className="flex items-center gap-2.5">
-          <div className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
+          <div className="p-1.5 rounded-lg bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
             <GraduationCap className="w-4 h-4" />
           </div>
           <div>
@@ -96,18 +96,18 @@ export const TimetableRoster = React.memo(function TimetableRoster({
       </div>
 
       {showRoster && (
-        <div className="px-4 sm:px-6 pb-5 overflow-x-auto">
+        <div className="px-4 sm:px-6 pb-4 overflow-x-auto">
           {allocationRows.length === 0 ? (
-            <p className="py-3 text-xs italic text-slate-400 dark:text-slate-500">
+            <p className="py-3 text-xs italic text-slate-500 dark:text-slate-400">
               All section slots assigned to department instructors.
             </p>
           ) : (
             <table className="w-full text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-[10.5px] select-none">
+                <tr className="border-b border-border text-slate-500 dark:text-slate-400 text-[10.5px] select-none">
                   <th
                     onClick={() => handleSort('index')}
-                    className="text-left py-2.5 pr-4 font-black w-12 cursor-pointer hover:text-indigo-600 transition-colors"
+                    className="text-left py-2.5 pr-4 font-black w-12 cursor-pointer hover:text-blue-600 transition-colors"
                     title="Sort by Number"
                   >
                     <span>#</span>
@@ -115,7 +115,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                   </th>
                   <th
                     onClick={() => handleSort('code')}
-                    className="text-left py-2.5 pr-4 font-black w-28 cursor-pointer hover:text-indigo-600 transition-colors"
+                    className="text-left py-2.5 pr-4 font-black w-28 cursor-pointer hover:text-blue-600 transition-colors"
                     title="Sort by Course Code"
                   >
                     <span>Course Code</span>
@@ -123,7 +123,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                   </th>
                   <th
                     onClick={() => handleSort('title')}
-                    className="text-left py-2.5 pr-4 font-black cursor-pointer hover:text-indigo-600 transition-colors"
+                    className="text-left py-2.5 pr-4 font-black cursor-pointer hover:text-blue-600 transition-colors"
                     title="Sort by Course Title"
                   >
                     <span>Course Title</span>
@@ -131,7 +131,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                   </th>
                   <th
                     onClick={() => handleSort('type')}
-                    className="text-center py-2.5 pr-4 font-black w-28 cursor-pointer hover:text-indigo-600 transition-colors"
+                    className="text-center py-2.5 pr-4 font-black w-28 cursor-pointer hover:text-blue-600 transition-colors"
                     title="Sort by Category (L, T, P)"
                   >
                     <span>Category</span>
@@ -139,7 +139,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                   </th>
                   <th
                     onClick={() => handleSort('faculty')}
-                    className="text-left py-2.5 font-black cursor-pointer hover:text-indigo-600 transition-colors"
+                    className="text-left py-2.5 font-black cursor-pointer hover:text-blue-600 transition-colors"
                     title="Sort by Faculty In-Charge"
                   >
                     <span>Faculty In-Charge</span>
@@ -147,7 +147,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+              <tbody className="divide-y divide-border">
                 {sortedRows.map((row, i) => {
                   const badgeClass: Record<string, string> = {
                     L: 'bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300 border-blue-200 dark:border-blue-800',
@@ -158,7 +158,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                   };
                   return (
                     <tr key={i} className="hover:bg-white dark:hover:bg-slate-800/50 transition-colors">
-                      <td className="py-2.5 pr-4 text-slate-400 font-mono text-[10px]">{i + 1}.</td>
+                      <td className="py-2.5 pr-4 text-slate-500 font-mono text-[10px]">{i + 1}.</td>
                       <td className="py-2.5 pr-4 font-black text-slate-900 dark:text-slate-100 font-mono text-xs">
                         {row.code}
                       </td>
@@ -173,7 +173,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                         </span>
                       </td>
                       <td className="py-2.5 text-slate-800 dark:text-slate-200 font-semibold flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center text-[10px] font-black shrink-0 shadow-xs">
+                        <span className="w-6 h-6 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center text-[10px] font-black shrink-0 shadow-2xs">
                           {row.faculty ? row.faculty.charAt(0).toUpperCase() : 'D'}
                         </span>
                         <span>

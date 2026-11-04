@@ -20,6 +20,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Faculty } from '@/lib/types';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -110,14 +111,21 @@ export function FacultyDetailModal({
     });
   };
 
+  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose);
+
   return (
     <div
       onClick={onClose}
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="faculty-detail-title"
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto"
+        tabIndex={-1}
+        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
       >
         {/* Modal Top Header Bar */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -133,11 +141,11 @@ export function FacultyDetailModal({
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
                   {selectedFaculty.designation}
                 </span>
-                <span className="text-xs text-slate-400 dark:text-slate-500 hidden md:inline">
+                <span className="text-xs text-slate-600 dark:text-slate-400 hidden md:inline">
                   • Department of ACSE
                 </span>
               </div>
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-1">
+              <h2 id="faculty-detail-title" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-1">
                 {selectedFaculty.name}
               </h2>
             </div>
@@ -196,7 +204,8 @@ export function FacultyDetailModal({
 
             <button
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              aria-label="Close faculty details"
+              className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -302,7 +311,7 @@ export function FacultyDetailModal({
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
                   Teaching Matrix (Monday – Saturday)
                 </h4>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Click any occupied slot to inspect room, section, and clash compliance
                 </p>
               </div>
@@ -399,7 +408,7 @@ export function FacultyDetailModal({
                 </div>
                 <button
                   onClick={() => setSelectedSlotDetail(null)}
-                  className="text-xs font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 px-3 py-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-900 cursor-pointer"
+                  className="text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 px-3 py-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-900 cursor-pointer"
                 >
                   Dismiss
                 </button>
@@ -490,7 +499,7 @@ export function FacultyDetailModal({
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
                   Assigned Subject Allotments
                 </h4>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Core courses and elective tracks taught by {selectedFaculty.name}
                 </p>
               </div>
@@ -507,7 +516,7 @@ export function FacultyDetailModal({
                   return (
                     <div className="col-span-2 p-6 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 text-center space-y-1">
                       <p className="text-xs font-bold text-slate-700 dark:text-slate-300">No courses assigned</p>
-                      <p className="text-[11px] text-slate-400">This instructor has no active course allotments in {activeVersionLabel || 'the current schedule'}.</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">This instructor has no active course allotments in {activeVersionLabel || 'the current schedule'}.</p>
                     </div>
                   );
                 }
@@ -525,7 +534,7 @@ export function FacultyDetailModal({
                         <h5 className="font-extrabold text-xs text-slate-900 dark:text-white">
                           Subject Code {course}
                         </h5>
-                        <span className="text-[11px] text-slate-400">ACSE Department Core</span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">ACSE Department Core</span>
                       </div>
                     </div>
                     <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200 dark:border-blue-800">
@@ -561,7 +570,7 @@ export function FacultyDetailModal({
                 <div className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 flex justify-between items-center">
                   <div>
                     <span className="font-bold text-slate-900 dark:text-white block">Morning Preference</span>
-                    <span className="text-[10px] text-slate-400">Prefer P1–P4 teaching slots</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">Prefer P1–P4 teaching slots</span>
                   </div>
                   <span className="text-emerald-600 font-bold bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md">
                     Enabled
@@ -571,7 +580,7 @@ export function FacultyDetailModal({
                 <div className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 flex justify-between items-center">
                   <div>
                     <span className="font-bold text-slate-900 dark:text-white block">Research Free Window</span>
-                    <span className="text-[10px] text-slate-400">Wednesday P7–P8 protected</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">Wednesday P7–P8 protected</span>
                   </div>
                   <span className="text-blue-600 font-bold bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-md">
                     Active
@@ -584,7 +593,7 @@ export function FacultyDetailModal({
 
         {/* Modal Bottom Actions */}
         <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <span className="text-xs text-slate-400 font-medium">
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
             Faculty workload allocations automatically sync with the solver.
           </span>
           <div className="flex gap-2">

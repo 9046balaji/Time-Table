@@ -4,7 +4,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   UserCheck, AlertTriangle, ShieldCheck, UserX, Clock, BookOpen, 
   CheckCircle, ArrowRight, Smartphone, CheckCheck, Send, Search, 
-  Calendar, MapPin, Sparkles, RefreshCw, ChevronDown, ChevronLeft, ChevronRight
+  Calendar, MapPin, Sparkles, RefreshCw, ChevronDown, ChevronLeft, ChevronRight,
+  Download
 } from 'lucide-react';
 import { StudioQualifications } from './StudioQualifications';
 import { AdvancedDiagnostics, EntitySelect, WorkspaceHeading } from './StudioUI';
@@ -406,15 +407,24 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   };
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-6">
+    <div className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
       <WorkspaceHeading title="Faculty substitution" description="Choose an absence, review the affected classes and find eligible cover. Notifications are sent separately." />
-      <div className="studio-toolbar">
+      <div className="flex flex-wrap items-end gap-3 p-3.5 bg-muted/30 rounded-2xl border border-border">
         <EntitySelect label="Absent faculty" value={facultyName} onChange={value => {setFacultyName(value); setCandidatesData(null);}} options={facultyList.map(faculty => ({value:faculty.name,label:faculty.name}))} />
-        <label className="studio-field"><span>Absence date</span><input aria-label="Absence date" type="date" value={absenceDate} onChange={event => setAbsenceDate(event.target.value)} /></label>
+        <div className="flex flex-col gap-1.5 flex-1 min-w-[170px]">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Absence date</span>
+          <input
+            aria-label="Absence date"
+            type="date"
+            value={absenceDate}
+            onChange={event => setAbsenceDate(event.target.value)}
+            className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary cursor-pointer"
+          />
+        </div>
         <EntitySelect label="Duration" value={absenceScope} onChange={setAbsenceScope} options={[{value:'FULL_DAY',label:'Full day'}, {value:'PERIOD',label:'Selected period'}]} />
         {absenceScope === 'PERIOD' && <EntitySelect label="Period" value={String(period)} onChange={value => {setPeriod(Number(value));setCandidatesData(null);setSelectedSlotId(null);}} options={Array.from({length:8},(_,index)=>({value:String(index+1),label:`Period ${index+1}`}))} />}
       </div>
-      <p className="studio-muted">Recommendations use the selected date’s weekday and the saved timetable. Review date-specific availability before sending an offer.</p>
+      <p className="text-xs text-muted-foreground">Recommendations use the selected date’s weekday and the saved timetable. Review date-specific availability before sending an offer.</p>
       <StudioQualifications/>
       {/* SCHEDULED TEACHING SLOTS FOR SELECTED TEACHER */}
       {facultyName && (
@@ -490,7 +500,19 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
         </div>
       )}
 
-      <button className="studio-button studio-button-primary" onClick={handleSearch} disabled={loading || loadingSchedule || !selectedSlotId || !impactedSlots.some(slot => slot.entry_id === selectedSlotId)}>{loading ? 'Checking eligibility…' : 'Find substitutes for selected class'}</button>
+      <button
+        type="button"
+        onClick={handleSearch}
+        disabled={loading || loadingSchedule || !selectedSlotId || !impactedSlots.some(slot => slot.entry_id === selectedSlotId)}
+        className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-primary to-indigo-600 hover:from-primary-hover hover:to-indigo-700 text-white font-extrabold text-xs shadow-md shadow-primary/20 flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto"
+      >
+        {loading ? (
+          <RefreshCw className="w-4 h-4 animate-spin" />
+        ) : (
+          <Sparkles className="w-4 h-4" />
+        )}
+        <span>{loading ? 'Checking eligibility…' : 'Find substitutes for selected class'}</span>
+      </button>
       {/* Error & Success Alerts */}
       {error && (
         <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm border border-red-200 dark:border-red-800 flex items-center gap-2">
@@ -706,7 +728,24 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
             </div>
           )}
 
-          <div className="studio-toolbar mt-4"><button className="studio-button" disabled={!filteredCandidates.length} onClick={()=>downloadRows('VFSTR_substitute_candidates',filteredCandidates,[{key:'name',label:'Faculty',value:c=>String(c.name)},{key:'tier',label:'Subject match',value:c=>String(c.match_tier || '')},{key:'evidence',label:'Recorded teaching',value:c=>String((c.matched_subjects || []).join('; '))},{key:'score',label:'Suitability',value:c=>Number(c.suitability_score)},{key:'hours',label:'Weekly teaching hours',value:c=>Number(c.current_weekly_hours)}])}>Export filtered candidates CSV</button></div>
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-border mt-4">
+            <span className="text-xs text-muted-foreground">Showing {filteredCandidates.length} qualified candidates</span>
+            <button
+              type="button"
+              disabled={!filteredCandidates.length}
+              onClick={()=>downloadRows('VFSTR_substitute_candidates',filteredCandidates,[
+                {key:'name',label:'Faculty',value:c=>String(c.name)},
+                {key:'tier',label:'Subject match',value:c=>String(c.match_tier || '')},
+                {key:'evidence',label:'Recorded teaching',value:c=>String((c.matched_subjects || []).join('; '))},
+                {key:'score',label:'Suitability',value:c=>Number(c.suitability_score)},
+                {key:'hours',label:'Weekly teaching hours',value:c=>Number(c.current_weekly_hours)}
+              ])}
+              className="px-3.5 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5 text-primary" />
+              <span>Export filtered candidates CSV</span>
+            </button>
+          </div>
           {candidatesData.blocked_candidates?.length > 0 && <AdvancedDiagnostics title={`Unavailable subject matches (${candidatesData.blocked_candidates.length})`}><div className="studio-stack">{candidatesData.blocked_candidates.map((c: {id:number;name:string;matched_subjects:string[];rejection_reasons:string[]})=><p key={c.id}><strong>{c.name}</strong> · {c.matched_subjects.join('; ')} · {c.rejection_reasons.join('; ')}</p>)}</div></AdvancedDiagnostics>}
           {/* Pagination Footer */}
           {totalCandidatePages > 1 && (

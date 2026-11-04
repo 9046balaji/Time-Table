@@ -29,7 +29,9 @@ import {
   Info,
   Zap,
   Filter,
-  CheckCircle
+  CheckCircle,
+  Wand2,
+  Printer,
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
@@ -566,34 +568,278 @@ export function MultiAgentSynthesisWorkspace({
         </div>
       )}
 
-      <div className="studio-panel studio-stack">
-        <div className="studio-workspace-heading"><div><h2>Timetable Builder</h2><p>Your weekly schedule, with protected breaks and academic rules.</p></div><span className="studio-badge">{publishSuccess ? 'Published' : isDraft ? 'Draft · Review required' : 'Source version'}</span></div>
-        <div className="studio-toolbar">
-          <div className="studio-segments" aria-label="Schedule view">{(['Class', 'Faculty', 'Room'] as const).map(mode => <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => { setViewMode(mode); setEntity(''); }}>{mode}</button>)}</div>
-          {viewMode === 'Class' ? <EntitySelect label="Section / class" value={activePreviewSection} onChange={setActivePreviewSection} options={availableSections.all_sections.map(section => ({value: section, label: section}))} /> : <EntitySelect label={viewMode} value={entity} onChange={setEntity} options={[{value: '', label: `Select a ${viewMode.toLowerCase()}`}, ...Array.from(new Set(previewEntries.flatMap(entry => viewMode === 'Room' ? [str(entry.room || entry.roomCode)] : (Array.isArray(entry.facultyNames) ? entry.facultyNames : Array.isArray(entry.faculty) ? entry.faculty : [str(entry.faculty || entry.facultyName)])))).filter(Boolean).sort().map(name => ({value: str(name), label: str(name)}))]} />}
-          <EntitySelect label="Version history" value={String(activeVersionId)} onChange={value => { if (!isDraft || window.confirm('Discard this draft and inspect the selected version?')) { setActiveVersionId(Number(value)); onVersionChange?.(Number(value)); } }} options={availableVersions.map(version => ({value: String(version.id), label: `${version.version_label || `V${version.id}`}${version.is_active ? ' · Active' : ''}`}))} />
-          <button className="studio-button" disabled={auditLoading || loading || !activeVersionId} onClick={() => runAudit()}>{auditLoading ? 'Validating…' : isDraft ? 'Validate draft' : 'Validate source'}</button>
-          <button className="studio-button studio-button-primary" disabled={!activeVersionId || loading || auditLoading} onClick={() => { if (!dirty || window.confirm('Generate from the saved source version and replace local edits?')) runSynthesis(); }}>{loading ? 'Generating draft…' : isDraft ? 'Auto-repair from source' : 'Generate timetable'}</button>
+      <div className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
+          <div>
+            <h2 className="text-base sm:text-lg font-black text-foreground tracking-tight flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-primary" />
+              Timetable Builder
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Your weekly schedule, with protected breaks and academic rules.
+            </p>
+          </div>
+          <span
+            className={`text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full border ${
+              publishSuccess
+                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                : isDraft
+                ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                : 'bg-primary/10 text-primary border-primary/20'
+            }`}
+          >
+            {publishSuccess ? 'Published' : isDraft ? 'Draft · Review required' : 'Source version'}
+          </span>
         </div>
+
+        <div className="flex flex-wrap items-end gap-3 p-3.5 bg-muted/30 rounded-2xl border border-border">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">View Mode</span>
+            <div className="flex items-center gap-1 p-1 bg-card rounded-xl border border-border shadow-2xs">
+              {(['Class', 'Faculty', 'Room'] as const).map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  aria-pressed={viewMode === mode}
+                  onClick={() => {
+                    setViewMode(mode);
+                    setEntity('');
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    viewMode === mode
+                      ? 'bg-primary text-primary-foreground shadow-xs font-black'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {viewMode === 'Class' ? (
+            <EntitySelect
+              label="Section / class"
+              value={activePreviewSection}
+              onChange={setActivePreviewSection}
+              options={availableSections.all_sections.map((section) => ({ value: section, label: section }))}
+            />
+          ) : (
+            <EntitySelect
+              label={viewMode}
+              value={entity}
+              onChange={setEntity}
+              options={[
+                { value: '', label: `Select a ${viewMode.toLowerCase()}` },
+                ...Array.from(
+                  new Set(
+                    previewEntries.flatMap((entry) =>
+                      viewMode === 'Room'
+                        ? [str(entry.room || entry.roomCode)]
+                        : Array.isArray(entry.facultyNames)
+                        ? entry.facultyNames
+                        : Array.isArray(entry.faculty)
+                        ? entry.faculty
+                        : [str(entry.faculty || entry.facultyName)]
+                    )
+                  )
+                )
+                  .filter(Boolean)
+                  .sort()
+                  .map((name) => ({ value: str(name), label: str(name) })),
+              ]}
+            />
+          )}
+
+          <EntitySelect
+            label="Version history"
+            value={String(activeVersionId)}
+            onChange={(value) => {
+              if (!isDraft || window.confirm('Discard this draft and inspect the selected version?')) {
+                setActiveVersionId(Number(value));
+                onVersionChange?.(Number(value));
+              }
+            }}
+            options={availableVersions.map((version) => ({
+              value: String(version.id),
+              label: `${version.version_label || `V${version.id}`}${version.is_active ? ' · Active' : ''}`,
+            }))}
+          />
+
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              disabled={auditLoading || loading || !activeVersionId}
+              onClick={() => runAudit()}
+              className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+            >
+              <ShieldCheck className="w-4 h-4 text-primary" />
+              <span>{auditLoading ? 'Validating…' : isDraft ? 'Validate draft' : 'Validate source'}</span>
+            </button>
+            <button
+              disabled={!activeVersionId || loading || auditLoading}
+              onClick={() => {
+                if (!dirty || window.confirm('Generate from the saved source version and replace local edits?'))
+                  runSynthesis();
+              }}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-primary to-indigo-600 hover:from-primary-hover hover:to-indigo-700 text-white text-xs font-extrabold shadow-md shadow-primary/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Wand2 className="w-4 h-4" />
+              <span>{loading ? 'Generating draft…' : isDraft ? 'Auto-repair from source' : 'Generate timetable'}</span>
+            </button>
+          </div>
+        </div>
+
         <AdvancedDiagnostics title="Generation preferences">
-          <div className="studio-toolbar"><EntitySelect label="Cohort scope" value={scope} onChange={setScope} options={[{value:'ALL',label:'All sections'}, {value:'II_YEAR',label:'2nd year'}, {value:'III_YEAR',label:'3rd year'}, {value:'IV_YEAR',label:'4th year'}]} />
-          <label className="studio-field"><span>Scheduling instructions</span><input value={userDirective} onChange={event => setUserDirective(event.target.value)} placeholder="For example, prefer morning theory classes" /></label></div>
-          {dirty && <p className="studio-notice">Validate your local edits before review and publication. Auto-repair generates a new candidate from the saved source version.</p>}
+          <div className="flex flex-wrap items-end gap-3">
+            <EntitySelect
+              label="Cohort scope"
+              value={scope}
+              onChange={setScope}
+              options={[
+                { value: 'ALL', label: 'All sections' },
+                { value: 'II_YEAR', label: '2nd year' },
+                { value: 'III_YEAR', label: '3rd year' },
+                { value: 'IV_YEAR', label: '4th year' },
+              ]}
+            />
+            <div className="flex flex-col gap-1.5 flex-1 min-w-[240px]">
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                Scheduling instructions
+              </label>
+              <input
+                value={userDirective}
+                onChange={(event) => setUserDirective(event.target.value)}
+                placeholder="For example, prefer morning theory classes"
+                className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-semibold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              />
+            </div>
+          </div>
+          {dirty && (
+            <p className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-semibold mt-2">
+              Validate your local edits before review and publication. Auto-repair generates a new candidate from the saved source version.
+            </p>
+          )}
         </AdvancedDiagnostics>
-        <div className="studio-toolbar"><div className="studio-segments" aria-label="Timetable presentation"><button aria-pressed={presentation==='grid'} onClick={()=>setPresentation('grid')}>Weekly timetable</button><button aria-pressed={presentation==='list'} onClick={()=>setPresentation('list')}>Assignment list</button></div><span className="studio-toolbar-spacer"/><TimetableExport entries={previewEntries} label="Export all sections CSV"/><TimetableReportPackage entries={previewEntries}/></div>
-        {presentation === 'grid' ? <TimetableGrid
-          sectionName={viewMode === 'Class' ? activePreviewSection : entity || `Select a ${viewMode.toLowerCase()}`}
-          entries={mappedEntries}
-          mode={viewMode === 'Class' ? 'section' : viewMode === 'Faculty' ? 'faculty' : 'room'}
-          onSlotSwap={handleSlotSwap}
-          onCellClick={handleCellClick}
-          subjectList={subjectList}
-          hideHeader={true}
-          responsiveDayView={true}
-          hideRoster={viewMode !== 'Class'}
-        /> : <TimetableResults entries={previewEntries.filter(entry=>viewMode==='Class'?entry.section===activePreviewSection:viewMode==='Room'?str(entry.room||entry.roomCode)===entity:(Array.isArray(entry.facultyNames)?entry.facultyNames:Array.isArray(entry.faculty)?entry.faculty:[str(entry.faculty)]).includes(entity))}/>}
-        <div className="studio-toolbar"><button className="studio-button" onClick={() => window.print()}>Print timetable / Save PDF</button><span className="studio-toolbar-spacer" /><button className="studio-button" aria-expanded={showValidationDetails} onClick={() => setShowValidationDetails(previous => !previous)}>Validation details</button></div>
-        {isDraft && <div className="studio-notice studio-toolbar"><div className="studio-toolbar-spacer"><strong>Review draft before publishing</strong><p>{!draftIsValid ? 'Validate this draft and resolve any findings before publication.' : draftIsValid ? 'All agents approved this generated candidate. Inspect the weekly timetable before publishing.' : 'This draft has unresolved findings. Repair and validate before publication.'}</p></div><button className="studio-button" disabled={!draftIsValid || auditLoading} onClick={() => setReviewed(true)}>{reviewed ? 'Draft reviewed' : 'Mark draft reviewed'}</button><button className="studio-button studio-button-primary" disabled={!reviewed || !draftIsValid || publishing} onClick={() => { if (window.confirm('Publish this reviewed draft as a new timetable version?')) publishTimetable(); }}>{publishing ? 'Publishing…' : 'Publish timetable'}</button></div>}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
+          <div className="flex items-center gap-1 p-1 bg-muted rounded-xl border border-border">
+            <button
+              aria-pressed={presentation === 'grid'}
+              onClick={() => setPresentation('grid')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                presentation === 'grid'
+                  ? 'bg-card text-foreground shadow-2xs font-black'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Weekly timetable
+            </button>
+            <button
+              aria-pressed={presentation === 'list'}
+              onClick={() => setPresentation('list')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                presentation === 'list'
+                  ? 'bg-card text-foreground shadow-2xs font-black'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Assignment list
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <TimetableExport entries={previewEntries} label="Export all sections CSV" />
+            <TimetableReportPackage entries={previewEntries} />
+          </div>
+        </div>
+
+        {presentation === 'grid' ? (
+          <TimetableGrid
+            sectionName={viewMode === 'Class' ? activePreviewSection : entity || `Select a ${viewMode.toLowerCase()}`}
+            entries={mappedEntries}
+            mode={viewMode === 'Class' ? 'section' : viewMode === 'Faculty' ? 'faculty' : 'room'}
+            onSlotSwap={handleSlotSwap}
+            onCellClick={handleCellClick}
+            subjectList={subjectList}
+            hideHeader={true}
+            responsiveDayView={true}
+            hideRoster={viewMode !== 'Class'}
+          />
+        ) : (
+          <TimetableResults
+            entries={previewEntries.filter((entry) =>
+              viewMode === 'Class'
+                ? entry.section === activePreviewSection
+                : viewMode === 'Room'
+                ? str(entry.room || entry.roomCode) === entity
+                : (Array.isArray(entry.facultyNames)
+                    ? entry.facultyNames
+                    : Array.isArray(entry.faculty)
+                    ? entry.faculty
+                    : [str(entry.faculty)]
+                  ).includes(entity)
+            )}
+          />
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border">
+          <button
+            onClick={() => window.print()}
+            className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print timetable / Save PDF</span>
+          </button>
+          <button
+            aria-expanded={showValidationDetails}
+            onClick={() => setShowValidationDetails((previous) => !previous)}
+            className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer ml-auto"
+          >
+            <Zap className="w-3.5 h-3.5 text-primary" />
+            <span>{showValidationDetails ? 'Hide Validation details' : 'Validation details'}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-muted-foreground transition-transform duration-200 ${
+                showValidationDetails ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
+
+        {isDraft && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <strong className="text-xs font-black text-amber-900 dark:text-amber-100 block">
+                Review draft before publishing
+              </strong>
+              <p className="text-xs text-amber-800 dark:text-amber-200 mt-0.5">
+                {!draftIsValid
+                  ? 'Validate this draft and resolve any findings before publication.'
+                  : draftIsValid
+                  ? 'All agents approved this generated candidate. Inspect the weekly timetable before publishing.'
+                  : 'This draft has unresolved findings. Repair and validate before publication.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                disabled={!draftIsValid || auditLoading}
+                onClick={() => setReviewed(true)}
+                className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all cursor-pointer disabled:opacity-50"
+              >
+                {reviewed ? 'Draft reviewed' : 'Mark draft reviewed'}
+              </button>
+              <button
+                disabled={!reviewed || !draftIsValid || publishing}
+                onClick={() => {
+                  if (window.confirm('Publish this reviewed draft as a new timetable version?')) publishTimetable();
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <CheckCircle className="w-4 h-4" />
+                <span>{publishing ? 'Publishing…' : 'Publish timetable'}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════

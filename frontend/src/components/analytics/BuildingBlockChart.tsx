@@ -119,7 +119,7 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks: 
               <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[170px]" title={b.name}>
                 {b.name}
               </span>
-              <div className="hidden sm:flex items-center gap-1 text-[10px] text-slate-400 dark:text-slate-500 font-medium shrink-0">
+              <div className="hidden sm:flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400 font-medium shrink-0">
                 <span>{b.classrooms} CR</span>
                 <span>•</span>
                 <span>{b.computerLabs} Lab</span>
@@ -151,7 +151,7 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks: 
                 <span className="font-bold text-slate-800 dark:text-slate-200 w-8 text-right">
                   {b.occupancyRate}%
                 </span>
-                <span className="text-slate-400 dark:text-slate-500 w-14 text-right hidden sm:inline">
+                <span className="text-slate-500 dark:text-slate-400 w-14 text-right hidden sm:inline">
                   {b.totalCapacity} seats
                 </span>
               </div>
@@ -159,7 +159,7 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks: 
           </div>
         ))}
         {blocks.length === 0 && !loading && (
-          <div className="py-4 text-center text-xs text-slate-400">No rooms loaded from database.</div>
+          <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">No rooms loaded from database.</div>
         )}
       </div>
 

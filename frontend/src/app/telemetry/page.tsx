@@ -72,7 +72,7 @@ export default function TelemetryMissionControlPage() {
               <VfstrLogo className="w-8 h-8" />
             </div>
             <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-white/10 backdrop-blur border border-white/20 rounded-full text-[10px] font-semibold mb-1 text-blue-200">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-white/10 backdrop-blur border border-white/20 rounded-full text-[11px] font-semibold mb-1 text-blue-200">
                 <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
                 <span>NOC / SOC Live Mission Control</span>
                 <span>•</span>
@@ -81,7 +81,7 @@ export default function TelemetryMissionControlPage() {
               <h1 className="text-xl md:text-2xl font-black tracking-tight mb-1">
                 University Telemetry & Observability Hub
               </h1>
-              <p className="text-slate-400 text-xs max-w-2xl font-medium leading-relaxed">
+              <p className="text-slate-500 dark:text-slate-400 text-xs max-w-2xl font-medium leading-relaxed">
                 Full-stack telemetry streaming across host containers, PostgreSQL async pool, OR-Tools CP-SAT convergence, and Laya ModernBERT System 1 cognitive traces.
               </p>
             </div>
@@ -93,7 +93,7 @@ export default function TelemetryMissionControlPage() {
               <span className="font-bold text-slate-200">
                 {connectionStatus === 'connected' ? 'LIVE STREAMING (1s)' : 'FALLBACK POLLING (2s)'}
               </span>
-              <span className="text-slate-400 text-[10px]">RTT: {latencyRttMs}ms</span>
+              <span className="text-slate-500 dark:text-slate-400 text-[11px]">RTT: {latencyRttMs}ms</span>
             </div>
 
             <button

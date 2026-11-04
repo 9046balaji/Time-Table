@@ -1,13 +1,20 @@
-"use client";
+'use client';
 
-import React from "react";
+import React from 'react';
 import {
   Grid,
   Columns,
   UserCheck,
   Building2,
+  Layers,
+  Calendar,
+  Sparkles,
   Search,
-} from "lucide-react";
+  CheckCircle2,
+  AlertTriangle,
+  Radio,
+} from 'lucide-react';
+import { formatIndian12Hour } from '@/lib/dateUtils';
 
 interface ScheduleToolbarProps {
   mode: 'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector';
@@ -15,19 +22,18 @@ interface ScheduleToolbarProps {
   versions: any[];
   selectedVersionId: number;
   setSelectedVersionId: (id: number) => void;
-  onOpenInspector: () => void;
   onExportICal: () => void;
-  sectionYearFilter: string;
-  setSectionYearFilter: (val: string) => void;
-  sectionBranchFilter: string;
-  setSectionBranchFilter: (val: string) => void;
-  sectionSortBy: string;
-  setSectionSortBy: (val: string) => void;
-  selectedSection: string;
-  setSelectedSection: (val: string) => void;
+  sectionYearFilter?: string;
+  setSectionYearFilter?: (val: string) => void;
+  sectionBranchFilter?: string;
+  setSectionBranchFilter?: (val: string) => void;
+  sectionSortBy?: string;
+  setSectionSortBy?: (val: string) => void;
+  selectedSection?: string;
+  setSelectedSection?: (val: string) => void;
   compareSection?: string;
   setCompareSection?: (val: string) => void;
-  filteredAndSortedSections: any[];
+  filteredAndSortedSections?: any[];
   gridSearchQuery?: string;
   setGridSearchQuery?: (val: string) => void;
   isSidePanelCollapsed?: boolean;
@@ -49,211 +55,130 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
   versions,
   selectedVersionId,
   setSelectedVersionId,
-  onOpenInspector,
   onExportICal,
-  sectionYearFilter,
-  setSectionYearFilter,
-  sectionBranchFilter,
-  setSectionBranchFilter,
-  sectionSortBy,
-  setSectionSortBy,
-  selectedSection,
-  setSelectedSection,
-  compareSection,
-  setCompareSection,
-  filteredAndSortedSections,
   gridSearchQuery,
   setGridSearchQuery,
-  facultyCadreFilter,
-  setFacultyCadreFilter,
-  facultyDeptFilter,
-  setFacultyDeptFilter,
-  facultySortBy,
-  setFacultySortBy,
-  selectedFacultyId,
-  setSelectedFacultyId,
-  processedFacultyList,
 }) => {
+  const activeVersion = versions?.find((v) => v.id === selectedVersionId) || versions?.[0];
+  const clashCount = activeVersion?.hard_violations_count ?? 0;
+  const versionLabel = activeVersion?.version_label ? `V-${activeVersion.version_label}` : `V#${selectedVersionId || '5.0'}`;
+
+  const modes = [
+    {
+      id: 'matrix',
+      label: 'Section Matrix',
+      icon: Grid,
+      desc: 'Single section interactive grid with drag-and-drop',
+      badgeColor: 'text-blue-600 dark:text-blue-400',
+    },
+    {
+      id: 'compare',
+      label: 'Compare Sections',
+      icon: Columns,
+      desc: 'Side-by-side cohort comparison & clash audit',
+      badgeColor: 'text-purple-600 dark:text-purple-400',
+    },
+    {
+      id: 'faculty',
+      label: 'Faculty Schedules',
+      icon: UserCheck,
+      desc: 'Instructor weekly workload & master timetables',
+      badgeColor: 'text-indigo-600 dark:text-indigo-400',
+    },
+    {
+      id: 'inspector',
+      label: 'Venue Inspector',
+      icon: Building2,
+      desc: 'Real-time room availability & weekly venue matrix',
+      badgeColor: 'text-emerald-600 dark:text-emerald-400',
+    },
+    {
+      id: 'stack',
+      label: 'Cohort Stack',
+      icon: Layers,
+      desc: 'Vertical cohort overview across sections',
+      badgeColor: 'text-amber-600 dark:text-amber-400',
+    },
+  ] as const;
+
   return (
-    <div className="space-y-1">
-      {/* Top Header & Navigation Bar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 py-0.5">
-        <div className="shrink-0 min-w-max">
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap">
-            Timetable Schedule Workbench
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            Interactive Section Grids, Side-by-Side Comparison &amp; Faculty Schedules
-          </p>
-        </div>
-
-        {/* Global Quick Search across Sections */}
-        {setGridSearchQuery && (
-          <div className="relative shrink-0 w-full sm:w-56 md:w-64">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search section / cohort..."
-              value={gridSearchQuery || ""}
-              onChange={(e) => setGridSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-6 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
-            />
-            {gridSearchQuery && (
-              <button
-                onClick={() => setGridSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
-              >
-                ✕
-              </button>
-            )}
+    <div className="w-full bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2.5 sm:p-3 shadow-2xs space-y-2">
+      {/* Compact Title Row */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        {/* Left: Title & Active Model Telemetry */}
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/80 shrink-0">
+            <Calendar className="w-5 h-5" />
           </div>
-        )}
-
-        {/* Mode Selector */}
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0 overflow-x-auto">
-          <button
-            onClick={() => setMode('matrix')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              mode === 'matrix' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-            }`}
-          >
-            <Grid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" /> Section Grid
-          </button>
-
-          <button
-            onClick={() => setMode('compare')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              mode === 'compare' ? 'bg-purple-600 text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-            }`}
-          >
-            <Columns className="w-3.5 h-3.5" /> Compare 2 Sections
-          </button>
-
-          <button
-            onClick={() => setMode('faculty')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              mode === 'faculty' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-            }`}
-          >
-            <UserCheck className="w-3.5 h-3.5" /> Faculty Schedules
-          </button>
-
-          <button
-            onClick={() => setMode('inspector')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              mode === 'inspector' ? 'bg-emerald-600 text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-            }`}
-          >
-            <Building2 className="w-4 h-4" /> Free Venues Inspector
-          </button>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                VFSTR ACSE • Academic Operations
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                <Sparkles className="w-3 h-3 text-blue-500" />
+                {versionLabel}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                  clashCount > 0
+                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                }`}
+              >
+                {clashCount > 0 ? (
+                  <>
+                    <AlertTriangle className="w-3 h-3 text-rose-500" /> {clashCount} Clashes
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3 h-3 text-emerald-500" /> 0 Clashes
+                  </>
+                )}
+              </span>
+            </div>
+            <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
+              Smart Timetable Management
+            </h1>
+          </div>
         </div>
+
       </div>
 
-
-
-      {/* Tier 2: Integrated Scope Filters & Sorting Bar for Faculty mode */}
-      {mode === 'faculty' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-slate-50 dark:bg-slate-900/90 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Version Track */}
-            {versions && versions.length > 0 && (
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
-                <span className="text-[10px] font-black uppercase text-slate-500">Track:</span>
-                <select
-                  value={selectedVersionId}
-                  onChange={(e) => setSelectedVersionId(Number(e.target.value))}
-                  className="bg-transparent text-slate-900 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[160px] truncate"
-                  title="Select Timetable Version"
-                >
-                  {versions.map((v) => (
-                    <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                      V-{v.version_label || v.id} ({v.hard_violations_count ?? 0} Clashes)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* Faculty Cadre Filter */}
-            {setFacultyCadreFilter && (
-              <select
-                value={facultyCadreFilter || "ALL"}
-                onChange={(e) => setFacultyCadreFilter(e.target.value)}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2.5 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                title="Filter by Academic Cadre"
+      {/* Compact Options Row */}
+      <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100/90 p-0.5 scrollbar-none dark:border-slate-700/80 dark:bg-slate-800/80">
+          {modes.map((m) => {
+            const Icon = m.icon;
+            const isActive = mode === m.id;
+            return (
+              <button
+                key={m.id}
+                onClick={() => setMode(m.id as any)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-700/60'
+                }`}
+                title={m.desc}
               >
-                <option value="ALL" className="bg-white dark:bg-slate-900">All Cadres</option>
-                <option value="PROF" className="bg-white dark:bg-slate-900">Professors</option>
-                <option value="ASSOC" className="bg-white dark:bg-slate-900">Associate Profs</option>
-                <option value="ASST" className="bg-white dark:bg-slate-900">Assistant Profs</option>
-                <option value="HOD_DEAN" className="bg-white dark:bg-slate-900">HoD / Deans</option>
-              </select>
-            )}
-
-            {/* Faculty Dept / Specialization Filter */}
-            {setFacultyDeptFilter && (
-              <select
-                value={facultyDeptFilter || "ALL"}
-                onChange={(e) => setFacultyDeptFilter(e.target.value)}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2.5 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                title="Filter by Department or Branch Specialization"
-              >
-                <option value="ALL" className="bg-white dark:bg-slate-900">All Specializations</option>
-                <option value="ACSE" className="bg-white dark:bg-slate-900">ACSE Core</option>
-                <option value="AIML" className="bg-white dark:bg-slate-900">AI &amp; ML</option>
-                <option value="DS" className="bg-white dark:bg-slate-900">Data Science</option>
-                <option value="CSBS" className="bg-white dark:bg-slate-900">CSBS</option>
-              </select>
-            )}
-
-            {/* Faculty Selector with Badge Count */}
-            {processedFacultyList && processedFacultyList.length > 0 && setSelectedFacultyId && (
-              <div className="flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/80 border border-indigo-300 dark:border-indigo-700 px-2.5 py-0.5 rounded-xl shadow-2xs">
-                <UserCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span className="text-[10px] font-extrabold uppercase text-indigo-700 dark:text-indigo-300">
-                  Faculty:
-                </span>
-                <select
-                  value={selectedFacultyId ?? ""}
-                  onChange={(e) => setSelectedFacultyId(Number(e.target.value))}
-                  className="bg-transparent text-indigo-950 dark:text-indigo-100 font-black text-xs outline-none cursor-pointer max-w-[180px] truncate"
-                  title="Select Faculty Member"
-                >
-                  {processedFacultyList.map((f: any) => (
-                    <option key={f.id} value={f.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold">
-                      {f.name} ({f.hours || 0}h)
-                    </option>
-                  ))}
-                </select>
-                <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-200/70 dark:bg-indigo-900/60 px-1.5 py-0.2 rounded font-mono shrink-0">
-                  {processedFacultyList.length}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Right: Faculty Sorting Dropdown */}
-          {setFacultySortBy && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
-                Sort:
-              </span>
-              <select
-                value={facultySortBy || "NAME_ASC"}
-                onChange={(e) => setFacultySortBy(e.target.value)}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2.5 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer"
-                title="Sort Faculty Order"
-              >
-                <option value="NAME_ASC" className="bg-white dark:bg-slate-900">Name (A → Z)</option>
-                <option value="NAME_DESC" className="bg-white dark:bg-slate-900">Name (Z → A)</option>
-                <option value="HOURS_DESC" className="bg-white dark:bg-slate-900">Hours (High → Low)</option>
-                <option value="HOURS_ASC" className="bg-white dark:bg-slate-900">Hours (Low → High)</option>
-              </select>
-            </div>
-          )}
+                <Icon className={`w-3.5 h-3.5 ${isActive ? m.badgeColor : 'text-slate-500 dark:text-slate-400'}`} />
+                <span>{m.label}</span>
+              </button>
+            );
+          })}
         </div>
-      )}
-
+        {onExportICal && (
+          <button
+            onClick={onExportICal}
+            className="inline-flex items-center justify-center gap-1.5 self-start rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-all hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800 sm:self-auto"
+            title="Subscribe via Apple / Google / Outlook Calendar (.ics feed)"
+          >
+            <Radio className="w-3.5 h-3.5 text-indigo-500" />
+            <span>Calendar Feed</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 };

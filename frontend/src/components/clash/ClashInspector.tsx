@@ -290,29 +290,29 @@ export function ClashInspector({
         {/* Dynamic Metric Badges */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mt-5 pt-4 border-t border-indigo-800/50 text-xs">
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Sections Parsed</span>
+            <span className="text-slate-300 dark:text-slate-400 block text-[11px] uppercase font-bold">Sections Parsed</span>
             <strong className="text-white font-extrabold text-base">{totalSections}</strong>
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Scheduled Slots</span>
+            <span className="text-slate-300 dark:text-slate-400 block text-[11px] uppercase font-bold">Scheduled Slots</span>
             <strong className="text-white font-extrabold text-base">{totalSlots.toLocaleString()}</strong>
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Faculty Dossiers</span>
+            <span className="text-slate-300 dark:text-slate-400 block text-[11px] uppercase font-bold">Faculty Dossiers</span>
             <strong className="text-white font-extrabold text-base">{computedFacultyCount}</strong>
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Venues Mapped</span>
+            <span className="text-slate-300 dark:text-slate-400 block text-[11px] uppercase font-bold">Venues Mapped</span>
             <strong className="text-white font-extrabold text-base">{computedRoomsCount}</strong>
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Hard Conflicts</span>
+            <span className="text-slate-300 dark:text-slate-400 block text-[11px] uppercase font-bold">Hard Conflicts</span>
             <strong className={`${hardViolationsList.length > 0 ? "text-red-400" : "text-emerald-400"} font-extrabold text-base`}>
               {physicalRoomClashesCount} Room • {facultyClashesCount} Fac
             </strong>
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <span className="text-slate-400 block text-[10px] uppercase font-bold">Joint Cohorts</span>
+            <span className="text-slate-300 dark:text-slate-400 block text-[11px] uppercase font-bold">Joint Cohorts</span>
             <strong className="text-teal-300 font-extrabold text-base">
               {jointCohortsList.length} Classes ({totalJointSlotsCount} Slots)
             </strong>
@@ -321,63 +321,125 @@ export function ClashInspector({
       </div>
 
       {/* Navigation Report Tabs */}
-      <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-x-auto">
+      <div role="tablist" aria-label="Inspection reports" className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs overflow-x-auto">
         <button
+          role="tab"
+          aria-selected={activeTab === 'hard_clashes'}
           onClick={() => { setActiveTab('hard_clashes'); setEntitySearch(''); }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'hard_clashes'
-              ? 'bg-red-600 text-white shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
           }`}
         >
-          <ShieldAlert className="w-4 h-4" /> Hard Conflicts ({hardViolationsList.length})
+          <ShieldAlert className="w-4 h-4 shrink-0" />
+          <span>Hard Conflicts</span>
+          <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-bold ${
+            activeTab === 'hard_clashes'
+              ? 'bg-white/20 text-white'
+              : hardViolationsList.length > 0
+              ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800'
+              : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+          }`}>
+            {hardViolationsList.length}
+          </span>
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'joint_classes'}
           onClick={() => { setActiveTab('joint_classes'); setEntitySearch(''); }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'joint_classes'
-              ? 'bg-teal-600 text-white shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
           }`}
         >
-          <Users className="w-4 h-4" /> Joint Cohorts ({jointCohortsList.length})
+          <Users className="w-4 h-4 shrink-0" />
+          <span>Joint Cohorts</span>
+          <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-bold ${
+            activeTab === 'joint_classes'
+              ? 'bg-white/20 text-white'
+              : 'bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800'
+          }`}>
+            {jointCohortsList.length}
+          </span>
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'sections'}
           onClick={() => { setActiveTab('sections'); setEntitySearch(''); }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'sections' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === 'sections'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
           }`}
         >
-          <Layers className="w-4 h-4" /> Sections Report ({totalSections})
+          <Layers className="w-4 h-4 shrink-0" />
+          <span>Sections</span>
+          <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold ${
+            activeTab === 'sections' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+          }`}>
+            {totalSections}
+          </span>
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'faculty'}
           onClick={() => { setActiveTab('faculty'); setEntitySearch(''); }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'faculty' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === 'faculty'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
           }`}
         >
-          <UserCheck className="w-4 h-4" /> Faculty Dossiers ({computedFacultyCount})
+          <UserCheck className="w-4 h-4 shrink-0" />
+          <span>Faculty</span>
+          <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold ${
+            activeTab === 'faculty' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+          }`}>
+            {computedFacultyCount}
+          </span>
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'rooms'}
           onClick={() => { setActiveTab('rooms'); setEntitySearch(''); }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'rooms' ? 'bg-purple-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === 'rooms'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
           }`}
         >
-          <Building2 className="w-4 h-4" /> Venues Report ({computedRoomsCount})
+          <Building2 className="w-4 h-4 shrink-0" />
+          <span>Venues</span>
+          <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold ${
+            activeTab === 'rooms' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+          }`}>
+            {computedRoomsCount}
+          </span>
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'subjects'}
           onClick={() => { setActiveTab('subjects'); setEntitySearch(''); }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'subjects' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === 'subjects'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
           }`}
         >
-          <BookOpen className="w-4 h-4" /> Subjects Report ({computedSubjectsCount})
+          <BookOpen className="w-4 h-4 shrink-0" />
+          <span>Subjects</span>
+          <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold ${
+            activeTab === 'subjects' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+          }`}>
+            {computedSubjectsCount}
+          </span>
         </button>
       </div>
 
@@ -447,13 +509,13 @@ export function ClashInspector({
             </div>
 
             <div className="relative flex-1 max-w-xs">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
                 placeholder="Search room, section, or subject..."
                 value={clashSearchQuery}
                 onChange={(e) => setClashSearchQuery(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl pl-9 pr-4 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 rounded-xl pl-9 pr-4 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
           </div>
@@ -470,7 +532,7 @@ export function ClashInspector({
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
                 <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
                 <div className="font-bold text-slate-800 dark:text-slate-200 text-sm">No items match current filter criteria</div>
-                <div className="text-xs text-slate-400 mt-1">
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   {activeTab === 'hard_clashes' ? 'Zero hard conflicts in this view!' : 'No joint cohorts in this view.'}
                 </div>
               </div>
@@ -500,7 +562,7 @@ export function ClashInspector({
 
                         {/* Combined Period Badge if 2 or more consecutive periods */}
                         {clash.duration_hours > 1 && (
-                          <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-[10px] font-bold rounded-full border border-blue-200 dark:border-blue-800">
+                          <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-[11px] font-bold rounded-full border border-blue-200 dark:border-blue-800">
                             {clash.duration_hours}-Hour Combined Block
                           </span>
                         )}
@@ -567,13 +629,13 @@ export function ClashInspector({
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
                 placeholder="Search section name or class teacher..."
                 value={entitySearch}
                 onChange={(e) => setEntitySearch(e.target.value)}
-                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
             <span className="text-xs text-slate-500 font-semibold">
@@ -586,22 +648,22 @@ export function ClashInspector({
               <div key={idx} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                   <span className="font-extrabold text-sm text-slate-900 dark:text-white">{sec.name}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${sec.has_clash ? "bg-red-100 text-red-700 border border-red-200" : "bg-emerald-100 text-emerald-700 border border-emerald-200"}`}>
+                  <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${sec.has_clash ? "bg-red-100 text-red-700 border border-red-200" : "bg-emerald-100 text-emerald-700 border border-emerald-200"}`}>
                     {sec.has_clash ? "⚠️ Has Conflict" : "✓ 0 Clashes"}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
                   <div className="bg-blue-50 dark:bg-blue-950/60 p-2 rounded-lg">
-                    <span className="text-[10px] text-blue-700 dark:text-blue-300 block font-bold">Lecture</span>
+                    <span className="text-[11px] text-blue-700 dark:text-blue-300 block font-bold">Lecture</span>
                     <strong className="text-blue-950 dark:text-blue-100 font-extrabold">{sec.lecture_slots || 0} slots</strong>
                   </div>
                   <div className="bg-purple-50 dark:bg-purple-950/60 p-2 rounded-lg">
-                    <span className="text-[10px] text-purple-700 dark:text-purple-300 block font-bold">Lab / Prac</span>
+                    <span className="text-[11px] text-purple-700 dark:text-purple-300 block font-bold">Lab / Prac</span>
                     <strong className="text-purple-950 dark:text-purple-100 font-extrabold">{sec.lab_slots || 0} slots</strong>
                   </div>
                   <div className="bg-amber-50 dark:bg-amber-950/60 p-2 rounded-lg">
-                    <span className="text-[10px] text-amber-700 dark:text-amber-300 block font-bold">Tutorial</span>
+                    <span className="text-[11px] text-amber-700 dark:text-amber-300 block font-bold">Tutorial</span>
                     <strong className="text-amber-950 dark:text-amber-100 font-extrabold">{sec.tutorial_slots || 0} slots</strong>
                   </div>
                 </div>
@@ -633,13 +695,13 @@ export function ClashInspector({
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
                 placeholder="Search faculty name or assigned section..."
                 value={entitySearch}
                 onChange={(e) => setEntitySearch(e.target.value)}
-                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
             <span className="text-xs text-slate-500 font-semibold">
@@ -654,10 +716,10 @@ export function ClashInspector({
                 <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                   <div>
                     <div className="font-extrabold text-sm text-slate-900 dark:text-white" title={fac.name}>{fac.name}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{fac.sections_count} section{fac.sections_count !== 1 ? 's' : ''} · {(fac.subjects || []).length} subject{(fac.subjects || []).length !== 1 ? 's' : ''}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{fac.sections_count} section{fac.sections_count !== 1 ? 's' : ''} · {(fac.subjects || []).length} subject{(fac.subjects || []).length !== 1 ? 's' : ''}</div>
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${fac.has_clash ? "bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800" : "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"}`}>
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${fac.has_clash ? "bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800" : "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"}`}>
                       {fac.has_clash ? '⚠️ Has Clash' : `${fac.total_hours} hrs/wk`}
                     </span>
                   </div>
@@ -665,7 +727,7 @@ export function ClashInspector({
 
                 {/* Workload bar */}
                 <div className="space-y-1">
-                  <div className="flex justify-between text-[10px] text-slate-500">
+                  <div className="flex justify-between text-[11px] text-slate-500">
                     <span className="font-semibold">Weekly Workload</span>
                     <span>{fac.total_hours} / 16 hrs</span>
                   </div>
@@ -691,7 +753,7 @@ export function ClashInspector({
                         </span>
                       ))
                     ) : (
-                      <span className="text-xs text-slate-400 italic">No subjects</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No subjects</span>
                     )}
                   </div>
                 </div>
@@ -707,7 +769,7 @@ export function ClashInspector({
                         </span>
                       ))
                     ) : (
-                      <span className="text-xs text-slate-400 italic">No sections</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No sections</span>
                     )}
                   </div>
                 </div>
@@ -736,13 +798,13 @@ export function ClashInspector({
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
                 placeholder="Search venue room code..."
                 value={entitySearch}
                 onChange={(e) => setEntitySearch(e.target.value)}
-                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
               />
             </div>
             <span className="text-xs text-slate-500 font-semibold">
@@ -755,7 +817,7 @@ export function ClashInspector({
               <div key={idx} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm space-y-2">
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                   <span className="font-extrabold text-sm text-slate-900 dark:text-white">Room {rm.code}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${rm.has_clash ? "bg-red-100 text-red-700" : "bg-purple-50 text-purple-700 dark:bg-purple-950 dark:text-purple-300"}`}>
+                  <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${rm.has_clash ? "bg-red-100 text-red-700" : "bg-purple-50 text-purple-700 dark:bg-purple-950 dark:text-purple-300"}`}>
                     {rm.has_clash ? "⚠️ Clash" : `${rm.occupancy_rate}% Occupied`}
                   </span>
                 </div>
@@ -788,13 +850,13 @@ export function ClashInspector({
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
                 placeholder="Search subject code..."
                 value={entitySearch}
                 onChange={(e) => setEntitySearch(e.target.value)}
-                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-medium placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
             <span className="text-xs text-slate-500 font-semibold">
@@ -809,9 +871,9 @@ export function ClashInspector({
                 <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                   <div>
                     <div className="font-extrabold text-sm text-slate-900 dark:text-white">{sub.code}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{sub.total_slots} slots/wk · {sub.sections_count} section{sub.sections_count !== 1 ? 's' : ''} · {sub.faculty_count} faculty</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{sub.total_slots} slots/wk · {sub.sections_count} section{sub.sections_count !== 1 ? 's' : ''} · {sub.faculty_count} faculty</div>
                   </div>
-                  <span className={`shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  <span className={`shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                     sub.type === "P" || sub.type === "T&P"
                       ? "bg-purple-100 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300 border border-purple-200 dark:border-purple-800"
                       : sub.type === "T"
@@ -833,7 +895,7 @@ export function ClashInspector({
                         </span>
                       ))
                     ) : (
-                      <span className="text-xs text-slate-400 italic">No faculty mapped</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No faculty mapped</span>
                     )}
                   </div>
                 </div>
@@ -849,7 +911,7 @@ export function ClashInspector({
                         </span>
                       ))
                     ) : (
-                      <span className="text-xs text-slate-400 italic">No sections</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No sections</span>
                     )}
                   </div>
                 </div>

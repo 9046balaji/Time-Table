@@ -65,7 +65,7 @@ export function FacultyScheduleView({
     <div className="w-full space-y-2">
       {/* Alert if selected faculty has 0 slots */}
       {activeFacultyObject && facultyGridEntries.length === 0 && (
-        <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-center gap-2">
+        <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
           <div>
             <strong>0 Teaching Slots in {versionLabel}:</strong> {activeFacultyObject.name} has no scheduled lectures or labs in this timetable track. Select an active instructor from the faculty dropdown or switch to another version.
@@ -107,7 +107,7 @@ export function FacultyScheduleView({
           />
         </div>
       ) : (
-        <div className="py-16 text-center text-slate-400 text-sm font-medium bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+        <div className="py-16 text-center text-muted-foreground text-sm font-medium bg-card rounded-2xl border border-border">
           No faculty member selected or faculty directory is empty.
         </div>
       )}

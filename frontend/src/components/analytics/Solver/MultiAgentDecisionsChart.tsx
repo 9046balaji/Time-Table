@@ -78,7 +78,7 @@ export function MultiAgentDecisionsChart({ data = [], className = '' }: MultiAge
                         <Bot className="w-3.5 h-3.5 text-violet-400" />
                         <span>{d.agent}</span>
                       </div>
-                      <div className="text-slate-400 text-[11px] mb-1.5">{d.type}</div>
+                      <div className="text-slate-500 dark:text-slate-400 text-[11px] mb-1.5">{d.type}</div>
                       <div className="flex justify-between gap-4 text-violet-300 font-bold">
                         <span>Executed Audits:</span>
                         <span>{d.decisions}</span>

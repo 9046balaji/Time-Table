@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: 'standalone',
+  output: process.env.DISABLE_STANDALONE ? undefined : 'standalone',
   reactStrictMode: true,
   typescript: {
     ignoreBuildErrors: true,

@@ -62,10 +62,11 @@
   --shadow-dropdown: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
 }
 
-[data-theme="dark"] {
-  --color-surface:        #0B0F19;
-  --color-card:           #111827;
-  --color-border:         #1E293B;
+[data-theme="dark"],
+.dark {
+  --color-surface:        #1E293B;
+  --color-card:           #0F172A;
+  --color-border:         #334155;
   --color-border-subtle:  #161E2E;
   --color-text-primary:   #F8FAFC;
   --color-text-muted:     #94A3B8;

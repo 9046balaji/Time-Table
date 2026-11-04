@@ -13,6 +13,7 @@ import {
   Loader2
 } from "lucide-react";
 import { Section } from "@/lib/types";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 interface SectionDetailModalProps {
   selectedSection: Section | null;
@@ -76,14 +77,21 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
     });
   };
 
+  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose);
+
   return (
     <div 
       onClick={onClose}
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
     >
       <div 
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="section-detail-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto"
+        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto focus:outline-none"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -100,7 +108,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                   Year {selectedSection.year_level || 2} B.Tech ACSE Cohort • {activeVersionLabel || "Active Schedule"}
                 </span>
               </div>
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <h2 id="section-detail-title" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
                 {selectedSection.name} Master Dossier
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -152,7 +160,8 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
 
             <button
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              aria-label="Close section details"
+              className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -252,7 +261,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                         <div
                           key={p}
                           onClick={() => setSelectedSlotDetails({ day, period: p, empty: true })}
-                          className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[9px] text-slate-400 dark:text-slate-600 hover:border-amber-400 cursor-pointer transition-colors"
+                          className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400 hover:border-amber-400 cursor-pointer transition-colors"
                         >
                           P{p} Free
                         </div>
@@ -277,7 +286,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                   </div>
                   <button
                     onClick={() => setSelectedSlotDetails(null)}
-                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold"
+                    className="text-slate-500 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-200 text-xs font-bold"
                   >
                     ✕
                   </button>
@@ -286,15 +295,15 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                 {!selectedSlotDetails.empty && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2.5 text-xs">
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
-                      <span className="text-[10px] text-slate-400 font-bold block">Assigned Venue</span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Assigned Venue</span>
                       <span className="font-extrabold text-slate-900 dark:text-white">Room {selectedSlotDetails.room_code || selectedSlotDetails.roomCode || selectedSlotDetails.room || "ACSE Venue"}</span>
                     </div>
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
-                      <span className="text-[10px] text-slate-400 font-bold block">Course Instructor</span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Course Instructor</span>
                       <span className="font-extrabold text-slate-900 dark:text-white">{Array.isArray(selectedSlotDetails.faculty) ? selectedSlotDetails.faculty.join(', ') : selectedSlotDetails.faculty || "Department Faculty"}</span>
                     </div>
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
-                      <span className="text-[10px] text-slate-400 font-bold block">Student Attendance</span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Student Attendance</span>
                       <span className="font-bold text-emerald-600">Zero Clash Passed</span>
                     </div>
                   </div>
@@ -349,7 +358,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
 
         {/* Modal Bottom Actions */}
         <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <span className="text-xs text-slate-400 font-medium">
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
             Cohort parameters automatically synchronize across solver runs.
           </span>
           <div className="flex gap-2">

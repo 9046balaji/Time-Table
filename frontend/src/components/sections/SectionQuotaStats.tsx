@@ -27,9 +27,9 @@ export const SectionQuotaStats: React.FC<SectionQuotaStatsProps> = ({ stats }) =
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-black text-white">{stats.totalSections}</span>
-          <span className="text-xs text-slate-400 font-medium">cohorts</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">cohorts</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
           Y2: {stats.y2Count} • Y3: {stats.y3Count} • Y4: {stats.y4Count}
         </p>
       </div>
@@ -45,7 +45,7 @@ export const SectionQuotaStats: React.FC<SectionQuotaStatsProps> = ({ stats }) =
           <span className="text-2xl font-black text-white">{stats.totalStudents.toLocaleString()}</span>
           <span className="text-xs text-orange-300 font-medium">students</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">Avg 60–66 per class section</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Avg 60–66 per class section</p>
       </div>
 
       <div className="bg-gradient-to-br from-blue-950/40 via-slate-900 to-slate-900 border border-blue-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
@@ -59,7 +59,7 @@ export const SectionQuotaStats: React.FC<SectionQuotaStatsProps> = ({ stats }) =
           <span className="text-2xl font-black text-white">36 Slots</span>
           <span className="text-xs text-blue-300 font-medium">+ Lib + IIC</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">6 teaching periods/day (MON–SAT)</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">6 teaching periods/day (MON–SAT)</p>
       </div>
 
       <div className="bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
@@ -71,9 +71,9 @@ export const SectionQuotaStats: React.FC<SectionQuotaStatsProps> = ({ stats }) =
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-black text-emerald-400">100%</span>
-          <span className="text-xs text-slate-400 font-medium">Zero Cohort Clashes</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Zero Cohort Clashes</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">No dual period allocation per section</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">No dual period allocation per section</p>
       </div>
     </div>
   );

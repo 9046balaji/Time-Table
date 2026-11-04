@@ -4,6 +4,7 @@ import React from 'react';
 import { X, Search, Building2, Sparkles, FlaskConical, Layers, CheckCircle2 } from 'lucide-react';
 import { Faculty } from '@/lib/types';
 import { getVenueEnrichedMetadata } from '@/lib/constants/venueFeatures';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -38,28 +39,43 @@ export function FreeVenueInspector({
   vacantRooms,
   occupiedRoomsCount,
 }: FreeVenueInspectorProps) {
+  const drawerRef = useFocusTrap<HTMLDivElement>({
+    isOpen,
+    onClose,
+  });
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex justify-end animate-in fade-in duration-200">
-      <div className="w-full max-w-lg bg-white dark:bg-slate-900 h-full p-5 sm:p-6 shadow-2xl flex flex-col justify-between border-l border-slate-200 dark:border-slate-800">
-        
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex justify-end animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="free-venue-title"
+    >
+      <div
+        ref={drawerRef}
+        className="w-full max-w-lg bg-card h-full p-5 sm:p-6 shadow-2xl flex flex-col justify-between border-l border-border"
+      >
         {/* Top Header */}
         <div className="space-y-4 shrink-0">
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div className="flex items-center justify-between border-b border-border pb-3">
             <div className="flex items-center gap-2.5">
               <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
                 <Building2 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-black text-base text-slate-900 dark:text-white">Free Venue Inspector</h3>
-                <span className="text-[10.5px] font-semibold text-slate-400 block">
+                <h3 id="free-venue-title" className="font-black text-base text-slate-900 dark:text-white">
+                  Free Venue Inspector
+                </h3>
+                <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 block">
                   Physical Classroom &amp; Laboratory Availability
                 </span>
               </div>
             </div>
             <button
               onClick={onClose}
+              aria-label="Close free venue inspector"
               className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -69,23 +85,35 @@ export function FreeVenueInspector({
           {/* Time Slot Selectors */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="text-[11px] font-extrabold uppercase text-slate-400 block mb-1">Select Day:</label>
+              <label className="text-[11px] font-extrabold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                Select Day:
+              </label>
               <select
                 value={inspectDay}
                 onChange={(e) => setInspectDay(e.target.value)}
                 className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
               >
-                {DAYS.map((d) => <option key={d} value={d}>{d}</option>)}
+                {DAYS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="text-[11px] font-extrabold uppercase text-slate-400 block mb-1">Select Period:</label>
+              <label className="text-[11px] font-extrabold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                Select Period:
+              </label>
               <select
                 value={inspectPeriod}
                 onChange={(e) => setInspectPeriod(Number(e.target.value))}
                 className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
               >
-                {PERIODS_LIST.map((p) => <option key={p} value={p}>Period {p}</option>)}
+                {PERIODS_LIST.map((p) => (
+                  <option key={p} value={p}>
+                    Period {p}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -112,7 +140,7 @@ export function FreeVenueInspector({
 
           {/* Type Filters */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] font-extrabold uppercase text-slate-400 mr-1 flex items-center gap-1">
+            <span className="text-[11px] font-extrabold uppercase text-slate-500 dark:text-slate-400 mr-1 flex items-center gap-1">
               <Layers className="w-3 h-3 text-emerald-500" /> Type:
             </span>
             {(['ALL', 'CLASSROOM', 'LAB', 'GPU'] as const).map((f) => (
@@ -131,7 +159,7 @@ export function FreeVenueInspector({
           </div>
 
           {/* Subheader Status */}
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500 border-t border-slate-100 dark:border-slate-800 pt-2">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-2">
             <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-extrabold">
               <Building2 className="w-4 h-4" /> Vacant Venues ({vacantRooms.length})
             </span>
@@ -141,7 +169,7 @@ export function FreeVenueInspector({
           </div>
         </div>
 
-        {/* Scrollable Room Cards Area — Full Height */}
+        {/* Scrollable Room Cards Area */}
         <div className="flex-1 overflow-y-auto pr-1 my-3 space-y-2.5 no-scrollbar">
           {vacantRooms.length === 0 ? (
             <div className="py-16 text-center text-xs text-slate-400 font-medium bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
@@ -177,7 +205,13 @@ export function FreeVenueInspector({
                             : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
                         }`}
                       >
-                        {isGpu ? <Sparkles className="w-4 h-4" /> : isLab ? <FlaskConical className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
+                        {isGpu ? (
+                          <Sparkles className="w-4 h-4" />
+                        ) : isLab ? (
+                          <FlaskConical className="w-4 h-4" />
+                        ) : (
+                          <Building2 className="w-4 h-4" />
+                        )}
                       </div>
                       <div>
                         <div className="flex items-center gap-1.5">
@@ -241,15 +275,14 @@ export function FreeVenueInspector({
         </div>
 
         {/* Bottom Action Button */}
-        <div className="shrink-0 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="shrink-0 pt-2 border-t border-border">
           <button
             onClick={onClose}
-            className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs rounded-xl transition-all shadow-md shadow-emerald-500/20 cursor-pointer"
+            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl transition-all shadow-xs cursor-pointer"
           >
             Close Inspector
           </button>
         </div>
-
       </div>
     </div>
   );

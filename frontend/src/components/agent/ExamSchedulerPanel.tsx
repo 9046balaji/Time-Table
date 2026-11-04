@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Play, RefreshCw } from 'lucide-react';
+import { Calendar, Play, RefreshCw, SearchCheck, CheckCircle2, AlertTriangle, Layers, Clock, Users } from 'lucide-react';
 import { AdvancedDiagnostics, EntitySelect, WorkspaceHeading } from './StudioUI';
 import { StudioReportPackage } from './StudioReportPackage';
 import { StudioResultsTable, type ResultColumn } from './StudioResultsTable';
@@ -103,73 +103,689 @@ export function ExamSchedulerPanel({versionId}:{versionId?:number}) {
     }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Generation failed');}
     finally{if(mounted.current){setBusy(false);setProgress('');}}
   };
-  return <div className="studio-stack">
-    <WorkspaceHeading title="Examination planning" description="Choose papers and exam rules, then review the schedule, seating and faculty duties together."><button className="studio-button" onClick={()=>void load()} disabled={busy}><RefreshCw size={16}/>Refresh academic data</button></WorkspaceHeading>
-    {error&&<div className="studio-error" role="alert">{error}</div>}
-    <section className="studio-panel studio-stack" aria-label="Exam setup"><div className="studio-workspace-heading"><div><h2>Plan an examination</h2><p className="studio-muted">Theory and practical components come from each section’s curriculum.</p></div><Calendar size={22}/></div>
-      <fieldset disabled={busy} className="studio-config-grid">
-        <EntitySelect label="Exam preset" value={preset} onChange={selectPreset} options={[{value:'MID_TERM_1',label:'Mid-term 1'},{value:'MID_TERM_2',label:'Mid-term 2'},{value:'END_SEM',label:'Semester theory'},{value:'LAB',label:'Practical / lab'},{value:'COMBINED',label:'Combined theory and practical'}]}/>
-        <EntitySelect label="Student cohort" value={cohort} onChange={setCohort} options={[{value:'ALL',label:'All sections'},{value:'1',label:'Year 1'},{value:'2',label:'Year 2'},{value:'3',label:'Year 3'},{value:'4',label:'Year 4'},{value:'CUSTOM',label:'Select sections…'}]}/>
-        <label className="studio-field">Start date<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label>
-        <EntitySelect label="Examination window" value={days} onChange={setDays} options={Array.from({length:21},(_,i)=>({value:String(i+1),label:`${i+1} ${i?'days':'day'}`}))}/>
-        <EntitySelect label="Papers per section" value={papers} onChange={setPapers} options={[{value:'0',label:'All eligible papers'},...[1,2,3].map(n=>({value:String(n),label:`${n} ${n===1?'paper':'papers'}`}))]}/>
-        {isMid&&<EntitySelect label="Maximum exams per section per day" value={daily} onChange={setDaily} options={[{value:'1',label:'1 per day'},{value:'2',label:'2 per day (AM and PM)'}]}/>}
-      </fieldset>
-      <AdvancedDiagnostics title="Exam settings">{mode!=='THEORY'&&<div className="studio-toolbar"><label className="studio-field">Maximum students per practical room (0 = automatic)<input type="number" min="0" max="500" value={batchSize} disabled={busy} onChange={e=>{setBatchSize(e.target.value);setPreflight(null);}}/></label><label className="studio-field">Practical duration (minutes)<input type="number" min="1" max="180" value={practicalMinutes} disabled={busy} onChange={e=>{setPracticalMinutes(e.target.value);setPreflight(null);}}/></label></div>}<label className="studio-field">Excluded dates<input disabled={busy} value={excludedDates} onChange={e=>{setExcludedDates(e.target.value);setPreflight(null);}} placeholder="YYYY-MM-DD, YYYY-MM-DD"/></label><EntitySelect label="Usable seating capacity" value={spacing} onChange={setSpacing} disabled={busy} options={[{value:'0.5',label:'50% seating capacity'},{value:'0.65',label:'65% capacity'},{value:'1',label:'100% capacity'}]}/></AdvancedDiagnostics>
-      {cohort==='CUSTOM'&&<div><label className="studio-field">Find sections<input value={sectionQuery} onChange={e=>setSectionQuery(e.target.value)} placeholder="Search section name…"/></label><div className="studio-section-options">{overview?.sections.filter(s=>s.name.toLowerCase().includes(sectionQuery.toLowerCase())).map(s=><label key={s.id}><input type="checkbox" disabled={busy} checked={selected.includes(s.name)} onChange={e=>setSelected(prev=>e.target.checked?[...prev,s.name]:prev.filter(n=>n!==s.name))}/>{s.name}</label>)}</div><span className="studio-muted">{selected.length} selected</span></div>}
-      <AdvancedDiagnostics title="Optional student and seat records"><div className="studio-stack">
-        <p>Import a JSON file to check individual clashes and produce student tickets. Enrolments need section, subject, component (THEORY or PRACTICAL), student_id and name. Seats need room and seat. Both accept an optional accessible flag. Practical examiner approvals can be supplied as an optional examiners array containing faculty_id and subject.</p>
-        <label className="studio-field">Enrolments and usable seats<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>void importExamInputs(e.target.files?.[0])}/></label>
-        {inputFilename&&<div className="studio-toolbar"><span>{inputFilename}</span><button className="studio-button" disabled={busy} onClick={()=>{setExamInputs(null);setInputFilename('');setPreflight(null);}}>Remove imported records</button></div>}
-      </div></AdvancedDiagnostics>
-      <AdvancedDiagnostics title={`Select specific papers (${selectedSubjects.length || 'all eligible'})`}><label className="studio-field">Find course<input value={paperQuery} onChange={e=>setPaperQuery(e.target.value)} placeholder="Search code or title…"/></label><div className="studio-section-options">{availableSubjects.filter(s=>`${s.code} ${s.full_name}`.toLowerCase().includes(paperQuery.toLowerCase())).map(s=><label key={s.code}><input type="checkbox" disabled={busy} checked={selectedSubjects.includes(s.code)} onChange={e=>setSelectedSubjects(prev=>e.target.checked?[...prev,s.code]:prev.filter(n=>n!==s.code))}/>{s.code} — {s.full_name}</label>)}</div><button className="studio-button" onClick={()=>setSelectedSubjects([])}>Use all eligible papers</button></AdvancedDiagnostics>
-      <div className="studio-workspace-heading"><p className="studio-muted">{targets.length} sections · AM 09:30–12:30 / PM 14:00–17:00. Practical exams always occupy the section’s only exam that day.</p><button className="studio-button" disabled={busy||!overview||!targets.length||!start} onClick={()=>void inspectPapers()}>Check papers and capacity</button><button className="studio-button studio-button-primary" disabled={busy||!overview||!targets.length||!start} onClick={()=>void generate()}><Play size={16}/>{busy?'Planning…':'Generate exam schedule'}</button></div>
-      {busy&&<p role="status" aria-live="polite">{progress}</p>}
-    </section>
-    {preflight&&<section className="studio-panel studio-stack"><p>{preflight.available_days} available days. Check reflects the selections at the time it ran.</p>
-      {preflight.shortages.map(message=><p className="studio-error" key={message}>{message}</p>)}
-      {preflight.sections_without_papers.length>0&&<p>No matching papers: {preflight.sections_without_papers.join(', ')}</p>}
-      <StudioResultsTable title="Exam paper and capacity check" rows={preflight.papers} filename="VFSTR_exam_preflight" columns={[
-        {key:'section',label:'Section',value:r=>r.section},{key:'course',label:'Paper',value:r=>r.subject},{key:'component',label:'Component',value:r=>r.component},
-        {key:'students',label:'Students',value:r=>r.registered_students},{key:'rooms',label:'Suitable rooms',value:r=>r.suitable_rooms},
-        {key:'seats',label:'Suitable seats per session',value:r=>r.available_seats},{key:'shortfall',label:'Seat shortfall',value:r=>r.seat_shortfall}
-      ]}/>
-    </section>}
-    {result&&<section className="studio-panel studio-stack" aria-label="Exam results">
-      <div className="studio-workspace-heading"><div><h2>Generated examination plan</h2><p className="studio-muted">{resultLabel}</p></div></div>
-      <div className="studio-summary-line"><div><strong>{result.total_exams_scheduled}</strong><span>Papers scheduled</span></div><div><strong>{result.requested_papers}</strong><span>Papers requested</span></div><div><strong>{result.audit_report.is_valid?'Passed':'Needs attention'}</strong><span>Independent validation</span></div><div><strong>{(result.execution_time_ms/1000).toFixed(1)}s</strong><span>Planning time</span></div></div>
-      {result.status==='COMPLETED'&&<StudioReportPackage filename="VFSTR_exam_package" reports={[
-        {title:'Exam schedule',headers:examColumns.map(c=>c.label),rows:result.scheduled_exams.map(e=>examColumns.map(c=>c.value(e)))},
-        {title:'Room seating',headers:['Date','Session','Room','Paper','Section','Students','Capacity'],rows:result.scheduled_exams.flatMap(e=>e.room_allocations.map(r=>[e.date,e.session,r.room,e.subject,e.section,r.students_allocated,r.exam_capacity]))},
-        {title:'Faculty duties',headers:['Faculty','Role','Date','Session','Room','Paper'],rows:result.scheduled_exams.flatMap(e=>[...e.room_allocations.map(r=>[r.invigilator,'Invigilator',e.date,e.session,r.room,e.subject]),...(e.examiner?[[e.examiner,'Examiner',e.date,e.session,e.allocated_rooms.join('; '),e.subject]]:[])])},
-        {title:'Validation',headers:['Requested papers','Allocated papers','Hard violations'],rows:[[result.requested_papers,result.total_exams_scheduled,result.audit_report.hard_violations]]}
-      ]}/>}
-      {result.status!=='COMPLETED'?<div className="studio-error" role="alert">{result.diagnostics.join(' ')}</div>:<>
-        <div className="studio-segments studio-output-nav" aria-label="Examination results views">{(hasTickets?[...views,'Student tickets' as const]:views).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}</div>
-        {view!=='Validation'&&<div className="studio-toolbar">{view==='By section'&&<EntitySelect label="Section" value={section} onChange={setSection} options={sectionOptions}/>}<EntitySelect label="Session" value={session} onChange={setSession} options={[{value:'ALL',label:'All sessions'},{value:'MORNING',label:'Morning'},{value:'AFTERNOON',label:'Afternoon'}]}/></div>}
-        {view==='Master schedule'&&<div className="studio-segments" aria-label="Master schedule presentation"><button aria-pressed={presentation==='TABLE'} onClick={()=>setPresentation('TABLE')}>Table</button><button aria-pressed={presentation==='CALENDAR'} onClick={()=>setPresentation('CALENDAR')}>Calendar</button></div>}
-        {view==='Master schedule'&&presentation==='CALENDAR'&&<div className="studio-stack">{Array.from(new Set(filtered.map(e=>e.date))).map(date=><section className="studio-panel" key={date}><h3>{date}</h3><div className="studio-config-grid">{filtered.filter(e=>e.date===date).map(e=><article className="studio-notice" key={`${e.section}-${e.subject}-${e.component}`}><strong>{e.section} · {e.subject}</strong><p>{e.session} · {e.component}</p><p>{e.subject_name}</p><p>{e.allocated_rooms.join(', ')}</p></article>)}</div></section>)}</div>}
-        {(view==='By section'||(view==='Master schedule'&&presentation==='TABLE'))&&<StudioResultsTable key={view} title={view} rows={filtered} columns={examColumns} filename="VFSTR_exam_schedule"/>}
-        {view==='Seating plan'&&<StudioResultsTable title="Room seating allocations" rows={seating} filename="VFSTR_exam_seating" columns={[
-          {key:'date',label:'Date',value:r=>r.date},{key:'session',label:'Session',value:r=>r.session,sortValue:r=>r.session==='MORNING'?0:1},{key:'room',label:'Room',value:r=>r.room},{key:'section',label:'Section',value:r=>r.section},{key:'subject',label:'Paper',value:r=>r.subject},{key:'component',label:'Component',value:r=>r.component},{key:'type',label:'Venue type',value:r=>r.room_type},{key:'batch',label:'Practical batch',value:r=>r.batch??''},{key:'students',label:'Students allocated',value:r=>r.students_allocated},{key:'capacity',label:'Exam capacity',value:r=>r.exam_capacity},{key:'inv',label:'Invigilator',value:r=>r.invigilator}
-        ]}/>}
-        {view==='Invigilation'&&<StudioResultsTable title="Faculty invigilation duties" rows={duties} filename="VFSTR_exam_invigilation" initialSort="name" columns={[
-          {key:'name',label:'Faculty',value:r=>r.name},{key:'date',label:'Date',value:r=>r.date},{key:'session',label:'Session',value:r=>r.session,sortValue:r=>r.session==='MORNING'?0:1},{key:'room',label:'Room',value:r=>r.room},{key:'section',label:'Section',value:r=>r.section},{key:'paper',label:'Paper',value:r=>r.subject}
-        ]}/>}
-        {view==='Student tickets'&&<StudioResultsTable title="Student tickets and seats" rows={tickets} filename="VFSTR_student_tickets" columns={[
-          {key:'id',label:'Student ID',value:r=>r.student_id},{key:'name',label:'Student',value:r=>r.name},
-          {key:'subject',label:'Paper',value:r=>r.subject},{key:'component',label:'Component',value:r=>r.component},
-          {key:'date',label:'Date',value:r=>r.date},{key:'session',label:'Session',value:r=>r.session},
-          {key:'room',label:'Room',value:r=>r.room},{key:'seat',label:'Seat',value:r=>r.seat}
-        ]}/>}
-        {view==='Validation'&&<StudioResultsTable title="Validation report" rows={[{check:'Section daily and session limits',outcome:'Passed'},{check:'Room seating, availability and practical suitability',outcome:'Passed'},{check:'Independent and non-overlapping invigilators',outcome:'Passed'},{check:'All requested curriculum papers allocated',outcome:'Passed'}]} columns={[{key:'check',label:'Check',value:r=>r.check},{key:'outcome',label:'Outcome',value:r=>r.outcome}]} filename="VFSTR_exam_validation"/>}
-      </>}
-    </section>}
-    <AdvancedDiagnostics title="Academic data and resource directory"><div className="studio-stack"><div className="studio-segments studio-output-nav">{['Sections','Courses','Exam halls','Faculty'].map(v=><button key={v} aria-pressed={metadata===v} onClick={()=>setMetadata(v)}>{v}</button>)}</div>
-      {metadata==='Sections'&&<StudioResultsTable title="Academic sections" rows={overview?.sections||[]} columns={[{key:'name',label:'Section',value:r=>r.name},{key:'year',label:'Year',value:r=>r.year_level},{key:'strength',label:'Students',value:r=>r.student_count}]} filename="VFSTR_sections"/>}
-      {metadata==='Courses'&&<StudioResultsTable title="Curriculum courses" rows={overview?.subjects||[]} columns={[{key:'code',label:'Code',value:r=>r.code},{key:'title',label:'Title',value:r=>r.full_name},{key:'lab',label:'Has practical component',value:r=>r.is_lab?'Yes':'No'}]} filename="VFSTR_courses"/>}
-      {metadata==='Exam halls'&&<StudioResultsTable title="Available physical exam halls" rows={overview?.exam_halls||[]} columns={[{key:'code',label:'Room',value:r=>r.code},{key:'type',label:'Type',value:r=>r.room_type},{key:'capacity',label:'Physical seats',value:r=>r.total_capacity},{key:'exam',label:'Seats at 50%',value:r=>r.exam_capacity_50}]} filename="VFSTR_exam_halls"/>}
-      {metadata==='Faculty'&&<StudioResultsTable title="Faculty directory" rows={overview?.invigilator_pool||[]} columns={[{key:'name',label:'Name',value:r=>r.name},{key:'role',label:'Designation',value:r=>r.designation}]} filename="VFSTR_faculty"/>}
-    </div></AdvancedDiagnostics>
-  </div>;
+  return (
+    <div className="space-y-6 font-sans">
+      <WorkspaceHeading
+        title="Examination planning"
+        description="Choose papers and exam rules, then review the schedule, seating and faculty duties together."
+      >
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={busy}
+          className="px-3.5 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 text-primary ${busy ? 'animate-spin' : ''}`} />
+          <span>Refresh academic data</span>
+        </button>
+      </WorkspaceHeading>
+
+      {error && (
+        <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs font-semibold text-red-700 dark:text-red-300 flex items-center gap-2" role="alert">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5" aria-label="Exam setup">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+          <div>
+            <h2 className="text-base sm:text-lg font-black text-foreground tracking-tight flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-primary" />
+              Plan an examination
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Theory and practical components come from each section’s curriculum.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 p-3.5 bg-muted/30 rounded-2xl border border-border">
+          <EntitySelect
+            label="Exam preset"
+            value={preset}
+            onChange={selectPreset}
+            disabled={busy}
+            options={[
+              { value: 'MID_TERM_1', label: 'Mid-term 1' },
+              { value: 'MID_TERM_2', label: 'Mid-term 2' },
+              { value: 'END_SEM', label: 'Semester theory' },
+              { value: 'LAB', label: 'Practical / lab' },
+              { value: 'COMBINED', label: 'Combined theory and practical' },
+            ]}
+          />
+          <EntitySelect
+            label="Student cohort"
+            value={cohort}
+            onChange={setCohort}
+            disabled={busy}
+            options={[
+              { value: 'ALL', label: 'All sections' },
+              { value: '1', label: 'Year 1' },
+              { value: '2', label: 'Year 2' },
+              { value: '3', label: 'Year 3' },
+              { value: '4', label: 'Year 4' },
+              { value: 'CUSTOM', label: 'Select sections…' },
+            ]}
+          />
+          <div className="flex flex-col gap-1.5 flex-1 min-w-[170px]">
+            <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Start date</label>
+            <input
+              type="date"
+              value={start}
+              disabled={busy}
+              onChange={(e) => setStart(e.target.value)}
+              className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary cursor-pointer disabled:opacity-50"
+            />
+          </div>
+          <EntitySelect
+            label="Examination window"
+            value={days}
+            onChange={setDays}
+            disabled={busy}
+            options={Array.from({ length: 21 }, (_, i) => ({
+              value: String(i + 1),
+              label: `${i + 1} ${i ? 'days' : 'day'}`,
+            }))}
+          />
+          <EntitySelect
+            label="Papers per section"
+            value={papers}
+            onChange={setPapers}
+            disabled={busy}
+            options={[
+              { value: '0', label: 'All eligible papers' },
+              ...[1, 2, 3].map((n) => ({ value: String(n), label: `${n} ${n === 1 ? 'paper' : 'papers'}` })),
+            ]}
+          />
+          {isMid && (
+            <EntitySelect
+              label="Maximum exams per section per day"
+              value={daily}
+              onChange={setDaily}
+              disabled={busy}
+              options={[
+                { value: '1', label: '1 per day' },
+                { value: '2', label: '2 per day (AM and PM)' },
+              ]}
+            />
+          )}
+        </div>
+
+        <AdvancedDiagnostics title="Exam settings">
+          <div className="space-y-3">
+            {mode !== 'THEORY' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                    Maximum students per practical room (0 = automatic)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="500"
+                    value={batchSize}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setBatchSize(e.target.value);
+                      setPreflight(null);
+                    }}
+                    className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                    Practical duration (minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="180"
+                    value={practicalMinutes}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setPracticalMinutes(e.target.value);
+                      setPreflight(null);
+                    }}
+                    className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                  />
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                  Excluded dates
+                </label>
+                <input
+                  disabled={busy}
+                  value={excludedDates}
+                  onChange={(e) => {
+                    setExcludedDates(e.target.value);
+                    setPreflight(null);
+                  }}
+                  placeholder="YYYY-MM-DD, YYYY-MM-DD"
+                  className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                />
+              </div>
+              <EntitySelect
+                label="Usable seating capacity"
+                value={spacing}
+                onChange={setSpacing}
+                disabled={busy}
+                options={[
+                  { value: '0.5', label: '50% seating capacity' },
+                  { value: '0.65', label: '65% capacity' },
+                  { value: '1', label: '100% capacity' },
+                ]}
+              />
+            </div>
+          </div>
+        </AdvancedDiagnostics>
+
+        {cohort === 'CUSTOM' && (
+          <div className="p-3.5 rounded-2xl border border-border bg-muted/20 space-y-3">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Find sections</label>
+              <input
+                value={sectionQuery}
+                onChange={(e) => setSectionQuery(e.target.value)}
+                placeholder="Search section name…"
+                className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-48 overflow-y-auto custom-scrollbar p-2 bg-card rounded-xl border border-border">
+              {overview?.sections
+                .filter((s) => s.name.toLowerCase().includes(sectionQuery.toLowerCase()))
+                .map((s) => (
+                  <label key={s.id} className="flex items-center gap-2 text-xs font-medium cursor-pointer p-1 rounded hover:bg-muted">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={selected.includes(s.name)}
+                      onChange={(e) =>
+                        setSelected((prev) =>
+                          e.target.checked ? [...prev, s.name] : prev.filter((n) => n !== s.name)
+                        )
+                      }
+                      className="rounded border-border text-primary focus:ring-primary"
+                    />
+                    <span>{s.name}</span>
+                  </label>
+                ))}
+            </div>
+            <span className="text-xs text-muted-foreground font-bold">{selected.length} selected</span>
+          </div>
+        )}
+
+        <AdvancedDiagnostics title={`Select specific papers (${selectedSubjects.length || 'all eligible'})`}>
+          <div className="space-y-3">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Find course</label>
+              <input
+                value={paperQuery}
+                onChange={(e) => setPaperQuery(e.target.value)}
+                placeholder="Search code or title…"
+                className="bg-card border border-border text-foreground rounded-xl min-h-[38px] px-3 py-1.5 text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto custom-scrollbar p-2 bg-card rounded-xl border border-border">
+              {availableSubjects
+                .filter((s) => `${s.code} ${s.full_name}`.toLowerCase().includes(paperQuery.toLowerCase()))
+                .map((s) => (
+                  <label key={s.code} className="flex items-center gap-2 text-xs font-medium cursor-pointer p-1 rounded hover:bg-muted">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={selectedSubjects.includes(s.code)}
+                      onChange={(e) =>
+                        setSelectedSubjects((prev) =>
+                          e.target.checked ? [...prev, s.code] : prev.filter((n) => n !== s.code)
+                        )
+                      }
+                      className="rounded border-border text-primary focus:ring-primary"
+                    />
+                    <span className="truncate">{s.code} — {s.full_name}</span>
+                  </label>
+                ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedSubjects([])}
+              className="px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all cursor-pointer"
+            >
+              Use all eligible papers
+            </button>
+          </div>
+        </AdvancedDiagnostics>
+
+        <AdvancedDiagnostics title="Optional student and seat records">
+          <div className="space-y-3 text-xs">
+            <p className="text-muted-foreground">
+              Import a JSON file to check individual clashes and produce student tickets. Enrolments need section, subject, component (THEORY or PRACTICAL), student_id and name. Seats need room and seat. Both accept an optional accessible flag.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                Enrolments and usable seats
+              </label>
+              <input
+                type="file"
+                accept=".json,application/json"
+                disabled={busy}
+                onChange={(e) => void importExamInputs(e.target.files?.[0])}
+                className="bg-card border border-border text-foreground rounded-xl p-2 text-xs file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-primary file:text-primary-foreground hover:file:bg-primary-hover cursor-pointer"
+              />
+            </div>
+            {inputFilename && (
+              <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-muted/40 border border-border">
+                <span className="font-semibold text-foreground">{inputFilename}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setExamInputs(null);
+                    setInputFilename('');
+                    setPreflight(null);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-border text-xs font-bold hover:bg-muted cursor-pointer"
+                >
+                  Remove imported records
+                </button>
+              </div>
+            )}
+          </div>
+        </AdvancedDiagnostics>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border">
+          <p className="text-xs text-muted-foreground">
+            {targets.length} sections · AM 09:30–12:30 / PM 14:00–17:00. Practical exams occupy that section’s only exam that day.
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy || !overview || !targets.length || !start}
+              onClick={() => void inspectPapers()}
+              className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+            >
+              <SearchCheck className="w-4 h-4 text-primary" />
+              <span>Check papers and capacity</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy || !overview || !targets.length || !start}
+              onClick={() => void generate()}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-primary to-indigo-600 hover:from-primary-hover hover:to-indigo-700 text-white text-xs font-extrabold shadow-md shadow-primary/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              <span>{busy ? 'Planning…' : 'Generate exam schedule'}</span>
+            </button>
+          </div>
+        </div>
+
+        {busy && (
+          <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 text-xs font-semibold text-primary flex items-center gap-2" role="status" aria-live="polite">
+            <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+            <span>{progress}</span>
+          </div>
+        )}
+      </section>
+
+      {preflight && (
+        <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-4 animate-in fade-in duration-200">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-foreground">Capacity &amp; Paper Preflight</h3>
+            <span className="text-xs text-muted-foreground font-semibold">{preflight.available_days} available examination days</span>
+          </div>
+
+          {preflight.shortages.map((message) => (
+            <div key={message} className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+              <span>{message}</span>
+            </div>
+          ))}
+
+          {preflight.sections_without_papers.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              No matching papers: {preflight.sections_without_papers.join(', ')}
+            </p>
+          )}
+
+          <StudioResultsTable
+            title="Exam paper and capacity check"
+            rows={preflight.papers}
+            filename="VFSTR_exam_preflight"
+            columns={[
+              { key: 'section', label: 'Section', value: (r) => r.section },
+              { key: 'course', label: 'Paper', value: (r) => r.subject },
+              { key: 'component', label: 'Component', value: (r) => r.component },
+              { key: 'students', label: 'Students', value: (r) => r.registered_students },
+              { key: 'rooms', label: 'Suitable rooms', value: (r) => r.suitable_rooms },
+              { key: 'seats', label: 'Suitable seats per session', value: (r) => r.available_seats },
+              { key: 'shortfall', label: 'Seat shortfall', value: (r) => r.seat_shortfall },
+            ]}
+          />
+        </section>
+      )}
+
+      {result && (
+        <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5 animate-in fade-in duration-200" aria-label="Exam results">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+            <div>
+              <h2 className="text-base sm:text-lg font-black text-foreground tracking-tight">Generated examination plan</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">{resultLabel}</p>
+            </div>
+            {result.status === 'COMPLETED' && (
+              <StudioReportPackage
+                filename="VFSTR_exam_package"
+                reports={[
+                  {
+                    title: 'Exam schedule',
+                    headers: examColumns.map((c) => c.label),
+                    rows: result.scheduled_exams.map((e) => examColumns.map((c) => c.value(e))),
+                  },
+                  {
+                    title: 'Room seating',
+                    headers: ['Date', 'Session', 'Room', 'Paper', 'Section', 'Students', 'Capacity'],
+                    rows: result.scheduled_exams.flatMap((e) =>
+                      e.room_allocations.map((r) => [
+                        e.date,
+                        e.session,
+                        r.room,
+                        e.subject,
+                        e.section,
+                        r.students_allocated,
+                        r.exam_capacity,
+                      ])
+                    ),
+                  },
+                  {
+                    title: 'Faculty duties',
+                    headers: ['Faculty', 'Role', 'Date', 'Session', 'Room', 'Paper'],
+                    rows: result.scheduled_exams.flatMap((e) => [
+                      ...e.room_allocations.map((r) => [r.invigilator, 'Invigilator', e.date, e.session, r.room, e.subject]),
+                      ...(e.examiner ? [[e.examiner, 'Examiner', e.date, e.session, e.allocated_rooms.join('; '), e.subject]] : []),
+                    ]),
+                  },
+                  {
+                    title: 'Validation',
+                    headers: ['Requested papers', 'Allocated papers', 'Hard violations'],
+                    rows: [[result.requested_papers, result.total_exams_scheduled, result.audit_report.hard_violations]],
+                  },
+                ]}
+              />
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { value: result.total_exams_scheduled, label: 'Papers scheduled' },
+              { value: result.requested_papers, label: 'Papers requested' },
+              { value: result.audit_report.is_valid ? 'Passed' : 'Needs attention', label: 'Independent validation' },
+              { value: `${(result.execution_time_ms / 1000).toFixed(1)}s`, label: 'Planning time' },
+            ].map((stat) => (
+              <div key={stat.label} className="p-3.5 rounded-xl border border-border bg-muted/40 flex flex-col gap-0.5">
+                <strong className="text-lg font-black text-foreground">{stat.value}</strong>
+                <span className="text-[11px] font-bold text-muted-foreground">{stat.label}</span>
+              </div>
+            ))}
+          </div>
+
+          {result.status !== 'COMPLETED' ? (
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs font-semibold text-red-700 dark:text-red-300" role="alert">
+              {result.diagnostics.join(' ')}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center gap-1 p-1 bg-muted rounded-xl border border-border overflow-x-auto">
+                {(hasTickets ? [...views, 'Student tickets' as const] : views).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={view === v}
+                    onClick={() => setView(v)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      view === v
+                        ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+
+              {view !== 'Validation' && (
+                <div className="flex flex-wrap items-center gap-3 p-3 bg-muted/30 rounded-xl border border-border">
+                  {view === 'By section' && (
+                    <EntitySelect label="Section" value={section} onChange={setSection} options={sectionOptions} />
+                  )}
+                  <EntitySelect
+                    label="Session"
+                    value={session}
+                    onChange={setSession}
+                    options={[
+                      { value: 'ALL', label: 'All sessions' },
+                      { value: 'MORNING', label: 'Morning' },
+                      { value: 'AFTERNOON', label: 'Afternoon' },
+                    ]}
+                  />
+                </div>
+              )}
+
+              {view === 'Master schedule' && (
+                <div className="flex items-center gap-1 p-1 bg-muted rounded-xl border border-border w-fit">
+                  <button
+                    type="button"
+                    aria-pressed={presentation === 'TABLE'}
+                    onClick={() => setPresentation('TABLE')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      presentation === 'TABLE'
+                        ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Table
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={presentation === 'CALENDAR'}
+                    onClick={() => setPresentation('CALENDAR')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      presentation === 'CALENDAR'
+                        ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Calendar
+                  </button>
+                </div>
+              )}
+
+              {view === 'Master schedule' && presentation === 'CALENDAR' && (
+                <div className="space-y-4">
+                  {Array.from(new Set(filtered.map((e) => e.date))).map((date) => (
+                    <div key={date} className="p-4 rounded-xl border border-border bg-card space-y-3">
+                      <h3 className="text-sm font-bold text-foreground">{date}</h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                        {filtered
+                          .filter((e) => e.date === date)
+                          .map((e) => (
+                            <article
+                              key={`${e.section}-${e.subject}-${e.component}`}
+                              className="p-3 rounded-lg border border-border bg-muted/30 space-y-1 text-xs"
+                            >
+                              <strong className="block text-foreground">{e.section} · {e.subject}</strong>
+                              <p className="text-muted-foreground font-semibold">{e.session} · {e.component}</p>
+                              <p className="text-foreground truncate">{e.subject_name}</p>
+                              <p className="text-muted-foreground text-[11px]">{e.allocated_rooms.join(', ')}</p>
+                            </article>
+                          ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(view === 'By section' || (view === 'Master schedule' && presentation === 'TABLE')) && (
+                <StudioResultsTable
+                  key={view}
+                  title={view}
+                  rows={filtered}
+                  columns={examColumns}
+                  filename="VFSTR_exam_schedule"
+                />
+              )}
+
+              {view === 'Seating plan' && (
+                <StudioResultsTable
+                  title="Room seating allocations"
+                  rows={seating}
+                  filename="VFSTR_exam_seating"
+                  columns={[
+                    { key: 'date', label: 'Date', value: (r) => r.date },
+                    { key: 'session', label: 'Session', value: (r) => r.session, sortValue: (r) => (r.session === 'MORNING' ? 0 : 1) },
+                    { key: 'room', label: 'Room', value: (r) => r.room },
+                    { key: 'section', label: 'Section', value: (r) => r.section },
+                    { key: 'subject', label: 'Paper', value: (r) => r.subject },
+                    { key: 'component', label: 'Component', value: (r) => r.component },
+                    { key: 'type', label: 'Venue type', value: (r) => r.room_type },
+                    { key: 'batch', label: 'Practical batch', value: (r) => r.batch ?? '' },
+                    { key: 'students', label: 'Students allocated', value: (r) => r.students_allocated },
+                    { key: 'capacity', label: 'Exam capacity', value: (r) => r.exam_capacity },
+                    { key: 'inv', label: 'Invigilator', value: (r) => r.invigilator },
+                  ]}
+                />
+              )}
+
+              {view === 'Invigilation' && (
+                <StudioResultsTable
+                  title="Faculty invigilation duties"
+                  rows={duties}
+                  filename="VFSTR_exam_invigilation"
+                  initialSort="name"
+                  columns={[
+                    { key: 'name', label: 'Faculty', value: (r) => r.name },
+                    { key: 'date', label: 'Date', value: (r) => r.date },
+                    { key: 'session', label: 'Session', value: (r) => r.session, sortValue: (r) => (r.session === 'MORNING' ? 0 : 1) },
+                    { key: 'room', label: 'Room', value: (r) => r.room },
+                    { key: 'section', label: 'Section', value: (r) => r.section },
+                    { key: 'paper', label: 'Paper', value: (r) => r.subject },
+                  ]}
+                />
+              )}
+
+              {view === 'Student tickets' && (
+                <StudioResultsTable
+                  title="Student tickets and seats"
+                  rows={tickets}
+                  filename="VFSTR_student_tickets"
+                  columns={[
+                    { key: 'id', label: 'Student ID', value: (r) => r.student_id },
+                    { key: 'name', label: 'Student', value: (r) => r.name },
+                    { key: 'subject', label: 'Paper', value: (r) => r.subject },
+                    { key: 'component', label: 'Component', value: (r) => r.component },
+                    { key: 'date', label: 'Date', value: (r) => r.date },
+                    { key: 'session', label: 'Session', value: (r) => r.session },
+                    { key: 'room', label: 'Room', value: (r) => r.room },
+                    { key: 'seat', label: 'Seat', value: (r) => r.seat },
+                  ]}
+                />
+              )}
+
+              {view === 'Validation' && (
+                <StudioResultsTable
+                  title="Validation report"
+                  rows={[
+                    { check: 'Section daily and session limits', outcome: 'Passed' },
+                    { check: 'Room seating, availability and practical suitability', outcome: 'Passed' },
+                    { check: 'Independent and non-overlapping invigilators', outcome: 'Passed' },
+                    { check: 'All requested curriculum papers allocated', outcome: 'Passed' },
+                  ]}
+                  columns={[
+                    { key: 'check', label: 'Check', value: (r) => r.check },
+                    { key: 'outcome', label: 'Outcome', value: (r) => r.outcome },
+                  ]}
+                  filename="VFSTR_exam_validation"
+                />
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      <AdvancedDiagnostics title="Academic data and resource directory">
+        <div className="space-y-4">
+          <div className="flex items-center gap-1 p-1 bg-muted rounded-xl border border-border mb-3 w-fit">
+            {['Sections', 'Courses', 'Exam halls', 'Faculty'].map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={metadata === v}
+                onClick={() => setMetadata(v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  metadata === v
+                    ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+
+          {metadata === 'Sections' && (
+            <StudioResultsTable
+              title="Academic sections"
+              rows={overview?.sections || []}
+              columns={[
+                { key: 'name', label: 'Section', value: (r) => r.name },
+                { key: 'year', label: 'Year', value: (r) => r.year_level },
+                { key: 'strength', label: 'Students', value: (r) => r.student_count },
+              ]}
+              filename="VFSTR_sections"
+            />
+          )}
+
+          {metadata === 'Courses' && (
+            <StudioResultsTable
+              title="Curriculum courses"
+              rows={overview?.subjects || []}
+              columns={[
+                { key: 'code', label: 'Code', value: (r) => r.code },
+                { key: 'title', label: 'Title', value: (r) => r.full_name },
+                { key: 'lab', label: 'Has practical component', value: (r) => (r.is_lab ? 'Yes' : 'No') },
+              ]}
+              filename="VFSTR_courses"
+            />
+          )}
+
+          {metadata === 'Exam halls' && (
+            <StudioResultsTable
+              title="Available physical exam halls"
+              rows={overview?.exam_halls || []}
+              columns={[
+                { key: 'code', label: 'Room', value: (r) => r.code },
+                { key: 'type', label: 'Type', value: (r) => r.room_type },
+                { key: 'capacity', label: 'Physical seats', value: (r) => r.total_capacity },
+                { key: 'exam', label: 'Seats at 50%', value: (r) => r.exam_capacity_50 },
+              ]}
+              filename="VFSTR_exam_halls"
+            />
+          )}
+
+          {metadata === 'Faculty' && (
+            <StudioResultsTable
+              title="Faculty directory"
+              rows={overview?.invigilator_pool || []}
+              columns={[
+                { key: 'name', label: 'Name', value: (r) => r.name },
+                { key: 'role', label: 'Designation', value: (r) => r.designation },
+              ]}
+              filename="VFSTR_faculty"
+            />
+          )}
+        </div>
+      </AdvancedDiagnostics>
+    </div>
+  );
 }

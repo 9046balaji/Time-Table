@@ -54,7 +54,7 @@ export function SolverProgress({ state, onRunSolver }: SolverProgressProps) {
             disabled={isSolving}
             className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md cursor-pointer ${
               isSolving
-                ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
                 : isComplete
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 : 'bg-blue-600 hover:bg-blue-700 text-white'

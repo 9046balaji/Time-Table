@@ -221,7 +221,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       {/* HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
           <input
             type="text"
             placeholder="Search cohort name, label..."
@@ -310,7 +310,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               className={`p-1 rounded-md transition-all ${
                 viewMode === "grid"
                   ? "bg-white dark:bg-slate-900 text-amber-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -321,7 +321,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               className={`p-1 rounded-md transition-all ${
                 viewMode === "table"
                   ? "bg-white dark:bg-slate-900 text-amber-600 shadow-2xs font-bold"
-                  : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <List className="w-3.5 h-3.5" />
@@ -382,7 +382,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                     {sec.name}
                   </span>
                   {sec.branch && (
-                    <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium block truncate mt-0.5">
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium block truncate mt-0.5">
                       {sec.branch}
                     </span>
                   )}
@@ -471,7 +471,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                     </td>
                     <td className="py-3.5 px-4 font-bold">
                       <div className="flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-slate-400" />
+                        <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                         <span>{sec.strength || 66} Students</span>
                       </div>
                     </td>
@@ -482,7 +482,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => handleOpenEditModal(sec)}
-                          className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
+                          className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
                           title="Edit Section"
                         >
                           <Edit className="w-3.5 h-3.5" />
@@ -490,7 +490,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                         {onDeleteSection && (
                           <button
                             onClick={() => sec.id && onDeleteSection(sec.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
                             title="Delete Section"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -530,7 +530,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-slate-400">...</span>
+                        <span className="px-1 text-slate-500 dark:text-slate-400">...</span>
                       )}
                       <button
                         onClick={() => setCurrentPage(page)}

@@ -27,9 +27,9 @@ export const VenueCapacityStats: React.FC<VenueCapacityStatsProps> = ({ stats })
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-black text-white">{stats.totalVenues}</span>
-          <span className="text-xs text-slate-400 font-medium">registered</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">registered</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
           {stats.classVenues} Classrooms • {stats.labVenues} Labs
         </p>
       </div>
@@ -45,7 +45,7 @@ export const VenueCapacityStats: React.FC<VenueCapacityStatsProps> = ({ stats })
           <span className="text-2xl font-black text-white">{stats.totalCapacity.toLocaleString()}</span>
           <span className="text-xs text-teal-300 font-medium">seats</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
           Avg {Math.round(stats.totalCapacity / (stats.totalVenues || 1))} seats/venue
         </p>
       </div>
@@ -61,7 +61,7 @@ export const VenueCapacityStats: React.FC<VenueCapacityStatsProps> = ({ stats })
           <span className="text-2xl font-black text-white">{stats.gpuVenues}</span>
           <span className="text-xs text-amber-300 font-medium">AFTF Rigs</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">AFTF-12, 13, 14 GPU clusters</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">AFTF-12, 13, 14 GPU clusters</p>
       </div>
 
       <div className="bg-gradient-to-br from-blue-950/40 via-slate-900 to-slate-900 border border-blue-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
@@ -73,9 +73,9 @@ export const VenueCapacityStats: React.FC<VenueCapacityStatsProps> = ({ stats })
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-black text-emerald-400">100%</span>
-          <span className="text-xs text-slate-400 font-medium">Zero Double-Booking</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Zero Double-Booking</span>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1">OR-Tools hard room constraint active</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">OR-Tools hard room constraint active</p>
       </div>
     </div>
   );
