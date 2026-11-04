@@ -3,6 +3,7 @@ from typing import List, Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete
 from fastapi import HTTPException, status
+from backend.solver.custom_rules import parse_custom_rule
 
 from app.models.constraint_definition import ConstraintDefinition
 from app.schemas.constraint import (
@@ -965,6 +966,13 @@ class ConstraintService:
                        f"You must explicitly unlock the rule or pass 'override_lock=true' to edit."
             )
 
+        if r.is_custom and (payload.is_active if payload.is_active is not None else r.is_active):
+            self.validate_custom_rule(
+                payload.type if payload.type is not None else r.type,
+                payload.weight if payload.weight is not None else r.weight,
+                payload.parameters if payload.parameters is not None else json.loads(r.parameters or "{}"),
+            )
+
         if payload.name is not None:
             r.name = payload.name
         if payload.type is not None:
@@ -1012,6 +1020,8 @@ class ConstraintService:
 
     async def create_custom_constraint(self, payload: ConstraintCreate) -> ConstraintResponse:
         """Registers a new user-defined custom constraint."""
+        self.validate_custom_rule(payload.type, payload.weight, payload.parameters or {})
+        await self.ensure_baseline_seeded()
         code_upper = payload.code.strip().upper()
         if not code_upper.startswith("CUSTOM-") and not code_upper.startswith("HC-") and not code_upper.startswith("SC-"):
             code_upper = f"CUSTOM-{code_upper}"
@@ -1046,6 +1056,13 @@ class ConstraintService:
             pass
 
         return await self.get_constraint(code_upper)
+
+    @staticmethod
+    def validate_custom_rule(rule_type: str, weight: int, parameters: dict) -> None:
+        try:
+            parse_custom_rule(rule_type, weight, parameters)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     async def delete_custom_constraint(self, code: str) -> None:
         """Deletes a custom user-defined constraint."""

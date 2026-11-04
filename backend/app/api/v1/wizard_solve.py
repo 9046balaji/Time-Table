@@ -1020,13 +1020,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         len(time_slots),
     )
 
-    # 4.5 Refresh Dynamic PostgreSQL Constraint Context (fire-and-forget — must NOT block solver start)
-    # Running this synchronously was adding 0.2-1s latency before solver dispatch on every call.
-    try:
-        from app.services.constraint_context_service import ConstraintContextService
-        asyncio.ensure_future(ConstraintContextService.refresh_if_needed())
-    except Exception:
-        pass
+    # Resolve the current rules before preflight and solver dispatch.
+    from app.services.constraint_context_service import ConstraintContextService
+    await ConstraintContextService.refresh_if_needed(force=True)
 
     # 5. Run Pre-Flight Capacity & Workload Diagnostics
     from app.services.preflight_analyzer import PreflightAnalyzer
@@ -1146,7 +1142,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         # Default: 10s per section + 60s baseline, capped at 420s (7 minutes)
         # to ensure generation completes well before the 900s (15 min) proxy timeout
         calc_timeout = max(90, min(420, len(req.sections) * 10 + 60))
-    use_hierarchical = len(sections_list) > 1
+    use_hierarchical = len(sections_list) > 1 and not ConstraintContextService.get_active_custom_rules()
     solver_cfg = SolverConfig(algorithm="CP-SAT", timeout_seconds=calc_timeout, use_hierarchical=use_hierarchical)
     # FIX (stop-start): Propagate total section count so per-stage configs can tune
     # num_search_workers (caps 16 → 4 for large runs) and disable log_search_progress

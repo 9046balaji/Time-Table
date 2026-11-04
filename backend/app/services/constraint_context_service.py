@@ -16,6 +16,7 @@ from typing import Dict, Set, List, Tuple, Optional, Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_factory
+from backend.solver.custom_rules import CustomRule, parse_custom_rule
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +233,7 @@ class ConstraintContextService:
                         "weight": d.weight,
                         "is_active": d.is_active,
                         "is_locked": d.is_locked,
+                        "is_custom": d.is_custom,
                         "parameters": params,
                     }
                 cls._constraints_by_code = c_map
@@ -248,6 +250,20 @@ class ConstraintContextService:
             logger.warning("ConstraintContextService: Failed to query database, using fallbacks: %s", ex)
 
     # --- Synchronous Accessors with Graceful Fallback ---
+
+    @classmethod
+    def get_active_custom_rules(cls) -> list[tuple[CustomRule, int]]:
+        rules = []
+        for record in cls._constraints_by_code.values():
+            if record["is_active"] and record.get("is_custom"):
+                try:
+                    rule = parse_custom_rule(record["type"], record["weight"], record["parameters"])
+                except ValueError:
+                    # Legacy custom records were metadata-only and may have arbitrary JSON.
+                    logger.warning("Unsupported legacy custom constraint %s", record["code"])
+                    continue
+                rules.append((rule, record["weight"]))
+        return rules
 
     @classmethod
     def get_classroom_rooms(cls) -> Set[str]:

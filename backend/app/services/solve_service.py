@@ -79,6 +79,9 @@ class SolveService:
                 from sqlalchemy import text
 
                 async with AsyncSessionLocal() as session:
+                    from app.services.constraint_context_service import ConstraintContextService
+
+                    await ConstraintContextService.refresh_if_needed(session, force=True)
                     # Acquire transaction advisory lock for solver concurrency (PostgreSQL only)
                     try:
                         bind = session.get_bind()

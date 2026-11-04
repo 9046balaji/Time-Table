@@ -96,7 +96,11 @@ async def toggle_lock(
     response_model=ConstraintResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new custom constraint rule",
-    description="Register a new user-defined custom constraint rule into the database engine."
+    description=(
+        "Create a department-wide generation rule. Set parameters.kind to ban_slot (HARD) "
+        "or prefer_slot (SOFT) with day (MON–SAT) and period (1–8), or to "
+        "minimum_room_capacity (HARD) with a positive minimum_capacity."
+    ),
 )
 async def create_custom_constraint(
     payload: ConstraintCreate,

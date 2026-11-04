@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from ortools.sat.python import cp_model
 
 try:
+    from backend.solver.custom_rules import BanSlot, MinimumRoomCapacity, PreferSlot
     from backend.solver.constraints import ConstraintRules
     from backend.solver.campus_spatial_matrix import CampusSpatialMatrix
     from backend.solver.hopcroft_karp_rooms import HopcroftKarpRoomAssigner
@@ -17,6 +18,7 @@ try:
     from backend.solver.conflict_explainer import SolverConflictExplainer
     from backend.solver.reified_relaxation import ReifiedRelaxationManager
 except ImportError:
+    from solver.custom_rules import BanSlot, MinimumRoomCapacity, PreferSlot
     from solver.constraints import ConstraintRules
     from solver.campus_spatial_matrix import CampusSpatialMatrix
     from solver.hopcroft_karp_rooms import HopcroftKarpRoomAssigner
@@ -326,6 +328,12 @@ class CPSATSolver:
         if max_classes_per_teacher_per_day is None:
             max_classes_per_teacher_per_day = ConstraintRules.get_faculty_daily_cap()
         start_time = time.time()
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+        except ImportError:
+            custom_rules = []
+        else:
+            custom_rules = ConstraintContextService.get_active_custom_rules()
 
         logger.info(
             "[CP-SAT Solver] Entering solve(): %d sections, %d subjects, %d rooms, %d slots (hierarchical=%s, timeout=%ds)",
@@ -335,7 +343,7 @@ class CPSATSolver:
         )
 
         # Hybrid interval decomposition routing (Upgrade 1 & 2: NewIntervalVar + AddNoOverlap)
-        if str(getattr(self.config, "algorithm", "")).upper() in ("HYBRID", "HYBRID_INTERVAL", "INTERVAL"):
+        if not custom_rules and str(getattr(self.config, "algorithm", "")).upper() in ("HYBRID", "HYBRID_INTERVAL", "INTERVAL"):
             try:
                 from backend.solver.hybrid_cpsat_solver import HybridCPSATSolver
             except ImportError:
@@ -353,7 +361,7 @@ class CPSATSolver:
 
         # Hierarchical decomposition routing (Yr 4 -> Yr 3 -> Yr 2)
         use_h = getattr(self.config, "use_hierarchical", False)
-        if use_h is True or str(getattr(self.config, "algorithm", "")).upper() in ("HIERARCHICAL", "HIERARCHICAL_DECOMPOSITION"):
+        if not custom_rules and (use_h is True or str(getattr(self.config, "algorithm", "")).upper() in ("HIERARCHICAL", "HIERARCHICAL_DECOMPOSITION")):
             return self.solve_hierarchically(
                 sections=sections,
                 section_subjects=section_subjects,
@@ -1508,6 +1516,16 @@ class CPSATSolver:
             sub_code = str(ss_meta.get("subject_code") or "").upper()
             sec_cap = sec_meta.get("student_count") or sec_meta.get("strength") or 60
             r_cap = r_meta.get("capacity", 60)
+
+            for rule, weight in custom_rules:
+                if isinstance(rule, MinimumRoomCapacity):
+                    if (r_meta.get("capacity") or 0) < rule.minimum_capacity:
+                        model.add(var == 0)
+                elif isinstance(rule, BanSlot):
+                    if (t_day, p_num) == (rule.day, rule.period):
+                        model.add(var == 0)
+                elif isinstance(rule, PreferSlot) and (t_day, p_num) != (rule.day, rule.period):
+                    obj_terms.append(weight * var)
 
             # ----------------------------------------------------------------
             # Base cost: slightly prefer earlier periods, but modulated per section

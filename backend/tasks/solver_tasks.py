@@ -25,7 +25,7 @@ def _hydrate_constraints() -> None:
 
         async def _do_refresh():
             async with AsyncSessionLocal() as db:
-                await ConstraintContextService.refresh_if_needed(db)
+                await ConstraintContextService.refresh_if_needed(db, force=True)
 
         asyncio.run(_do_refresh())
     except Exception as exc:  # noqa: BLE001 - worker startup must remain available
@@ -82,7 +82,9 @@ def run_solver_task(
         update_dict["type"] = "progress"
         publish_progress(update_dict)
 
-    if algorithm == "GeneticAlgorithm":
+    from app.services.constraint_context_service import ConstraintContextService
+
+    if algorithm == "GeneticAlgorithm" and not ConstraintContextService.get_active_custom_rules():
         # Build initial seed entries from section_subjects for GA optimization
         initial_entries = []
         for sec in sections:
