@@ -1,5 +1,6 @@
 @import '../design-system/tokens.css';
 @import '../components/agent/studio.css';
+@import '../components/sections/institution-tools.css';
 
 @tailwind base;
 @tailwind components;

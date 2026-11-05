@@ -96,7 +96,7 @@ async def test_unified_3_stage_creation_lifecycle(async_db_session):
             "session_id": 1
         }
         res_pub = await client.post("/api/v1/agent/multi-agent/publish", json=publish_payload)
-        assert res_pub.status_code == 200
+        assert res_pub.status_code == 200, res_pub.text
         pub_data = res_pub.json()
         assert "version_id" in pub_data
 

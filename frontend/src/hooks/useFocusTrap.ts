@@ -60,6 +60,9 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
 
     // 3. Set initial focus
     const focusTimer = setTimeout(() => {
+      // A fast keyboard/pointer interaction may already have placed focus.
+      // Never steal it after the user has begun working inside the dialog.
+      if (containerRef.current?.contains(document.activeElement)) return;
       if (initialFocusRef?.current) {
         initialFocusRef.current.focus();
       } else if (containerRef.current) {

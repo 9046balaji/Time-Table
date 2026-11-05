@@ -42,6 +42,8 @@ describe('InstitutionalConfigurationManager', () => {
 
     expect(await screen.findByText(/ACSE · Advanced Computer Science and Engineering/)).toBeInTheDocument();
     expect(apiMocks.getConfiguredTimeSlots).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add department' }));
 
     fireEvent.change(screen.getByLabelText('Department code'), { target: { value: 'NEW' } });
     fireEvent.change(screen.getByLabelText('Department name'), { target: { value: 'New Department' } });
@@ -57,8 +59,21 @@ describe('InstitutionalConfigurationManager', () => {
     render(<InstitutionalConfigurationManager facultyList={[]} roomList={[]} sectionList={[]} />);
     fireEvent.click(screen.getByRole('button', { name: /Time slots/ }));
     expect(await screen.findByText('54 records')).toBeInTheDocument();
-    expect(screen.getByText(/48 teaching periods plus one blocked period-0 tea-break row per day/)).toBeInTheDocument();
+    expect(screen.getByText('48 teaching periods')).toBeInTheDocument();
     expect(screen.getByText(/MON · TEA BREAK · 09:55:00–10:10:00/)).toBeInTheDocument();
+  });
+
+  it('keeps an edited draft open when saving fails', async () => {
+    apiMocks.createDepartment.mockRejectedValue(new Error('Department could not be saved'));
+    render(<InstitutionalConfigurationManager facultyList={[]} roomList={[]} sectionList={[]} />);
+    await screen.findByText(/ACSE · Advanced/);
+    fireEvent.click(screen.getByRole('button', { name: 'Add department' }));
+    fireEvent.change(screen.getByLabelText('Department code'), { target: { value: 'DRAFT' } });
+    fireEvent.change(screen.getByLabelText('Department name'), { target: { value: 'Draft department' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create record' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Department could not be saved');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByLabelText('Department code')).toHaveValue('DRAFT');
   });
 
   it('keeps hard institutional locks visible but prevents editing their rule or deleting them', async () => {
@@ -81,5 +96,19 @@ describe('InstitutionalConfigurationManager', () => {
     expect(screen.queryByLabelText('Lock type')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Lock is active')).not.toBeInTheDocument();
     expect(apiMocks.deleteSlotLock).not.toHaveBeenCalled();
+  });
+
+  it('lets users remove unresolved cohort names and avoids primary/secondary duplication', async () => {
+    apiMocks.getCombinedCohorts.mockResolvedValue({ data: [{ id: 4, code: 'COMB', primary_section_id: 1, primary_section_name: 'II A', secondary_section_names: ['OLD ALIAS', 'II B'], subject_code: 'TEST', room_capacity_needed: 60, is_active: true }] });
+    render(<InstitutionalConfigurationManager facultyList={[]} roomList={[]} sectionList={[{ id: 1, name: 'II A', strength: 30 }, { id: 2, name: 'II B', strength: 30 }]} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Combined cohorts/ }));
+    await screen.findByText(/COMB · TEST/);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove OLD ALIAS from additional sections' }));
+    expect(screen.queryByText(/Unresolved stored section names/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Primary section'), { target: { value: '2' } });
+    expect(screen.queryByRole('button', { name: 'Remove II B from additional sections' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /II A/ }));
+    expect(screen.getByRole('button', { name: 'Remove II A from additional sections' })).toBeInTheDocument();
   });
 });

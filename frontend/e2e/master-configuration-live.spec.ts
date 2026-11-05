@@ -21,7 +21,9 @@ test('read-only Master Data smoke test against the running VFSTR stack', async (
   await expect(page.getByRole('combobox', { name: 'Student section', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Institution & Tools/ }).click();
   await page.getByRole('button', { name: /Time slots/ }).click();
+  await page.getByText('Weekly calendar', { exact: true }).click();
   await expect(page.getByRole('caption')).toContainText('Weekly teaching periods');
+  await page.getByText('Data readiness checks', { exact: true }).click();
   await page.getByRole('button', { name: 'Check master data', exact: true }).click();
   await expect(page.getByText(/issues found ·/)).toBeVisible();
   await page.getByRole('button', { name: 'Hide checks', exact: true }).click();

@@ -6,7 +6,9 @@ import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm"
 import { formatApiError } from "@/lib/api-errors";
 import { usePendingMasterMutation } from "@/hooks/useDirtyForm";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Building2, CalendarDays, Clock3, Layers3, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { Building2, CalendarDays, Clock3, Layers3, Plus, RefreshCw, Save, Search, ShieldCheck, Trash2, X, CheckCircle2 } from "lucide-react";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { InstitutionCalendarPreview } from "./InstitutionCalendarPreview";
 import Link from "next/link";
 import { timetableApi } from "@/lib/api";
 import {
@@ -37,13 +39,24 @@ interface InstitutionalConfigurationManagerProps {
 const resourceLabels: Record<ResourceKey, string> = {
   departments: "Departments",
   branches: "Branches",
-  academicYears: "Academic years",
+  academicYears: "Academic periods",
   cohorts: "Combined cohorts",
   locks: "Protected-time locks",
   timeSlots: "Time slots",
 };
 const historyTables: Record<ResourceKey, string> = { departments: "departments", branches: "branches", academicYears: "academic_years", cohorts: "combined_cohorts", locks: "institutional_slot_locks", timeSlots: "time_slots" };
 const hardSlotLockTypes = new Set(["MINORS_HONORS", "COUNSELLING", "LIBRARY", "SELF_LEARNING", "SL_EL"]);
+
+
+const categoryInfo: Record<ResourceKey, { singular: string; description: string }> = {
+  departments: { singular: 'department', description: 'Organize academic ownership, program types and department leadership.' },
+  branches: { singular: 'branch', description: 'Maintain the branches that student sections belong to.' },
+  academicYears: { singular: 'academic period', description: 'Set semester dates and choose the current academic period.' },
+  cohorts: { singular: 'combined cohort', description: 'Manage shared classes, participating sections and venue requirements.' },
+  locks: { singular: 'protected-time lock', description: 'Review institutional protections and manage additional scheduling rules.' },
+  timeSlots: { singular: 'time slot', description: 'Define teaching periods and blocked intervals across the six-day week.' },
+};
+const categoryIcons = { departments: Building2, branches: Layers3, academicYears: CalendarDays, cohorts: Layers3, locks: ShieldCheck, timeSlots: Clock3 };
 
 const initialDrafts: Record<ResourceKey, Draft> = {
   departments: { code: "", name: "", head_faculty_id: "", program_type: "UG" },
@@ -82,11 +95,19 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [draft, setDraft, resetDraft] = useDirtyForm<Draft>(initialDrafts.departments);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [draft, setDraft, resetDraft] = useDirtyForm<Draft>(initialDrafts.departments, editorOpen);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [calendarYear, setCalendarYear] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [dayFilter, setDayFilter] = useState('');
+  const closeEditor = () => {
+    if (isSaving || isDeleting || !confirmDiscardMasterChanges()) return;
+    setEditorOpen(false); resetEditor();
+  };
+  const dialogRef = useFocusTrap<HTMLDivElement>(editorOpen, closeEditor);
   usePendingMasterMutation(isSaving || isDeleting);
 
   const loadData = useCallback(async () => {
@@ -123,7 +144,7 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const rows = data[resource];
-  const visibleRows = rows.filter((item) => `${recordTitle(item)} ${recordDescription(item)}`.toLowerCase().includes(search.toLowerCase()));
+  const visibleRows = rows.filter((item) => `${recordTitle(item)} ${recordDescription(item)}`.toLowerCase().includes(search.toLowerCase()) && (!dayFilter || "day" in item && item.day === dayFilter));
   const pageCount = Math.max(1, Math.ceil(visibleRows.length / 10));
   const displayedPage = Math.min(currentPage, pageCount);
   const pageRows = visibleRows.slice((displayedPage - 1) * 10, displayedPage * 10);
@@ -140,6 +161,7 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
     setEditingId(null);
     resetDraft({ ...initialDrafts[nextResource] });
     setMutationError(null);
+    setMemberSearch("");
   };
 
   const beginEdit = (item: MasterRecord) => {
@@ -152,6 +174,8 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
     }
     resetDraft(values);
     setEditingId(item.id);
+    setEditorOpen(true);
+    setMemberSearch("");
     setMutationError(null);
   };
 
@@ -197,6 +221,8 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
           break;
         }
       }
+      setNotice(`${resourceLabels[resource]} ${editingId ? "updated" : "created"} successfully.`);
+      setEditorOpen(false);
       resetEditor();
       await loadData();
     } catch (error: unknown) {
@@ -220,7 +246,8 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
         case "locks": await timetableApi.deleteSlotLock(item.id); break;
         case "timeSlots": await timetableApi.deleteConfiguredTimeSlot(item.id); break;
       }
-      if (editingId === item.id) resetEditor();
+      if (editingId === item.id) { setEditorOpen(false); resetEditor(); }
+      setNotice("Record deleted successfully.");
       await loadData();
     } catch (error: unknown) {
       setMutationError(messageFor(error));
@@ -229,29 +256,24 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
     }
   };
 
-  const setField = (key: string, value: string | number | boolean) => setDraft((current) => ({ ...current, [key]: value }));
+  const setField = (key: string, value: string | number | boolean) => setDraft((current) => {
+    const next = { ...current, [key]: value };
+    if (key === 'primary_section_id') {
+      const primaryName = sectionOptions.find((section) => section.id === Number(value))?.name;
+      next.secondary_section_names = String(current.secondary_section_names ?? '').split(',').map((name) => name.trim()).filter((name) => name && name !== primaryName).join(', ');
+    }
+    return next;
+  });
   const renderTextField = (key: string, label: string, type = "text", required = false) => (
-    <label key={key} className="block text-sm font-semibold text-slate-700 dark:text-slate-200">
-      {label}
-      <input type={type} required={required} value={String(draft[key] ?? "")} onChange={(event) => setField(key, type === "number" && event.target.value ? Number(event.target.value) : event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-normal text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" />
-    </label>
+    <label key={key} className="it-field">{label}<input type={type} required={required} value={String(draft[key] ?? "")} onChange={(event) => setField(key, type === "number" && event.target.value ? Number(event.target.value) : event.target.value)} /></label>
   );
   const renderSelectField = (key: string, label: string, options: FieldOption[], required = false, optionalLabel?: string) => (
-    <label key={key} className="block text-sm font-semibold text-slate-700 dark:text-slate-200">
-      {label}
-      <select required={required} value={String(draft[key] ?? "")} onChange={(event) => setField(key, event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-normal text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
-        {!required && <option value="">{optionalLabel || "Not set"}</option>}
-        {required && <option value="">Choose {label.toLowerCase()}</option>}
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
-    </label>
+    <label key={key} className="it-field">{label}<select required={required} value={String(draft[key] ?? "")} onChange={(event) => setField(key, event.target.value)}>
+      <option value="">{required ? `Choose ${label.toLowerCase()}` : optionalLabel || "Not set"}</option>
+      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select></label>
   );
-  const renderBooleanField = (key: string, label: string) => (
-    <label key={key} className="flex min-h-10 items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-      <input type="checkbox" checked={Boolean(draft[key])} onChange={(event) => setField(key, event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500" />
-      {label}
-    </label>
-  );
+  const renderBooleanField = (key: string, label: string) => <label key={key} className="it-checkbox"><input type="checkbox" checked={Boolean(draft[key])} onChange={(event) => setField(key, event.target.checked)} />{label}</label>;
   const fields = () => {
     switch (resource) {
       case "departments": return <>{renderTextField("code", "Department code", "text", true)}{renderTextField("name", "Department name", "text", true)}{renderTextField("program_type", "Program type")}{renderSelectField("head_faculty_id", "Department head", fieldOptions("head_faculty_id"), false, "Unassigned")}</>;
@@ -262,96 +284,68 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
         return <>
         {renderTextField("code", "Cohort code", "text", true)}
         {renderSelectField("primary_section_id", "Primary section", fieldOptions("primary_section_id"), true)}
-        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-200">Additional sections
-          <select multiple required aria-label="Additional sections" value={String(draft.secondary_section_names ?? "").split(",").map((value) => value.trim()).filter(Boolean)} onChange={(event) => setField("secondary_section_names", Array.from(event.target.selectedOptions, (option) => option.value).join(", "))} className="mt-1 min-h-32 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
-            {sectionOptions.filter((section) => section.id !== Number(draft.primary_section_id)).map((section) => <option key={section.id} value={section.name}>{section.name} · {section.strength} students</option>)}
-          </select>
-        </label>
-        {unresolved.length > 0 && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">Unresolved stored section names: {unresolved.join(', ')}. Select the correct canonical members above before saving.</p>}
+        <div className="it-member-picker"><label className="it-field">Additional sections<input type="search" placeholder="Search section names" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} /></label><div className="it-member-list">{sectionOptions.filter((section) => section.id !== Number(draft.primary_section_id) && section.name.toLowerCase().includes(memberSearch.toLowerCase())).map((section) => {
+          const selected = String(draft.secondary_section_names ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+          return <label className="it-checkbox" key={section.id}><input type="checkbox" checked={selected.includes(section.name)} onChange={(event) => setField("secondary_section_names", (event.target.checked ? [...selected, section.name] : selected.filter((name) => name !== section.name)).join(", "))} />{section.name}<span className="it-nav-count">{section.strength} students</span></label>;
+        })}</div><div className="it-member-chips">{String(draft.secondary_section_names ?? '').split(',').map((name) => name.trim()).filter(Boolean).map((name) => <button type="button" key={name} className="it-button it-member-chip" aria-label={`Remove ${name} from additional sections`} onClick={() => setField('secondary_section_names', String(draft.secondary_section_names).split(',').map((value) => value.trim()).filter((value) => value !== name).join(', '))}>{name}<X size={14} aria-hidden="true" /></button>)}</div><p className="it-note">{String(draft.secondary_section_names ?? "").split(",").filter((name) => name.trim()).length} additional sections selected</p></div>
+        {unresolved.length > 0 && <p role="alert" className="it-notice">Unresolved stored section names: {unresolved.join(', ')}. Select the correct canonical members above before saving.</p>}
         {renderSelectField("subject_code", "Shared course", subjectList.map((subject) => ({ value: subject.code, label: `${subject.code} · ${subject.full_name}` })), true)}
         {renderSelectField("designated_room_id", "Designated venue", fieldOptions("designated_room_id"), false, "No designated venue")}
         {renderTextField("room_capacity_needed", "Required cohort capacity", "number", true)}
-        <p className="text-sm text-slate-600 dark:text-slate-300">Selected enrollment: {sectionOptions.filter((section) => section.id === Number(draft.primary_section_id) || String(draft.secondary_section_names ?? "").split(",").map((name) => name.trim()).includes(section.name)).reduce((total, section) => total + section.strength, 0)} students. Venue capacity must cover this total.</p>
+        <p className="it-note">Selected enrollment: {sectionOptions.filter((section) => section.id === Number(draft.primary_section_id) || String(draft.secondary_section_names ?? "").split(",").map((name) => name.trim()).includes(section.name)).reduce((total, section) => total + section.strength, 0)} students. Venue capacity must cover this total.</p>
         {renderBooleanField("is_active", "Active cohort")}
       </>; }
       case "locks": {
         const protectedEdit = editingId !== null && hardSlotLockTypes.has(String(draft.lock_type).toUpperCase());
-        return protectedEdit ? <><p role="status" className="sm:col-span-2 rounded-lg border border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-100">This is a protected timetable rule. Its type, day, period, scope, and active state cannot be changed here.</p>{renderTextField("description", "Description")}</> : <>{renderSelectField("lock_type", "Lock type", ["MINORS_HONORS", "COUNSELLING", "LIBRARY", "SELF_LEARNING", "SL_EL", "MAINTENANCE", "OTHER"].map((value) => ({ value, label: value.replaceAll("_", " ") })), true)}{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((value) => ({ value, label: value })), true)}{renderSelectField("period", "Period", Array.from({ length: 8 }, (_, index) => ({ value: String(index + 1), label: `Period ${index + 1}` })), true)}{renderSelectField("target_year_level", "Year scope", [1, 2, 3, 4].map((year) => ({ value: String(year), label: `Year ${year}` })), false, "All years")}{renderTextField("description", "Description")}{renderBooleanField("is_active", "Lock is active")}</>;
+        return protectedEdit ? <><p role="status" className="it-notice it-form-wide">This is a protected timetable rule. Its type, day, period, scope, and active state cannot be changed here.</p>{renderTextField("description", "Description")}</> : <>{renderSelectField("lock_type", "Lock type", ["MINORS_HONORS", "COUNSELLING", "LIBRARY", "SELF_LEARNING", "SL_EL", "MAINTENANCE", "OTHER"].map((value) => ({ value, label: value.replaceAll("_", " ") })), true)}{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((value) => ({ value, label: value })), true)}{renderSelectField("period", "Period", Array.from({ length: 8 }, (_, index) => ({ value: String(index + 1), label: `Period ${index + 1}` })), true)}{renderSelectField("target_year_level", "Year scope", [1, 2, 3, 4].map((year) => ({ value: String(year), label: `Year ${year}` })), false, "All years")}{renderTextField("description", "Description")}{renderBooleanField("is_active", "Lock is active")}</>;
       }
-      case "timeSlots": return <>{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((value) => ({ value, label: value })), true)}<label className="block text-sm font-semibold text-slate-700 dark:text-slate-200">Time-slot period<select value={String(draft.period ?? "")} onChange={(event) => { const value = event.target.value; if (value === "0") setDraft((current) => ({ ...current, period: 0, slot_label: "TEA BREAK", is_blocked: true })); else if (value) setDraft((current) => ({ ...current, period: Number(value), slot_label: `P${value}`, is_blocked: false })); else setField("period", ""); }} className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-normal text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><option value="">No period number</option><option value="0">0 · Blocked interval (tea break)</option>{Array.from({ length: 8 }, (_, index) => <option key={index + 1} value={index + 1}>Period {index + 1}</option>)}</select></label>{renderTextField("slot_label", "Slot label")}{renderTextField("start_time", "Starts at", "time", true)}{renderTextField("end_time", "Ends at", "time", true)}{renderBooleanField("is_blocked", "Blocked from scheduling")}</>;
+      case "timeSlots": return <>{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((value) => ({ value, label: value })), true)}<label className="it-field">Time-slot period<select value={String(draft.period ?? "")} onChange={(event) => { const value = event.target.value; if (value === "0") setDraft((current) => ({ ...current, period: 0, slot_label: "TEA BREAK", is_blocked: true })); else if (value) setDraft((current) => ({ ...current, period: Number(value), slot_label: `P${value}`, is_blocked: false })); else setField("period", ""); }} ><option value="">No period number</option><option value="0">0 · Blocked interval (tea break)</option>{Array.from({ length: 8 }, (_, index) => <option key={index + 1} value={index + 1}>Period {index + 1}</option>)}</select></label>{renderTextField("slot_label", "Slot label")}{renderTextField("start_time", "Starts at", "time", true)}{renderTextField("end_time", "Ends at", "time", true)}{renderBooleanField("is_blocked", "Blocked from scheduling")}</>;
     }
   };
 
+  const chooseResource = (key: ResourceKey) => {
+    if (isSaving || isDeleting || !confirmDiscardMasterChanges()) return;
+    setResource(key); resetEditor(key); setEditorOpen(false); setSearch(""); setDayFilter(""); setCurrentPage(1); setNotice(null);
+  };
+  const addRecord = () => { if (confirmDiscardMasterChanges()) { resetEditor(); setEditorOpen(true); } };
+  const description = (item: MasterRecord) => {
+    if ("program_type" in item) return `${item.program_type || "Program not set"} · Head: ${facultyList.find((faculty) => faculty.id === item.head_faculty_id)?.name || "Unassigned"}`;
+    if ("dept_id" in item) return data.departments.find((department) => department.id === item.dept_id && "name" in department) ? recordTitle(data.departments.find((department) => department.id === item.dept_id)!) : "Department not found";
+    return recordDescription(item);
+  };
+  const status = (item: MasterRecord) => {
+    if ("lock_type" in item && hardSlotLockTypes.has(item.lock_type.toUpperCase())) return 'Protected';
+    if ("is_current" in item) return item.is_current ? 'Current period' : 'Academic period';
+    if ("is_blocked" in item) return item.is_blocked ? 'Blocked interval' : 'Teaching period';
+    if ("is_active" in item) return item.is_active ? 'Active' : 'Inactive';
+    return 'Reference';
+  };
   return (
-    <section className="space-y-4" aria-labelledby="institutional-config-title">
-      <header className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div><h2 id="institutional-config-title" className="text-base font-bold text-slate-900 dark:text-white">Institution &amp; time configuration</h2>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Maintain the existing reference tables used by sections, solver constraints, combined classes, and the weekly calendar.</p></div>
-          <nav aria-label="Related configuration pages" className="flex flex-wrap gap-2 text-sm font-semibold">
-            <Link href="/settings" className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-slate-800 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">System settings</Link>
-            <Link href="/constraints" className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-slate-800 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">Constraint definitions</Link>
-          </nav>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2" aria-label="Institutional master categories">
-          {(["departments", "branches", "academicYears", "cohorts", "locks", "timeSlots"] as ResourceKey[]).map((key) => (
-            <button key={key} type="button" aria-pressed={resource === key} disabled={isSaving || isDeleting} onClick={() => { if (!confirmDiscardMasterChanges()) return; setResource(key); resetEditor(key); setSearch(""); setCurrentPage(1); }} className={`min-h-10 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${resource === key ? "border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-900 dark:text-blue-100" : "border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"}`}>
-              {resourceLabels[key]} <span className="ml-1 font-mono text-xs">{data[key].length}</span>
-            </button>
-          ))}
-        </div>
-      </header>
-
-      {loadError && <div role="alert" className="flex flex-col gap-3 rounded-xl border border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between"><span>{loadError}</span><button type="button" onClick={() => void loadData()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-amber-400 px-3 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"><RefreshCw className="h-4 w-4" /> Retry</button></div>}
-      {mutationError && <p role="alert" className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-3 text-sm text-red-800 dark:text-red-200">{mutationError}</p>}
-
-      {(resource === "locks" || resource === "timeSlots") && <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <label className="mb-3 block text-sm font-semibold text-slate-700 dark:text-slate-200">Preview year scope<select value={calendarYear} onChange={(event) => setCalendarYear(event.target.value)} className="ml-3 min-h-10 rounded-lg border border-slate-300 bg-white px-3 dark:border-slate-700 dark:bg-slate-900"><option value="">All years</option>{[1, 2, 3, 4].map((year) => <option key={year} value={year}>Year {year}</option>)}</select></label>
-        <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
-          <caption className="mb-3 text-left font-semibold text-slate-900 dark:text-white">Weekly teaching periods and protected time. Lunch: 12:40–13:40; tea break: 09:55–10:10.</caption>
-          <thead><tr><th scope="col" className="p-2">Period</th>{["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((day) => <th key={day} scope="col" className="p-2">{day}</th>)}</tr></thead>
-          <tbody>{Array.from({ length: 8 }, (_, index) => index + 1).map((period) => <tr key={period} className="border-t border-slate-200 align-top dark:border-slate-800">
-            <th scope="row" className="p-2 font-semibold">P{period}</th>
-            {["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((day) => {
-              const slot = data.timeSlots.find((item): item is ConfiguredTimeSlot => "start_time" in item && item.day === day && item.period === period);
-              const locks = data.locks.filter((item): item is InstitutionalSlotLockMaster => "lock_type" in item && item.day === day && item.period === period && item.is_active && (!calendarYear || item.target_year_level === null || String(item.target_year_level) === calendarYear));
-              return <td key={day} className="p-2"><p className="text-xs text-slate-500 dark:text-slate-400">{slot ? `${slot.start_time.slice(0, 5)}–${slot.end_time.slice(0, 5)}${slot.is_blocked ? " · Blocked" : ""}` : "Not configured"}</p>{locks.map((lock) => <p key={lock.id} className="mt-1 rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-800 dark:bg-slate-800 dark:text-slate-100">{lock.lock_type.replaceAll("_", " ")} · {lock.target_year_level ? `Year ${lock.target_year_level}` : "All years"}</p>)}</td>;
-            })}
-          </tr>)}</tbody>
-        </table>
-      </div>}
-
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,0.8fr)]">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
-            <label className="text-sm text-slate-600 dark:text-slate-300">Search records<input value={search} onChange={(event) => { setSearch(event.target.value); setCurrentPage(1); }} type="search" className="ml-2 min-h-10 rounded-lg border border-slate-300 bg-white px-3 dark:border-slate-700 dark:bg-slate-900" /></label><div><h3 className="font-bold text-slate-900 dark:text-white">{resourceLabels[resource]}</h3><p className="text-xs text-slate-500 dark:text-slate-400">{rows.length} records</p></div>
-            <button type="button" disabled={isSaving || isDeleting} onClick={() => { if (confirmDiscardMasterChanges()) resetEditor(); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><Plus className="h-4 w-4" /> Add record</button>
+    <section className="it-workspace" aria-labelledby="institutional-config-title">
+      <header className="it-header"><div><h2 id="institutional-config-title" className="it-heading">Institution &amp; time configuration</h2><p className="it-description">Academic structure, shared classes and the teaching week.</p></div><nav aria-label="Related configuration pages" className="it-actions"><Link href="/settings" className="it-button it-button-quiet">System settings</Link><Link href="/constraints" className="it-button it-button-quiet">Constraint definitions</Link></nav></header>
+      <div className="it-layout">
+        <nav className="it-sidebar" aria-label="Institutional master categories">
+          {[{ title: 'Academic structure', keys: ['departments', 'branches', 'academicYears', 'cohorts'] as ResourceKey[] }, { title: 'Teaching calendar', keys: ['locks', 'timeSlots'] as ResourceKey[] }].map((group) => <div key={group.title} className="it-nav-group"><span className="it-kicker">{group.title}</span>{group.keys.map((key) => { const Icon = categoryIcons[key]; return <button key={key} type="button" aria-pressed={resource === key} disabled={isSaving || isDeleting} onClick={() => chooseResource(key)} className="it-nav-button"><Icon aria-hidden="true" /><span>{resourceLabels[key]}</span><span className="it-nav-count">{data[key].length}</span></button>; })}</div>)}
+        </nav>
+        <div className="min-w-0">
+          <label className="it-field it-mobile-category">Configuration category<select value={resource} onChange={(event) => chooseResource(event.target.value as ResourceKey)} disabled={isSaving || isDeleting}>{(Object.keys(resourceLabels) as ResourceKey[]).map((key) => <option key={key} value={key}>{resourceLabels[key]} · {data[key].length}</option>)}</select></label>
+          {loadError && <div role="alert" className="it-notice it-notice-error"><span className="flex-1">{loadError}</span><button type="button" onClick={() => void loadData()} className="it-button"><RefreshCw />Retry</button></div>}
+          {notice && <div role="status" className="it-notice it-notice-success"><CheckCircle2 aria-hidden="true" /><span>{notice}</span><button type="button" aria-label="Dismiss confirmation" className="it-button it-button-quiet ml-auto" onClick={() => setNotice(null)}><X size={16} /></button></div>}
+          {mutationError && !editorOpen && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}
+          {(resource === 'locks' || resource === 'timeSlots') && <InstitutionCalendarPreview slots={data.timeSlots.filter((item): item is ConfiguredTimeSlot => 'start_time' in item)} locks={data.locks.filter((item): item is InstitutionalSlotLockMaster => 'lock_type' in item)} />}
+          <div className="it-panel">
+            <div className="it-panel-top it-header mb-0"><div><div className="it-actions"><h3 className="it-heading">{resourceLabels[resource]}</h3><span className="it-badge">{rows.length} {rows.length === 1 ? 'record' : 'records'}</span></div><p className="it-description">{categoryInfo[resource].description}</p></div><button type="button" disabled={isSaving || isDeleting || isLoading} onClick={addRecord} className="it-button it-button-primary"><Plus aria-hidden="true" />Add {categoryInfo[resource].singular}</button></div>
+            <div className="it-toolbar"><label className="it-search"><Search aria-hidden="true" /><span className="sr-only">Search records</span><input value={search} onChange={(event) => { setSearch(event.target.value); setCurrentPage(1); }} type="search" placeholder={`Search ${resourceLabels[resource].toLowerCase()}…`} /></label>{(resource === 'locks' || resource === 'timeSlots') && <select aria-label="Filter records by day" className="it-filter" value={dayFilter} onChange={(event) => { setDayFilter(event.target.value); setCurrentPage(1); }}><option value="">All days</option>{['MON','TUE','WED','THU','FRI','SAT'].map((day) => <option key={day} value={day}>{day}</option>)}</select>}<span className="it-note m-0">{visibleRows.length} {search || dayFilter ? 'matching' : 'total'}</span></div>
+            {isLoading ? <p role="status" className="it-empty">Loading institutional records…</p> : visibleRows.length === 0 ? <div className="it-empty"><strong>{rows.length ? 'No matching records' : `No ${resourceLabels[resource].toLowerCase()} yet`}</strong><p>{rows.length ? 'Try a different search or day filter.' : `Add the first ${categoryInfo[resource].singular} to get started.`}</p></div> : <table className="it-table"><thead><tr><th scope="col">Record</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead><tbody>{pageRows.map((item) => { const protectedLock = resource === 'locks' && 'lock_type' in item && hardSlotLockTypes.has(item.lock_type.toUpperCase()); return <tr key={item.id}><td><p className="it-record-title">{recordTitle(item)}</p><p className="it-record-meta">{description(item)}</p></td><td><span className={`it-badge ${protectedLock ? 'it-badge-protected' : ''}`}>{protectedLock && <ShieldCheck aria-hidden="true" />}{status(item)}</span></td><td><div className="it-row-actions"><button type="button" disabled={isSaving || isDeleting} onClick={() => beginEdit(item)} className="it-button it-button-quiet">Edit</button><button type="button" aria-label={`Delete ${recordTitle(item)}`} title={protectedLock ? 'Protected institutional rule' : 'Review dependencies and delete'} disabled={protectedLock || isSaving || isDeleting} onClick={() => void remove(item)} className="it-button it-button-quiet it-button-danger"><Trash2 aria-hidden="true" /></button></div></td></tr>; })}</tbody></table>}
+            {visibleRows.length > 10 && <nav aria-label="Record pages" className="it-pagination"><span>{(displayedPage - 1) * 10 + 1}–{Math.min(displayedPage * 10, visibleRows.length)} of {visibleRows.length}</span><div className="it-actions"><button type="button" disabled={displayedPage === 1} onClick={() => setCurrentPage(displayedPage - 1)} className="it-button">Previous</button><span>{displayedPage} / {pageCount}</span><button type="button" disabled={displayedPage === pageCount} onClick={() => setCurrentPage(displayedPage + 1)} className="it-button">Next</button></div></nav>}
           </div>
-          {isLoading ? <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading institutional records…</p> : visibleRows.length === 0 ? <p className="p-4 text-sm text-slate-600 dark:text-slate-300">No matching {resourceLabels[resource].toLowerCase()} are available.</p> : (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {pageRows.map((item) => {
-                const isProtectedLock = resource === "locks" && "lock_type" in item && hardSlotLockTypes.has(item.lock_type.toUpperCase());
-                return (
-                <li key={item.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{recordTitle(item)}</p><p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">{recordDescription(item)}</p></div>
-                  <div className="flex shrink-0 gap-2"><button type="button" disabled={isSaving || isDeleting} onClick={() => beginEdit(item)} className="min-h-10 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-sm font-semibold text-slate-700 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">Edit</button><button type="button" aria-label={`Delete ${recordTitle(item)}`} title={isProtectedLock ? "Protected hard constraint" : undefined} disabled={isProtectedLock || isSaving || isDeleting} onClick={() => void remove(item)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><Trash2 className="h-4 w-4" /></button></div>
-                </li>
-              );})}
-            </ul>
-          )}
-          {visibleRows.length > 10 && <nav aria-label="Record pages" className="flex items-center justify-between border-t border-slate-200 p-3 text-sm dark:border-slate-800"><button type="button" disabled={displayedPage === 1} onClick={() => setCurrentPage(displayedPage - 1)} className="min-h-10 rounded-lg border border-slate-300 px-3 disabled:opacity-40 dark:border-slate-700">Previous</button><span>Page {displayedPage} of {pageCount}</span><button type="button" disabled={displayedPage === pageCount} onClick={() => setCurrentPage(displayedPage + 1)} className="min-h-10 rounded-lg border border-slate-300 px-3 disabled:opacity-40 dark:border-slate-700">Next</button></nav>}
+          <p className="it-note">Changes apply to shared institutional records. Review affected schedules after updating them.</p>
         </div>
-
-        <form onSubmit={(event) => void submit(event)} className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <div className="flex items-start justify-between gap-3"><div><h3 className="font-bold text-slate-900 dark:text-white">{editingId ? `Edit ${resourceLabels[resource].toLowerCase().replace(/s$/, "")}` : `Add ${resourceLabels[resource].toLowerCase().replace(/s$/, "")}`}</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Changes commit to the database before the list refreshes.</p></div>{editingId && <button type="button" aria-label="Cancel edit" disabled={isSaving || isDeleting} onClick={() => { if (confirmDiscardMasterChanges()) resetEditor(); }} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><X className="h-4 w-4" /></button>}</div>
-          <fieldset disabled={isSaving || isDeleting} className="grid gap-3 sm:grid-cols-2">{fields()}</fieldset>
-          <div className="flex justify-end"><button type="submit" disabled={isSaving || isDeleting || isLoading} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><Save className="h-4 w-4" />{isSaving ? "Saving…" : editingId ? "Save changes" : "Create record"}</button></div>
-          {resource === "timeSlots" && <p className="flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />The snapshot has 48 teaching periods plus one blocked period-0 tea-break row per day (54 rows total). Lunch is the gap between periods 5 and 6, not a time-slot row. Blocked intervals cannot be scheduled.</p>}
-          {resource === "cohorts" && <p className="text-xs text-slate-500 dark:text-slate-400">Use section names that exist in the section master. Active cohorts cannot overlap for the same course.</p>}
-          {editingId !== null && <MasterRecordHistory key={`${resource}-${editingId}`} entityType={historyTables[resource]} entityId={editingId} />}
-        </form>
       </div>
-      <p className="flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400"><Layers3 className="mt-0.5 h-4 w-4 shrink-0" />Existing published timetables may become stale after master edits. Regenerate and validate affected schedules before publishing.</p>
+      {editorOpen && <div className="it-overlay" onClick={(event) => { if (event.target === event.currentTarget) closeEditor(); }}><div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="institution-editor-title" aria-describedby="institution-editor-description" tabIndex={-1} className="it-dialog">
+        <header className="it-dialog-head"><div><span className="it-kicker">{resourceLabels[resource]}</span><h3 id="institution-editor-title" className="it-heading">{editingId ? 'Edit' : 'Add'} {categoryInfo[resource].singular}</h3><p id="institution-editor-description" className="it-description">{categoryInfo[resource].description}</p></div><button type="button" aria-label="Close editor" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button it-button-quiet"><X aria-hidden="true" /></button></header>
+        <form onSubmit={(event) => void submit(event)} className="contents"><div className="it-dialog-body">{mutationError && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}<fieldset disabled={isSaving || isDeleting} className="it-form-grid">{fields()}</fieldset>{resource === 'timeSlots' && <p className="it-note">Teaching periods use P1–P8. Period 0 is a blocked tea-break interval. Lunch is the gap between P5 and P6.</p>}{editingId !== null && <MasterRecordHistory key={`${resource}-${editingId}`} entityType={historyTables[resource]} entityId={editingId} />}</div><footer className="it-dialog-foot"><button type="button" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button">Cancel</button><button type="submit" disabled={isSaving || isDeleting || isLoading} className="it-button it-button-primary"><Save aria-hidden="true" />{isSaving ? 'Saving…' : editingId ? 'Save changes' : 'Create record'}</button></footer></form>
+      </div></div>}
     </section>
   );
 }

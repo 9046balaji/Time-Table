@@ -221,18 +221,18 @@ export default function ConfigurePage() {
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
-                Master Data &amp; Entity Configuration
+                {workspace === 'institution' ? 'Institution & Tools' : 'Master Data & Entity Configuration'}
               </h1>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-bold border border-blue-100 dark:border-blue-800">
+              {workspace !== 'institution' && <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-bold border border-blue-100 dark:border-blue-800">
                 ACSE Scope • AY 2026-27 Sem I
-              </span>
+              </span>}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Configure Faculty Workload Caps, Venues, Curriculum Credits, and Cohort Sections
+              {workspace === 'institution' ? 'Manage academic structure, teaching time and configuration data.' : 'Configure Faculty Workload Caps, Venues, Curriculum Credits, and Cohort Sections'}
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className={`flex items-center gap-2.5 flex-wrap ${workspace === 'institution' ? 'hidden' : ''}`}>
             {/* Timetable Version Switcher */}
             {versions.length > 0 && (
               <div className="flex min-w-0 max-w-full items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
@@ -323,29 +323,14 @@ export default function ConfigurePage() {
             onClick={() => setActiveTab('assignments')}
           />
           </>}
-          {workspace === 'institution' && <>
-          <TabButton
-            title="Institution &amp; Time"
-            subtitle="Branches, cohorts &amp; calendar"
-            icon={<Clock3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
-            active={activeTab === 'institution'}
-            onClick={() => setActiveTab('institution')}
-          />
-          <TabButton
-            title="Import &amp; Export"
-            subtitle="CSV preview &amp; JSON export"
-            icon={<FileSpreadsheet className="w-4 h-4 text-teal-700 dark:text-teal-300" />}
-            active={activeTab === 'imports'}
-            onClick={() => setActiveTab('imports')}
-          />
-          </>}
+          {workspace === 'institution' && <nav className="it-section-tabs col-span-full mb-0" aria-label="Institution and tools sections"><button type="button" aria-pressed={activeTab === 'institution'} onClick={() => setActiveTab('institution')}><Clock3 aria-hidden="true" />Institution &amp; Time</button><button type="button" aria-pressed={activeTab === 'imports'} onClick={() => setActiveTab('imports')}><FileSpreadsheet aria-hidden="true" />Import &amp; Export</button></nav>}
         </div>
       </div>
 
 
       {/* TAB 1: COMPREHENSIVE FACULTY MASTER PROFILER HUB */}
-      <MasterDataReadiness />
-      <p className="text-sm text-slate-600 dark:text-slate-300">Master records are shared across timetable versions. The version selector changes workload and schedule metrics; edits are global. Review a record&apos;s change impact before modifying published data.</p>
+      {workspace !== 'institution' && <MasterDataReadiness />}
+      <p className={workspace === 'institution' ? 'it-scope-note' : 'text-sm text-slate-600 dark:text-slate-300'}>{workspace === 'institution' ? 'Institutional records are shared across timetable versions.' : 'Master records are shared across timetable versions. The version selector changes workload and schedule metrics; edits are global. Review a record’s change impact before modifying published data.'}</p>
       {activeTab === 'faculty' && (
         <div className="space-y-6">
           <FacultyMasterProfile
@@ -603,8 +588,8 @@ export default function ConfigurePage() {
       {activeTab === 'institution' && (
         loading ? (
           <MasterDataLoadState message="Loading reference entities…" />
-        ) : facultyLoadError || roomLoadError || sectionLoadError ? (
-          <MasterDataLoadState error={facultyLoadError || roomLoadError || sectionLoadError || 'Unable to load institutional reference data.'} onRetry={() => void fetchData(selectedVersionId)} />
+        ) : facultyLoadError || roomLoadError || sectionLoadError || subjectLoadError ? (
+          <MasterDataLoadState error={facultyLoadError || roomLoadError || sectionLoadError || subjectLoadError || 'Unable to load institutional reference data.'} onRetry={() => void fetchData(selectedVersionId)} />
         ) : (
           <InstitutionalConfigurationManager
             subjectList={subjectList}
@@ -616,6 +601,7 @@ export default function ConfigurePage() {
       )}
 
       {activeTab === 'imports' && <BulkMasterDataTools />}
+      {workspace === 'institution' && <details className="it-readiness"><summary>Data readiness checks</summary><MasterDataReadiness /></details>}
 
     </div>
   );
