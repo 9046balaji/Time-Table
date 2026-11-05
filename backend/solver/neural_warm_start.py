@@ -220,7 +220,7 @@ class HeterogeneousGNNWarmStarter:
                 code = str(r.get("code") or r_id).upper()
                 rtype = str(r.get("room_type") or "").upper()
                 cap = float(r.get("capacity", 70)) / 120.0
-                is_gpu = float("AFTF" in code or r.get("gpu_capable", False))
+                is_gpu = float(bool(r.get("gpu_capable", False) or r.get("room_type") == "gpu_lab"))
                 is_lab = float("LAB" in rtype or is_gpu or any(code.startswith(p) for p in ("60", "61")))
                 x_r[idx, 0] = cap
                 x_r[idx, 1] = is_lab

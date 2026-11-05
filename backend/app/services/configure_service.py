@@ -4,7 +4,7 @@ import csv
 import logging
 from typing import List, Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text, func, or_
+from sqlalchemy import select, text, func, or_, inspect
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,9 @@ from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.models.combined_cohort import CombinedCohort
 from app.models.clash_report import ClashReport
+from app.models.department import Department
+from app.models.multi_faculty_assignment import MultiFacultyAssignment
+from app.core.redis_cache import RedisCacheManager
 from app.schemas.configure import (
     FacultyCreate, FacultyUpdate, FacultyResponse,
     RoomCreate, RoomUpdate, RoomResponse,
@@ -48,6 +51,13 @@ class ConfigureService:
         self.subject_repo = SubjectRepository(db)
         self.section_repo = SectionRepository(db)
 
+    @staticmethod
+    async def _invalidate_entity_caches(entity_type: str) -> None:
+        """Invalidate both solver context and API entity caches after mutations."""
+        from app.services.constraint_context_service import ConstraintContextService
+        ConstraintContextService.invalidate_cache()
+        await RedisCacheManager.invalidate_entities_cache(entity_type)
+
     async def _resolve_version_id(self, version_id: Optional[int] = None) -> Optional[int]:
         if version_id:
             return version_id
@@ -68,6 +78,21 @@ class ConfigureService:
         except Exception as ex:
             logger.warning(f"Failed to resolve active version in configure service: {ex}")
             return None
+
+    async def _table_exists(self, table_name: str) -> bool:
+        connection = await self.db.connection()
+        return await connection.run_sync(lambda sync_connection: inspect(sync_connection).has_table(table_name))
+
+    @staticmethod
+    def _room_response(room: Room) -> RoomResponse:
+        """Serialize legacy room rows without allowing duplicate aliases to break reads."""
+        values = {
+            field_name: getattr(room, field_name, field.default)
+            for field_name, field in RoomResponse.model_fields.items()
+        }
+        aliases = values.get("aliases") or []
+        values["aliases"] = sorted({str(alias).strip().upper() for alias in aliases if str(alias).strip()})
+        return RoomResponse.model_validate(values)
 
     # ---------------------------------------------------------
     # FACULTY SERVICES
@@ -148,6 +173,7 @@ class ConfigureService:
                 raise ConflictException(f"Faculty with Employee ID '{payload.employee_id}' already exists.")
 
         created = await self.faculty_repo.create(payload.model_dump())
+        await self._invalidate_entity_caches("faculty")
         return FacultyResponse.model_validate(created)
 
     async def update_faculty(self, faculty_id: int, payload: FacultyUpdate) -> FacultyResponse:
@@ -158,6 +184,7 @@ class ConfigureService:
         updated = await self.faculty_repo.update(faculty_id, payload.model_dump(exclude_unset=True))
         if not updated:
             raise ResourceNotFoundException("Faculty member", faculty_id)
+        await self._invalidate_entity_caches("faculty")
         return FacultyResponse.model_validate(updated)
 
     async def delete_faculty(self, faculty_id: int) -> None:
@@ -201,17 +228,51 @@ class ConfigureService:
             if isinstance(faculty_ids, list)
             and any(str(candidate) == str(faculty_id) for candidate in faculty_ids)
         )
+        department_head_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(Department).where(Department.head_faculty_id == faculty_id)
+            )
+        ).scalar() or 0
+        multi_primary_refs = 0
+        multi_co_refs = 0
+        # This legacy table is optional in older deployments. Guard its use so
+        # faculty deletion remains safe during rolling schema upgrades.
+        if await self._table_exists(MultiFacultyAssignment.__tablename__):
+            multi_primary_refs = (
+                await self.db.execute(
+                    select(func.count()).select_from(MultiFacultyAssignment).where(
+                        MultiFacultyAssignment.primary_faculty_id == faculty_id
+                    )
+                )
+            ).scalar() or 0
+            multi_co_faculty_ids = (
+                await self.db.execute(
+                    select(MultiFacultyAssignment.co_faculty_ids).where(
+                        MultiFacultyAssignment.co_faculty_ids.is_not(None)
+                    )
+                )
+            ).scalars().all()
+            multi_co_refs = sum(
+                1
+                for faculty_ids in multi_co_faculty_ids
+                if isinstance(faculty_ids, list)
+                and any(str(candidate) == str(faculty_id) for candidate in faculty_ids)
+            )
         total_curriculum_refs = curriculum_refs + lab_co_refs
         total_timetable_refs = timetable_refs + legacy_timetable_refs
-        if total_curriculum_refs or total_timetable_refs:
+        total_governance_refs = department_head_refs + multi_primary_refs + multi_co_refs
+        if total_curriculum_refs or total_timetable_refs or total_governance_refs:
             raise ConflictException(
                 "Faculty cannot be deleted while referenced by "
                 f"{total_curriculum_refs} curriculum assignment(s) and "
-                f"{total_timetable_refs} timetable assignment(s). Reassign those records first."
+                f"{total_timetable_refs} timetable assignment(s) and "
+                f"{total_governance_refs} governance/multi-faculty assignment(s). "
+                "Reassign those records first."
             )
         deleted = await self.faculty_repo.delete(faculty_id)
         if not deleted:
             raise ResourceNotFoundException("Faculty member", faculty_id)
+        await self._invalidate_entity_caches("faculty")
 
     # ---------------------------------------------------------
     # ROOM & VENUE SERVICES
@@ -259,7 +320,7 @@ class ConfigureService:
 
             res_list = []
             for r in items:
-                r_resp = RoomResponse.model_validate(r)
+                r_resp = self._room_response(r)
                 if r.id in room_stats:
                     stats = room_stats[r.id]
                     occ = stats["occupied_periods"]
@@ -294,9 +355,8 @@ class ConfigureService:
             raise ConflictException(f"Room code '{payload.code}' already exists.")
 
         created = await self.room_repo.create(payload.model_dump())
-        from app.services.constraint_context_service import ConstraintContextService
-        ConstraintContextService.invalidate_cache()
-        return RoomResponse.model_validate(created)
+        await self._invalidate_entity_caches("rooms")
+        return self._room_response(created)
 
     async def update_room(self, room_id: int, payload: RoomUpdate) -> RoomResponse:
         if payload.code:
@@ -306,9 +366,8 @@ class ConfigureService:
         updated = await self.room_repo.update(room_id, payload.model_dump(exclude_unset=True))
         if not updated:
             raise ResourceNotFoundException("Room venue", room_id)
-        from app.services.constraint_context_service import ConstraintContextService
-        ConstraintContextService.invalidate_cache()
-        return RoomResponse.model_validate(updated)
+        await self._invalidate_entity_caches("rooms")
+        return self._room_response(updated)
 
     async def delete_room(self, room_id: int) -> None:
         references = {
@@ -343,8 +402,7 @@ class ConfigureService:
         deleted = await self.room_repo.delete(room_id)
         if not deleted:
             raise ResourceNotFoundException("Room venue", room_id)
-        from app.services.constraint_context_service import ConstraintContextService
-        ConstraintContextService.invalidate_cache()
+        await self._invalidate_entity_caches("rooms")
 
     # ---------------------------------------------------------
     # CURRICULUM SUBJECT SERVICES

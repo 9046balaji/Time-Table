@@ -68,7 +68,7 @@ class WizardDefaultsService:
                     "capacity": r.capacity or 66,
                     "room_type": r.room_type or "classroom",
                     "block": getattr(r, "block", "Aryabhatta Bhavan / U-Block"),
-                    "gpu_capable": getattr(r, "gpu_capable", False) or "AFTF" in str(r.code)
+                    "gpu_capable": bool(getattr(r, "gpu_capable", False))
                 }
                 for r in room_rows
                 if str(r.code) not in ("--", "/AL/IL", "VIRTUAL_LIBRARY")

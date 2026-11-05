@@ -316,6 +316,8 @@ class CPSATSolver:
         leadership_faculty_names: Optional[Set[str]] = None,
         faculty_subject_preferences: Optional[Dict[str, List[str]]] = None,
         faculty_cadres: Optional[Dict[str, str]] = None,
+        faculty_weekly_caps: Optional[Dict[str, int]] = None,
+        faculty_daily_caps: Optional[Dict[str, int]] = None,
         blocked_room_slots: Optional[Set[Tuple[Any, Any]]] = None,
         blocked_faculty_slots: Optional[Set[Tuple[Any, Any]]] = None,
         locked_slot_assignments: Optional[List[Dict[str, Any]]] = None,
@@ -374,6 +376,8 @@ class CPSATSolver:
                 leadership_faculty_names=leadership_faculty_names,
                 faculty_subject_preferences=faculty_subject_preferences,
                 faculty_cadres=faculty_cadres,
+                faculty_weekly_caps=faculty_weekly_caps,
+                faculty_daily_caps=faculty_daily_caps,
                 blocked_room_slots=blocked_room_slots,
                 blocked_faculty_slots=blocked_faculty_slots,
                 max_classes_per_teacher_per_day=max_classes_per_teacher_per_day,
@@ -1090,8 +1094,10 @@ class CPSATSolver:
         # Teacher daily teaching cap constraint (AICTE standard: 5-6h max daily, with soft relaxation slack to eliminate artificial infeasibility)
         for (f_canon, day), fac_daily_vars in vars_by_fac_canon_day.items():
             if fac_daily_vars:
+                persisted_daily_cap = (faculty_daily_caps or {}).get(f_canon)
+                daily_cap = persisted_daily_cap or max_classes_per_teacher_per_day
                 fac_daily_slack = model.new_int_var(0, len(fac_daily_vars), f"fac_daily_slack_{f_canon}_{day}")
-                model.add(sum(fac_daily_vars) <= max_classes_per_teacher_per_day + fac_daily_slack)
+                model.add(sum(fac_daily_vars) <= daily_cap + fac_daily_slack)
                 obj_terms.append(fac_daily_slack * 60)
 
         # SC-01 / HC-11 / Fix F4: Faculty weekly teaching workload cap by cadre
@@ -1100,6 +1106,10 @@ class CPSATSolver:
                 continue
             cadre = (faculty_cadres or {}).get(fname, "") if faculty_cadres else ""
             _, p_max, abs_max = ConstraintRules.get_cadre_workload_bounds(cadre)
+            persisted_weekly_cap = (faculty_weekly_caps or {}).get(fname)
+            if persisted_weekly_cap is not None:
+                abs_max = min(abs_max, persisted_weekly_cap)
+                p_max = min(p_max, persisted_weekly_cap)
             if abs_max < 999:
                 # Hard cap at absolute_max (e.g. 24 for Asst Prof, 22 for TA, 8 for Dean)
                 model.add(sum(fac_week_vars) <= abs_max)
@@ -1632,7 +1642,7 @@ class CPSATSolver:
             # SC-06: GPU Lab Suitability & SC-07: Campus Building Block Locality
             is_gpu_sub = any(k in sub_code for k in ("DL", "CV", "MLOP", "GENAI"))
             r_blk = spatial_matrix.get_block(r_code)
-            is_gpu_room = (r_blk == "AF") or r_meta.get("gpu_capable", False) or "AFTF" in r_code
+            is_gpu_room = bool(r_meta.get("gpu_capable", False) or r_meta.get("room_type") == "gpu_lab")
 
             if is_gpu_sub and is_gpu_room:
                 cost -= int(w_sc06 * 0.45)  # Preferred GPU lab allocation bonus

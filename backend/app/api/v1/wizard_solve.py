@@ -1,6 +1,7 @@
 import json
 import time
 import asyncio
+import re
 import logging
 from fastapi import APIRouter, HTTPException, status, Query
 from collections import defaultdict
@@ -209,13 +210,18 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
         # Fetch active faculty names and caps for pool
         fac_q = await db_session.execute(
-            select(Faculty.id, Faculty.name, Faculty.max_hours_per_week, Faculty.designation, Faculty.cadre)
+            select(
+                Faculty.id, Faculty.name, Faculty.max_hours_per_week, Faculty.designation,
+                Faculty.cadre, Faculty.max_daily_classes, Faculty.relief_hours,
+            )
             .where(Faculty.name.isnot(None))
             .order_by(Faculty.name)
         )
         fac_caps: Dict[str, int] = {}
+        fac_daily_caps: Dict[str, int] = {}
+        fac_cadres: Dict[str, str] = {}
         fac_id_to_name: Dict[int, str] = {}
-        for fid, fn, max_h, desig, cadre in fac_q.all():
+        for fid, fn, max_h, desig, cadre, max_daily, relief_hours in fac_q.all():
             fn_clean = str(fn).strip()
             if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
                 fac_id_to_name[fid] = fn_clean
@@ -224,9 +230,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     continue
                 fallback_fac_pool.append(fn_clean)
                 # Respect the calibrated max_hours_per_week directly from PostgreSQL
-                eff_cap = max_h if (max_h and 4 <= max_h <= 30) else 18
+                base_cap = max_h if (max_h and 4 <= max_h <= 30) else 18
+                eff_cap = max(1, base_cap - max(int(relief_hours or 0), 0))
                 fac_caps[fn_clean] = eff_cap
                 fac_caps[clean_u] = eff_cap
+                fac_daily_caps[fn_clean] = int(max_daily or 5)
+                fac_daily_caps[clean_u] = int(max_daily or 5)
+                fac_daily_caps[re.sub(r"[^A-Z0-9]", "", clean_u)] = int(max_daily or 5)
+                fac_cadres[fn_clean] = str(cadre or desig or "")
+                fac_cadres[clean_u] = str(cadre or desig or "")
 
         def is_pseudo_or_section_faculty(f: Optional[str]) -> bool:
             if not f:
@@ -988,7 +1000,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             "capacity": r.capacity or 66,
                             "room_type": r.room_type or "classroom",
                             "block": getattr(r, "block", "Aryabhatta Bhavan / U-Block"),
-                            "gpu_capable": getattr(r, "gpu_capable", False) or "AFTF" in canon_c
+                            "gpu_capable": bool(getattr(r, "gpu_capable", False))
                         })
         except Exception as ex:
             logger.warning("[Wizard Room DB Warning] %s", ex)
@@ -1169,6 +1181,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             rooms=rooms_list,
             time_slots=time_slots,
             faculty_subject_map=faculty_map,
+            faculty_cadres=fac_cadres,
+            faculty_weekly_caps=fac_caps,
+            faculty_daily_caps=fac_daily_caps,
             max_classes_per_teacher_per_day=max_cap,
             warm_start_hints=warm_start_hints,
             blocked_room_slots=blocked_room_slots,
@@ -1183,6 +1198,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             rooms=rooms_list,
             time_slots=time_slots,
             faculty_subject_map=faculty_map,
+            faculty_cadres=fac_cadres,
+            faculty_weekly_caps=fac_caps,
+            faculty_daily_caps=fac_daily_caps,
             max_classes_per_teacher_per_day=max_cap,
             warm_start_hints=warm_start_hints,
             blocked_room_slots=blocked_room_slots,

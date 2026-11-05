@@ -458,7 +458,7 @@ class ExportService:
         ws.sheet_properties.tabColor = "1E40AF"
 
         # University Header
-        ws.merge_cells("A1:I1")
+        ws.merge_cells("A1:K1")
         ws["A1"] = "VIGNAN'S FOUNDATION FOR SCIENCE, TECHNOLOGY & RESEARCH"
         ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
         ws["A1"].fill = PatternFill(start_color="1E40AF", end_color="1E40AF", fill_type="solid")
@@ -682,11 +682,11 @@ class ExportService:
         ws["A1"].fill = PatternFill(start_color="1E3A8A", fill_type="solid")
         ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
 
-        ws.append(["Room Code", "Room Type", "Capacity", "Occupied Slots / Week", "Utilization %", "MON Slots", "TUE Slots", "WED Slots", "THU/FRI/SAT Slots"])
+        ws.append(["Room Code", "Room Type", "Capacity", "Occupied Periods / Week", "Utilization %", "MON", "TUE", "WED", "THU", "FRI", "SAT"])
         header_fill = PatternFill(start_color="334155", fill_type="solid")
         header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
 
-        for col in range(1, 10):
+        for col in range(1, 12):
             cell = ws.cell(row=2, column=col)
             cell.fill = header_fill
             cell.font = header_font
@@ -696,17 +696,19 @@ class ExportService:
         rooms_list = await ExportService._get_all_rooms(db)
         room_dict = {r["code"]: r for r in rooms_list}
         all_rooms = list(room_dict.keys())
-        room_stats: Dict[str, Any] = {r: {"total": 0, "mon": 0, "tue": 0, "wed": 0, "other": 0} for r in all_rooms}
+        room_stats: Dict[str, Any] = {
+            r: {"total": 0, **{day.lower(): 0 for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT")}}
+            for r in all_rooms
+        }
 
         for e in entries:
             rm = str(e.get("room", "")).strip()
             day = str(e.get("day", "")).strip().upper()
             if rm in room_stats:
-                room_stats[rm]["total"] += 1
-                if day == "MON": room_stats[rm]["mon"] += 1
-                elif day == "TUE": room_stats[rm]["tue"] += 1
-                elif day == "WED": room_stats[rm]["wed"] += 1
-                else: room_stats[rm]["other"] += 1
+                span = max(1, int(e.get("span_periods") or e.get("span") or 1))
+                room_stats[rm]["total"] += span
+                if day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
+                    room_stats[rm][day.lower()] += span
 
         for idx, rm in enumerate(all_rooms, start=3):
             st = room_stats[rm]
@@ -715,7 +717,7 @@ class ExportService:
             cap = r_obj.get("capacity") or 60
             util_pct = round((st["total"] / 48.0) * 100, 1)
 
-            ws.append([rm, rtype, cap, st["total"], f"{util_pct}%", st["mon"], st["tue"], st["wed"], st["other"]])
+            ws.append([rm, rtype, cap, st["total"], f"{util_pct}%", st["mon"], st["tue"], st["wed"], st["thu"], st["fri"], st["sat"]])
 
         buffer = io.BytesIO()
         wb.save(buffer)

@@ -12,6 +12,7 @@ from app.models.section import Section
 from app.models.time_slot import TimeSlot
 from app.models.room import Room
 from app.models.subject import Subject
+from app.models.timetable_entry_faculty import TimetableEntryFaculty
 
 router = APIRouter()
 
@@ -24,6 +25,22 @@ DAYS_MAP: Dict[str, int] = {
     "SAT": 5, "SATURDAY": 5,
     "SUN": 6, "SUNDAY": 6
 }
+
+PERIOD_END_TIMES = {
+    1: (9, 5), 2: (9, 55), 3: (11, 0), 4: (11, 50),
+    5: (12, 40), 6: (14, 30), 7: (15, 20), 8: (16, 5),
+}
+
+
+def _entry_datetimes(entry: TimetableEntry, target_date: datetime) -> tuple[str, str]:
+    """Return exact institutional start/end timestamps, including multi-period spans."""
+    slot = entry.time_slot
+    start_dt = datetime.combine(target_date.date(), slot.start_time)
+    start_period = int(slot.period or 1)
+    end_period = min(8, start_period + max(int(entry.span_periods or 1), 1) - 1)
+    end_hour, end_minute = PERIOD_END_TIMES[end_period]
+    end_dt = datetime(target_date.year, target_date.month, target_date.day, end_hour, end_minute)
+    return start_dt.strftime("%Y%m%dT%H%M%S"), end_dt.strftime("%Y%m%dT%H%M%S")
 
 
 def build_ics_content(title: str, events: List[Dict[str, str]]) -> str:
@@ -70,7 +87,9 @@ async def get_faculty_ical_feed(
     res = await db.execute(stmt)
     fac = res.scalar_one_or_none()
 
-    fac_name = fac.name if fac else f"Faculty {faculty_identifier}"
+    if not fac:
+        raise HTTPException(status_code=404, detail="Faculty member not found")
+    fac_name = fac.name
 
     # Fetch active version
     v_stmt = select(TimetableVersion).where(TimetableVersion.is_current == True).order_by(TimetableVersion.id.desc()).limit(1)
@@ -81,37 +100,28 @@ async def get_faculty_ical_feed(
     base_monday = datetime(2026, 10, 5)
 
     if version:
-        e_stmt = select(TimetableEntry).options(
+        e_stmt = select(TimetableEntry).join(
+            TimetableEntryFaculty,
+            TimetableEntryFaculty.timetable_entry_id == TimetableEntry.id,
+        ).options(
             selectinload(TimetableEntry.time_slot),
             selectinload(TimetableEntry.section),
             selectinload(TimetableEntry.subject),
             selectinload(TimetableEntry.room)
-        ).where(TimetableEntry.timetable_version_id == version.id)
+        ).where(
+            TimetableEntry.timetable_version_id == version.id,
+            TimetableEntryFaculty.faculty_id == fac.id,
+        )
         
         e_res = await db.execute(e_stmt)
         entries = e_res.scalars().all()
 
         for entry in entries:
-            # Filter entries where faculty is assigned
-            fac_match = False
-            if fac and entry.faculty_ids and isinstance(entry.faculty_ids, list):
-                fac_match = fac.id in entry.faculty_ids
-            elif not fac:
-                fac_match = True
-
-            if not fac_match:
-                continue
-
-            day_code_str = entry.time_slot.day_code if entry.time_slot and entry.time_slot.day_code else "MON"
+            day_code_str = entry.time_slot.day if entry.time_slot and entry.time_slot.day else "MON"
             day_offset = DAYS_MAP.get(str(day_code_str).upper(), 0)
             target_date = base_monday + timedelta(days=day_offset)
 
-            p_num = entry.time_slot.period_number if entry.time_slot and entry.time_slot.period_number else 1
-            start_h = 7 + p_num
-            end_h = start_h + 1
-
-            dt_start = datetime(target_date.year, target_date.month, target_date.day, start_h, 15).strftime("%Y%m%dT%H%M%S")
-            dt_end = datetime(target_date.year, target_date.month, target_date.day, end_h, 5).strftime("%Y%m%dT%H%M%S")
+            dt_start, dt_end = _entry_datetimes(entry, target_date)
 
             subj_str = entry.subject.code if entry.subject and entry.subject.code else (entry.raw_subject_text or "Class")
             sec_str = entry.section.name if entry.section and entry.section.name else "Section"
@@ -124,15 +134,6 @@ async def get_faculty_ical_feed(
                 "location": room_str,
                 "description": f"Subject: {subj_str}\\nSection: {sec_str}\\nInstructor: {fac_name}"
             })
-
-    if not events:
-        events.append({
-            "start_dt": "20261005T081500",
-            "end_dt": "20261005T090500",
-            "summary": f"VFSTR ACSE Schedule Placeholder - {fac_name}",
-            "location": "Vignan Campus Vadlamudi",
-            "description": "Active Timetable Schedule Feed for VFSTR ACSE Department."
-        })
 
     ics_data = build_ics_content(f"VFSTR Timetable - {fac_name}", events)
     return Response(content=ics_data, media_type="text/calendar", headers={
@@ -169,16 +170,11 @@ async def get_section_ical_feed(
             if sec_name.lower() != section_name.lower():
                 continue
 
-            day_code_str = entry.time_slot.day_code if entry.time_slot and entry.time_slot.day_code else "MON"
+            day_code_str = entry.time_slot.day if entry.time_slot and entry.time_slot.day else "MON"
             day_offset = DAYS_MAP.get(str(day_code_str).upper(), 0)
             target_date = base_monday + timedelta(days=day_offset)
 
-            p_num = entry.time_slot.period_number if entry.time_slot and entry.time_slot.period_number else 1
-            start_h = 7 + p_num
-            end_h = start_h + 1
-
-            dt_start = datetime(target_date.year, target_date.month, target_date.day, start_h, 15).strftime("%Y%m%dT%H%M%S")
-            dt_end = datetime(target_date.year, target_date.month, target_date.day, end_h, 5).strftime("%Y%m%dT%H%M%S")
+            dt_start, dt_end = _entry_datetimes(entry, target_date)
 
             subj_str = entry.subject.code if entry.subject and entry.subject.code else (entry.raw_subject_text or "Subject")
             room_str = entry.room.code if entry.room and entry.room.code else (entry.raw_room_text or "Room")
@@ -190,15 +186,6 @@ async def get_section_ical_feed(
                 "location": room_str,
                 "description": f"Subject: {subj_str}\\nSection: {section_name}"
             })
-
-    if not events:
-        events.append({
-            "start_dt": "20261005T081500",
-            "end_dt": "20261005T090500",
-            "summary": f"VFSTR Section Schedule - {section_name}",
-            "location": "Vignan Campus Vadlamudi",
-            "description": f"Active Student Schedule for Section {section_name}"
-        })
 
     ics_data = build_ics_content(f"VFSTR Timetable - Section {section_name}", events)
     return Response(content=ics_data, media_type="text/calendar", headers={

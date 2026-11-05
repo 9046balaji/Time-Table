@@ -190,7 +190,7 @@ class AnalyticsService:
 
         # Initialize GPU rooms dynamically from database
         for r in rooms:
-            if r.gpu_capable or (r.code and "AFTF" in r.code) or (r.room_type == "gpu_lab"):
+            if r.gpu_capable or (r.room_type == "gpu_lab"):
                 gpu_hours[str(r.code)] = 0
 
         for e in entries:
@@ -282,8 +282,8 @@ class AnalyticsService:
         for b in distinct_blocks:
             b_rooms = [r for r in rooms if r.block == b]
             b_classrooms = sum(1 for r in b_rooms if "class" in (r.room_type or "").lower() or "lecture" in (r.room_type or "").lower() or ("room" in (r.room_type or "").lower() and "lab" not in (r.room_type or "").lower()))
-            b_gpu = sum(1 for r in b_rooms if r.gpu_capable or (r.code and "AFTF" in r.code) or (r.room_type == "gpu_lab"))
-            b_labs = sum(1 for r in b_rooms if "lab" in (r.room_type or "").lower() and not (r.gpu_capable or (r.code and "AFTF" in r.code) or r.room_type == "gpu_lab"))
+            b_gpu = sum(1 for r in b_rooms if r.gpu_capable or (r.room_type == "gpu_lab"))
+            b_labs = sum(1 for r in b_rooms if "lab" in (r.room_type or "").lower() and not (r.gpu_capable or r.room_type == "gpu_lab"))
             b_cap = sum(r.capacity or 60 for r in b_rooms)
             b_hours = block_hours.get(b, 0)
             max_b_slots = len(b_rooms) * 48

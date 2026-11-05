@@ -49,7 +49,7 @@ export const BuildingBlockChart: React.FC<BuildingBlockChartProps> = ({ blocks: 
             b.totalCapacity += cap;
 
             const rType = String(r.room_type || r.type || "").toLowerCase();
-            const isGpu = Boolean(r.gpu_capable) || String(r.code || "").includes("AFTF");
+            const isGpu = Boolean(r.gpu_capable) || String(r.room_type || "").toLowerCase() === "gpu_lab";
             if (isGpu) {
               b.gpuLabs += 1;
             } else if (rType.includes("lab")) {
