@@ -58,11 +58,9 @@ async def test_create_agent_session_and_room_failure_event():
                 "rationale": "The swap keeps all critical labs in the same teaching block.",
             },
         )
-        assert decision_response.status_code == 200, decision_response.text
-        decision_data = decision_response.json()
-        assert decision_data["event_type"] == "REPAIR_DECISION"
-        assert decision_data["payload"]["decision"] == "approved"
-        assert decision_data["payload"]["session_id"] == session_data["id"]
+        # A human approval cannot bypass the seven-agent/validator publication gate.
+        assert decision_response.status_code == 409, decision_response.text
+        assert "all seven agents must approve" in decision_response.text.lower()
 
         validation_response = await client.post(
             f"/api/v1/agent/sessions/{session_data['id']}/repair-validation",

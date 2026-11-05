@@ -10,6 +10,8 @@ from app.services.notification_gateway import (
 )
 from app.services.substitute_dispatcher import SubstituteDispatcher
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.fixture(autouse=True)
 def console_gateway_for_webhook_tests():
@@ -229,7 +231,13 @@ class TestWAHAGatewayIntegration:
 
         with patch.object(SubstituteDispatcher, "find_candidate_substitutes", new_callable=AsyncMock) as mock_find:
             mock_find.return_value = {"candidates": [{"id": 888, "name": "Dr. Candidate Two"}]}
-            res = await SubstituteDispatcher.handle_whatsapp_webhook(db=mock_db, payload=reject_payload)
+            with patch.object(
+                get_notification_gateway(),
+                "send_substitute_request",
+                new_callable=AsyncMock,
+                return_value={"status": "DISPATCHED_WAHA"},
+            ):
+                res = await SubstituteDispatcher.handle_whatsapp_webhook(db=mock_db, payload=reject_payload)
         assert res["status"] == "CASCADED"
         assert res["next_substitute_faculty_id"] == 888
         assert "Candidate Two" in res["cascaded_to"]

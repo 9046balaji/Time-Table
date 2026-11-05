@@ -26,6 +26,7 @@ class DualPriceBid(BaseModel):
     dual_shadow_price: float
     effective_bid: float
     rationale: str
+    iot_telemetry_adjusted: bool = False
 
 
 class A2AProtocolEngine:
@@ -43,7 +44,8 @@ class A2AProtocolEngine:
     def calculate_shadow_price(
         cls,
         demand_hours: float,
-        base_cost: float = 10.0
+        base_cost: float = 10.0,
+        iot_telemetry: Optional[Dict[str, Any]] = None,
     ) -> Tuple[float, float]:
         """
         Calculates the LP dual shadow price representing the marginal scarcity cost of a venue,
@@ -68,6 +70,24 @@ class A2AProtocolEngine:
         else:
             multiplier = 1.0
 
+        if iot_telemetry:
+            if iot_telemetry.get("is_ghost_booking") is True:
+                multiplier *= 0.5
+            else:
+                try:
+                    occupancy_ratio = float(iot_telemetry.get("occupancy_ratio", 0.0))
+                except (TypeError, ValueError):
+                    occupancy_ratio = 0.0
+                if occupancy_ratio <= 0:
+                    try:
+                        capacity = float(iot_telemetry.get("capacity", 0.0))
+                        headcount = float(iot_telemetry.get("headcount", 0.0))
+                        occupancy_ratio = headcount / capacity if capacity > 0 else 0.0
+                    except (TypeError, ValueError):
+                        occupancy_ratio = 0.0
+                if occupancy_ratio >= 0.9:
+                    multiplier *= 1.8
+
         shadow_price = round(base_cost * multiplier, 2)
         return scarcity, shadow_price
 
@@ -89,11 +109,12 @@ class A2AProtocolEngine:
         resource_id: str,
         proposed_cost: float,
         demand_hours: float,
-        rationale: str
+        rationale: str,
+        iot_telemetry: Optional[Dict[str, Any]] = None,
     ) -> A2AMessageEnvelope:
         """Constructs an A2A PROPOSE message containing the dual shadow price bid coupled to IoT telemetry."""
         scarcity, shadow_price = cls.calculate_shadow_price(
-            demand_hours, base_cost=proposed_cost
+            demand_hours, base_cost=proposed_cost, iot_telemetry=iot_telemetry
         )
         effective_bid = round(proposed_cost + shadow_price, 2)
 
@@ -105,6 +126,7 @@ class A2AProtocolEngine:
             dual_shadow_price=shadow_price,
             effective_bid=effective_bid,
             rationale=rationale,
+            iot_telemetry_adjusted=iot_telemetry is not None,
         )
 
         return A2AMessageEnvelope(

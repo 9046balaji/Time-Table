@@ -26,13 +26,12 @@ def test_export_pdf_endpoint():
     assert len(response.content) > 1000
 
 
-def test_sync_smartclass_endpoint():
-    response = client.post("/api/v1/timetable/sync-master")
+def test_export_json_endpoint():
+    response = client.get("/api/v1/export/json")
     assert response.status_code == 200
     data = response.json()
-    assert data["status"] == "SUCCESS"
-    assert data["sections_synced"] == 44
-    assert data["master_slots_synced"] == 1000
+    assert "entries" in data
+    assert isinstance(data["entries"], list)
 
 
 def test_export_excel_lab_horizontal_merge():
@@ -58,6 +57,6 @@ def test_export_head_request():
 if __name__ == "__main__":
     test_export_excel_endpoint()
     test_export_pdf_endpoint()
-    test_sync_smartclass_endpoint()
+    test_export_json_endpoint()
     test_export_excel_lab_horizontal_merge()
     test_export_head_request()

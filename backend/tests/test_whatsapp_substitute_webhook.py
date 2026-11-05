@@ -255,6 +255,7 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
     accept_res = await SubstituteDispatcher.handle_whatsapp_webhook(
         db=async_db_session,
         payload={
+            "From": f"whatsapp:{cand2.phone}",
             "token": token2,
             "action": "ACCEPT"
         }
@@ -275,11 +276,12 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
     # 2. Already processed request
     SubstituteDispatcher._pending_requests["PROCESSED1"] = {
         "status": "ACCEPTED",
-        "token": "PROCESSED1"
+        "token": "PROCESSED1",
+        "phone_number": "+919999999999",
     }
     ap_res = await SubstituteDispatcher.handle_whatsapp_webhook(
         db=async_db_session,
-        payload={"token": "PROCESSED1", "action": "ACCEPT"}
+        payload={"From": "whatsapp:+919999999999", "token": "PROCESSED1", "action": "ACCEPT"}
     )
     assert ap_res["status"] == "ALREADY_PROCESSED"
 
@@ -294,14 +296,15 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
     }
     ex_res = await SubstituteDispatcher.handle_whatsapp_webhook(
         db=async_db_session,
-        payload={"token": "EXHAUST01", "action": "REJECT"}
+        payload={"From": "whatsapp:+919999999999", "token": "EXHAUST01", "action": "REJECT"}
     )
     assert ex_res["status"] == "REJECTED_EXHAUSTED"
     assert ex_res["rejected_by"] == "Dr. Solo"
 
 
 @pytest.mark.asyncio
-async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_timetable_data, async_db_session):
+@pytest.mark.no_db
+async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_timetable_data, async_db_session, monkeypatch):
     from httpx import AsyncClient, ASGITransport
     from main import app
 
@@ -309,6 +312,18 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
     f1 = sample_timetable_data["f1"]
     f2 = sample_timetable_data["f2"]
     sess = sample_timetable_data["session"]
+
+    # Exercise the successful delivery path without contacting a real provider.
+    adapter = setup_notification_adapter
+    original_send = adapter.send_substitute_request
+
+    async def send_confirmed(*args, **kwargs):
+        result = await original_send(*args, **kwargs)
+        result["status"] = "DISPATCHED_WAHA"
+        return result
+
+    adapter.send_substitute_request = send_confirmed
+    monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "console")
 
     from app.core.database import get_db
     async def fixture_db():
@@ -322,7 +337,7 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
                 "session_id": sess.id,
                 "entry_id": entry.id,
                 "substitute_faculty_id": f2.id,
-                "phone_number": "+919876543299",
+                "phone_number": f2.phone,
                 "original_faculty_name": f1.name,
                 "reason": "Conference travel"
             }
@@ -343,7 +358,7 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
         hook_resp = await client.post(
             "/api/v1/agent/substitute/webhook",
             json={
-                "From": "whatsapp:+919876543299",
+                "From": f"whatsapp:{f2.phone}",
                 "Body": f"YES {token}"
             }
         )

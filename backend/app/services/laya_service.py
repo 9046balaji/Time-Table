@@ -322,13 +322,14 @@ class LayaDecisionEngine:
                     with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=0.8) as resp:
                         health = json.loads(resp.read().decode("utf-8"))
                     if health.get("status") == "healthy" and health.get("ready"):
-                        self._router = RemoteLayaRouter(url)
-                        self._router.device = health.get("device", "cuda")
-                        self._router.gpu_name = health.get("gpu_name", "GPU")
+                        router = RemoteLayaRouter(url)
+                        router.device = health.get("device", "cuda")
+                        router.gpu_name = health.get("gpu_name", "GPU")
+                        self._router = router
                         load_ms = round((time.time() - start_time) * 1000)
                         logger.info(
                             "Laya System 1 connected to GPU microservice at %s [%s: %s] in %dms.",
-                            url, self._router.device, self._router.gpu_name, load_ms
+                            url, router.device, router.gpu_name, load_ms
                         )
                         return
                 except Exception:

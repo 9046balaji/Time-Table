@@ -2,11 +2,12 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import ensure_database
 from app.models.agent import AgentEvent, AgentSession
+from app.models.timetable import TimetableEntry, TimetableVersion
 
 
 class AgentService:
@@ -495,12 +496,20 @@ class AgentService:
 
         # State the outcome of the write, never assume it. An approval that the
         # validator refused must not be reported as a successful update.
-        applied_ok = bool(apply_result) and apply_result.get("status") == "applied" and apply_error is None
-        held_for_approval = bool(apply_result) and apply_result.get("status") == "held_for_dean_approval"
+        applied_ok = (
+            isinstance(apply_result, dict)
+            and apply_result.get("status") == "applied"
+            and apply_error is None
+        )
+        held_for_approval = (
+            isinstance(apply_result, dict)
+            and apply_result.get("status") == "held_for_dean_approval"
+        )
         if normalized_decision != "approved":
             summary = "Local repair rejected; snapshot retained."
             severity = "medium"
         elif applied_ok:
+            assert isinstance(apply_result, dict)
             summary = (
                 f"Local repair approved and applied: {apply_result['updated']} entry/entries "
                 f"updated, {apply_result['hard_violations_after']} hard violation(s) remaining."
@@ -689,10 +698,35 @@ class AgentService:
         conflicts = await ToolRegistry.detect_conflicts(db, entries)
         incidents = await ToolRegistry.get_active_incidents(db, session_id)
 
-        # Save snapshot if not present
-        if not (session.context or {}).get("snapshots", {}).get("initial"):
+        # Only database-backed schedules can be restored. TimetableService may
+        # return its seed-cache fallback for an empty database; persisting that
+        # synthetic schedule as a rollback snapshot would later target rows and
+        # sections that do not exist in the selected source version.
+        version_id = tt_data.get("version_id")
+        source_version = await db.get(TimetableVersion, version_id) if version_id is not None else None
+        persisted_count = 0
+        if source_version is not None:
+            persisted_count = int(
+                (await db.execute(
+                    select(func.count(TimetableEntry.id)).where(
+                        TimetableEntry.timetable_version_id == source_version.id
+                    )
+                )).scalar_one()
+            )
+        has_restorable_source = (
+            source_version is not None
+            and persisted_count > 0
+            and persisted_count == len(entries)
+        )
+
+        # Save an initial snapshot only when it exactly represents persisted rows.
+        if (
+            has_restorable_source
+            and source_version is not None
+            and not (session.context or {}).get("snapshots", {}).get("initial")
+        ):
             await ToolRegistry.save_schedule_snapshot(
-                db, session_id, entries, label="initial", version_id=tt_data.get("version_id")
+                db, session_id, entries, label="initial", version_id=source_version.id
             )
 
         session.current_step = "observe"

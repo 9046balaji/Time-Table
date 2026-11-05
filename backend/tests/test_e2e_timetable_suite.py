@@ -1,6 +1,8 @@
 import logging
 import os
 import sys
+import pytest
+
 from typing import List, Dict, Any
 
 logger = logging.getLogger(__name__)
@@ -675,6 +677,7 @@ def run_e2e_test_suite():
     print("=" * 80)
 
 
+@pytest.mark.slow
 def test_e2e_timetable_suite():
     """Execute full end-to-end multi-year timetabling solver, preflight, Excel and PDF generation pipeline."""
     run_e2e_test_suite()

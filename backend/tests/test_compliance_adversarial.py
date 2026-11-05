@@ -22,6 +22,8 @@ import datetime
 import pytest
 import openpyxl
 
+pytestmark = pytest.mark.no_db
+
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT_PATH = os.path.join(PROJECT_ROOT, "scripts", "verify_timetable_compliance.py")
 PYTHON_EXE = sys.executable

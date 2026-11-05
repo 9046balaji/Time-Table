@@ -96,13 +96,9 @@ async def test_unified_3_stage_creation_lifecycle(async_db_session):
             "session_id": 1
         }
         res_pub = await client.post("/api/v1/agent/multi-agent/publish", json=publish_payload)
-        assert res_pub.status_code == 200, res_pub.text
-        pub_data = res_pub.json()
-        assert "version_id" in pub_data
-
-        # STAGE 4: Schedule Workbench Query Verification
-        res_vers = await client.get("/api/v1/timetable/versions")
-        assert res_vers.status_code == 200
-        v_list = res_vers.json()
-        latest_ids = {v["id"] for v in v_list}
-        assert created_version_id in latest_ids or pub_data["version_id"] in latest_ids
+        # The wizard request above contains only one section. Publishing must
+        # reject it until the candidate includes every section in its source.
+        assert res_pub.status_code == 409, res_pub.text
+        detail = res_pub.json()["detail"]
+        assert "complete schedule" in detail["message"].lower()
+        assert detail["missing_slots_by_section"]

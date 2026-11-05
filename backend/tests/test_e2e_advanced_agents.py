@@ -7,7 +7,15 @@ from main import app
 async def test_e2e_advanced_agents_api(monkeypatch):
     from types import SimpleNamespace
     from backend.tasks.exam_tasks import run_exam_task
-    monkeypatch.setattr(run_exam_task, "delay", lambda payload: SimpleNamespace(id="00000000-0000-4000-8000-000000000001"))
+    from uuid import UUID
+
+    enqueued = []
+
+    def fake_apply_async(*, args, task_id):
+        enqueued.append({"args": args, "task_id": task_id})
+        return SimpleNamespace(id=task_id)
+
+    monkeypatch.setattr(run_exam_task, "apply_async", fake_apply_async)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. Substitute candidates API
         sub_res = await client.post(
@@ -27,7 +35,16 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         assert exam_res.status_code == 200
         exam_data = exam_res.json()
         assert exam_data["status"] == "QUEUED"
-        assert exam_data["job_id"] == "00000000-0000-4000-8000-000000000001"
+        UUID(exam_data["job_id"])
+        assert enqueued == [{
+            "args": [{
+                "exam_type": "MID_TERM_1",
+                "start_date": "2026-10-12",
+                "num_days": 3,
+                "target_sections": ["II AIML-A", "II AIML-B"],
+            }],
+            "task_id": exam_data["job_id"],
+        }]
 
         # 3. Pareto evaluation API
         pareto_res = await client.post(

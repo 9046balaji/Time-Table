@@ -326,7 +326,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         session_name: str = "default",
         rate_limit_seconds: float = 1.5
     ):
-        self.base_url = (base_url or os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000")).rstrip("/")
+        self.base_url = (base_url or os.getenv("WAHA_BASE_URL") or "http://whatsapp_gateway:3000").rstrip("/")
         self.session_name = os.getenv("WAHA_SESSION", session_name)
         self.rate_limit_seconds = rate_limit_seconds
         self._last_send_time: float = 0.0

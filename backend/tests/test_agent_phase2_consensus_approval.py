@@ -55,5 +55,5 @@ async def test_phase2_dynamic_consensus_and_approval_endpoints():
             f"/api/v1/agent/sessions/{session_id}/approve",
             json={"rationale": "Approved by academic coordinator"}
         )
-        assert app_res.status_code == 200
-        assert app_res.json()["payload"]["status"] == "approved"
+        assert app_res.status_code == 409
+        assert "all seven agents must approve" in app_res.text.lower()

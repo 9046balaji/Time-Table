@@ -16,7 +16,10 @@ eggs/
 parts/
 sdist/
 .agents
-scripts
+scripts/
+!/scripts/
+/scripts/*
+!/scripts/verify_timetable_compliance.py
 var/
 *.egg-info/
 .installed.cfg

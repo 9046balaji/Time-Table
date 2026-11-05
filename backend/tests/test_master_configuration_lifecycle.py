@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 
 @pytest.mark.asyncio
+@pytest.mark.no_db
 async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_session):
     async def override_db():
         yield async_db_session

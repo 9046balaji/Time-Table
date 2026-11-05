@@ -46,6 +46,11 @@ async def bulk_master_state(db, payload: BulkMasterStateRequest):
                 if validated != original:
                     raise HTTPException(status_code=409, detail=f"Cohort {row.code} has stale references. Review it in the cohort editor before activation.")
     await db.commit()
+    # Re-read database-normalized timestamps before returning OCC tokens.
+    # In particular, SQLite can round DateTime precision during the commit;
+    # returning the in-memory value can make an immediate undo look stale.
+    for row in rows:
+        await db.refresh(row)
     await ConfigureService._invalidate_entity_caches(payload.entity_type)
     return {"changed_count": len(rows), "entity_type": payload.entity_type, "undo_changes": [
         {"id": row.id, "value": previous[row.id], "expected_updated_at": row.updated_at.isoformat()} for row in rows

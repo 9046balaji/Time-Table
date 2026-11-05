@@ -25,19 +25,33 @@ async def test_system_settings_db_persistence():
 
 
 @pytest.mark.asyncio
-async def test_ical_calendar_feeds():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Test faculty iCal feed
-        f_res = await ac.get("/api/v1/calendar/faculty/VF-ACSE-001.ics")
-        assert f_res.status_code == 200
-        assert "BEGIN:VCALENDAR" in f_res.text
-        assert "END:VCALENDAR" in f_res.text
+@pytest.mark.no_db
+async def test_ical_calendar_feeds(async_db_session):
+    from app.models.faculty import Faculty
+    from app.core.database import get_db
 
-        # Test section iCal feed
-        s_res = await ac.get("/api/v1/calendar/section/II CSBS.ics")
-        assert s_res.status_code == 200
-        assert "BEGIN:VCALENDAR" in s_res.text
-        assert "END:VCALENDAR" in s_res.text
+    async_db_session.add(Faculty(name="Calendar Feed Faculty", employee_id="VF-ACSE-001"))
+    await async_db_session.commit()
+
+    async def override_db():
+        yield async_db_session
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            # Test faculty iCal feed
+            f_res = await ac.get("/api/v1/calendar/faculty/VF-ACSE-001.ics")
+            assert f_res.status_code == 200
+            assert "BEGIN:VCALENDAR" in f_res.text
+            assert "END:VCALENDAR" in f_res.text
+
+            # Test section iCal feed
+            s_res = await ac.get("/api/v1/calendar/section/II%20CSBS.ics")
+            assert s_res.status_code == 200
+            assert "BEGIN:VCALENDAR" in s_res.text
+            assert "END:VCALENDAR" in s_res.text
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.mark.asyncio

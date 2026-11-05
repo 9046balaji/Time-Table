@@ -171,6 +171,7 @@ async def test_colmad_pareto_consensus_write_rejection_on_deadlock():
         )
 
 
+@pytest.mark.no_db
 def test_a2a_dual_shadow_price_coupled_to_iot_telemetry():
     """Verify that A2A Protocol dual shadow prices dynamically adapt to live IoT room telemetry."""
     # Baseline without IoT telemetry: 35 hours / 48 capacity = 0.729 scarcity (>0.70 threshold)
