@@ -9,7 +9,6 @@ import {
   Copy,
   Edit,
   X,
-  CheckCircle2,
   Calendar,
   BarChart3,
   BookOpen,
@@ -17,9 +16,8 @@ import {
   Loader2,
   Info,
   CheckSquare,
-  Zap,
 } from 'lucide-react';
-import { Faculty } from '@/lib/types';
+import { Faculty, FacultyScheduleEntry } from '@/lib/types';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -46,14 +44,16 @@ interface FacultyDetailModalProps {
   onOpenEditModal: (faculty: Faculty) => void;
   activeModalTab: 'SCHEDULE' | 'ANALYTICS' | 'COURSES' | 'PREFERENCES';
   setActiveModalTab: (tab: 'SCHEDULE' | 'ANALYTICS' | 'COURSES' | 'PREFERENCES') => void;
-  facultySchedule: any[];
+  facultySchedule: FacultyScheduleEntry[];
   loadingSchedule: boolean;
-  selectedSlotDetail: any;
-  setSelectedSlotDetail: (slot: any) => void;
+  selectedSlotDetail: FacultyScheduleEntry | null;
+  setSelectedSlotDetail: (slot: FacultyScheduleEntry | null) => void;
   onCopySchedule: () => void;
   onPrintSchedule: () => void;
   copiedToast: boolean;
   activeVersionLabel?: string;
+  scheduleError?: string | null;
+  onRetrySchedule?: () => void;
 }
 
 export function FacultyDetailModal({
@@ -74,7 +74,10 @@ export function FacultyDetailModal({
   onPrintSchedule,
   copiedToast,
   activeVersionLabel,
+  scheduleError = null,
+  onRetrySchedule,
 }: FacultyDetailModalProps) {
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedFaculty), onClose);
 
   if (!selectedFaculty) return null;
 
@@ -111,7 +114,12 @@ export function FacultyDetailModal({
     });
   };
 
-  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose);
+  const scheduledHours = facultySchedule.reduce(
+    (total, entry) => total + Math.max(1, Number(entry.span_periods || entry.spanPeriods || 1)),
+    0,
+  );
+  const reportedHours = selectedFaculty.current_weekly_hours ?? selectedFaculty.hours_this_week ?? 0;
+  const workloadHours = facultySchedule.length > 0 ? scheduledHours : reportedHours;
 
   return (
     <div
@@ -219,7 +227,7 @@ export function FacultyDetailModal({
               Weekly Teaching Load
             </span>
             <p className="text-lg font-black text-blue-600 dark:text-blue-400 mt-0.5">
-              {facultySchedule.length || (selectedFaculty.current_weekly_hours ?? 12)} /{' '}
+              {workloadHours} /{' '}
               {selectedFaculty.max_hours_per_week || 16}h
             </p>
           </div>
@@ -244,17 +252,19 @@ export function FacultyDetailModal({
 
           <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
             <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">
-              Solver HC-02 Status
+              Solver Compliance
             </span>
-            <p className="text-lg font-black text-emerald-500 mt-0.5 flex items-center gap-1">
-              <CheckCircle2 className="w-4 h-4" /> Zero Clashes
+            <p className="text-sm font-black text-slate-600 dark:text-slate-300 mt-1 flex items-center gap-1">
+              <Info className="w-4 h-4" /> Not evaluated
             </p>
           </div>
         </div>
 
         {/* Modal Internal Navigation Tabs */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
+        <div role="tablist" aria-label="Faculty dossier sections" className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold overflow-x-auto">
           <button
+            role="tab"
+            aria-selected={activeModalTab === 'SCHEDULE'}
             onClick={() => setActiveModalTab('SCHEDULE')}
             className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeModalTab === 'SCHEDULE'
@@ -267,6 +277,8 @@ export function FacultyDetailModal({
           </button>
 
           <button
+            role="tab"
+            aria-selected={activeModalTab === 'ANALYTICS'}
             onClick={() => setActiveModalTab('ANALYTICS')}
             className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeModalTab === 'ANALYTICS'
@@ -279,6 +291,8 @@ export function FacultyDetailModal({
           </button>
 
           <button
+            role="tab"
+            aria-selected={activeModalTab === 'COURSES'}
             onClick={() => setActiveModalTab('COURSES')}
             className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeModalTab === 'COURSES'
@@ -291,6 +305,8 @@ export function FacultyDetailModal({
           </button>
 
           <button
+            role="tab"
+            aria-selected={activeModalTab === 'PREFERENCES'}
             onClick={() => setActiveModalTab('PREFERENCES')}
             className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeModalTab === 'PREFERENCES'
@@ -312,7 +328,7 @@ export function FacultyDetailModal({
                   Teaching Matrix (Monday – Saturday)
                 </h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Click any occupied slot to inspect room, section, and clash compliance
+                  Click any occupied slot to inspect its room, section, and period details
                 </p>
               </div>
               {loadingSchedule && (
@@ -323,7 +339,25 @@ export function FacultyDetailModal({
               )}
             </div>
 
-            {!loadingSchedule && facultySchedule.length === 0 && (
+            {scheduleError && (
+              <div role="alert" className="flex flex-col gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-red-900 dark:bg-red-950/40">
+                <div>
+                  <p className="text-xs font-bold text-red-800 dark:text-red-300">Schedule unavailable</p>
+                  <p className="mt-0.5 text-[11px] text-red-700 dark:text-red-400">{scheduleError}</p>
+                </div>
+                {onRetrySchedule && (
+                  <button
+                    type="button"
+                    onClick={onRetrySchedule}
+                    className="shrink-0 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-800 dark:bg-slate-900 dark:text-red-300"
+                  >
+                    Retry schedule
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!loadingSchedule && !scheduleError && facultySchedule.length === 0 && (
               <div className="p-3.5 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 rounded-2xl flex items-center gap-3">
                 <div className="p-2 bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-xl shrink-0">
                   <Info className="w-4 h-4" />
@@ -341,6 +375,7 @@ export function FacultyDetailModal({
               </div>
             )}
 
+            {!loadingSchedule && !scheduleError && (
             <div className="grid grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-3xl border border-slate-200 dark:border-slate-800">
               {DAYS.map((day) => (
                 <div key={day} className="text-center">
@@ -380,6 +415,7 @@ export function FacultyDetailModal({
                 </div>
               ))}
             </div>
+            )}
 
             {/* Selected Slot Inspector Detail Card */}
             {selectedSlotDetail && (
@@ -402,7 +438,7 @@ export function FacultyDetailModal({
                       <span className="font-bold text-slate-800 dark:text-slate-200">
                         Room {selectedSlotDetail.room}
                       </span>{' '}
-                      | Status: <span className="text-emerald-600 font-bold">100% Conflict Free</span>
+                      | Compliance: <span className="font-bold text-slate-600 dark:text-slate-300">Not evaluated</span>
                     </p>
                   </div>
                 </div>
@@ -419,73 +455,29 @@ export function FacultyDetailModal({
 
         {/* TAB CONTENT 2: ANALYTICS & COMPLIANCE */}
         {activeModalTab === 'ANALYTICS' && (
-          <div className="space-y-5 animate-in fade-in">
-            <div className="p-5 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/40 dark:to-indigo-950/40 rounded-3xl border border-blue-200 dark:border-blue-900/60 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-3 bg-blue-600 text-white rounded-2xl">
-                  <Zap className="w-6 h-6" />
-                </div>
-                <div>
-                  <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">
-                    OR-Tools Solver Compliance Score: 100%
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Zero Hard Constraint conflicts detected for this instructor
-                  </p>
-                </div>
+          <div className="space-y-4 animate-in fade-in">
+            <div className="flex items-start gap-3 rounded-3xl border border-amber-300 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950/40">
+              <Info className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div>
+                <h4 className="text-sm font-extrabold text-amber-900 dark:text-amber-200">Compliance evaluation not available</h4>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                  This view no longer assumes that HC-02, HC-07, HC-08, or soft-constraint targets passed. A future version-scoped audit endpoint must evaluate them before a verified result is displayed.
+                </p>
               </div>
-              <span className="px-3 py-1 bg-emerald-500 text-white text-xs font-black rounded-full shadow-xs">
-                VERIFIED
-              </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-3">
-                <h5 className="font-bold text-xs text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  Hard Constraints (HC) Audit
-                </h5>
-                <div className="space-y-2 text-xs">
-                  <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                    <span>HC-02: Zero Faculty Double-Booking</span>
-                    <span className="text-emerald-600 font-bold flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5" /> Passed
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                    <span>HC-07: Lunch &amp; Break Window Clear</span>
-                    <span className="text-emerald-600 font-bold flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5" /> Passed
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                    <span>HC-08: Consecutive Lab Block Support</span>
-                    <span className="text-emerald-600 font-bold flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5" /> Passed
-                    </span>
-                  </div>
-                </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Scheduled hours</span>
+                <p className="mt-1 text-lg font-black text-slate-900 dark:text-white">{workloadHours}</p>
               </div>
-
-              <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-3">
-                <h5 className="font-bold text-xs text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  Soft Constraints (SC) Optimization
-                </h5>
-                <div className="space-y-2 text-xs">
-                  <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                    <span>SC-02: Faculty Daily Teaching Spread</span>
-                    <span className="text-blue-600 font-bold">Balanced</span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                    <span>SC-07: Weekly Teaching Workload Cap</span>
-                    <span className="text-blue-600 font-bold">
-                      &le; {selectedFaculty.max_hours_per_week || 16} Hours
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                    <span>SC-08: Idle Period Gap Minimization</span>
-                    <span className="text-emerald-600 font-bold">Optimized</span>
-                  </div>
-                </div>
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Weekly cap</span>
+                <p className="mt-1 text-lg font-black text-slate-900 dark:text-white">{selectedFaculty.max_hours_per_week || 16}</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Audit status</span>
+                <p className="mt-1 text-sm font-black text-slate-600 dark:text-slate-300">Not evaluated</p>
               </div>
             </div>
           </div>
@@ -558,34 +550,31 @@ export function FacultyDetailModal({
                 </div>
                 <div>
                   <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">
-                    Instructor Timetable Solver Rules
+                    Instructor Availability Policy
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Configure solver weights and preferred teaching blocks
+                    Availability saved on the faculty master record
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
-                <div className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 flex justify-between items-center">
-                  <div>
-                    <span className="font-bold text-slate-900 dark:text-white block">Morning Preference</span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400">Prefer P1–P4 teaching slots</span>
+              <div className="grid grid-cols-1 gap-3 pt-2 text-xs sm:grid-cols-2">
+                {selectedFaculty.availability && Object.keys(selectedFaculty.availability).length > 0 ? (
+                  DAYS.map((day) => (
+                    <div key={day} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-700 dark:bg-slate-900">
+                      <span className="font-bold text-slate-900 dark:text-white">{day}</span>
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        {(selectedFaculty.availability?.[day] || []).length > 0
+                          ? (selectedFaculty.availability?.[day] || []).map((period) => `P${period}`).join(', ')
+                          : 'Unavailable'}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-white p-4 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                    No explicit availability policy is stored. Edit the profile to record available periods before relying on availability-based solver or substitute decisions.
                   </div>
-                  <span className="text-emerald-600 font-bold bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md">
-                    Enabled
-                  </span>
-                </div>
-
-                <div className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 flex justify-between items-center">
-                  <div>
-                    <span className="font-bold text-slate-900 dark:text-white block">Research Free Window</span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400">Wednesday P7–P8 protected</span>
-                  </div>
-                  <span className="text-blue-600 font-bold bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-md">
-                    Active
-                  </span>
-                </div>
+                )}
               </div>
             </div>
           </div>

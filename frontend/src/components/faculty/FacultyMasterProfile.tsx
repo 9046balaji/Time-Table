@@ -38,7 +38,7 @@ import {
   AlertTriangle,
   GraduationCap
 } from "lucide-react";
-import { Faculty, Subject, Section } from "@/lib/types";
+import { Faculty, FacultyScheduleEntry, Subject, Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
 import { FacultyDetailModal } from "./FacultyDetailModal";
 import { FacultyEditModal } from "./FacultyEditModal";
@@ -50,13 +50,19 @@ interface FacultyMasterProfileProps {
   initialSearch?: string;
   activeVersionId?: number | string;
   activeVersionLabel?: string;
-  onAddFaculty?: (newFac: Partial<Faculty>) => void;
-  onUpdateFaculty?: (id: number, updatedFac: Partial<Faculty>) => void;
-  onDeleteFaculty?: (id: number) => void;
+  loading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
+  onAddFaculty?: (newFac: Partial<Faculty>) => Promise<void>;
+  onUpdateFaculty?: (id: number, updatedFac: Partial<Faculty>) => Promise<void>;
+  onDeleteFaculty?: (id: number) => Promise<void>;
 }
 
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+const createDefaultAvailability = (): Record<string, number[]> =>
+  Object.fromEntries(DAYS.map((day) => [day, [...PERIODS]]));
 
 const PERIOD_TIMINGS: Record<number, { label: string; time: string; type: string }> = {
   1: { label: "Period 1", time: "08:15 – 09:05", type: "Morning Core" },
@@ -71,11 +77,12 @@ const PERIOD_TIMINGS: Record<number, { label: string; time: string; type: string
 
 export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   facultyList,
-  subjectList = [],
-  sectionList = [],
   initialSearch = "",
   activeVersionId,
   activeVersionLabel,
+  loading = false,
+  loadError = null,
+  onRetryLoad,
   onAddFaculty,
   onUpdateFaculty,
   onDeleteFaculty
@@ -91,38 +98,45 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const [sortBy, setSortBy] = useState<"NAME" | "NAME_DESC" | "LOAD_DESC" | "LOAD_ASC" | "CADRE">("NAME");
   const [viewMode, setViewMode] = useState<"GRID" | "TABLE">("GRID");
 
-  // Derive effective weekly hours: use current_weekly_hours if non-zero,
-  // else estimate from subjects_taught count (each subject ~3h/wk average).
+  // Workload values must come from the selected timetable version. Never
+  // estimate hours from the number of subjects because that can turn a true
+  // zero-hour assignment into a misleading non-zero workload.
   const getEffectiveHours = (fac: Faculty): number => {
     const fromApi = fac.current_weekly_hours ?? fac.hours_this_week;
-    if (fromApi && fromApi > 0) return fromApi;
-    const subjectCount = (fac.subjects_taught || []).length;
-    if (subjectCount > 0) return subjectCount * 3;
-    return 0;
+    return typeof fromApi === "number" && Number.isFinite(fromApi) ? fromApi : 0;
   };
 
   // Selected Faculty for Centered Master Dossier Modal
-  const [selectedFacultyIndex, setSelectedFacultyIndex] = useState<number | null>(null);
-  const [facultySchedule, setFacultySchedule] = useState<any[]>([]);
+  const [selectedFacultyId, setSelectedFacultyId] = useState<number | null>(null);
+  const [facultySchedule, setFacultySchedule] = useState<FacultyScheduleEntry[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleRequestNonce, setScheduleRequestNonce] = useState(0);
   const [activeModalTab, setActiveModalTab] = useState<"SCHEDULE" | "ANALYTICS" | "COURSES" | "PREFERENCES">("SCHEDULE");
-  const [selectedSlotDetail, setSelectedSlotDetail] = useState<any | null>(null);
+  const [selectedSlotDetail, setSelectedSlotDetail] = useState<FacultyScheduleEntry | null>(null);
   const [copiedToast, setCopiedToast] = useState(false);
 
   // Edit Modal State
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingFaculty, setEditingFaculty] = useState<Partial<Faculty> | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     name: "",
     employee_id: "",
     designation: "Assistant Professor",
+    cadre: "CADRE_REGULAR_ASST_PROF",
+    admin_role: "",
+    relief_hours: 0,
     phone: "",
     email: "",
     max_hours_per_week: 16,
     max_daily_classes: 5,
     is_external: false,
-    subjects_taught_str: ""
+    subjects_taught_str: "",
+    availability: createDefaultAvailability()
   });
 
   // Filtered & Sorted Faculty Roster
@@ -134,7 +148,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           const matchName = (fac.name || "").toLowerCase().includes(q);
           const matchEmpId = (fac.employee_id || "").toLowerCase().includes(q);
           const matchDesig = (fac.designation || "").toLowerCase().includes(q);
-          const matchDept = ((fac as any).department || "").toLowerCase().includes(q);
+          const matchDept = (fac.department || "").toLowerCase().includes(q);
           const matchEmail = (fac.email || "").toLowerCase().includes(q);
           const matchPhone = (fac.phone || "").toLowerCase().includes(q);
           const matchSubj = (fac.subjects_taught || []).some((s) => s.toLowerCase().includes(q));
@@ -205,97 +219,92 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
   const totalPages = Math.ceil(filteredFaculty.length / itemsPerPage) || 1;
 
+  const selectedFacultyIndex = useMemo(
+    () => selectedFacultyId === null ? null : filteredFaculty.findIndex((faculty) => faculty.id === selectedFacultyId),
+    [selectedFacultyId, filteredFaculty],
+  );
   const selectedFaculty = useMemo(() => {
-    if (selectedFacultyIndex === null || !filteredFaculty[selectedFacultyIndex]) return null;
-    return filteredFaculty[selectedFacultyIndex];
+    if (selectedFacultyIndex === null || selectedFacultyIndex < 0) return null;
+    return filteredFaculty[selectedFacultyIndex] || null;
   }, [selectedFacultyIndex, filteredFaculty]);
+
+  useEffect(() => {
+    if (selectedFacultyId !== null && selectedFacultyIndex === -1) {
+      setSelectedFacultyId(null);
+    }
+  }, [selectedFacultyId, selectedFacultyIndex]);
 
 
   // Fetch teaching schedule whenever selectedFaculty changes
   useEffect(() => {
+    let cancelled = false;
     if (selectedFaculty && selectedFaculty.id) {
       setLoadingSchedule(true);
+      setScheduleError(null);
       setSelectedSlotDetail(null);
       timetableApi.getFacultyTimetable(selectedFaculty.id, activeVersionId)
         .then((res) => {
-          const items = Array.isArray(res.data) 
-            ? res.data 
-            : (res.data as any)?.entries || (res.data as any)?.items || (res.data as any)?.slots || [];
+          if (cancelled) return;
+          const payload = res.data as {
+            entries?: FacultyScheduleEntry[];
+            items?: FacultyScheduleEntry[];
+            slots?: FacultyScheduleEntry[];
+          } | FacultyScheduleEntry[];
+          const items = Array.isArray(payload)
+            ? payload
+            : payload.entries || payload.items || payload.slots || [];
           setFacultySchedule(items);
         })
-        .catch(() => setFacultySchedule([]))
-        .finally(() => setLoadingSchedule(false));
+        .catch(() => {
+          if (cancelled) return;
+          setFacultySchedule([]);
+          setScheduleError("Unable to load this instructor's schedule. The availability matrix has not been evaluated.");
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingSchedule(false);
+        });
     } else {
       setFacultySchedule([]);
+      setScheduleError(null);
       setSelectedSlotDetail(null);
     }
-  }, [selectedFaculty, activeVersionId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFaculty, activeVersionId, scheduleRequestNonce]);
 
-
-  // Derive quick-add subject codes from the API-loaded subjectList (up to 20 unique codes)
-  const popularSubjects = useMemo(() => {
-    if (!subjectList || subjectList.length === 0) return [];
-    const codes = [...new Set(subjectList.map((s) => (s.code || s.full_name || '').toUpperCase()).filter(Boolean))];
-    return codes.sort().slice(0, 20);
-  }, [subjectList]);
-
-  const [newSubjectInput, setNewSubjectInput] = useState("");
-
-  const activeSubjects = useMemo(() => {
-    return formData.subjects_taught_str
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }, [formData.subjects_taught_str]);
-
-  const handleAddSubjectTag = (subject: string) => {
-    const clean = subject.trim().toUpperCase();
-    if (!clean) return;
-    if (!activeSubjects.some((s) => s.toUpperCase() === clean)) {
-      const updated = [...activeSubjects, clean];
-      setFormData((prev) => ({ ...prev, subjects_taught_str: updated.join(", ") }));
-    }
-    setNewSubjectInput("");
-  };
-
-  const handleRemoveSubjectTag = (subjectToRemove: string) => {
-    const updated = activeSubjects.filter((s) => s.toUpperCase() !== subjectToRemove.toUpperCase());
-    setFormData((prev) => ({ ...prev, subjects_taught_str: updated.join(", ") }));
-  };
-
-  const handleSelectDesignation = (desig: "Professor" | "Associate Professor" | "Assistant Professor") => {
-    const capHours = desig === "Professor" ? 12 : desig === "Associate Professor" ? 14 : 16;
-    setFormData((prev) => ({
-      ...prev,
-      designation: desig,
-      max_hours_per_week: capHours
-    }));
-  };
 
   const handleOpenAddModal = () => {
     setEditingFaculty(null);
-    setNewSubjectInput("");
+    setMutationError(null);
     setFormData({
       name: "",
-      employee_id: `VF-ACSE-${100 + facultyList.length + 1}`,
+      employee_id: "",
       designation: "Assistant Professor",
+      cadre: "CADRE_REGULAR_ASST_PROF",
+      admin_role: "",
+      relief_hours: 0,
       phone: "",
       email: "",
       max_hours_per_week: 16,
       max_daily_classes: 5,
       is_external: false,
-      subjects_taught_str: "DS, AI, DBMS"
+      subjects_taught_str: "",
+      availability: createDefaultAvailability()
     });
     setShowEditModal(true);
   };
 
   const handleOpenEditModal = (fac: Faculty) => {
     setEditingFaculty(fac);
-    setNewSubjectInput("");
+    setMutationError(null);
     setFormData({
       name: fac.name || "",
       employee_id: fac.employee_id || `VF-ACSE-${fac.id}`,
       designation: fac.designation || "Assistant Professor",
+      cadre: fac.cadre || "CADRE_REGULAR_ASST_PROF",
+      admin_role: fac.admin_role || "",
+      relief_hours: fac.relief_hours || 0,
       phone: fac.phone || "",
       email: fac.email || "",
       max_hours_per_week: fac.max_hours_per_week || 16,
@@ -303,60 +312,73 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       is_external: fac.is_external || false,
       subjects_taught_str: (fac.subjects_taught && fac.subjects_taught.length > 0)
         ? fac.subjects_taught.join(", ")
-        : ""
+        : "",
+      availability: fac.availability || createDefaultAvailability()
     });
     setShowEditModal(true);
   };
 
-  const handleSaveForm = (e: React.FormEvent) => {
+  const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    const subsArray = formData.subjects_taught_str
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-
     const payload: Partial<Faculty> = {
       name: formData.name,
       employee_id: formData.employee_id,
       designation: formData.designation,
-      phone: formData.phone || undefined,
-      email: formData.email || undefined,
+      cadre: formData.cadre,
+      admin_role: formData.admin_role.trim(),
+      relief_hours: Number(formData.relief_hours),
+      phone: formData.phone.trim() || "N/A",
+      email: formData.email.trim(),
       max_hours_per_week: Number(formData.max_hours_per_week),
       max_daily_classes: Number(formData.max_daily_classes),
       is_external: formData.is_external,
-      subjects_taught: subsArray
+      availability: formData.availability
     };
 
-    if (editingFaculty && editingFaculty.id && onUpdateFaculty) {
-      onUpdateFaculty(editingFaculty.id, payload);
-    } else if (onAddFaculty) {
-      onAddFaculty(payload);
+    setIsSaving(true);
+    setMutationError(null);
+    try {
+      if (editingFaculty && editingFaculty.id && onUpdateFaculty) {
+        await onUpdateFaculty(editingFaculty.id, payload);
+      } else if (onAddFaculty) {
+        await onAddFaculty(payload);
+      }
+      setShowEditModal(false);
+    } catch {
+      setMutationError("The faculty record was not saved. Review the fields and try again.");
+    } finally {
+      setIsSaving(false);
     }
-    setShowEditModal(false);
   };
 
-  const handleDeleteCurrentFaculty = () => {
+  const handleDeleteCurrentFaculty = async () => {
     if (editingFaculty && editingFaculty.id && onDeleteFaculty) {
-      if (window.confirm(`Are you sure you want to remove ${editingFaculty.name} from the roster?`)) {
-        onDeleteFaculty(editingFaculty.id);
+      setIsDeleting(true);
+      setMutationError(null);
+      try {
+        await onDeleteFaculty(editingFaculty.id);
         setShowEditModal(false);
         if (selectedFaculty?.id === editingFaculty.id) {
-          setSelectedFacultyIndex(null);
+          setSelectedFacultyId(null);
         }
+      } catch {
+        setMutationError("The faculty record could not be deleted. It may still be referenced by assignments or schedules.");
+      } finally {
+        setIsDeleting(false);
       }
     }
   };
 
   const handlePrevFaculty = () => {
     if (selectedFacultyIndex !== null && selectedFacultyIndex > 0) {
-      setSelectedFacultyIndex(selectedFacultyIndex - 1);
+      setSelectedFacultyId(filteredFaculty[selectedFacultyIndex - 1].id);
       setSelectedSlotDetail(null);
     }
   };
 
   const handleNextFaculty = () => {
     if (selectedFacultyIndex !== null && selectedFacultyIndex < filteredFaculty.length - 1) {
-      setSelectedFacultyIndex(selectedFacultyIndex + 1);
+      setSelectedFacultyId(filteredFaculty[selectedFacultyIndex + 1].id);
       setSelectedSlotDetail(null);
     }
   };
@@ -368,9 +390,12 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       `Total Scheduled Teaching Hours: ${facultySchedule.length}/${selectedFaculty.max_hours_per_week || 16}h\n` +
       `--------------------------------------------------\n` +
       facultySchedule.map(s => `${s.day} P${s.period}: ${s.subject} (${s.section || 'Cohort'}) in Room ${s.room}`).join('\n');
-    navigator.clipboard.writeText(text);
-    setCopiedToast(true);
-    setTimeout(() => setCopiedToast(false), 2500);
+    navigator.clipboard.writeText(text)
+      .then(() => {
+        setCopiedToast(true);
+        setTimeout(() => setCopiedToast(false), 2500);
+      })
+      .catch(() => setScheduleError("Unable to copy the schedule. Check browser clipboard permissions and try again."));
   };
 
   const handlePrintSchedule = () => {
@@ -400,6 +425,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
           <button
             onClick={() => setQuickFilter("ALL")}
+            aria-pressed={quickFilter === "ALL"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "ALL"
                 ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs"
@@ -410,6 +436,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           </button>
           <button
             onClick={() => setQuickFilter("PROF")}
+            aria-pressed={quickFilter === "PROF"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "PROF"
                 ? "bg-purple-600 text-white shadow-xs"
@@ -420,6 +447,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           </button>
           <button
             onClick={() => setQuickFilter("ASSOC")}
+            aria-pressed={quickFilter === "ASSOC"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "ASSOC"
                 ? "bg-blue-600 text-white shadow-xs"
@@ -430,6 +458,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           </button>
           <button
             onClick={() => setQuickFilter("ASST")}
+            aria-pressed={quickFilter === "ASST"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "ASST"
                 ? "bg-indigo-600 text-white shadow-xs"
@@ -440,6 +469,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           </button>
           <button
             onClick={() => setQuickFilter("CAP")}
+            aria-pressed={quickFilter === "CAP"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "CAP"
                 ? "bg-amber-600 text-white shadow-xs"
@@ -450,6 +480,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           </button>
           <button
             onClick={() => setQuickFilter("OVERLOAD")}
+            aria-pressed={quickFilter === "OVERLOAD"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "OVERLOAD"
                 ? "bg-red-600 text-white shadow-xs"
@@ -465,7 +496,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           {/* Sort control */}
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
           >
             <option value="NAME">Sort: Name A–Z</option>
@@ -478,6 +509,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             <button
               onClick={() => setViewMode("GRID")}
               title="Grid View"
+              aria-label="Show faculty as cards"
+              aria-pressed={viewMode === "GRID"}
               className={`p-1 rounded-md transition-all ${
                 viewMode === "GRID"
                   ? "bg-white dark:bg-slate-900 text-blue-600 shadow-2xs font-bold"
@@ -489,6 +522,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             <button
               onClick={() => setViewMode("TABLE")}
               title="Table View"
+              aria-label="Show faculty as a table"
+              aria-pressed={viewMode === "TABLE"}
               className={`p-1 rounded-md transition-all ${
                 viewMode === "TABLE"
                   ? "bg-white dark:bg-slate-900 text-blue-600 shadow-2xs font-bold"
@@ -509,7 +544,43 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       </div>
 
       {/* 3. PRESENTATION LAYER (GRID CARDS OR MATRIX TABLE) */}
-      {viewMode === "GRID" ? (
+      {loadError && (
+        <div role="alert" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm dark:border-red-900 dark:bg-red-950/40">
+          <div>
+            <p className="font-bold text-red-800 dark:text-red-300">Faculty roster unavailable</p>
+            <p className="mt-0.5 text-xs text-red-700 dark:text-red-400">{loadError}</p>
+          </div>
+          {onRetryLoad && (
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="shrink-0 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-800 dark:bg-slate-900 dark:text-red-300 dark:hover:bg-red-950"
+            >
+              Retry loading
+            </button>
+          )}
+        </div>
+      )}
+
+      {loading ? (
+        <div aria-label="Loading faculty roster" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 8 }, (_, index) => (
+            <div key={index} className="h-44 animate-pulse rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-800/70" />
+          ))}
+        </div>
+      ) : !loadError && filteredFaculty.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center dark:border-slate-700 dark:bg-slate-900">
+          <Users className="mx-auto h-8 w-8 text-slate-400" />
+          <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+            {facultyList.length === 0 ? "No faculty records available" : "No instructors match these filters"}
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {facultyList.length === 0
+              ? "Add the first instructor or retry after the master-data service is available."
+              : "Clear the search or choose a different workload filter."}
+          </p>
+        </div>
+      ) : !loadError && viewMode === "GRID" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedFaculty.map((fac) => {
             const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
@@ -526,11 +597,19 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             return (
               <div
                 key={fac.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Open schedule dossier for ${fac.name}`}
                 onClick={() => {
-                  const globalIdx = filteredFaculty.findIndex(f => f.id === fac.id);
-                  setSelectedFacultyIndex(globalIdx !== -1 ? globalIdx : 0);
+                  setSelectedFacultyId(fac.id);
                 }}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/60 dark:hover:border-blue-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between"
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedFacultyId(fac.id);
+                  }
+                }}
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/60 dark:hover:border-blue-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
                 <div>
                   <div className="flex justify-between items-start mb-2">
@@ -549,6 +628,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                         handleOpenEditModal(fac);
                       }}
                       title="Quick Edit Profile"
+                      aria-label={`Edit ${fac.name}`}
                       className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-all cursor-pointer"
                     >
                       <Edit className="w-3 h-3" />
@@ -615,7 +695,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             );
           })}
         </div>
-      ) : (
+      ) : !loadError ? (
         <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -639,11 +719,18 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   return (
                     <tr
                       key={fac.id}
+                      tabIndex={0}
+                      aria-label={`Open schedule dossier for ${fac.name}`}
                       onClick={() => {
-                        const globalIdx = filteredFaculty.findIndex(f => f.id === fac.id);
-                        setSelectedFacultyIndex(globalIdx !== -1 ? globalIdx : 0);
+                        setSelectedFacultyId(fac.id);
                       }}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedFacultyId(fac.id);
+                        }
+                      }}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                     >
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
                         <div className="w-7 h-7 rounded-lg bg-blue-600 text-white font-black text-[10px] flex items-center justify-center">
@@ -675,6 +762,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                             handleOpenEditModal(fac);
                           }}
                           className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-500 dark:text-slate-400 hover:text-blue-600"
+                          aria-label={`Edit ${fac.name}`}
                         >
                           <Edit className="w-4 h-4" />
                         </button>
@@ -686,10 +774,10 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             </table>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Pagination Controller (Eliminates long scrolling and adds side-by-side Next navigation) */}
-      {totalPages > 1 && (
+      {!loading && !loadError && totalPages > 1 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-medium">
           <span className="text-slate-500 dark:text-slate-400">
             Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredFaculty.length)}</strong> of <strong>{filteredFaculty.length}</strong> active faculty members
@@ -748,7 +836,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         selectedFaculty={selectedFaculty}
         selectedFacultyIndex={selectedFacultyIndex}
         filteredFacultyLength={filteredFaculty.length}
-        onClose={() => setSelectedFacultyIndex(null)}
+        onClose={() => setSelectedFacultyId(null)}
         onPrevFaculty={handlePrevFaculty}
         onNextFaculty={handleNextFaculty}
         onOpenEditModal={handleOpenEditModal}
@@ -762,6 +850,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         onPrintSchedule={handlePrintSchedule}
         copiedToast={copiedToast}
         activeVersionLabel={activeVersionLabel}
+        scheduleError={scheduleError}
+        onRetrySchedule={() => setScheduleRequestNonce((value) => value + 1)}
       />
 
 
@@ -774,7 +864,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         setFormData={setFormData}
         onSave={handleSaveForm}
         onDelete={editingFaculty && onDeleteFaculty ? handleDeleteCurrentFaculty : undefined}
-        popularSubjects={popularSubjects}
+        isSaving={isSaving}
+        isDeleting={isDeleting}
+        mutationError={mutationError}
       />
 
     </div>

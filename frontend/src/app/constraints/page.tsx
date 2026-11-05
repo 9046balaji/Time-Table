@@ -567,38 +567,40 @@ export default function ConstraintsManagementPage() {
             </span>
           </div>
 
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            Rules &amp; Constraints Engine
-          </h1>
-        </div>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+              Rules &amp; Constraints Engine
+            </h1>
 
-        {/* Action Buttons */}
-        <div className="flex items-center justify-end gap-2 flex-wrap border-t border-slate-100 pt-2 dark:border-slate-800">
-          <button
-            onClick={handleExportJson}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-            title="Download full rules configuration as JSON"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Export JSON</span>
-          </button>
+            {/* Action Buttons */}
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <button
+                onClick={handleExportJson}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                title="Download full rules configuration as JSON"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-500" />
+                <span>Export JSON</span>
+              </button>
 
-          <button
-            onClick={() => setResetConfirmOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-            title="Reset all 64 rules to factory baseline"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
-            <span>Reset Baseline</span>
-          </button>
+              <button
+                onClick={() => setResetConfirmOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                title="Reset all 64 rules to factory baseline"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
+                <span>Reset Baseline</span>
+              </button>
 
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Custom Rule</span>
-          </button>
+              <button
+                onClick={() => setShowAddModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Custom Rule</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -51,8 +51,12 @@ async def async_db_session(async_test_engine) -> AsyncGenerator[AsyncSession, No
         yield session
 
 @pytest.fixture(autouse=True)
-def setup_test_db_overrides():
+def setup_test_db_overrides(request):
     """Automatically patch FastAPI database engine and get_db dependency override to use SQLite in-memory."""
+    if request.node.get_closest_marker("no_db"):
+        yield
+        return
+
     import asyncio
     import app.models  # Register all SQLAlchemy models on BaseModel.metadata
     import app.core.database as db_mod

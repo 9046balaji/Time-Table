@@ -24,23 +24,26 @@ export default function AISchedulerPage() {
               15-Agent Consensus Certified
             </span>
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">AI Timetable Generator</h1>
-        </div>
-        <div className="flex items-center justify-end gap-2 flex-wrap border-t border-slate-200 pt-2 dark:border-slate-800">
-          <Link
-            href="/schedule"
-            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold hover:border-blue-400 dark:hover:border-blue-600 transition-colors shadow-sm"
-          >
-            <Calendar className="w-3.5 h-3.5 text-blue-500" />
-            View Timetable Grid
-          </Link>
-          <Link
-            href="/agent"
-            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors shadow-sm"
-          >
-            <Bot className="w-3.5 h-3.5 text-indigo-500" />
-            15-Agent Studio
-          </Link>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">AI Timetable Generator</h1>
+
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <Link
+                href="/schedule"
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold hover:border-blue-400 dark:hover:border-blue-600 transition-colors shadow-sm"
+              >
+                <Calendar className="w-3.5 h-3.5 text-blue-500" />
+                View Timetable Grid
+              </Link>
+              <Link
+                href="/agent"
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors shadow-sm"
+              >
+                <Bot className="w-3.5 h-3.5 text-indigo-500" />
+                15-Agent Studio
+              </Link>
+            </div>
+          </div>
         </div>
       </div>
 

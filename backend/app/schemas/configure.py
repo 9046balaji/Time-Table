@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import List, Dict, Optional, Any
 
 
@@ -30,6 +30,20 @@ class FacultyCreate(BaseModel):
     assigned_sections: Optional[List[str]] = Field(default_factory=list, description="List of section names taught")
     current_weekly_hours: Optional[int] = Field(0, description="Computed weekly workload hours")
 
+    @field_validator("availability")
+    @classmethod
+    def validate_availability(cls, value: Optional[Dict[str, List[int]]]) -> Optional[Dict[str, List[int]]]:
+        if value is None:
+            return value
+        allowed_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
+        invalid_days = set(value) - allowed_days
+        if invalid_days:
+            raise ValueError(f"Unsupported availability days: {', '.join(sorted(invalid_days))}")
+        for day, periods in value.items():
+            if len(periods) != len(set(periods)) or any(period < 1 or period > 8 for period in periods):
+                raise ValueError(f"Availability for {day} must contain unique periods from 1 to 8")
+        return {day: sorted(periods) for day, periods in value.items()}
+
 
 class FacultyUpdate(BaseModel):
     name: Optional[str] = None
@@ -37,15 +51,20 @@ class FacultyUpdate(BaseModel):
     designation: Optional[str] = None
     cadre: Optional[str] = None
     admin_role: Optional[str] = None
-    relief_hours: Optional[int] = None
+    relief_hours: Optional[int] = Field(None, ge=0, le=20)
     phone: Optional[str] = None
     email: Optional[str] = None
-    max_hours_per_week: Optional[int] = None
-    max_daily_classes: Optional[int] = None
+    max_hours_per_week: Optional[int] = Field(None, ge=1, le=30)
+    max_daily_classes: Optional[int] = Field(None, ge=1, le=8)
     is_external: Optional[bool] = None
     availability: Optional[Dict[str, List[int]]] = None
     subjects_taught: Optional[List[str]] = None
     assigned_sections: Optional[List[str]] = None
+
+    @field_validator("availability")
+    @classmethod
+    def validate_availability(cls, value: Optional[Dict[str, List[int]]]) -> Optional[Dict[str, List[int]]]:
+        return FacultyCreate.validate_availability(value)
 
 
 class FacultyResponse(FacultyCreate):

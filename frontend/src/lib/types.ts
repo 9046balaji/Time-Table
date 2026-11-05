@@ -15,6 +15,9 @@ export interface Faculty {
   name: string;
   employee_id?: string;
   designation: string;
+  cadre?: string;
+  admin_role?: string;
+  relief_hours?: number;
   department?: string;
   dept_id?: number;
   phone?: string;
@@ -29,6 +32,32 @@ export interface Faculty {
   subjects_taught?: string[];
   assigned_sections?: string[];
   availability?: Record<string, number[]>;
+  aliases?: string[];
+}
+
+export interface FacultyScheduleEntry {
+  id?: number | string;
+  section?: string;
+  day: string;
+  period: number;
+  subject?: string;
+  subjectCode?: string;
+  subjectName?: string;
+  room?: string;
+  roomCode?: string;
+  faculty?: string[];
+  facultyNames?: string[];
+  facultyName?: string;
+  faculty_ids?: Array<number | string>;
+  entry_type?: string;
+  span_periods?: number;
+  spanPeriods?: number;
+  created_at_ist?: string;
+  timing?: {
+    label: string;
+    time: string;
+    type: string;
+  };
 }
 
 export interface Room {
@@ -255,6 +284,7 @@ export interface TimetableVersionInfo {
   is_current?: boolean;
   is_active?: boolean;
   slots_count?: number;
+  entries_count?: number;
 }
 
 export interface CohortGroupInfo {

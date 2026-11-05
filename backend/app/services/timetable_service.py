@@ -330,7 +330,7 @@ class TimetableService:
                     "faculty_name": target_name or (fac_obj.name if fac_obj else "Faculty Member"),
                     "designation": fac_obj.designation if fac_obj else "Assistant Professor",
                     "max_hours_per_week": max_hours,
-                    "assigned_hours": len(result),
+                    "assigned_hours": sum(max(1, int(e.get("span_periods") or e.get("spanPeriods") or 1)) for e in result),
                     "count": len(result),
                     "entries": result,
                     "slots": result
@@ -430,7 +430,7 @@ class TimetableService:
                         result.append(e)
 
         max_hours = fac_obj.max_hours_per_week if fac_obj else 16
-        assigned_hours = len(result)
+        assigned_hours = sum(max(1, int(e.get("span_periods") or e.get("spanPeriods") or 1)) for e in result)
 
         return {
             "faculty_id": faculty_id,

@@ -21,6 +21,18 @@ import { toast } from '@/hooks/useToast';
 
 type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections';
 
+function getApiErrorMessage(error: unknown, fallback: string): string {
+  if (typeof error !== 'object' || error === null) return fallback;
+  const candidate = error as {
+    message?: unknown;
+    response?: { data?: { detail?: unknown } };
+  };
+  const detail = candidate.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (detail !== undefined) return JSON.stringify(detail);
+  return typeof candidate.message === 'string' ? candidate.message : fallback;
+}
+
 export default function ConfigurePage() {
   const searchParams = useSearchParams();
   const urlTab = searchParams?.get('tab');
@@ -85,21 +97,23 @@ export default function ConfigurePage() {
           const bAct = Boolean(b.is_active);
           if (aAct && !bAct) return -1;
           if (!aAct && bAct) return 1;
-          const aSlots = (a as any).slots_count || (a as any).slots?.length || (a as any).entries_count || 0;
-          const bSlots = (b as any).slots_count || (b as any).slots?.length || (b as any).entries_count || 0;
+          const aSlots = a.slots_count || a.entries_count || 0;
+          const bSlots = b.slots_count || b.entries_count || 0;
           if (bSlots !== aSlots) return bSlots - aSlots;
           return b.id - a.id;
         });
         setVersions(sorted);
-        if (!selectedVersionId) {
+        setSelectedVersionId((currentVersionId) => {
+          if (currentVersionId) return currentVersionId;
           const active = sorted.find((v) => v.is_current) || sorted.find((v) => v.is_active) || sorted[0];
           if (active) {
-            setSelectedVersionId(active.id);
             const label = active.version_label || `Version ${active.id}`;
             const ts = active.created_at_ist || '';
             saveActiveVersion(active.id, 'version_id', label, ts || undefined);
+            return active.id;
           }
-        }
+          return currentVersionId;
+        });
       })
       .catch(() => setVersions([]));
   }, []);
@@ -119,6 +133,7 @@ export default function ConfigurePage() {
   const [subjectList, setSubjectList] = useState<Subject[]>([]);
   const [sectionList, setSectionList] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
+  const [facultyLoadError, setFacultyLoadError] = useState<string | null>(null);
 
 
 
@@ -135,27 +150,28 @@ export default function ConfigurePage() {
   // Fetch master data for the chosen version
   const fetchData = useCallback(async (vId?: number | null) => {
     setLoading(true);
+    setFacultyLoadError(null);
     try {
       const vidParam = vId ?? undefined;
-      const [facRes, roomRes, subRes, secRes] = await Promise.all([
-        timetableApi.getFaculty(vidParam).catch(() => ({ data: [] })),
-        timetableApi.getRooms(vidParam).catch(() => ({ data: [] })),
-        timetableApi.getSubjects().catch(() => ({ data: [] })),
-        timetableApi.getSections(vidParam).catch(() => ({ data: [] })),
+      const [facRes, roomRes, subRes, secRes] = await Promise.allSettled([
+        timetableApi.getFaculty(vidParam),
+        timetableApi.getRooms(vidParam),
+        timetableApi.getSubjects(),
+        timetableApi.getSections(vidParam),
       ]);
 
-      const rawFacs = Array.isArray(facRes.data) ? facRes.data : (facRes.data as any)?.items || [];
-      const rawRooms = Array.isArray(roomRes.data) ? roomRes.data : (roomRes.data as any)?.items || [];
-      const rawSubjs = Array.isArray(subRes.data) ? subRes.data : (subRes.data as any)?.items || [];
-      const rawSecs = Array.isArray(secRes.data) ? secRes.data : (secRes.data as any)?.items || [];
-
-      // No hardcoded fallback data — use only what the DB returns
-      setFacultyList(rawFacs);
-      setRoomList(rawRooms);
-      setSubjectList(rawSubjs);
-      setSectionList(rawSecs);
+      if (facRes.status === 'fulfilled' && Array.isArray(facRes.value.data)) {
+        setFacultyList(facRes.value.data);
+      } else {
+        setFacultyList([]);
+        setFacultyLoadError('Unable to retrieve faculty master data from the backend service.');
+      }
+      setRoomList(roomRes.status === 'fulfilled' && Array.isArray(roomRes.value.data) ? roomRes.value.data : []);
+      setSubjectList(subRes.status === 'fulfilled' && Array.isArray(subRes.value.data) ? subRes.value.data : []);
+      setSectionList(secRes.status === 'fulfilled' && Array.isArray(secRes.value.data) ? secRes.value.data : []);
     } catch (err) {
       console.error(err);
+      setFacultyLoadError('Backend API is offline — no faculty master data is available.');
       showToast('Backend API is offline — no master data available. Please start the backend server.', 'error');
     } finally {
       setLoading(false);
@@ -277,15 +293,18 @@ export default function ConfigurePage() {
             activeVersionId={selectedVersionId ?? undefined}
             activeVersionLabel={activeVersionLabel}
             initialSearch={urlSearch && activeTab === 'faculty' ? decodeURIComponent(urlSearch) : undefined}
+            loading={loading}
+            loadError={facultyLoadError}
+            onRetryLoad={() => void fetchData(selectedVersionId)}
             onAddFaculty={async (newFac) => {
               try {
                 const res = await timetableApi.createFaculty(newFac);
                 const created = res.data || ({ ...newFac, id: Date.now() } as Faculty);
                 setFacultyList((prev) => [...prev, created]);
                 showToast("Faculty profile created successfully!", "success");
-              } catch (e: any) {
-                const msg = e?.response?.data?.detail || e?.message || "Failed to create faculty profile";
-                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, "Failed to create faculty profile");
+                showToast(msg, "error");
                 throw e;
               }
             }}
@@ -295,21 +314,20 @@ export default function ConfigurePage() {
                 const updated = res.data || updatedFac;
                 setFacultyList((prev) => prev.map((f) => (f.id === id ? ({ ...f, ...updated } as Faculty) : f)));
                 showToast("Faculty master profile updated!", "success");
-              } catch (e: any) {
-                const msg = e?.response?.data?.detail || e?.message || "Failed to update faculty profile";
-                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, "Failed to update faculty profile");
+                showToast(msg, "error");
                 throw e;
               }
             }}
             onDeleteFaculty={async (id) => {
-              if (!confirm("Are you sure you want to remove this faculty member from master records?")) return;
               try {
                 await timetableApi.deleteFaculty(id);
                 setFacultyList((prev) => prev.filter((f) => f.id !== id));
                 showToast("Faculty record removed.", "info");
-              } catch (e: any) {
-                const msg = e?.response?.data?.detail || e?.message || "Failed to delete faculty record";
-                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, "Failed to delete faculty record");
+                showToast(msg, "error");
                 throw e;
               }
             }}
@@ -332,9 +350,9 @@ export default function ConfigurePage() {
                 const created = res.data || ({ ...newRoom, id: Date.now() } as Room);
                 setRoomList((prev) => [...prev, created]);
                 showToast("New venue created successfully!", "success");
-              } catch (e: any) {
-                const msg = e?.response?.data?.detail || e?.message || "Failed to create venue";
-                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, "Failed to create venue");
+                showToast(msg, "error");
                 throw e;
               }
             }}
@@ -344,9 +362,9 @@ export default function ConfigurePage() {
                 const updated = res.data || updatedRoom;
                 setRoomList((prev) => prev.map((r) => (r.id === id ? ({ ...r, ...updated } as Room) : r)));
                 showToast("Venue specifications updated!", "success");
-              } catch (e: any) {
-                const msg = e?.response?.data?.detail || e?.message || "Failed to update venue specifications";
-                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, "Failed to update venue specifications");
+                showToast(msg, "error");
                 throw e;
               }
             }}
@@ -356,9 +374,9 @@ export default function ConfigurePage() {
                 await timetableApi.deleteRoom(id);
                 setRoomList((prev) => prev.filter((r) => r.id !== id));
                 showToast("Venue removed.", "info");
-              } catch (e: any) {
-                const msg = e?.response?.data?.detail || e?.message || "Failed to delete venue";
-                showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, "Failed to delete venue");
+                showToast(msg, "error");
                 throw e;
               }
             }}
@@ -380,9 +398,9 @@ export default function ConfigurePage() {
               const created = res.data || ({ ...newSub, id: Date.now() } as Subject);
               setSubjectList((prev) => [...prev, created]);
               showToast("New subject curriculum created successfully!", "success");
-            } catch (e: any) {
-              const msg = e?.response?.data?.detail || e?.message || "Failed to create subject curriculum";
-              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+            } catch (e: unknown) {
+              const msg = getApiErrorMessage(e, "Failed to create subject curriculum");
+              showToast(msg, "error");
               throw e;
             }
           }}
@@ -392,9 +410,9 @@ export default function ConfigurePage() {
               const updated = res.data || updatedSub;
               setSubjectList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updated } as Subject) : s)));
               showToast("Subject curriculum updated!", "success");
-            } catch (e: any) {
-              const msg = e?.response?.data?.detail || e?.message || "Failed to update subject curriculum";
-              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+            } catch (e: unknown) {
+              const msg = getApiErrorMessage(e, "Failed to update subject curriculum");
+              showToast(msg, "error");
               throw e;
             }
           }}
@@ -404,9 +422,9 @@ export default function ConfigurePage() {
               await timetableApi.deleteSubject(id);
               setSubjectList((prev) => prev.filter((s) => s.id !== id));
               showToast("Subject course removed.", "info");
-            } catch (e: any) {
-              const msg = e?.response?.data?.detail || e?.message || "Failed to delete subject curriculum";
-              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+            } catch (e: unknown) {
+              const msg = getApiErrorMessage(e, "Failed to delete subject curriculum");
+              showToast(msg, "error");
               throw e;
             }
           }}
@@ -426,9 +444,9 @@ export default function ConfigurePage() {
               const created = res.data || ({ ...newSec, id: Date.now() } as Section);
               setSectionList((prev) => [...prev, created]);
               showToast("New section cohort registered successfully!", "success");
-            } catch (e: any) {
-              const msg = e?.response?.data?.detail || e?.message || "Failed to register section cohort";
-              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+            } catch (e: unknown) {
+              const msg = getApiErrorMessage(e, "Failed to register section cohort");
+              showToast(msg, "error");
               throw e;
             }
           }}
@@ -438,9 +456,9 @@ export default function ConfigurePage() {
               const updated = res.data || updatedSec;
               setSectionList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updated } as Section) : s)));
               showToast("Section specifications updated!", "success");
-            } catch (e: any) {
-              const msg = e?.response?.data?.detail || e?.message || "Failed to update section specifications";
-              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+            } catch (e: unknown) {
+              const msg = getApiErrorMessage(e, "Failed to update section specifications");
+              showToast(msg, "error");
               throw e;
             }
           }}
@@ -450,9 +468,9 @@ export default function ConfigurePage() {
               await timetableApi.deleteSection(id);
               setSectionList((prev) => prev.filter((s) => s.id !== id));
               showToast("Section cohort removed.", "info");
-            } catch (e: any) {
-              const msg = e?.response?.data?.detail || e?.message || "Failed to delete section cohort";
-              showToast(typeof msg === "string" ? msg : JSON.stringify(msg), "error");
+            } catch (e: unknown) {
+              const msg = getApiErrorMessage(e, "Failed to delete section cohort");
+              showToast(msg, "error");
               throw e;
             }
           }}

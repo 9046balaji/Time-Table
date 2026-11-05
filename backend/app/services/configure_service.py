@@ -4,7 +4,7 @@ import csv
 import logging
 from typing import List, Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text
+from sqlalchemy import select, text, func, or_
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ from app.models.room import Room
 from app.models.subject import Subject
 from app.models.section import Section
 from app.models.timetable import TimetableVersion, TimetableEntry
+from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.schemas.configure import (
     FacultyCreate, FacultyUpdate, FacultyResponse,
     RoomCreate, RoomUpdate, RoomResponse,
@@ -85,7 +86,7 @@ class ConfigureService:
                 try:
                     agg_stmt = text("""
                         SELECT subq.f_id::int AS faculty_id,
-                               COUNT(DISTINCT te.id) AS current_weekly_hours,
+                               SUM(COALESCE(te.span_periods, 1)) AS current_weekly_hours,
                                ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
                                ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
                         FROM (
@@ -148,12 +149,64 @@ class ConfigureService:
         return FacultyResponse.model_validate(created)
 
     async def update_faculty(self, faculty_id: int, payload: FacultyUpdate) -> FacultyResponse:
+        if payload.employee_id:
+            existing = await self.faculty_repo.get_by_employee_id(payload.employee_id)
+            if existing and existing.id != faculty_id:
+                raise ConflictException(f"Faculty with Employee ID '{payload.employee_id}' already exists.")
         updated = await self.faculty_repo.update(faculty_id, payload.model_dump(exclude_unset=True))
         if not updated:
             raise ResourceNotFoundException("Faculty member", faculty_id)
         return FacultyResponse.model_validate(updated)
 
     async def delete_faculty(self, faculty_id: int) -> None:
+        curriculum_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(SectionSubject).where(
+                    or_(
+                        SectionSubject.lecture_faculty_id == faculty_id,
+                        SectionSubject.tutorial_faculty_id == faculty_id,
+                        SectionSubject.lab_lead_faculty_id == faculty_id,
+                    )
+                )
+            )
+        ).scalar() or 0
+        timetable_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(TimetableEntryFaculty).where(
+                    TimetableEntryFaculty.faculty_id == faculty_id
+                )
+            )
+        ).scalar() or 0
+        legacy_faculty_ids = (
+            await self.db.execute(
+                select(TimetableEntry.faculty_ids).where(TimetableEntry.faculty_ids.is_not(None))
+            )
+        ).scalars().all()
+        legacy_timetable_refs = sum(
+            1
+            for faculty_ids in legacy_faculty_ids
+            if isinstance(faculty_ids, list)
+            and any(str(candidate) == str(faculty_id) for candidate in faculty_ids)
+        )
+        lab_co_faculty_ids = (
+            await self.db.execute(
+                select(SectionSubject.lab_co_faculty_ids).where(SectionSubject.lab_co_faculty_ids.is_not(None))
+            )
+        ).scalars().all()
+        lab_co_refs = sum(
+            1
+            for faculty_ids in lab_co_faculty_ids
+            if isinstance(faculty_ids, list)
+            and any(str(candidate) == str(faculty_id) for candidate in faculty_ids)
+        )
+        total_curriculum_refs = curriculum_refs + lab_co_refs
+        total_timetable_refs = timetable_refs + legacy_timetable_refs
+        if total_curriculum_refs or total_timetable_refs:
+            raise ConflictException(
+                "Faculty cannot be deleted while referenced by "
+                f"{total_curriculum_refs} curriculum assignment(s) and "
+                f"{total_timetable_refs} timetable assignment(s). Reassign those records first."
+            )
         deleted = await self.faculty_repo.delete(faculty_id)
         if not deleted:
             raise ResourceNotFoundException("Faculty member", faculty_id)

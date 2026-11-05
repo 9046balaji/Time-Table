@@ -1,0 +1,42 @@
+import pytest
+from pydantic import ValidationError
+
+from app.schemas.configure import FacultyCreate, FacultyUpdate
+
+pytestmark = pytest.mark.no_db
+
+
+def test_faculty_availability_is_sorted_and_validated():
+    faculty = FacultyCreate(
+        name="Dr. Test Faculty",
+        availability={"MON": [8, 1, 4], "SAT": []},
+    )
+
+    assert faculty.availability == {"MON": [1, 4, 8], "SAT": []}
+
+
+@pytest.mark.parametrize(
+    "availability",
+    [
+        {"SUN": [1]},
+        {"MON": [0, 1]},
+        {"MON": [1, 1]},
+        {"TUE": [9]},
+    ],
+)
+def test_faculty_availability_rejects_invalid_days_periods_and_duplicates(availability):
+    with pytest.raises(ValidationError):
+        FacultyCreate(name="Dr. Invalid Availability", availability=availability)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("relief_hours", 21),
+        ("max_hours_per_week", 31),
+        ("max_daily_classes", 9),
+    ],
+)
+def test_faculty_update_enforces_workload_bounds(field, value):
+    with pytest.raises(ValidationError):
+        FacultyUpdate(**{field: value})
