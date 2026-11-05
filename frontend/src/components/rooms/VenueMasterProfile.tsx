@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Search,
   Plus,
@@ -10,9 +10,13 @@ import {
   Users,
   LayoutGrid,
   List,
-  CheckCircle2
+  CheckCircle2,
+  AlertCircle,
+  Building2,
+  Upload,
+  Download
 } from "lucide-react";
-import { Room } from "@/lib/types";
+import { Room, RoomScheduleEntry } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
 import { VenueDetailModal } from "./VenueDetailModal";
 import { VenueEditModal } from "./VenueEditModal";
@@ -22,9 +26,14 @@ interface VenueMasterProfileProps {
   initialSearch?: string;
   activeVersionId?: number | string;
   activeVersionLabel?: string;
-  onAddRoom?: (newRoom: Partial<Room>) => void;
-  onUpdateRoom?: (id: number, updatedRoom: Partial<Room>) => void;
-  onDeleteRoom?: (id: number) => void;
+  loading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
+  onAddRoom?: (newRoom: Partial<Room>) => Promise<void>;
+  onUpdateRoom?: (id: number, updatedRoom: Partial<Room>) => Promise<void>;
+  onDeleteRoom?: (id: number) => Promise<void>;
+  onImportRooms?: (file: File) => Promise<void>;
+  onExportRooms?: () => Promise<void>;
 }
 
 export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
@@ -32,9 +41,14 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   initialSearch = "",
   activeVersionId,
   activeVersionLabel,
+  loading = false,
+  loadError = null,
+  onRetryLoad,
   onAddRoom,
   onUpdateRoom,
-  onDeleteRoom
+  onDeleteRoom,
+  onImportRooms,
+  onExportRooms
 }) => {
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
@@ -49,28 +63,75 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
   // Selected Room for Centered Master Dossier Modal
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
-  const [roomSchedule, setRoomSchedule] = useState<any[]>([]);
+  const [roomSchedule, setRoomSchedule] = useState<RoomScheduleEntry[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleRequestNonce, setScheduleRequestNonce] = useState(0);
 
   // Edit Modal State
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Partial<Room> | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [bulkActionError, setBulkActionError] = useState<string | null>(null);
+  const [bulkActionPending, setBulkActionPending] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImportFile = async (file?: File) => {
+    if (!file || !onImportRooms) return;
+    setBulkActionPending(true);
+    setBulkActionError(null);
+    try {
+      await onImportRooms(file);
+    } catch (error) {
+      setBulkActionError(error instanceof Error ? error.message : "Unable to import venue CSV data.");
+    } finally {
+      setBulkActionPending(false);
+      if (importInputRef.current) importInputRef.current.value = "";
+    }
+  };
+
+  const handleExport = async () => {
+    if (!onExportRooms) return;
+    setBulkActionPending(true);
+    setBulkActionError(null);
+    try {
+      await onExportRooms();
+    } catch (error) {
+      setBulkActionError(error instanceof Error ? error.message : "Unable to export venue utilization.");
+    } finally {
+      setBulkActionPending(false);
+    }
+  };
 
   // Fetch room occupancy schedule whenever selectedRoom or activeVersionId changes
   useEffect(() => {
+    let cancelled = false;
     if (selectedRoom && selectedRoom.code) {
       setLoadingSchedule(true);
+      setScheduleError(null);
       timetableApi.getRoomTimetable(selectedRoom.code, activeVersionId)
         .then((res) => {
-          const items = Array.isArray(res.data) ? res.data : (res.data as any)?.entries || (res.data as any)?.items || [];
+          if (cancelled) return;
+          const payload = res.data as { entries?: RoomScheduleEntry[]; items?: RoomScheduleEntry[] } | RoomScheduleEntry[];
+          const items = Array.isArray(payload) ? payload : payload.entries || payload.items || [];
           setRoomSchedule(items);
         })
-        .catch(() => setRoomSchedule([]))
-        .finally(() => setLoadingSchedule(false));
+        .catch(() => {
+          if (cancelled) return;
+          setRoomSchedule([]);
+          setScheduleError("Unable to load this venue schedule. Availability has not been evaluated.");
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingSchedule(false);
+        });
     } else {
       setRoomSchedule([]);
+      setScheduleError(null);
     }
-  }, [selectedRoom, activeVersionId]);
+    return () => { cancelled = true; };
+  }, [selectedRoom, activeVersionId, scheduleRequestNonce]);
 
   // Filtered & Sorted Rooms
   const filteredRooms = useMemo(() => {
@@ -82,14 +143,15 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           const q = searchQuery.toLowerCase();
           const matchCode = (rm.code || "").toLowerCase().includes(q);
           const matchBlock = (rm.block || "").toLowerCase().includes(q);
-          const matchType = (rm.room_type || (rm as any).type || "").toLowerCase().includes(q);
+          const matchType = (rm.room_type || rm.type || "").toLowerCase().includes(q);
           const matchCap = String(rm.capacity || "").includes(q);
-          const matchFloor = String((rm as any).floor || "").toLowerCase().includes(q);
+          const matchFloor = String(rm.floor || "").toLowerCase().includes(q);
+          const matchAlias = (rm.aliases || []).some((alias) => alias.toLowerCase().includes(q));
           const matchGpu = rm.gpu_capable && 'gpu'.includes(q);
-          if (!matchCode && !matchBlock && !matchType && !matchCap && !matchFloor && !matchGpu) return false;
+          if (!matchCode && !matchBlock && !matchType && !matchCap && !matchFloor && !matchGpu && !matchAlias) return false;
         }
 
-        const normType = (rm.room_type || (rm as any).type || "").toLowerCase();
+        const normType = (rm.room_type || rm.type || "").toLowerCase();
         if (quickFilter === "CLASS") {
           return normType.includes("class") && !rm.gpu_capable;
         }
@@ -97,7 +159,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           return (normType.includes("lab") || normType.includes("computer")) && !rm.gpu_capable && !normType.includes("gpu");
         }
         if (quickFilter === "GPU") {
-          return Boolean(rm.gpu_capable) || (rm.code || "").toUpperCase().includes("AFTF") || normType.includes("gpu");
+          return Boolean(rm.gpu_capable) || normType.includes("gpu");
         }
         if (quickFilter === "SPECIAL") {
           return normType.includes("virtual") || normType.includes("project") || normType.includes("activity") || normType.includes("seminar");
@@ -138,6 +200,10 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
   const totalPages = Math.ceil(filteredRooms.length / itemsPerPage) || 1;
 
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+  }, [totalPages]);
+
   // Navigation inside Modal (Prev / Next Venue)
   const currentModalIndex = useMemo(() => {
     if (!selectedRoom) return -1;
@@ -158,32 +224,49 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
   const handleOpenAddModal = () => {
     setEditingRoom(null);
+    setMutationError(null);
     setShowEditModal(true);
   };
 
   const handleOpenEditModal = (rm: Room) => {
     setEditingRoom(rm);
+    setMutationError(null);
     setShowEditModal(true);
   };
 
-  const handleSaveForm = (payload: Partial<Room>) => {
-    if (editingRoom && editingRoom.id && onUpdateRoom) {
-      onUpdateRoom(editingRoom.id, payload);
-    } else if (onAddRoom) {
-      onAddRoom(payload);
+  const handleSaveForm = async (payload: Partial<Room>) => {
+    setIsSaving(true);
+    setMutationError(null);
+    try {
+      if (editingRoom && editingRoom.id && onUpdateRoom) {
+        await onUpdateRoom(editingRoom.id, payload);
+      } else if (onAddRoom) {
+        await onAddRoom(payload);
+      }
+      setShowEditModal(false);
+      setEditingRoom(null);
+    } catch (error) {
+      setMutationError(error instanceof Error ? error.message : "Unable to save venue specifications.");
+    } finally {
+      setIsSaving(false);
     }
-    setShowEditModal(false);
-    setEditingRoom(null);
   };
 
-  const handleDeleteCurrentVenue = (id: number) => {
-    if (onDeleteRoom) {
-      onDeleteRoom(id);
+  const handleDeleteCurrentVenue = async (id: number) => {
+    if (!onDeleteRoom) return;
+    setIsDeleting(true);
+    setMutationError(null);
+    try {
+      await onDeleteRoom(id);
       setShowEditModal(false);
       setEditingRoom(null);
       if (selectedRoom?.id === id) {
         setSelectedRoom(null);
       }
+    } catch (error) {
+      setMutationError(error instanceof Error ? error.message : "Unable to delete this venue.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -209,6 +292,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
           <button
             onClick={() => { setQuickFilter("ALL"); setCurrentPage(1); }}
+            aria-pressed={quickFilter === "ALL"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "ALL"
                 ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs"
@@ -219,6 +303,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           </button>
           <button
             onClick={() => { setQuickFilter("CLASS"); setCurrentPage(1); }}
+            aria-pressed={quickFilter === "CLASS"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "CLASS"
                 ? "bg-blue-600 text-white shadow-xs"
@@ -229,6 +314,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           </button>
           <button
             onClick={() => { setQuickFilter("LAB"); setCurrentPage(1); }}
+            aria-pressed={quickFilter === "LAB"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "LAB"
                 ? "bg-emerald-600 text-white shadow-xs"
@@ -239,16 +325,18 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           </button>
           <button
             onClick={() => { setQuickFilter("GPU"); setCurrentPage(1); }}
+            aria-pressed={quickFilter === "GPU"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "GPU"
                 ? "bg-amber-600 text-white shadow-xs"
                 : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
             }`}
           >
-            <Cpu className="w-3 h-3 inline mr-1" /> GPU Labs ({roomList.filter((r) => r.gpu_capable || (r.code || "").includes("AFTF") || (r.room_type || "").toLowerCase().includes("gpu")).length})
+            <Cpu className="w-3 h-3 inline mr-1" /> GPU Labs ({roomList.filter((r) => r.gpu_capable || (r.room_type || "").toLowerCase().includes("gpu")).length})
           </button>
           <button
             onClick={() => { setQuickFilter("SPECIAL"); setCurrentPage(1); }}
+            aria-pressed={quickFilter === "SPECIAL"}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
               quickFilter === "SPECIAL"
                 ? "bg-purple-600 text-white shadow-xs"
@@ -261,9 +349,36 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
         {/* Sort + View Toggle & Add Button */}
         <div className="flex items-center gap-2 shrink-0">
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="sr-only"
+            onChange={(event) => void handleImportFile(event.target.files?.[0])}
+          />
+          {onImportRooms && (
+            <button
+              type="button"
+              disabled={bulkActionPending}
+              onClick={() => importInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
+            >
+              <Upload className="h-3.5 w-3.5" /> Import CSV
+            </button>
+          )}
+          {onExportRooms && (
+            <button
+              type="button"
+              disabled={bulkActionPending}
+              onClick={() => void handleExport()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
+            >
+              <Download className="h-3.5 w-3.5" /> Export utilization
+            </button>
+          )}
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
           >
             <option value="CODE_ASC">Sort: Code A–Z</option>
@@ -276,6 +391,8 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             <button
               onClick={() => setViewMode("grid")}
               title="Grid View"
+              aria-label="Show venues as cards"
+              aria-pressed={viewMode === "grid"}
               className={`p-1 rounded-md transition-all ${
                 viewMode === "grid"
                   ? "bg-white dark:bg-slate-900 text-emerald-600 shadow-2xs font-bold"
@@ -287,6 +404,8 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             <button
               onClick={() => setViewMode("table")}
               title="Table View"
+              aria-label="Show venues as a table"
+              aria-pressed={viewMode === "table"}
               className={`p-1 rounded-md transition-all ${
                 viewMode === "table"
                   ? "bg-white dark:bg-slate-900 text-emerald-600 shadow-2xs font-bold"
@@ -306,15 +425,45 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         </div>
       </div>
 
+      {bulkActionError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
+          {bulkActionError}
+        </div>
+      )}
+
+      {loading && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="Loading venues">
+          {Array.from({ length: 8 }, (_, index) => <div key={index} className="h-48 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" />)}
+        </div>
+      )}
+
+      {!loading && loadError && (
+        <div role="alert" className="flex flex-col items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          {onRetryLoad && <button onClick={onRetryLoad} className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white">Retry venue data</button>}
+        </div>
+      )}
+
+      {!loading && !loadError && filteredRooms.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
+          <Building2 className="mx-auto h-8 w-8 text-slate-400" />
+          <h3 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-white">No venues match this view</h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Clear the search or filter, or register a new venue.</p>
+        </div>
+      )}
+
       {/* 3. CONTENT AREA: GRID CARDS OR DATA MATRIX TABLE */}
-      {viewMode === "grid" ? (
+      {!loading && !loadError && filteredRooms.length > 0 && (viewMode === "grid" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedRooms.map((rm) => {
-            const isGpu = rm.gpu_capable || rm.code.includes("AFTF");
-            const cap = rm.capacity || 66;
+            const isGpu = Boolean(rm.gpu_capable);
+            const cap = rm.capacity;
 
             const venueTypeLabel = (() => {
-              const t = (rm.room_type || (rm as any).type || "").toLowerCase();
+              const t = (rm.room_type || rm.type || "").toLowerCase();
               if (t === "gpu_lab" || isGpu) return "GPU Compute Rig";
               if (t === "computer_lab") return "Computer Lab";
               if (t === "virtual_room") return "Virtual Study Venue";
@@ -326,7 +475,15 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             return (
               <div
                 key={rm.id || rm.code}
+                role="button"
+                tabIndex={0}
                 onClick={() => setSelectedRoom(rm)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedRoom(rm);
+                  }
+                }}
                 className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[200px]"
               >
                 <div>
@@ -348,10 +505,10 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                   </div>
 
                   <h3 className="font-extrabold text-slate-900 dark:text-white text-base group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                    {rm.block || "Aryabhatta Bhavan / U-Block"}
+                    {rm.block || "Block not recorded"}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Floor {rm.floor || "6"} • ACSE Core Facility
+                    {rm.floor ? `Floor ${rm.floor}` : "Floor not recorded"} • {rm.is_available === false ? "Unavailable" : "Available"}
                   </p>
 
                   {/* Seat Specs Pill & Live Occupancy Load */}
@@ -422,9 +579,9 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
                 {paginatedRooms.map((rm) => {
-                  const isGpu = rm.gpu_capable || rm.code.includes("AFTF");
+                  const isGpu = Boolean(rm.gpu_capable);
                   const venueTypeLabel = (() => {
-                    const t = (rm.room_type || (rm as any).type || "").toLowerCase();
+                    const t = (rm.room_type || rm.type || "").toLowerCase();
                     if (t === "gpu_lab" || isGpu) return "GPU Compute Cluster";
                     if (t === "computer_lab") return "Computer Lab";
                     if (t === "virtual_room") return "Virtual Study Venue";
@@ -436,7 +593,14 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                   return (
                     <tr
                       key={rm.id || rm.code}
+                      tabIndex={0}
                       onClick={() => setSelectedRoom(rm)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedRoom(rm);
+                        }
+                      }}
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
@@ -450,12 +614,12 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                        {rm.block || "Aryabhatta Bhavan"} (Fl. {rm.floor || "6"})
+                        {rm.block || "Not recorded"} ({rm.floor ? `Fl. ${rm.floor}` : "floor not recorded"})
                       </td>
                       <td className="py-3.5 px-4 font-bold">
                         <div className="flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                          <span>{rm.capacity || 66} seats</span>
+                          <span>{rm.capacity} seats</span>
                         </div>
                       </td>
                       <td className="py-3.5 px-4 font-bold">
@@ -492,7 +656,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                           </button>
                           {onDeleteRoom && (
                             <button
-                              onClick={() => rm.id && onDeleteRoom(rm.id)}
+                              onClick={() => handleOpenEditModal(rm)}
                               className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
                               title="Delete Venue"
                             >
@@ -508,10 +672,10 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             </table>
           </div>
         </div>
-      )}
+      ))}
 
       {/* Pagination Controls */}
-      {totalPages > 1 && (
+      {!loading && !loadError && totalPages > 1 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-medium">
           <span className="text-slate-500 dark:text-slate-400">
             Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredRooms.length)}</strong> of <strong>{filteredRooms.length}</strong> active department venues
@@ -567,6 +731,8 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         activeVersionLabel={activeVersionLabel}
         roomSchedule={roomSchedule}
         loadingSchedule={loadingSchedule}
+        scheduleError={scheduleError}
+        onRetrySchedule={() => setScheduleRequestNonce((nonce) => nonce + 1)}
         currentModalIndex={currentModalIndex}
         totalRooms={filteredRooms.length}
         onPrevRoom={handlePrevModalRoom}
@@ -588,6 +754,9 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         }}
         onSave={handleSaveForm}
         onDelete={handleDeleteCurrentVenue}
+        isSaving={isSaving}
+        isDeleting={isDeleting}
+        mutationError={mutationError}
       />
     </div>
   );

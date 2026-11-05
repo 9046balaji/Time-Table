@@ -25,6 +25,7 @@ class RoomService:
                     "block": r.get("block", "U-Block"),
                     "gpu_capable": r.get("gpu_capable", False),
                     "is_available": True,
+                    "aliases": r.get("aliases", []),
                 }
                 for idx, r in enumerate(rooms)
             ]
@@ -77,6 +78,7 @@ class RoomService:
                             "block": r.block,
                             "gpu_capable": r.gpu_capable,
                             "is_available": r.is_available,
+                            "aliases": r.aliases or [],
                         }
                         for r in db_rooms
                     ]

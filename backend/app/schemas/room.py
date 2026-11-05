@@ -1,16 +1,18 @@
-from pydantic import BaseModel, Field, ConfigDict, model_validator
-from typing import Optional, Union, Any
+from pydantic import BaseModel, Field, ConfigDict, model_validator, field_validator
+from typing import Optional, Union, Any, List
+from app.schemas.configure import ROOM_TYPES
 
 
 class RoomBase(BaseModel):
-    code: str = Field(..., json_schema_extra={"example": "604"})
+    code: str = Field(..., min_length=1, max_length=20, json_schema_extra={"example": "604"})
     room_type: str = Field("classroom", json_schema_extra={"example": "computer_lab"})
     type: Optional[str] = Field(None, json_schema_extra={"example": "computer_lab"})
     capacity: int = Field(60, ge=1, le=500)
     floor: Optional[Union[str, int]] = Field("6", json_schema_extra={"example": "6"})
-    block: str = Field("U-Block", json_schema_extra={"example": "U-Block"})
+    block: str = Field("U-Block", min_length=1, max_length=30, json_schema_extra={"example": "U-Block"})
     gpu_capable: bool = Field(False, json_schema_extra={"example": False})
     is_available: bool = Field(True, json_schema_extra={"example": True})
+    aliases: List[str] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
@@ -29,22 +31,59 @@ class RoomBase(BaseModel):
             setattr(data, "type", getattr(data, "room_type", "classroom"))
         return data
 
+    @field_validator("code")
+    @classmethod
+    def normalize_code(cls, value: str) -> str:
+        return value.strip().upper()
+
+    @field_validator("room_type")
+    @classmethod
+    def validate_room_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in ROOM_TYPES:
+            raise ValueError(f"Unsupported room type '{value}'")
+        return normalized
+
+    @field_validator("aliases")
+    @classmethod
+    def normalize_aliases(cls, value: List[str]) -> List[str]:
+        normalized = [alias.strip().upper() for alias in value if alias and alias.strip()]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Room aliases must be unique")
+        return sorted(set(normalized))
+
 
 class RoomCreate(RoomBase):
     dept_id: Optional[int] = None
 
 
 class RoomUpdate(BaseModel):
-    code: Optional[str] = None
+    code: Optional[str] = Field(None, min_length=1, max_length=20)
     room_type: Optional[str] = None
     type: Optional[str] = None
-    capacity: Optional[int] = None
+    capacity: Optional[int] = Field(None, ge=1, le=500)
     floor: Optional[Union[str, int]] = None
-    block: Optional[str] = None
+    block: Optional[str] = Field(None, min_length=1, max_length=30)
     gpu_capable: Optional[bool] = None
     is_available: Optional[bool] = None
+    aliases: Optional[List[str]] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("code")
+    @classmethod
+    def normalize_code(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip().upper() if value is not None else value
+
+    @field_validator("room_type")
+    @classmethod
+    def validate_room_type(cls, value: Optional[str]) -> Optional[str]:
+        return RoomBase.validate_room_type(value) if value is not None else value
+
+    @field_validator("aliases")
+    @classmethod
+    def normalize_aliases(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        return RoomBase.normalize_aliases(value) if value is not None else value
 
 
 class RoomResponse(RoomBase):

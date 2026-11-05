@@ -134,6 +134,7 @@ export default function ConfigurePage() {
   const [sectionList, setSectionList] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
   const [facultyLoadError, setFacultyLoadError] = useState<string | null>(null);
+  const [roomLoadError, setRoomLoadError] = useState<string | null>(null);
 
 
 
@@ -151,6 +152,7 @@ export default function ConfigurePage() {
   const fetchData = useCallback(async (vId?: number | null) => {
     setLoading(true);
     setFacultyLoadError(null);
+    setRoomLoadError(null);
     try {
       const vidParam = vId ?? undefined;
       const [facRes, roomRes, subRes, secRes] = await Promise.allSettled([
@@ -166,7 +168,12 @@ export default function ConfigurePage() {
         setFacultyList([]);
         setFacultyLoadError('Unable to retrieve faculty master data from the backend service.');
       }
-      setRoomList(roomRes.status === 'fulfilled' && Array.isArray(roomRes.value.data) ? roomRes.value.data : []);
+      if (roomRes.status === 'fulfilled' && Array.isArray(roomRes.value.data)) {
+        setRoomList(roomRes.value.data);
+      } else {
+        setRoomList([]);
+        setRoomLoadError('Unable to retrieve venue and laboratory master data from the backend service.');
+      }
       setSubjectList(subRes.status === 'fulfilled' && Array.isArray(subRes.value.data) ? subRes.value.data : []);
       setSectionList(secRes.status === 'fulfilled' && Array.isArray(secRes.value.data) ? secRes.value.data : []);
     } catch (err) {
@@ -344,6 +351,9 @@ export default function ConfigurePage() {
             activeVersionId={selectedVersionId ?? undefined}
             activeVersionLabel={activeVersionLabel}
             initialSearch={urlSearch && activeTab === 'rooms' ? decodeURIComponent(urlSearch) : undefined}
+            loading={loading}
+            loadError={roomLoadError}
+            onRetryLoad={() => void fetchData(selectedVersionId)}
             onAddRoom={async (newRoom) => {
               try {
                 const res = await timetableApi.createRoom(newRoom);
@@ -353,7 +363,7 @@ export default function ConfigurePage() {
               } catch (e: unknown) {
                 const msg = getApiErrorMessage(e, "Failed to create venue");
                 showToast(msg, "error");
-                throw e;
+                throw new Error(msg);
               }
             }}
             onUpdateRoom={async (id, updatedRoom) => {
@@ -365,11 +375,10 @@ export default function ConfigurePage() {
               } catch (e: unknown) {
                 const msg = getApiErrorMessage(e, "Failed to update venue specifications");
                 showToast(msg, "error");
-                throw e;
+                throw new Error(msg);
               }
             }}
             onDeleteRoom={async (id) => {
-              if (!confirm("Are you sure you want to remove this venue from records?")) return;
               try {
                 await timetableApi.deleteRoom(id);
                 setRoomList((prev) => prev.filter((r) => r.id !== id));
@@ -377,7 +386,40 @@ export default function ConfigurePage() {
               } catch (e: unknown) {
                 const msg = getApiErrorMessage(e, "Failed to delete venue");
                 showToast(msg, "error");
-                throw e;
+                throw new Error(msg);
+              }
+            }}
+            onImportRooms={async (file) => {
+              try {
+                const response = await timetableApi.importCSV('rooms', file);
+                const result = response.data as { imported_count?: number; errors?: string[] };
+                await fetchData(selectedVersionId);
+                const imported = result.imported_count || 0;
+                const rejected = result.errors?.length || 0;
+                showToast(`Imported ${imported} venue record${imported === 1 ? '' : 's'}${rejected ? `; ${rejected} row(s) rejected` : ''}.`, rejected ? 'info' : 'success');
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, 'Failed to import venue CSV');
+                showToast(msg, 'error');
+                throw new Error(msg);
+              }
+            }}
+            onExportRooms={async () => {
+              try {
+                const response = await timetableApi.exportRoomUtilization(selectedVersionId ?? undefined);
+                const blob = response.data instanceof Blob ? response.data : new Blob([response.data]);
+                const url = URL.createObjectURL(blob);
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = `venue-utilization-${selectedVersionId || 'active'}.xlsx`;
+                document.body.appendChild(anchor);
+                anchor.click();
+                anchor.remove();
+                URL.revokeObjectURL(url);
+                showToast('Venue utilization export downloaded.', 'success');
+              } catch (e: unknown) {
+                const msg = getApiErrorMessage(e, 'Failed to export venue utilization');
+                showToast(msg, 'error');
+                throw new Error(msg);
               }
             }}
           />

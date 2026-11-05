@@ -2,6 +2,18 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import List, Dict, Optional, Any
 
 
+ROOM_TYPES = {
+    "classroom",
+    "computer_lab",
+    "gpu_lab",
+    "project_room",
+    "seminar_hall",
+    "activity_room",
+    "virtual_room",
+    "external",
+}
+
+
 class FacultyCreate(BaseModel):
     name: str = Field(..., description="Faculty full name with title")
     employee_id: Optional[str] = Field(None, description="Unique institutional ID")
@@ -77,27 +89,74 @@ class FacultyResponse(FacultyCreate):
 
 
 class RoomCreate(BaseModel):
-    code: str = Field(..., description="Room code e.g. 601, 604, AFTF-12")
+    code: str = Field(..., min_length=1, max_length=20, description="Room code e.g. 601, 604, AFTF-12")
     dept_id: Optional[int] = Field(1, description="Department ID")
-    room_type: str = Field("classroom", description="classroom | computer_lab | gpu_lab | project_room | seminar_hall")
-    capacity: int = Field(60, ge=1, le=200, description="Student seating capacity")
-    floor: Optional[str] = Field("6", description="Floor tag: 6, 5, AFTF, AFF, NB")
-    block: str = Field("U-Block", description="Aryabhatta Bhavan / U-Block | Divisional Bhavan / H-Block | New Block / NB")
+    room_type: str = Field("classroom", description="Canonical venue category")
+    capacity: int = Field(60, ge=1, le=500, description="Student seating capacity")
+    floor: Optional[str] = Field("6", max_length=10, description="Floor tag: 6, 5, AFTF, AFF, NB")
+    block: str = Field("U-Block", min_length=1, max_length=30, description="Canonical campus building or block")
     gpu_capable: bool = Field(False, description="High-GPU compute capable flag")
     is_available: bool = Field(True, description="Maintenance or active availability status")
+    aliases: List[str] = Field(default_factory=list, description="Alternate room codes used by imports and solver matching")
     occupied_slots: Optional[int] = Field(0, description="Occupied slots in current schedule")
+    session_count: Optional[int] = Field(0, description="Number of scheduled session records")
     utilization_pct: Optional[float] = Field(0.0, description="Weekly utilization percentage")
+
+    @field_validator("code")
+    @classmethod
+    def normalize_code(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Room code is required")
+        return normalized
+
+    @field_validator("room_type")
+    @classmethod
+    def validate_room_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in ROOM_TYPES:
+            raise ValueError(f"Unsupported room type '{value}'")
+        return normalized
+
+    @field_validator("aliases")
+    @classmethod
+    def normalize_aliases(cls, value: List[str]) -> List[str]:
+        normalized = [alias.strip().upper() for alias in value if alias and alias.strip()]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Room aliases must be unique")
+        return sorted(set(normalized))
 
 
 
 class RoomUpdate(BaseModel):
-    code: Optional[str] = None
+    code: Optional[str] = Field(None, min_length=1, max_length=20)
     room_type: Optional[str] = None
-    capacity: Optional[int] = None
-    floor: Optional[str] = None
-    block: Optional[str] = None
+    capacity: Optional[int] = Field(None, ge=1, le=500)
+    floor: Optional[str] = Field(None, max_length=10)
+    block: Optional[str] = Field(None, min_length=1, max_length=30)
     gpu_capable: Optional[bool] = None
     is_available: Optional[bool] = None
+    aliases: Optional[List[str]] = None
+
+    @field_validator("code")
+    @classmethod
+    def normalize_code(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Room code is required")
+        return normalized
+
+    @field_validator("room_type")
+    @classmethod
+    def validate_room_type(cls, value: Optional[str]) -> Optional[str]:
+        return RoomCreate.validate_room_type(value) if value is not None else value
+
+    @field_validator("aliases")
+    @classmethod
+    def normalize_aliases(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        return RoomCreate.normalize_aliases(value) if value is not None else value
 
 
 class RoomResponse(RoomCreate):

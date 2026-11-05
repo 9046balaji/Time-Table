@@ -94,7 +94,7 @@ class ToolRegistry:
     @staticmethod
     async def get_rooms(db: AsyncSession) -> List[Dict[str, Any]]:
         """Fetch list of all active campus rooms and capacity attributes."""
-        res = await db.execute(select(Room))
+        res = await db.execute(select(Room).where(Room.is_available.is_(True)))
         rooms = res.scalars().all()
         if not rooms:
             from app.core.seed_cache import get_seed_data
@@ -107,7 +107,9 @@ class ToolRegistry:
                 "capacity": r.capacity,
                 "gpu_capable": r.gpu_capable,
                 "is_available": r.is_available,
-                "building_block": getattr(r, "block", getattr(r, "building_block", "U-Block"))
+                "aliases": r.aliases or [],
+                "floor": r.floor,
+                "building_block": r.block,
             }
             for r in rooms
         ]

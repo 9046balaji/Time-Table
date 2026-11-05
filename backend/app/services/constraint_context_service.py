@@ -79,26 +79,19 @@ class ConstraintContextService:
             room_blocks = {}
             room_floors = {}
 
-            from solver.constraints import ConstraintRules
-
             for r in rooms:
                 code_norm = str(r.code).strip().upper()
                 rtype = str(r.room_type or "").lower()
-                is_gpu = (
-                    getattr(r, "gpu_capable", False)
-                    or "AFTF" in code_norm
-                    or "AFF" in code_norm
-                    or code_norm in {"AFF-09", "AFF09", "AFF-10", "AFF10", "AFTF-7E", "AFTF7E", "AFTF-07E"}
-                )
-                is_practical = ConstraintRules.is_practical_eligible_room(code_norm)
+                is_gpu = bool(getattr(r, "gpu_capable", False) or rtype == "gpu_lab")
+                is_practical = rtype in {"computer_lab", "gpu_lab", "project_room"}
 
                 if is_gpu:
                     gpu_labs.add(code_norm)
                     labs.add(code_norm)
-                elif "lab" in rtype or "practical" in rtype or "project" in rtype or is_practical:
+                elif is_practical:
                     labs.add(code_norm)
 
-                if not ConstraintRules.is_dedicated_lab_only_room(code_norm, rtype):
+                if not is_practical:
                     classrooms.add(code_norm)
 
                 # Track aliases if present
@@ -107,9 +100,9 @@ class ConstraintContextService:
                     if is_gpu:
                         gpu_labs.add(a_norm)
                         labs.add(a_norm)
-                    elif "lab" in rtype or "practical" in rtype or ConstraintRules.is_practical_eligible_room(a_norm):
+                    elif is_practical:
                         labs.add(a_norm)
-                    if not ConstraintRules.is_dedicated_lab_only_room(a_norm, rtype):
+                    if not is_practical:
                         classrooms.add(a_norm)
 
                 # Blocks & Floors
@@ -123,14 +116,20 @@ class ConstraintContextService:
                 elif "Central Library" in blk or "Library" in blk or "Virtual" in blk:
                     b_code = "VIRTUAL"
                 else:
-                    b_code = "NB"
+                    b_code = "UNKNOWN"
 
                 room_blocks[code_norm] = b_code
                 try:
-                    f_int = int(str(r.floor or "6").replace("Floor", "").strip())
+                    f_int = int(str(r.floor).replace("Floor", "").strip())
                 except ValueError:
-                    f_int = 3 if "AFTF" in code_norm else 1
-                room_floors[code_norm] = f_int
+                    f_int = None
+                if f_int is not None:
+                    room_floors[code_norm] = f_int
+                for alias in (r.aliases or []):
+                    a_norm = str(alias).strip().upper()
+                    room_blocks[a_norm] = b_code
+                    if f_int is not None:
+                        room_floors[a_norm] = f_int
 
             cls._classroom_rooms = classrooms
             cls._lab_rooms = labs

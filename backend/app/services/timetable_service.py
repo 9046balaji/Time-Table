@@ -16,6 +16,14 @@ logger = logging.getLogger(__name__)
 
 class TimetableService:
     @staticmethod
+    def count_occupied_periods(entries: List[Dict[str, Any]]) -> int:
+        """Count physical timetable periods represented by session records."""
+        return sum(
+            max(1, int(entry.get("span_periods") or entry.get("spanPeriods") or 1))
+            for entry in entries
+        )
+
+    @staticmethod
     async def _resolve_version_id(db: Optional[AsyncSession], version_id: Any = None) -> Optional[int]:
         """Resolves version parameter (e.g. 77, '77', 'V14', None) to the exact DB primary key ID with entries."""
         if db is None:
@@ -330,7 +338,7 @@ class TimetableService:
                     "faculty_name": target_name or (fac_obj.name if fac_obj else "Faculty Member"),
                     "designation": fac_obj.designation if fac_obj else "Assistant Professor",
                     "max_hours_per_week": max_hours,
-                    "assigned_hours": sum(max(1, int(e.get("span_periods") or e.get("spanPeriods") or 1)) for e in result),
+                    "assigned_hours": TimetableService.count_occupied_periods(result),
                     "count": len(result),
                     "entries": result,
                     "slots": result
@@ -430,7 +438,7 @@ class TimetableService:
                         result.append(e)
 
         max_hours = fac_obj.max_hours_per_week if fac_obj else 16
-        assigned_hours = sum(max(1, int(e.get("span_periods") or e.get("spanPeriods") or 1)) for e in result)
+        assigned_hours = TimetableService.count_occupied_periods(result)
 
         return {
             "faculty_id": faculty_id,
@@ -449,13 +457,23 @@ class TimetableService:
         all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = all_tt.get("entries", [])
         norm_code = room_code.strip().upper()
+        accepted_codes = {norm_code}
+        if db is not None:
+            try:
+                from app.models.room import Room
+                room_result = await db.execute(select(Room).where(func.upper(Room.code) == norm_code))
+                room = room_result.scalar_one_or_none()
+                if room:
+                    accepted_codes.update(str(alias).strip().upper() for alias in (room.aliases or []) if alias)
+            except Exception as ex:
+                logger.warning("Unable to load room aliases for %s: %s", room_code, ex)
 
         def is_room_match(target: str, entry_rm: str) -> bool:
             if not target or not entry_rm:
                 return False
             t = target.strip().upper()
             r = entry_rm.strip().upper()
-            if t == r:
+            if r in accepted_codes or t == r:
                 return True
             clean_t = re.sub(r'[^A-Z0-9]', '', t)
             clean_r = re.sub(r'[^A-Z0-9]', '', r)
@@ -470,11 +488,13 @@ class TimetableService:
             e for e in entries
             if is_room_match(norm_code, str(e.get("room", "") or e.get("roomCode", "")))
         ]
+        occupied_periods = TimetableService.count_occupied_periods(matched)
         return {
             "room_code": room_code,
-            "occupied_slots": len(matched),
+            "occupied_slots": occupied_periods,
+            "session_count": len(matched),
             "total_weekly_slots": 48,
-            "utilization_pct": round((len(matched) / 48.0) * 100, 1),
+            "utilization_pct": round((occupied_periods / 48.0) * 100, 1),
             "entries": matched,
             "slots": matched
         }

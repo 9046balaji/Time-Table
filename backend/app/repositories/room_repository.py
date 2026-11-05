@@ -1,6 +1,6 @@
 from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from app.models.room import Room
 from app.repositories.base_repository import BaseRepository
 
@@ -37,6 +37,6 @@ class RoomRepository(BaseRepository[Room]):
         return list(result.scalars().all())
 
     async def get_by_code(self, code: str) -> Optional[Room]:
-        query = select(Room).where(Room.code == code)
+        query = select(Room).where(func.upper(Room.code) == code.strip().upper())
         result = await self.db.execute(query)
         return result.scalar_one_or_none()

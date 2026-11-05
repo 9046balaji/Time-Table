@@ -70,8 +70,24 @@ export interface Room {
   block?: string;
   gpu_capable?: boolean;
   is_available?: boolean;
+  aliases?: string[];
   occupied_slots?: number;
+  session_count?: number;
   utilization_pct?: number;
+}
+
+export interface RoomScheduleEntry {
+  id?: number | string;
+  day: string;
+  period: number;
+  subject?: string;
+  subjectCode?: string;
+  subject_name?: string;
+  section?: string;
+  faculty?: string[] | string | null;
+  entry_type?: string;
+  span_periods?: number;
+  spanPeriods?: number;
 }
 
 export interface Subject {

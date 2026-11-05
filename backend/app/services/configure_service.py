@@ -24,6 +24,8 @@ from app.models.subject import Subject
 from app.models.section import Section
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
+from app.models.combined_cohort import CombinedCohort
+from app.models.clash_report import ClashReport
 from app.schemas.configure import (
     FacultyCreate, FacultyUpdate, FacultyResponse,
     RoomCreate, RoomUpdate, RoomResponse,
@@ -218,26 +220,40 @@ class ConfigureService:
         self,
         room_type: Optional[str] = None,
         block: Optional[str] = None,
+        floor: Optional[str] = None,
         gpu_capable: Optional[bool] = None,
+        is_available: Optional[bool] = None,
         search: Optional[str] = None,
         version_id: Optional[int] = None
     ) -> List[RoomResponse]:
         total_count = await self.room_repo.count()
         if total_count > 0:
-            items = await self.room_repo.find_by_filters(room_type=room_type, block=block, gpu_capable=gpu_capable, search=search)
+            items = await self.room_repo.find_by_filters(
+                room_type=room_type,
+                block=block,
+                floor=floor,
+                gpu_capable=gpu_capable,
+                is_available=is_available,
+                search=search,
+            )
             target_vid = await self._resolve_version_id(version_id)
-            room_stats: Dict[int, int] = {}
+            room_stats: Dict[int, Dict[str, int]] = {}
             if target_vid:
                 try:
                     stmt = text("""
-                        SELECT room_id, COUNT(id) as occ_count
+                        SELECT room_id,
+                               COUNT(id) AS session_count,
+                               SUM(COALESCE(span_periods, 1)) AS occupied_periods
                         FROM timetable_entries
                         WHERE timetable_version_id = :vid AND room_id IS NOT NULL
                         GROUP BY room_id
                     """)
                     r_res = await self.db.execute(stmt, {"vid": target_vid})
                     for row in r_res:
-                        room_stats[row.room_id] = row.occ_count
+                        room_stats[row.room_id] = {
+                            "session_count": int(row.session_count or 0),
+                            "occupied_periods": int(row.occupied_periods or 0),
+                        }
                 except Exception as ex:
                     logger.warning(f"Error querying room stats for version {target_vid}: {ex}")
 
@@ -245,8 +261,10 @@ class ConfigureService:
             for r in items:
                 r_resp = RoomResponse.model_validate(r)
                 if r.id in room_stats:
-                    occ = room_stats[r.id]
+                    stats = room_stats[r.id]
+                    occ = stats["occupied_periods"]
                     r_resp.occupied_slots = occ
+                    r_resp.session_count = stats["session_count"]
                     r_resp.utilization_pct = round((occ / 48.0) * 100, 1)
                 res_list.append(r_resp)
             return res_list
@@ -260,6 +278,12 @@ class ConfigureService:
             fallback = [r for r in fallback if r.room_type == room_type]
         if block:
             fallback = [r for r in fallback if r.block == block]
+        if floor:
+            fallback = [r for r in fallback if str(r.floor) == str(floor)]
+        if gpu_capable is not None:
+            fallback = [r for r in fallback if r.gpu_capable == gpu_capable]
+        if is_available is not None:
+            fallback = [r for r in fallback if r.is_available == is_available]
         if search:
             fallback = [r for r in fallback if search.lower() in r.code.lower()]
         return fallback
@@ -270,18 +294,57 @@ class ConfigureService:
             raise ConflictException(f"Room code '{payload.code}' already exists.")
 
         created = await self.room_repo.create(payload.model_dump())
+        from app.services.constraint_context_service import ConstraintContextService
+        ConstraintContextService.invalidate_cache()
         return RoomResponse.model_validate(created)
 
     async def update_room(self, room_id: int, payload: RoomUpdate) -> RoomResponse:
+        if payload.code:
+            existing = await self.room_repo.get_by_code(payload.code)
+            if existing and existing.id != room_id:
+                raise ConflictException(f"Room code '{payload.code}' already exists.")
         updated = await self.room_repo.update(room_id, payload.model_dump(exclude_unset=True))
         if not updated:
             raise ResourceNotFoundException("Room venue", room_id)
+        from app.services.constraint_context_service import ConstraintContextService
+        ConstraintContextService.invalidate_cache()
         return RoomResponse.model_validate(updated)
 
     async def delete_room(self, room_id: int) -> None:
+        references = {
+            "timetable assignments": (
+                await self.db.execute(
+                    select(func.count()).select_from(TimetableEntry).where(TimetableEntry.room_id == room_id)
+                )
+            ).scalar() or 0,
+            "section anchors": (
+                await self.db.execute(
+                    select(func.count()).select_from(Section).where(Section.anchor_room_id == room_id)
+                )
+            ).scalar() or 0,
+            "combined cohorts": (
+                await self.db.execute(
+                    select(func.count()).select_from(CombinedCohort).where(CombinedCohort.designated_room_id == room_id)
+                )
+            ).scalar() or 0,
+            "clash reports": (
+                await self.db.execute(
+                    select(func.count()).select_from(ClashReport).where(ClashReport.room_id == room_id)
+                )
+            ).scalar() or 0,
+        }
+        active_references = {label: count for label, count in references.items() if count}
+        if active_references:
+            summary = ", ".join(f"{count} {label}" for label, count in active_references.items())
+            raise ConflictException(
+                f"Venue cannot be deleted while referenced by {summary}. "
+                "Mark it unavailable or reassign those records first."
+            )
         deleted = await self.room_repo.delete(room_id)
         if not deleted:
             raise ResourceNotFoundException("Room venue", room_id)
+        from app.services.constraint_context_service import ConstraintContextService
+        ConstraintContextService.invalidate_cache()
 
     # ---------------------------------------------------------
     # CURRICULUM SUBJECT SERVICES
@@ -517,6 +580,13 @@ class ConfigureService:
         reader = csv.DictReader(io.StringIO(decoded))
         imported_count = 0
         errors = []
+        existing_room_codes: set[str] = set()
+        if entity_type == "rooms":
+            existing_room_codes = {
+                str(code).strip().upper()
+                for code in (await self.db.execute(select(Room.code))).scalars().all()
+                if code
+            }
 
         for row_idx, row in enumerate(reader, start=2):
             try:
@@ -532,15 +602,23 @@ class ConfigureService:
                     self.db.add(fac)
                     imported_count += 1
                 elif entity_type == "rooms":
-                    room = Room(
-                        code=row["code"].strip(),
-                        room_type=row.get("room_type", "classroom").strip(),
+                    aliases_raw = row.get("aliases", "")
+                    aliases = [value.strip() for value in aliases_raw.replace(";", "|").split("|") if value.strip()]
+                    room_payload = RoomCreate(
+                        code=row["code"],
+                        room_type=row.get("room_type", "classroom"),
                         capacity=int(row.get("capacity", 60)),
-                        floor=row.get("floor", "6").strip(),
-                        block=row.get("block", "U-Block").strip(),
-                        gpu_capable=row.get("gpu_capable", "").lower() in ["true", "1", "yes"]
+                        floor=row.get("floor", "6") or None,
+                        block=row.get("block", "U-Block"),
+                        gpu_capable=row.get("gpu_capable", "").lower() in ["true", "1", "yes"],
+                        is_available=row.get("is_available", "true").lower() in ["true", "1", "yes"],
+                        aliases=aliases,
                     )
+                    if room_payload.code in existing_room_codes:
+                        raise ValueError(f"Room code '{room_payload.code}' already exists")
+                    room = Room(**room_payload.model_dump(exclude={"occupied_slots", "session_count", "utilization_pct"}))
                     self.db.add(room)
+                    existing_room_codes.add(room_payload.code)
                     imported_count += 1
                 elif entity_type == "subjects":
                     sub = Subject(
@@ -569,7 +647,15 @@ class ConfigureService:
             except Exception as e:
                 errors.append(f"Row {row_idx}: {str(e)}")
 
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except Exception as ex:
+            await self.db.rollback()
+            errors.append(f"Import transaction failed: {ex}")
+            imported_count = 0
+        if entity_type == "rooms" and imported_count:
+            from app.services.constraint_context_service import ConstraintContextService
+            ConstraintContextService.invalidate_cache()
         return CSVImportResult(
             success=imported_count > 0,
             imported_count=imported_count,

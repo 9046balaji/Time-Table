@@ -98,12 +98,22 @@ async def delete_faculty(
 async def list_rooms(
     room_type: Optional[str] = Query(None, description="Filter by room type"),
     block: Optional[str] = Query(None, description="Filter by building block"),
+    floor: Optional[str] = Query(None, description="Filter by floor tag"),
     gpu_capable: Optional[bool] = Query(None, description="Filter by GPU compute capability"),
+    is_available: Optional[bool] = Query(None, description="Filter by operational availability"),
     search: Optional[str] = Query(None, description="Search by room code"),
     version_id: Optional[int] = Query(None, description="Timetable version ID to aggregate occupancy for"),
     service: ConfigureService = Depends(get_configure_service)
 ):
-    return await service.list_rooms(room_type=room_type, block=block, gpu_capable=gpu_capable, search=search, version_id=version_id)
+    return await service.list_rooms(
+        room_type=room_type,
+        block=block,
+        floor=floor,
+        gpu_capable=gpu_capable,
+        is_available=is_available,
+        search=search,
+        version_id=version_id,
+    )
 
 
 
