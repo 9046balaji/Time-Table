@@ -33,6 +33,12 @@
 
 ## 📌 The Problem in Depth
 
+Master Data implementation and current validation limits are documented in
+[the 2026-11-05 repair status](docs/master_data_fix_status_2026-11-05.md).
+Configuration edits are global master changes; selecting a timetable version
+changes metrics rather than isolating the edited records. Database-backed
+history, stale-edit checks, readiness and dependency review support these edits.
+
 ### Background & Scale of the ACSE Department
 Vignan's Foundation for Science, Technology & Research (VFSTR) operates one of the largest engineering faculties in Andhra Pradesh. The Department of Advanced Computer Science & Engineering (ACSE) comprises:
 * **44 Academic Sections** across 2nd, 3rd, and 4th years, spanning multiple specialized branches: Artificial Intelligence & Machine Learning (`AIML`), Computer Science (`CS`), Data Science (`DS`), Computer Science & Business Systems (`CSBS`), and Internet of Things (`IOT`).

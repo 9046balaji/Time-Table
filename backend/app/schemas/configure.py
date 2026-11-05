@@ -1,4 +1,5 @@
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+from datetime import datetime
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 from typing import List, Dict, Optional, Any
 
 
@@ -73,6 +74,15 @@ class FacultyUpdate(BaseModel):
     subjects_taught: Optional[List[str]] = None
     assigned_sections: Optional[List[str]] = None
 
+    @model_validator(mode="after")
+    def protect_required_values(self):
+        required = {"name", "designation", "relief_hours", "max_hours_per_week", "max_daily_classes", "is_external"}
+        for key in self.model_fields_set & required:
+            value = getattr(self, key)
+            if value is None or isinstance(value, str) and not value.strip():
+                raise ValueError(f"{key} cannot be null or blank")
+        return self
+
     @field_validator("availability")
     @classmethod
     def validate_availability(cls, value: Optional[Dict[str, List[int]]]) -> Optional[Dict[str, List[int]]]:
@@ -138,6 +148,15 @@ class RoomUpdate(BaseModel):
     is_available: Optional[bool] = None
     aliases: Optional[List[str]] = None
 
+    @model_validator(mode="after")
+    def protect_required_values(self):
+        required = {"code", "room_type", "capacity", "block", "gpu_capable", "is_available"}
+        for key in self.model_fields_set & required:
+            value = getattr(self, key)
+            if value is None or isinstance(value, str) and not value.strip():
+                raise ValueError(f"{key} cannot be null or blank")
+        return self
+
     @field_validator("code")
     @classmethod
     def normalize_code(cls, value: Optional[str]) -> Optional[str]:
@@ -161,13 +180,14 @@ class RoomUpdate(BaseModel):
 
 class RoomResponse(RoomCreate):
     id: int
+    updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class SubjectCreate(BaseModel):
-    code: str = Field(..., description="Course code e.g. DS, AI(P), SFCDS")
-    full_name: str = Field(..., description="Complete subject title")
+    code: str = Field(..., min_length=1, max_length=100, description="Course code e.g. DS, AI(P), SFCDS")
+    full_name: str = Field(..., min_length=1, description="Complete subject title")
     dept_id: Optional[int] = Field(1, description="Department ID")
     lecture_hours: int = Field(3, ge=0, le=25, description="Lecture hours per week (L)")
     tutorial_hours: int = Field(0, ge=0, le=10, description="Tutorial hours per week (T)")
@@ -175,23 +195,46 @@ class SubjectCreate(BaseModel):
     is_lab: bool = Field(False, description="Requires practical lab room")
     gpu_required: bool = Field(False, description="Requires High-GPU lab")
     slot_type: str = Field("L", description="L | T | P | LIBRARY | IIC | SL_EL | OE | CRT | IDP | M_H")
-    requires_consecutive: Optional[int] = Field(None, description="2 or 3 period continuous block lock")
+    requires_consecutive: Optional[int] = Field(None, ge=1, le=3, description="Consecutive period demand; 1 for single-period components")
+
+    @field_validator("code", "full_name")
+    @classmethod
+    def validate_nonblank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Value cannot be blank")
+        return value
 
 
 class SubjectUpdate(BaseModel):
-    code: Optional[str] = None
-    full_name: Optional[str] = None
-    lecture_hours: Optional[int] = None
-    tutorial_hours: Optional[int] = None
-    lab_hours: Optional[int] = None
+    code: Optional[str] = Field(None, min_length=1, max_length=100)
+    full_name: Optional[str] = Field(None, min_length=1)
+    lecture_hours: Optional[int] = Field(None, ge=0, le=25)
+    tutorial_hours: Optional[int] = Field(None, ge=0, le=10)
+    lab_hours: Optional[int] = Field(None, ge=0, le=30)
     is_lab: Optional[bool] = None
     gpu_required: Optional[bool] = None
     slot_type: Optional[str] = None
-    requires_consecutive: Optional[int] = None
+    requires_consecutive: Optional[int] = Field(None, ge=1, le=3)
+
+    @field_validator("code", "full_name")
+    @classmethod
+    def normalize_text(cls, value: Optional[str]) -> Optional[str]:
+        return SubjectCreate.validate_nonblank(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_update(self):
+        required = {"code", "full_name", "lecture_hours", "tutorial_hours", "lab_hours", "is_lab", "gpu_required", "slot_type"}
+        for key in self.model_fields_set & required:
+            value = getattr(self, key)
+            if value is None or isinstance(value, str) and not value.strip():
+                raise ValueError(f"{key} cannot be empty")
+        return self
 
 
 class SubjectResponse(SubjectCreate):
     id: int
+    updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -205,21 +248,49 @@ class SectionCreate(BaseModel):
     academic_year_id: int = Field(1, description="Academic year ID")
     is_active: bool = Field(True, description="Active schedule status")
     scheduled_slots: Optional[int] = Field(0, description="Total scheduled slots in active version")
+    anchor_room_id: Optional[int] = Field(None, gt=0)
+    anchor_room_code: Optional[str] = Field(None, max_length=20)
+
+    @field_validator("name", "label")
+    @classmethod
+    def validate_nonblank(cls, value: str) -> str:
+        value = value.strip()
+        if not value or len(value) > 50:
+            raise ValueError("Section name and label must contain 1-50 characters")
+        return value
 
 
 
 class SectionUpdate(BaseModel):
-    branch_id: Optional[int] = None
-    year_level: Optional[int] = None
-    academic_year_id: Optional[int] = None
+    branch_id: Optional[int] = Field(None, gt=0)
+    year_level: Optional[int] = Field(None, ge=1, le=4)
+    academic_year_id: Optional[int] = Field(None, gt=0)
     label: Optional[str] = None
     name: Optional[str] = None
-    strength: Optional[int] = None
+    strength: Optional[int] = Field(None, ge=1, le=120)
     is_active: Optional[bool] = None
+    anchor_room_id: Optional[int] = Field(None, gt=0)
+    anchor_room_code: Optional[str] = Field(None, max_length=20)
+
+    @field_validator("name", "label")
+    @classmethod
+    def normalize_text(cls, value: Optional[str]) -> Optional[str]:
+        return SectionCreate.validate_nonblank(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_update(self):
+        for key in self.model_fields_set:
+            if key in {"anchor_room_id", "anchor_room_code"}:
+                continue
+            value = getattr(self, key)
+            if value is None or isinstance(value, str) and not value.strip():
+                raise ValueError(f"{key} cannot be empty")
+        return self
 
 
 class SectionResponse(SectionCreate):
     id: int
+    updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -231,13 +302,15 @@ class SectionSubjectMapRequest(BaseModel):
     tutorial_faculty_id: Optional[int] = None
     lab_lead_faculty_id: Optional[int] = None
     lab_co_faculty_ids: Optional[List[int]] = Field(default_factory=list)
-    lecture_slots_needed: int = 3
-    tutorial_slots_needed: int = 0
-    lab_slots_needed: int = 0
+    lecture_slots_needed: int = Field(3, ge=0, le=48)
+    tutorial_slots_needed: int = Field(0, ge=0, le=48)
+    lab_slots_needed: int = Field(0, ge=0, le=48)
+    lab_consecutive_override: Optional[int] = Field(default=None, ge=1, le=3)
 
 
 class SectionSubjectMapResponse(BaseModel):
     id: int
+    updated_at: Optional[datetime] = None
     section_id: int
     subject_id: int
     lecture_faculty_id: Optional[int] = None
@@ -247,6 +320,19 @@ class SectionSubjectMapResponse(BaseModel):
     lecture_slots_needed: int
     tutorial_slots_needed: int
     lab_slots_needed: int
+    lab_consecutive_override: Optional[int] = None
+    total_slots: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SectionSubjectCloneRequest(BaseModel):
+    source_section_id: int
+    target_section_id: int
+
+
+class SectionSubjectCloneResponse(BaseModel):
+    copied_assignments: int
     total_slots: int
 
     model_config = ConfigDict(from_attributes=True)
@@ -255,8 +341,19 @@ class SectionSubjectMapResponse(BaseModel):
 class CSVImportResult(BaseModel):
     success: bool
     imported_count: int
+    valid_count: int = 0
+    total_rows: int = 0
     errors: List[str] = Field(default_factory=list)
     message: str
+
+
+class CSVImportPreview(BaseModel):
+    entity_type: str
+    valid_count: int
+    total_rows: int
+    accepted_rows: List[int] = Field(default_factory=list)
+    errors: List[str] = Field(default_factory=list)
+    can_commit: bool
 
 
 class SystemSettingsPayload(BaseModel):

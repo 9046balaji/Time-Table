@@ -82,3 +82,5 @@ benchmarks/
 waha_sessions/
 
 backend/models
+frontend/test-results/
+frontend/playwright-report/

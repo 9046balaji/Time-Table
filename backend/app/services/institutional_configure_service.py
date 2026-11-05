@@ -1,0 +1,458 @@
+"""CRUD and referential-safety rules for institutional master data."""
+
+from typing import Any, Dict, List, Type
+from datetime import time
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import ConflictException, ResourceNotFoundException
+from app.models.academic_year import AcademicYear
+from app.models.branch import Branch
+from app.models.combined_cohort import CombinedCohort
+from app.models.department import Department
+from app.models.faculty import Faculty
+from app.models.institutional_slot_lock import InstitutionalSlotLock
+from app.models.room import Room
+from app.models.section import Section
+from app.models.subject import Subject
+from app.models.section_subject import SectionSubject
+from app.models.time_slot import TimeSlot
+from app.models.timetable import TimetableEntry, TimetableVersion
+from app.services.configure_service import ConfigureService
+from app.schemas.institutional_configure import (
+    AcademicYearCreate,
+    AcademicYearResponse,
+    AcademicYearUpdate,
+    BranchCreate,
+    BranchResponse,
+    BranchUpdate,
+    CombinedCohortCreate,
+    CombinedCohortResponse,
+    CombinedCohortUpdate,
+    DepartmentCreate,
+    DepartmentResponse,
+    DepartmentUpdate,
+    InstitutionalSlotLockCreate,
+    InstitutionalSlotLockResponse,
+    InstitutionalSlotLockUpdate,
+    TimeSlotCreate,
+    TimeSlotResponse,
+    TimeSlotUpdate,
+)
+
+
+class InstitutionalConfigureService:
+    """Persist reference masters without deleting records still used by schedules."""
+
+    HARD_SLOT_LOCK_TYPES = {"MINORS_HONORS", "COUNSELLING", "LIBRARY", "SELF_LEARNING", "SL_EL"}
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def _commit(self, entity_type: str) -> None:
+        try:
+            await self.db.commit()
+        except IntegrityError as error:
+            await self.db.rollback()
+            raise ConflictException("The record conflicts with an existing master-data value or reference.") from error
+        await ConfigureService._invalidate_entity_caches(entity_type)
+
+    async def _list(self, model: Type[Any]) -> List[Any]:
+        result = await self.db.execute(select(model).order_by(model.id.asc()))
+        return list(result.scalars().all())
+
+    async def _get(self, model: Type[Any], row_id: int, label: str) -> Any:
+        row = await self.db.get(model, row_id, with_for_update=True)
+        if row is None:
+            raise ResourceNotFoundException(label, row_id)
+        return row
+
+    async def _delete_if_unreferenced(self, model: Type[Any], row_id: int, label: str, checks: List[tuple]):
+        row = await self._get(model, row_id, label)
+        impacts = []
+        for description, statement in checks:
+            count = (await self.db.execute(statement)).scalar() or 0
+            if count:
+                impacts.append(f"{count} {description}")
+        if impacts:
+            raise ConflictException(f"{label} cannot be deleted while referenced by {', '.join(impacts)}. Deactivate it or reassign those records first.")
+        await self.db.delete(row)
+        await self._commit(label.lower().replace(" ", "_"))
+
+    async def list_departments(self) -> List[DepartmentResponse]:
+        return [DepartmentResponse.model_validate(row) for row in await self._list(Department)]
+
+    async def create_department(self, payload: DepartmentCreate) -> DepartmentResponse:
+        if payload.head_faculty_id is not None and await self.db.get(Faculty, payload.head_faculty_id) is None:
+            raise ResourceNotFoundException("Department head faculty", payload.head_faculty_id)
+        row = Department(**payload.model_dump())
+        self.db.add(row)
+        await self._commit("departments")
+        await self.db.refresh(row)
+        return DepartmentResponse.model_validate(row)
+
+    async def update_department(self, row_id: int, payload: DepartmentUpdate) -> DepartmentResponse:
+        row = await self._get(Department, row_id, "Department")
+        changes = payload.model_dump(exclude_unset=True)
+        if changes.get("head_faculty_id") is not None and await self.db.get(Faculty, changes["head_faculty_id"]) is None:
+            raise ResourceNotFoundException("Department head faculty", changes["head_faculty_id"])
+        for key, value in changes.items():
+            setattr(row, key, value)
+        await self._commit("departments")
+        await self.db.refresh(row)
+        return DepartmentResponse.model_validate(row)
+
+    async def delete_department(self, row_id: int) -> None:
+        await self._delete_if_unreferenced(Department, row_id, "Department", [
+            ("branches", select(func.count()).select_from(Branch).where(Branch.dept_id == row_id)),
+            ("faculty records", select(func.count()).select_from(Faculty).where(Faculty.dept_id == row_id)),
+            ("course records", select(func.count()).select_from(Subject).where(Subject.dept_id == row_id)),
+            ("venue records", select(func.count()).select_from(Room).where(Room.dept_id == row_id)),
+        ])
+
+    async def list_branches(self) -> List[BranchResponse]:
+        return [BranchResponse.model_validate(row) for row in await self._list(Branch)]
+
+    async def create_branch(self, payload: BranchCreate) -> BranchResponse:
+        if await self.db.get(Department, payload.dept_id) is None:
+            raise ResourceNotFoundException("Department", payload.dept_id)
+        duplicate = await self.db.execute(select(Branch.id).where(func.upper(Branch.code) == payload.code.upper()))
+        if duplicate.scalar_one_or_none() is not None:
+            raise ConflictException(f"Branch code '{payload.code}' is already in use.")
+        row = Branch(**payload.model_dump())
+        self.db.add(row)
+        await self._commit("branches")
+        await self.db.refresh(row)
+        return BranchResponse.model_validate(row)
+
+    async def update_branch(self, row_id: int, payload: BranchUpdate) -> BranchResponse:
+        row = await self._get(Branch, row_id, "Branch")
+        changes = payload.model_dump(exclude_unset=True)
+        if changes.get("dept_id") is not None and await self.db.get(Department, changes["dept_id"]) is None:
+            raise ResourceNotFoundException("Department", changes["dept_id"])
+        code = changes.get("code", row.code)
+        duplicate = await self.db.execute(select(Branch.id).where(func.upper(Branch.code) == code.upper(), Branch.id != row_id))
+        if duplicate.scalar_one_or_none() is not None:
+            raise ConflictException(f"Branch code '{code}' is already in use.")
+        for key, value in changes.items():
+            setattr(row, key, value)
+        await self._commit("branches")
+        await self.db.refresh(row)
+        return BranchResponse.model_validate(row)
+
+    async def delete_branch(self, row_id: int) -> None:
+        await self._delete_if_unreferenced(Branch, row_id, "Branch", [
+            ("student sections", select(func.count()).select_from(Section).where(Section.branch_id == row_id)),
+        ])
+
+    async def list_academic_years(self) -> List[AcademicYearResponse]:
+        return [AcademicYearResponse.model_validate(row) for row in await self._list(AcademicYear)]
+
+    async def create_academic_year(self, payload: AcademicYearCreate) -> AcademicYearResponse:
+        await self._ensure_academic_year_unique(payload.year, payload.semester)
+        row = AcademicYear(**payload.model_dump())
+        if row.is_current:
+            await self._clear_current_academic_year()
+        self.db.add(row)
+        await self._commit("academic_years")
+        await self.db.refresh(row)
+        return AcademicYearResponse.model_validate(row)
+
+    async def update_academic_year(self, row_id: int, payload: AcademicYearUpdate) -> AcademicYearResponse:
+        row = await self._get(AcademicYear, row_id, "Academic year")
+        changes = payload.model_dump(exclude_unset=True)
+        await self._ensure_academic_year_unique(changes.get("year", row.year), changes.get("semester", row.semester), except_id=row_id)
+        merged_start = changes.get("start_date", row.start_date)
+        merged_end = changes.get("end_date", row.end_date)
+        if merged_start and merged_end and merged_end < merged_start:
+            raise ConflictException("Academic year end date must be on or after the start date.")
+        if changes.get("is_current") is True:
+            await self._clear_current_academic_year(except_id=row_id)
+        for key, value in changes.items():
+            setattr(row, key, value)
+        await self._commit("academic_years")
+        await self.db.refresh(row)
+        return AcademicYearResponse.model_validate(row)
+
+    async def _ensure_academic_year_unique(self, year: int, semester: int, except_id: int = -1) -> None:
+        result = await self.db.execute(select(AcademicYear.id).where(
+            AcademicYear.year == year,
+            AcademicYear.semester == semester,
+            AcademicYear.id != except_id,
+        ))
+        if result.scalar_one_or_none() is not None:
+            raise ConflictException(f"Academic year {year}, semester {semester} already exists.")
+
+    async def _clear_current_academic_year(self, except_id: int = -1) -> None:
+        result = await self.db.execute(
+            select(AcademicYear).where(AcademicYear.is_current.is_(True), AcademicYear.id != except_id).order_by(AcademicYear.id.asc()).with_for_update()
+        )
+        for row in result.scalars().all():
+            row.is_current = False
+        await self.db.flush()
+
+    async def delete_academic_year(self, row_id: int) -> None:
+        row = await self._get(AcademicYear, row_id, "Academic year")
+        if row.is_current:
+            raise ConflictException("Set another academic year as current before deleting this one.")
+        await self._delete_if_unreferenced(AcademicYear, row_id, "Academic year", [
+            ("student sections", select(func.count()).select_from(Section).where(Section.academic_year_id == row_id)),
+            ("timetable versions", select(func.count()).select_from(TimetableVersion).where(TimetableVersion.academic_year_id == row_id)),
+        ])
+
+    async def list_combined_cohorts(self) -> List[CombinedCohortResponse]:
+        return [CombinedCohortResponse.model_validate(row) for row in await self._list(CombinedCohort)]
+
+    async def _validate_cohort(self, values: Dict[str, Any], row_id: int | None = None) -> Dict[str, Any]:
+        primary = None
+        if values.get("primary_section_id") is not None:
+            primary = await self.db.get(Section, values["primary_section_id"])
+            if primary is None:
+                raise ResourceNotFoundException("Primary section", values["primary_section_id"])
+        else:
+            result = await self.db.execute(select(Section).where(Section.name == values["primary_section_name"]))
+            primary = result.scalar_one_or_none()
+        if primary is not None:
+            values["primary_section_id"] = primary.id
+            values["primary_section_name"] = primary.name
+
+        member_names = [values["primary_section_name"], *values.get("secondary_section_names", [])]
+        if len(member_names) < 2:
+            raise ConflictException("A combined cohort requires a primary section and at least one secondary section.")
+        if len(member_names) != len(set(member_names)):
+            raise ConflictException("A section cannot appear more than once in the same combined cohort.")
+        known_result = await self.db.execute(select(Section.name).where(Section.name.in_(member_names)))
+        known_names = set(known_result.scalars().all())
+        missing = sorted(set(member_names) - known_names)
+        if missing:
+            raise ConflictException(f"Combined cohort references unknown section(s): {', '.join(missing)}.")
+
+        subject = (await self.db.execute(select(Subject).where(func.upper(Subject.code) == values["subject_code"].upper()))).scalar_one_or_none()
+        if subject is None:
+            raise ConflictException(f"Course '{values['subject_code']}' does not exist in the curriculum catalog.")
+        values["subject_code"] = subject.code
+        values["subject_name"] = subject.full_name
+        members = (await self.db.execute(select(Section).where(Section.name.in_(member_names)).order_by(Section.id.asc()).with_for_update())).scalars().all()
+        enrollment = sum(section.strength for section in members)
+        if values["room_capacity_needed"] < enrollment:
+            raise ConflictException(f"Cohort capacity must cover all {enrollment} enrolled students.")
+        if len({section.academic_year_id for section in members}) != 1:
+            raise ConflictException("Combined cohort members must share an academic period.")
+
+        room_id = values.get("designated_room_id")
+        if room_id is None and values.get("designated_room_code"):
+            room = (await self.db.execute(select(Room).where(func.upper(Room.code) == values["designated_room_code"].upper()))).scalar_one_or_none()
+            if room is None:
+                raise ConflictException("The designated venue code does not exist.")
+            room_id = room.id
+            values["designated_room_id"] = room_id
+        if room_id is not None:
+            room = await self.db.get(Room, room_id)
+            if room is None:
+                raise ResourceNotFoundException("Designated room", room_id)
+            if not room.is_available:
+                raise ConflictException(f"Designated room {room.code} is unavailable.")
+            if room.capacity < values["room_capacity_needed"]:
+                raise ConflictException(f"Designated room {room.code} capacity ({room.capacity}) is below the cohort requirement ({values['room_capacity_needed']}).")
+            values["designated_room_code"] = room.code
+
+        if values.get("is_active", True):
+            candidates = await self.db.execute(select(CombinedCohort).where(CombinedCohort.is_active.is_(True)))
+            member_set = set(member_names)
+            for candidate in candidates.scalars().all():
+                if candidate.id == row_id or not candidate.is_active or candidate.subject_code.upper() != values["subject_code"].upper():
+                    continue
+                candidate_members = {candidate.primary_section_name, *(candidate.secondary_section_names or [])}
+                overlap = member_set & candidate_members
+                if overlap:
+                    raise ConflictException(f"Active combined cohort {candidate.code} already groups {', '.join(sorted(overlap))} for {values['subject_code']}.")
+        return values
+
+    async def create_combined_cohort(self, payload: CombinedCohortCreate) -> CombinedCohortResponse:
+        values = await self._validate_cohort(payload.model_dump())
+        row = CombinedCohort(**values)
+        self.db.add(row)
+        await self._commit("combined_cohorts")
+        await self.db.refresh(row)
+        return CombinedCohortResponse.model_validate(row)
+
+    async def update_combined_cohort(self, row_id: int, payload: CombinedCohortUpdate) -> CombinedCohortResponse:
+        row = await self._get(CombinedCohort, row_id, "Combined cohort")
+        values = {key: value for key, value in row.__dict__.items() if not key.startswith("_")}
+        values.update(payload.model_dump(exclude_unset=True))
+        values = await self._validate_cohort(values, row_id=row_id)
+        for key in CombinedCohortCreate.model_fields:
+            setattr(row, key, values[key])
+        await self._commit("combined_cohorts")
+        await self.db.refresh(row)
+        return CombinedCohortResponse.model_validate(row)
+
+    async def delete_combined_cohort(self, row_id: int) -> None:
+        row = await self._get(CombinedCohort, row_id, "Combined cohort")
+        await self.db.delete(row)
+        await self._commit("combined_cohorts")
+
+    async def list_slot_locks(self) -> List[InstitutionalSlotLockResponse]:
+        return [InstitutionalSlotLockResponse.model_validate(row) for row in await self._list(InstitutionalSlotLock)]
+
+    async def create_slot_lock(self, payload: InstitutionalSlotLockCreate) -> InstitutionalSlotLockResponse:
+        values = payload.model_dump()
+        self._validate_slot_lock_policy(values)
+        await self._ensure_unique_slot_lock(values)
+        row = InstitutionalSlotLock(**values)
+        self.db.add(row)
+        await self._commit("institutional_slot_locks")
+        await self.db.refresh(row)
+        return InstitutionalSlotLockResponse.model_validate(row)
+
+    async def update_slot_lock(self, row_id: int, payload: InstitutionalSlotLockUpdate) -> InstitutionalSlotLockResponse:
+        row = await self._get(InstitutionalSlotLock, row_id, "Institutional slot lock")
+        values = {key: getattr(row, key) for key in InstitutionalSlotLockCreate.model_fields}
+        values.update(payload.model_dump(exclude_unset=True))
+        original_type = str(row.lock_type).strip().upper()
+        if original_type in self.HARD_SLOT_LOCK_TYPES and any(values[key] != getattr(row, key) for key in ("lock_type", "day", "period", "target_year_level", "is_active")):
+            raise ConflictException("Protected institutional rule coordinates, scope and active state cannot be changed; only its description is editable.")
+        if original_type in self.HARD_SLOT_LOCK_TYPES and str(values["lock_type"]).strip().upper() != original_type:
+            raise ConflictException(f"The {original_type.replace('_', ' ')} institutional lock cannot be reclassified.")
+        self._validate_slot_lock_policy(values)
+        await self._ensure_unique_slot_lock(values, except_id=row_id)
+        for key, value in values.items():
+            setattr(row, key, value)
+        await self._commit("institutional_slot_locks")
+        await self.db.refresh(row)
+        return InstitutionalSlotLockResponse.model_validate(row)
+
+    @classmethod
+    def _validate_slot_lock_policy(cls, values: Dict[str, Any]) -> None:
+        lock_type = str(values["lock_type"]).strip().upper()
+        day = str(values["day"]).strip().upper()
+        period = values["period"]
+        year = values.get("target_year_level")
+        if lock_type in cls.HARD_SLOT_LOCK_TYPES and not values.get("is_active", True):
+            raise ConflictException(f"The {lock_type.replace('_', ' ')} institutional lock is a protected hard constraint and cannot be deactivated.")
+        if lock_type == "MINORS_HONORS" and (day not in {"WED", "THU"} or period not in {7, 8}):
+            raise ConflictException("Minors/Honors locks are protected to Wednesday and Thursday periods 7-8.")
+        if lock_type == "COUNSELLING" and (day != "WED" or period != 5 or year is not None):
+            raise ConflictException("Student Mentoring & Counselling is a universal Wednesday period 5 lock.")
+        if lock_type == "LIBRARY" and (day != "WED" or period not in {3, 4, 5} or year != 2):
+            raise ConflictException("The second-year Library lock must be Wednesday period 3, 4, or 5.")
+        if lock_type in {"SELF_LEARNING", "SL_EL"} and (year != 4 or not (period in {1, 2} or day == "SAT" and period in {6, 7, 8})):
+            raise ConflictException("Fourth-year Self-Learning / Experiential Learning is protected to periods 1-2 Monday-Saturday and Saturday periods 6-8.")
+
+    async def _ensure_unique_slot_lock(self, values: Dict[str, Any], except_id: int = -1) -> None:
+        statement = select(InstitutionalSlotLock.id).where(
+            InstitutionalSlotLock.lock_type == values["lock_type"],
+            InstitutionalSlotLock.day == values["day"],
+            InstitutionalSlotLock.period == values["period"],
+            InstitutionalSlotLock.target_year_level == values["target_year_level"],
+            InstitutionalSlotLock.id != except_id,
+        )
+        if (await self.db.execute(statement)).scalar_one_or_none() is not None:
+            raise ConflictException("An institutional lock with the same type, day, period, and year scope already exists.")
+
+    async def delete_slot_lock(self, row_id: int) -> None:
+        row = await self._get(InstitutionalSlotLock, row_id, "Institutional slot lock")
+        if str(row.lock_type).strip().upper() in self.HARD_SLOT_LOCK_TYPES:
+            raise ConflictException(f"The {str(row.lock_type).replace('_', ' ')} institutional lock is a protected hard constraint and cannot be deleted.")
+        await self.db.delete(row)
+        await self._commit("institutional_slot_locks")
+
+    async def list_time_slots(self) -> List[TimeSlotResponse]:
+        return [TimeSlotResponse.model_validate(row) for row in await self._list(TimeSlot)]
+
+    async def export_master_data(self) -> Dict[str, List[Dict[str, Any]]]:
+        models = {
+            "departments": Department,
+            "branches": Branch,
+            "academic_years": AcademicYear,
+            "faculty": Faculty,
+            "rooms": Room,
+            "subjects": Subject,
+            "sections": Section,
+            "section_subjects": SectionSubject,
+            "combined_cohorts": CombinedCohort,
+            "institutional_slot_locks": InstitutionalSlotLock,
+            "time_slots": TimeSlot,
+        }
+        export: Dict[str, List[Dict[str, Any]]] = {}
+        for key, model in models.items():
+            result = await self.db.execute(select(model).order_by(model.id.asc()))
+            export[key] = [
+                {column.name: getattr(row, column.name) for column in model.__table__.columns}
+                for row in result.scalars().all()
+            ]
+        return export
+
+    async def _validate_time_slot(self, values: Dict[str, Any], row_id: int | None = None) -> Dict[str, Any]:
+        start = values.get("start_time")
+        end = values.get("end_time")
+        if start is None or end is None or end <= start:
+            raise ConflictException("Time slot end must be later than its start.")
+        period = values.get("period")
+        if period in (None, 0) and (not values.get("is_blocked") or not values.get("slot_label")):
+            raise ConflictException("Break rows (period 0 or no period) require a label and must be marked blocked.")
+        if period not in (None, 0):
+            duplicate = await self.db.execute(select(TimeSlot.id).where(
+                TimeSlot.day == values["day"], TimeSlot.period == period, TimeSlot.id != (row_id or -1)
+            ))
+            if duplicate.scalar_one_or_none() is not None:
+                raise ConflictException(f"A time slot already exists for {values['day']} period {period}.")
+        elif period == 0:
+            duplicate = await self.db.execute(select(TimeSlot.id).where(
+                TimeSlot.day == values["day"], TimeSlot.period == 0, TimeSlot.id != (row_id or -1)
+            ))
+            if duplicate.scalar_one_or_none() is not None:
+                raise ConflictException(f"A blocked interval row already exists for {values['day']}.")
+        else:
+            duplicate_break = await self.db.execute(select(TimeSlot.id).where(
+                TimeSlot.day == values["day"], TimeSlot.period.is_(None),
+                TimeSlot.slot_label == values.get("slot_label"), TimeSlot.id != (row_id or -1)
+            ))
+            if duplicate_break.scalar_one_or_none() is not None:
+                raise ConflictException(f"A {values.get('slot_label') or 'break'} row already exists for {values['day']}.")
+        if period not in (None, 0) and not values.get("is_blocked"):
+            for break_start, break_end in ((time(9, 55), time(10, 10)), (time(12, 40), time(13, 40))):
+                if start < break_end and end > break_start:
+                    raise ConflictException("Teaching periods cannot overlap the institutional tea break or lunch.")
+        neighboring_slots = (await self.db.execute(select(TimeSlot).where(
+            TimeSlot.day == values["day"], TimeSlot.id != (row_id or -1)
+        ))).scalars().all()
+        for neighbor in neighboring_slots:
+            if start < neighbor.end_time and end > neighbor.start_time:
+                raise ConflictException(f"Time interval overlaps {neighbor.slot_label or f'period {neighbor.period}'} on {values['day']}.")
+        return values
+
+    async def create_time_slot(self, payload: TimeSlotCreate) -> TimeSlotResponse:
+        row = TimeSlot(**await self._validate_time_slot(payload.model_dump()))
+        self.db.add(row)
+        await self._commit("time_slots")
+        await self.db.refresh(row)
+        return TimeSlotResponse.model_validate(row)
+
+    async def update_time_slot(self, row_id: int, payload: TimeSlotUpdate) -> TimeSlotResponse:
+        row = await self._get(TimeSlot, row_id, "Time slot")
+        values = {key: getattr(row, key) for key in TimeSlotCreate.model_fields}
+        values.update(payload.model_dump(exclude_unset=True))
+        timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.time_slot_id == row_id))).scalar() or 0
+        schedule_changed = any(values[key] != getattr(row, key) for key in ("day", "period", "start_time", "end_time", "is_blocked"))
+        if timetable_count and schedule_changed:
+            raise ConflictException(f"Time slot is used by {timetable_count} timetable entr{'y' if timetable_count == 1 else 'ies'}; schedule it for a later version before changing its day, time, period, or availability.")
+        values = await self._validate_time_slot(values, row_id=row_id)
+        for key, value in values.items():
+            setattr(row, key, value)
+        await self._commit("time_slots")
+        await self.db.refresh(row)
+        return TimeSlotResponse.model_validate(row)
+
+    async def delete_time_slot(self, row_id: int) -> None:
+        row = await self._get(TimeSlot, row_id, "Time slot")
+        timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.time_slot_id == row_id))).scalar() or 0
+        lock_count = (await self.db.execute(select(func.count()).select_from(InstitutionalSlotLock).where(
+            InstitutionalSlotLock.day == row.day, InstitutionalSlotLock.period == row.period
+        ))).scalar() or 0
+        if timetable_count or lock_count:
+            raise ConflictException(f"Time slot cannot be deleted while referenced by {timetable_count} timetable entries and {lock_count} institutional locks.")
+        await self.db.delete(row)
+        await self._commit("time_slots")

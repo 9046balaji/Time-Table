@@ -1,12 +1,13 @@
 'use client';
 
+import { formatApiError } from '@/lib/api-errors';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   Users, GraduationCap, Building2, BookOpen, Plus, Search, Filter,
   Upload, Download, CheckCircle2, AlertCircle, Edit, Trash2, X, Sparkles,
-  Bot, Shield, Layers, FileSpreadsheet, Check, Info
+  Bot, Shield, Layers, FileSpreadsheet, Check, Info, Clock3
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { getSavedState, saveState, getActiveVersion, saveActiveVersion } from '@/lib/persistence';
@@ -15,22 +16,19 @@ import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile'
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
 import { CurriculumMasterProfile } from '@/components/subjects/CurriculumMasterProfile';
 import { SectionMasterProfile } from '@/components/sections/SectionMasterProfile';
+import { SectionSubjectAssignmentManager } from '@/components/sections/SectionSubjectAssignmentManager';
+import { InstitutionalConfigurationManager } from '@/components/sections/InstitutionalConfigurationManager';
+import { BulkMasterDataTools } from '@/components/sections/BulkMasterDataTools';
+import { MasterDataReadiness } from '@/components/sections/MasterDataReadiness';
+import { confirmDiscardMasterChanges } from '@/hooks/useDirtyForm';
 
 
 import { toast } from '@/hooks/useToast';
 
-type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections';
+type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections' | 'assignments' | 'institution' | 'imports';
 
 function getApiErrorMessage(error: unknown, fallback: string): string {
-  if (typeof error !== 'object' || error === null) return fallback;
-  const candidate = error as {
-    message?: unknown;
-    response?: { data?: { detail?: unknown } };
-  };
-  const detail = candidate.response?.data?.detail;
-  if (typeof detail === 'string') return detail;
-  if (detail !== undefined) return JSON.stringify(detail);
-  return typeof candidate.message === 'string' ? candidate.message : fallback;
+  return formatApiError(error, fallback);
 }
 
 export default function ConfigurePage() {
@@ -38,8 +36,10 @@ export default function ConfigurePage() {
   const urlTab = searchParams?.get('tab');
   const urlSearch = searchParams?.get('search');
   const urlVersionId = searchParams?.get('version_id');
+  const urlSectionId = searchParams?.get('section_id');
 
   const [activeTab, setActiveTabState] = useState<TabType>('faculty');
+  const workspace = activeTab === 'faculty' || activeTab === 'rooms' ? 'people' : activeTab === 'subjects' || activeTab === 'sections' || activeTab === 'assignments' ? 'curriculum' : 'institution';
 
   // Timetable Version State
   const [versions, setVersions] = useState<TimetableVersionInfo[]>([]);
@@ -57,7 +57,8 @@ export default function ConfigurePage() {
     }
   }, [urlVersionId]);
 
-  const setActiveTab = (tab: TabType) => {
+  const setActiveTab = (tab: TabType, afterCommittedSave = false) => {
+    if (!afterCommittedSave && tab !== activeTab && !confirmDiscardMasterChanges()) return;
     setActiveTabState(tab);
     saveState('vfstr_configure_tab', tab, 'tab');
   };
@@ -65,14 +66,14 @@ export default function ConfigurePage() {
   // Restore saved active tab from URL query param or localStorage
   useEffect(() => {
     const saved = getSavedState('vfstr_configure_tab', 'tab', '');
-    if (saved && ['faculty', 'rooms', 'subjects', 'sections'].includes(saved)) {
+    if (saved && ['faculty', 'rooms', 'subjects', 'sections', 'assignments', 'institution', 'imports'].includes(saved)) {
       setActiveTabState(saved as TabType);
     }
   }, []);
 
   // Sync active tab with URL query param if present
   useEffect(() => {
-    if (urlTab && ['faculty', 'rooms', 'subjects', 'sections'].includes(urlTab)) {
+    if (urlTab && ['faculty', 'rooms', 'subjects', 'sections', 'assignments', 'institution', 'imports'].includes(urlTab)) {
       setActiveTabState(urlTab as TabType);
       saveState('vfstr_configure_tab', urlTab, 'tab');
     }
@@ -132,9 +133,12 @@ export default function ConfigurePage() {
   const [roomList, setRoomList] = useState<Room[]>([]);
   const [subjectList, setSubjectList] = useState<Subject[]>([]);
   const [sectionList, setSectionList] = useState<Section[]>([]);
+  const [assignmentFocusSectionId, setAssignmentFocusSectionId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [facultyLoadError, setFacultyLoadError] = useState<string | null>(null);
   const [roomLoadError, setRoomLoadError] = useState<string | null>(null);
+  const [subjectLoadError, setSubjectLoadError] = useState<string | null>(null);
+  const [sectionLoadError, setSectionLoadError] = useState<string | null>(null);
 
 
 
@@ -153,13 +157,15 @@ export default function ConfigurePage() {
     setLoading(true);
     setFacultyLoadError(null);
     setRoomLoadError(null);
+    setSubjectLoadError(null);
+    setSectionLoadError(null);
     try {
       const vidParam = vId ?? undefined;
       const [facRes, roomRes, subRes, secRes] = await Promise.allSettled([
         timetableApi.getFaculty(vidParam),
         timetableApi.getRooms(vidParam),
         timetableApi.getSubjects(),
-        timetableApi.getSections(vidParam),
+        timetableApi.getConfiguredSections(vidParam),
       ]);
 
       if (facRes.status === 'fulfilled' && Array.isArray(facRes.value.data)) {
@@ -174,11 +180,28 @@ export default function ConfigurePage() {
         setRoomList([]);
         setRoomLoadError('Unable to retrieve venue and laboratory master data from the backend service.');
       }
-      setSubjectList(subRes.status === 'fulfilled' && Array.isArray(subRes.value.data) ? subRes.value.data : []);
-      setSectionList(secRes.status === 'fulfilled' && Array.isArray(secRes.value.data) ? secRes.value.data : []);
+      if (subRes.status === 'fulfilled' && Array.isArray(subRes.value.data)) {
+        setSubjectList(subRes.value.data);
+      } else {
+        setSubjectList([]);
+        setSubjectLoadError('Unable to retrieve curriculum courses from the backend service.');
+      }
+      if (secRes.status === 'fulfilled' && Array.isArray(secRes.value.data)) {
+        setSectionList(secRes.value.data);
+      } else {
+        setSectionList([]);
+        setSectionLoadError('Unable to retrieve student sections from the backend service.');
+      }
     } catch (err) {
       console.error(err);
       setFacultyLoadError('Backend API is offline — no faculty master data is available.');
+      setRoomLoadError('Backend API is offline — no venue master data is available.');
+      setSubjectLoadError('Backend API is offline — no curriculum course data is available.');
+      setSectionLoadError('Backend API is offline — no section data is available.');
+      setFacultyList([]);
+      setRoomList([]);
+      setSubjectList([]);
+      setSectionList([]);
       showToast('Backend API is offline — no master data available. Please start the backend server.', 'error');
     } finally {
       setLoading(false);
@@ -212,7 +235,7 @@ export default function ConfigurePage() {
           <div className="flex items-center gap-2.5 flex-wrap">
             {/* Timetable Version Switcher */}
             {versions.length > 0 && (
-              <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div className="flex min-w-0 max-w-full items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Version:
                 </span>
@@ -225,9 +248,10 @@ export default function ConfigurePage() {
                     const label = v?.version_label || `Version ${newId}`;
                     const ts = v?.created_at_ist || '';
                     saveActiveVersion(newId, 'version_id', label, ts || undefined);
-                    showToast(`Loaded master allocations for ${label}`);
+                    showToast(`Metrics now use ${label}. Master records remain shared across versions.`);
                   }}
-                  className="bg-transparent text-xs font-black text-blue-600 dark:text-blue-400 focus:outline-none cursor-pointer pr-1"
+                  aria-label="Timetable metrics version"
+                  className="min-w-0 max-w-full bg-transparent text-xs font-semibold text-blue-600 dark:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer pr-1"
                 >
                   {versions.map((v) => {
                     const isActive = Boolean(v.is_current || v.is_active);
@@ -252,8 +276,11 @@ export default function ConfigurePage() {
           </div>
         </div>
 
-        {/* Integrated Entity Switcher Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+        <nav aria-label="Master data workspaces" className="flex flex-wrap gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+          {([{ id: 'people', label: 'People & Places', tab: 'faculty' }, { id: 'curriculum', label: 'Curriculum & Cohorts', tab: 'subjects' }, { id: 'institution', label: 'Institution & Tools', tab: 'institution' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={workspace === item.id} onClick={() => setActiveTab(item.tab)} className={`min-h-11 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${workspace === item.id ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}>{item.label}</button>)}
+        </nav>
+        <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2 lg:grid-cols-3">
+          {workspace === 'people' && <>
           <TabButton
             title="Faculty Instructors"
             count={facultyList.length}
@@ -270,6 +297,8 @@ export default function ConfigurePage() {
             active={activeTab === 'rooms'}
             onClick={() => setActiveTab('rooms')}
           />
+          </>}
+          {workspace === 'curriculum' && <>
           <TabButton
             title="Curriculum Courses"
             count={subjectList.length}
@@ -286,11 +315,37 @@ export default function ConfigurePage() {
             active={activeTab === 'sections'}
             onClick={() => setActiveTab('sections')}
           />
+          <TabButton
+            title="Curriculum Assignments"
+            subtitle="Course demand &amp; faculty links"
+            icon={<Layers className="w-4 h-4 text-cyan-700 dark:text-cyan-300" />}
+            active={activeTab === 'assignments'}
+            onClick={() => setActiveTab('assignments')}
+          />
+          </>}
+          {workspace === 'institution' && <>
+          <TabButton
+            title="Institution &amp; Time"
+            subtitle="Branches, cohorts &amp; calendar"
+            icon={<Clock3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
+            active={activeTab === 'institution'}
+            onClick={() => setActiveTab('institution')}
+          />
+          <TabButton
+            title="Import &amp; Export"
+            subtitle="CSV preview &amp; JSON export"
+            icon={<FileSpreadsheet className="w-4 h-4 text-teal-700 dark:text-teal-300" />}
+            active={activeTab === 'imports'}
+            onClick={() => setActiveTab('imports')}
+          />
+          </>}
         </div>
       </div>
 
 
       {/* TAB 1: COMPREHENSIVE FACULTY MASTER PROFILER HUB */}
+      <MasterDataReadiness />
+      <p className="text-sm text-slate-600 dark:text-slate-300">Master records are shared across timetable versions. The version selector changes workload and schedule metrics; edits are global. Review a record&apos;s change impact before modifying published data.</p>
       {activeTab === 'faculty' && (
         <div className="space-y-6">
           <FacultyMasterProfile
@@ -299,14 +354,17 @@ export default function ConfigurePage() {
             sectionList={sectionList}
             activeVersionId={selectedVersionId ?? undefined}
             activeVersionLabel={activeVersionLabel}
-            initialSearch={urlSearch && activeTab === 'faculty' ? decodeURIComponent(urlSearch) : undefined}
+            initialSearch={urlSearch && activeTab === 'faculty' ? urlSearch : undefined}
             loading={loading}
             loadError={facultyLoadError}
             onRetryLoad={() => void fetchData(selectedVersionId)}
             onAddFaculty={async (newFac) => {
               try {
                 const res = await timetableApi.createFaculty(newFac);
-                const created = res.data || ({ ...newFac, id: Date.now() } as Faculty);
+                const created = res.data;
+                if (!created || !Number.isInteger(created.id)) {
+                  throw new Error('The server did not return the saved faculty record. Reload the faculty list before continuing.');
+                }
                 setFacultyList((prev) => [...prev, created]);
                 showToast("Faculty profile created successfully!", "success");
               } catch (e: unknown) {
@@ -317,8 +375,9 @@ export default function ConfigurePage() {
             }}
             onUpdateFaculty={async (id, updatedFac) => {
               try {
-                const res = await timetableApi.updateFaculty(id, updatedFac);
-                const updated = res.data || updatedFac;
+                const res = await timetableApi.updateFaculty(id, { ...updatedFac, expected_updated_at: facultyList.find((item) => item.id === id)?.updated_at });
+                const updated = res.data;
+                if (!updated || updated.id !== id) throw new Error('The server did not return the saved faculty record. Reload the faculty list before continuing.');
                 setFacultyList((prev) => prev.map((f) => (f.id === id ? ({ ...f, ...updated } as Faculty) : f)));
                 showToast("Faculty master profile updated!", "success");
               } catch (e: unknown) {
@@ -350,14 +409,15 @@ export default function ConfigurePage() {
             roomList={roomList}
             activeVersionId={selectedVersionId ?? undefined}
             activeVersionLabel={activeVersionLabel}
-            initialSearch={urlSearch && activeTab === 'rooms' ? decodeURIComponent(urlSearch) : undefined}
+            initialSearch={urlSearch && activeTab === 'rooms' ? urlSearch : undefined}
             loading={loading}
             loadError={roomLoadError}
             onRetryLoad={() => void fetchData(selectedVersionId)}
             onAddRoom={async (newRoom) => {
               try {
                 const res = await timetableApi.createRoom(newRoom);
-                const created = res.data || ({ ...newRoom, id: Date.now() } as Room);
+                const created = res.data;
+                if (!created || !Number.isInteger(created.id)) throw new Error('The server did not return the saved venue record. Reload the venue list before continuing.');
                 setRoomList((prev) => [...prev, created]);
                 showToast("New venue created successfully!", "success");
               } catch (e: unknown) {
@@ -368,8 +428,9 @@ export default function ConfigurePage() {
             }}
             onUpdateRoom={async (id, updatedRoom) => {
               try {
-                const res = await timetableApi.updateRoom(id, updatedRoom);
-                const updated = res.data || updatedRoom;
+                const res = await timetableApi.updateRoom(id, { ...updatedRoom, expected_updated_at: roomList.find((item) => item.id === id)?.updated_at });
+                const updated = res.data;
+                if (!updated || updated.id !== id) throw new Error('The server did not return the saved venue record. Reload the venue list before continuing.');
                 setRoomList((prev) => prev.map((r) => (r.id === id ? ({ ...r, ...updated } as Room) : r)));
                 showToast("Venue specifications updated!", "success");
               } catch (e: unknown) {
@@ -386,20 +447,6 @@ export default function ConfigurePage() {
               } catch (e: unknown) {
                 const msg = getApiErrorMessage(e, "Failed to delete venue");
                 showToast(msg, "error");
-                throw new Error(msg);
-              }
-            }}
-            onImportRooms={async (file) => {
-              try {
-                const response = await timetableApi.importCSV('rooms', file);
-                const result = response.data as { imported_count?: number; errors?: string[] };
-                await fetchData(selectedVersionId);
-                const imported = result.imported_count || 0;
-                const rejected = result.errors?.length || 0;
-                showToast(`Imported ${imported} venue record${imported === 1 ? '' : 's'}${rejected ? `; ${rejected} row(s) rejected` : ''}.`, rejected ? 'info' : 'success');
-              } catch (e: unknown) {
-                const msg = getApiErrorMessage(e, 'Failed to import venue CSV');
-                showToast(msg, 'error');
                 throw new Error(msg);
               }
             }}
@@ -429,15 +476,22 @@ export default function ConfigurePage() {
 
       {/* TAB 3: COMPREHENSIVE CURRICULUM MASTER PROFILER HUB */}
       {activeTab === 'subjects' && (
-        <CurriculumMasterProfile
+        loading ? (
+          <MasterDataLoadState message="Loading curriculum courses…" />
+        ) : subjectLoadError ? (
+          <MasterDataLoadState error={subjectLoadError} onRetry={() => void fetchData(selectedVersionId)} />
+        ) : <CurriculumMasterProfile
           subjectList={subjectList}
           activeVersionId={selectedVersionId ?? undefined}
           activeVersionLabel={activeVersionLabel}
-          initialSearch={urlSearch && activeTab === 'subjects' ? decodeURIComponent(urlSearch) : undefined}
+          initialSearch={urlSearch && activeTab === 'subjects' ? urlSearch : undefined}
           onAddSubject={async (newSub) => {
             try {
               const res = await timetableApi.createSubject(newSub);
-              const created = res.data || ({ ...newSub, id: Date.now() } as Subject);
+              const created = res.data;
+              if (!created || !Number.isInteger(created.id)) {
+                throw new Error('The server did not return the saved course record. Reload the course list before continuing.');
+              }
               setSubjectList((prev) => [...prev, created]);
               showToast("New subject curriculum created successfully!", "success");
             } catch (e: unknown) {
@@ -448,8 +502,9 @@ export default function ConfigurePage() {
           }}
           onUpdateSubject={async (id, updatedSub) => {
             try {
-              const res = await timetableApi.updateSubject(id, updatedSub);
-              const updated = res.data || updatedSub;
+              const res = await timetableApi.updateSubject(id, { ...updatedSub, expected_updated_at: subjectList.find((item) => item.id === id)?.updated_at });
+              const updated = res.data;
+              if (!updated || updated.id !== id) throw new Error('The server did not return the saved course record. Reload the course list before continuing.');
               setSubjectList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updated } as Subject) : s)));
               showToast("Subject curriculum updated!", "success");
             } catch (e: unknown) {
@@ -459,7 +514,6 @@ export default function ConfigurePage() {
             }
           }}
           onDeleteSubject={async (id) => {
-            if (!confirm("Are you sure you want to remove this subject from curriculum?")) return;
             try {
               await timetableApi.deleteSubject(id);
               setSubjectList((prev) => prev.filter((s) => s.id !== id));
@@ -475,17 +529,26 @@ export default function ConfigurePage() {
 
       {/* TAB 4: STUDENT SECTIONS COHORT MANAGER */}
       {activeTab === 'sections' && (
-        <SectionMasterProfile
+        loading ? (
+          <MasterDataLoadState message="Loading student sections…" />
+        ) : sectionLoadError ? (
+          <MasterDataLoadState error={sectionLoadError} onRetry={() => void fetchData(selectedVersionId)} />
+        ) : <SectionMasterProfile
           sectionList={sectionList}
           activeVersionId={selectedVersionId ?? undefined}
           activeVersionLabel={activeVersionLabel}
-          initialSearch={urlSearch && activeTab === 'sections' ? decodeURIComponent(urlSearch) : undefined}
+          initialSearch={urlSearch && activeTab === 'sections' ? urlSearch : undefined}
           onAddSection={async (newSec) => {
             try {
               const res = await timetableApi.createSection(newSec);
-              const created = res.data || ({ ...newSec, id: Date.now() } as Section);
+              const created = res.data;
+              if (!created || !Number.isInteger(created.id)) {
+                throw new Error('The server did not return the saved section record. Reload the section list before continuing.');
+              }
               setSectionList((prev) => [...prev, created]);
-              showToast("New section cohort registered successfully!", "success");
+              setAssignmentFocusSectionId(created.id);
+              setActiveTab('assignments', true);
+              showToast("Section created. Continue by copying a matching curriculum template or adding courses.", "success");
             } catch (e: unknown) {
               const msg = getApiErrorMessage(e, "Failed to register section cohort");
               showToast(msg, "error");
@@ -494,8 +557,9 @@ export default function ConfigurePage() {
           }}
           onUpdateSection={async (id, updatedSec) => {
             try {
-              const res = await timetableApi.updateSection(id, updatedSec);
-              const updated = res.data || updatedSec;
+              const res = await timetableApi.updateSection(id, { ...updatedSec, expected_updated_at: sectionList.find((item) => item.id === id)?.updated_at });
+              const updated = res.data;
+              if (!updated || updated.id !== id) throw new Error('The server did not return the saved section record. Reload the section list before continuing.');
               setSectionList((prev) => prev.map((s) => (s.id === id ? ({ ...s, ...updated } as Section) : s)));
               showToast("Section specifications updated!", "success");
             } catch (e: unknown) {
@@ -505,7 +569,6 @@ export default function ConfigurePage() {
             }
           }}
           onDeleteSection={async (id) => {
-            if (!confirm("Are you sure you want to remove this section cohort?")) return;
             try {
               await timetableApi.deleteSection(id);
               setSectionList((prev) => prev.filter((s) => s.id !== id));
@@ -519,6 +582,70 @@ export default function ConfigurePage() {
         />
       )}
 
+      {activeTab === 'assignments' && (
+        loading ? (
+          <MasterDataLoadState message="Loading sections, courses, and faculty for curriculum assignments…" />
+        ) : sectionLoadError || subjectLoadError || facultyLoadError ? (
+          <MasterDataLoadState
+            error={sectionLoadError || subjectLoadError || facultyLoadError || 'Unable to load assignment reference data.'}
+            onRetry={() => void fetchData(selectedVersionId)}
+          />
+        ) : (
+          <SectionSubjectAssignmentManager
+            sectionList={sectionList}
+            facultyList={facultyList}
+            subjectList={subjectList}
+            initialSectionId={urlSectionId && Number.isInteger(Number(urlSectionId)) ? Number(urlSectionId) : assignmentFocusSectionId}
+          />
+        )
+      )}
+
+      {activeTab === 'institution' && (
+        loading ? (
+          <MasterDataLoadState message="Loading reference entities…" />
+        ) : facultyLoadError || roomLoadError || sectionLoadError ? (
+          <MasterDataLoadState error={facultyLoadError || roomLoadError || sectionLoadError || 'Unable to load institutional reference data.'} onRetry={() => void fetchData(selectedVersionId)} />
+        ) : (
+          <InstitutionalConfigurationManager
+            subjectList={subjectList}
+            facultyList={facultyList}
+            roomList={roomList}
+            sectionList={sectionList}
+          />
+        )
+      )}
+
+      {activeTab === 'imports' && <BulkMasterDataTools />}
+
+    </div>
+  );
+}
+
+function MasterDataLoadState({
+  message,
+  error,
+  onRetry,
+}: {
+  message?: string;
+  error?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <div
+      role={error ? 'alert' : 'status'}
+      aria-live="polite"
+      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 text-sm text-slate-700 dark:text-slate-200"
+    >
+      <p>{error || message}</p>
+      {error && onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 px-3 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          Retry loading
+        </button>
+      )}
     </div>
   );
 }
@@ -532,7 +659,7 @@ function TabButton({
   onClick,
 }: {
   title: string;
-  count: number;
+  count?: number;
   subtitle: string;
   icon: React.ReactNode;
   active: boolean;
@@ -540,7 +667,9 @@ function TabButton({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={`group px-3 py-2 rounded-xl border text-left transition-all duration-200 cursor-pointer flex items-center gap-2.5 relative overflow-hidden ${
         active
           ? 'bg-blue-50/70 dark:bg-blue-950/60 border-blue-500/80 dark:border-blue-500 shadow-xs ring-1 ring-blue-500/30'
@@ -557,11 +686,11 @@ function TabButton({
           <h3 className={`font-bold text-xs truncate ${active ? 'text-blue-950 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'}`}>
             {title}
           </h3>
-          <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full font-bold shrink-0 ${
+          {count !== undefined && <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full font-bold shrink-0 ${
             active ? 'bg-blue-200/80 dark:bg-blue-900 text-blue-800 dark:text-blue-200' : 'bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
           }`}>
             {count}
-          </span>
+          </span>}
         </div>
         <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">{subtitle}</p>
       </div>

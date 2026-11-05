@@ -76,14 +76,15 @@ class SeedService:
             res_ss = await db.execute(select(func.count(SectionSubject.id)))
             ss_count = res_ss.scalar() or 0
 
-            res_v7 = await db.execute(select(TimetableVersion).where(TimetableVersion.version_label == "V7"))
-            v7_version = res_v7.scalar_one_or_none()
+            reference_counts = []
+            for model in (Department, Branch, AcademicYear, TimetableVersion):
+                reference_counts.append((await db.execute(select(func.count(model.id)))).scalar() or 0)
 
-            if sec_count >= 40 and fac_count >= 80 and room_count >= 30 and sub_count >= 50 and ss_count >= 200 and v7_version:
-                print(f"[Auto-Seed] Database fully seeded with V7 baseline ({sec_count} sections, {fac_count} faculty, {room_count} rooms, {sub_count} subjects, {ss_count} curricula). Skipping.")
+            if any((sec_count, fac_count, room_count, sub_count, ss_count, *reference_counts)):
+                print("[Auto-Seed] Existing institutional/master data found. Preserving records and timetable history.")
                 return False
 
-            print(f"[Auto-Seed] Incomplete or outdated database detected ({sec_count} sections, {fac_count} faculty, {room_count} rooms, {sub_count} subjects, {ss_count} curricula, V7={bool(v7_version)}). Re-seeding full V7 master dataset...")
+            print("[Auto-Seed] Empty database detected. Initializing the baseline master dataset.")
         
         await db.execute(delete(TimetableEntryFaculty))
         await db.execute(delete(TimetableEntry))
@@ -115,7 +116,7 @@ class SeedService:
             await db.refresh(dept)
 
         # 2. Seed Academic Year
-        ay_stmt = select(AcademicYear).where(AcademicYear.label == "2026-27 Sem I")
+        ay_stmt = select(AcademicYear).where(AcademicYear.year == 2026, AcademicYear.semester == 1)
         res = await db.execute(ay_stmt)
         ay = res.scalar_one_or_none()
         if not ay:

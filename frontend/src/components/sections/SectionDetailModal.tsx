@@ -57,6 +57,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   const [selectedSlotDetails, setSelectedSlotDetails] = useState<any | null>(null);
   const [copiedSchedule, setCopiedSchedule] = useState(false);
 
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedSection), onClose);
   if (!selectedSection) return null;
 
   const handleCopySchedule = () => {
@@ -77,7 +78,6 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
     });
   };
 
-  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose);
 
   return (
     <div 

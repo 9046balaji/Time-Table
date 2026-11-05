@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Date, Boolean
+from sqlalchemy import Column, String, Integer, Date, Boolean, Index
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -9,9 +9,14 @@ class AcademicYear(BaseModel):
     year = Column(Integer, nullable=False)
     semester = Column(Integer, nullable=False)
     label = Column(String(30), nullable=True)  # e.g., "2026-27 Sem I"
-    is_current = Column(Boolean, default=True, nullable=False)
+    is_current = Column(Boolean, default=False, nullable=False)
     start_date = Column(Date, nullable=True)
     end_date = Column(Date, nullable=True)
+
+    __table_args__ = (
+        Index("uq_academic_period", "year", "semester", unique=True),
+        Index("uq_current_academic_period", "is_current", unique=True, postgresql_where=is_current.is_(True), sqlite_where=is_current.is_(True)),
+    )
 
     sections = relationship("Section", back_populates="academic_year")
     timetable_versions = relationship("TimetableVersion", back_populates="academic_year")

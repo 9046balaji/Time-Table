@@ -1,0 +1,531 @@
+from copy import deepcopy
+from datetime import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.core.exceptions import CapacityExceededException, ConflictException
+from app.models.section import Section
+from app.schemas.configure import FacultyUpdate, RoomUpdate, SectionCreate, SectionSubjectCloneRequest, SectionSubjectMapRequest
+from app.services.configure_service import ConfigureService
+from app.services.institutional_configure_service import InstitutionalConfigureService
+from app.api.v1.configure import get_configure_service, router as configure_router
+from main import app
+from app.services.seed_service import SeedService
+from app.schemas.institutional_configure import (
+    DepartmentUpdate, BranchUpdate, AcademicYearUpdate, CombinedCohortUpdate, InstitutionalSlotLockUpdate,
+    CombinedCohortCreate,
+    CombinedCohortResponse,
+    TimeSlotCreate,
+    TimeSlotResponse,
+    TimeSlotUpdate,
+)
+
+pytestmark = pytest.mark.no_db
+
+
+def test_incomplete_legacy_cohort_is_readable_but_not_creatable():
+    from pydantic import ValidationError
+    record = {"id": 1, "code": "LEGACY", "primary_section_name": "II AI-A",
+              "secondary_section_names": [], "subject_code": "AI101"}
+    assert CombinedCohortResponse.model_validate(record).secondary_section_names == []
+    with pytest.raises(ValidationError):
+        CombinedCohortCreate.model_validate(record)
+
+
+@pytest.mark.parametrize("schema,field", [
+    (DepartmentUpdate, "name"), (BranchUpdate, "code"),
+    (AcademicYearUpdate, "year"), (CombinedCohortUpdate, "secondary_section_names"),
+    (InstitutionalSlotLockUpdate, "period"), (TimeSlotUpdate, "start_time"),
+    (FacultyUpdate, "name"), (RoomUpdate, "capacity"),
+])
+def test_institutional_updates_reject_explicit_null_required_values(schema, field):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        schema.model_validate({field: None})
+
+
+class _QueryResult:
+    def __init__(self, scalar_value=0, scalar_one_or_none_value=None, rows=None):
+        self._scalar_value = scalar_value
+        self._scalar_one_or_none_value = scalar_one_or_none_value
+        self._rows = rows or []
+
+    def scalar(self):
+        return self._scalar_value
+
+    def scalar_one_or_none(self):
+        return self._scalar_one_or_none_value
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+def _service_with_db():
+    db = SimpleNamespace(
+        execute=AsyncMock(),
+        get=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
+        refresh=AsyncMock(),
+        add=Mock(),
+        add_all=Mock(),
+    )
+    return ConfigureService(db), db
+
+
+@pytest.mark.asyncio
+async def test_startup_seeding_preserves_partial_user_master_data_and_history():
+    db = SimpleNamespace(execute=AsyncMock(return_value=_QueryResult(scalar_value=1)), commit=AsyncMock())
+    assert await SeedService.auto_seed_if_empty(db) is False
+    db.commit.assert_not_awaited()
+    assert all("DELETE" not in str(call.args[0]).upper() for call in db.execute.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_delete_subject_blocks_referenced_curriculum_course():
+    service, db = _service_with_db()
+    service.subject_repo.get_by_id = AsyncMock(return_value=SimpleNamespace(id=41))
+    db.execute.side_effect = [
+        _QueryResult(scalar_value=2),
+        _QueryResult(scalar_value=3),
+    ]
+    service.subject_repo.delete = AsyncMock()
+
+    with pytest.raises(ConflictException, match="2 section curriculum assignment"):
+        await service.delete_subject(41)
+
+    service.subject_repo.delete.assert_not_awaited()
+    assert db.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_delete_section_blocks_timetable_and_curriculum_cascades():
+    service, db = _service_with_db()
+    service.section_repo.get_by_id = AsyncMock(
+        return_value=SimpleNamespace(name="II AIML-A")
+    )
+    db.execute.side_effect = [
+        _QueryResult(scalar_value=8),
+        _QueryResult(scalar_value=40),
+        _QueryResult(scalar_value=0),
+        _QueryResult(rows=[]),
+    ]
+    service.section_repo.delete = AsyncMock()
+
+    with pytest.raises(ConflictException, match="8 curriculum assignment"):
+        await service.delete_section(7)
+
+    service.section_repo.delete.assert_not_awaited()
+    assert db.execute.await_count == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_create_section_respects_explicit_branch_and_year():
+    service, _ = _service_with_db()
+    service.db.get.return_value = SimpleNamespace(id=1)
+    service.db.execute.return_value = _QueryResult(scalar_one_or_none_value=None)
+    service.section_repo.get_by_name = AsyncMock(return_value=None)
+    created = Section(
+        id=9,
+        name="III DS-B",
+        label="B",
+        branch_id=2,
+        year_level=4,
+        academic_year_id=1,
+        strength=60,
+        is_active=True,
+    )
+    service.section_repo.create = AsyncMock(return_value=created)
+    service._invalidate_entity_caches = AsyncMock()
+
+    payload = SectionCreate(
+        name="III DS-B",
+        label="B",
+        branch_id=2,
+        year_level=4,
+        academic_year_id=1,
+        strength=60,
+    )
+    await service.create_section(payload)
+
+    submitted = service.section_repo.create.await_args.args[0]
+    assert submitted["branch_id"] == 2
+    assert submitted["year_level"] == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_failed_settings_write_does_not_update_process_cache(monkeypatch):
+    initial_cache = deepcopy(ConfigureService._SETTINGS_CACHE)
+    monkeypatch.setattr(ConfigureService, "_SETTINGS_CACHE", deepcopy(initial_cache))
+    service, db = _service_with_db()
+    db.execute.return_value = _QueryResult()
+    db.commit.side_effect = RuntimeError("commit failed")
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await service.save_system_settings({"academic_policies": {"max_asst_prof_hours": 19}})
+
+    assert ConfigureService._SETTINGS_CACHE == initial_cache
+    db.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_settings_read_errors_are_not_returned_as_successful_defaults():
+    service, db = _service_with_db()
+    db.execute.side_effect = RuntimeError("database unavailable")
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await service.get_system_settings()
+
+    db.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_assignment_demand_uses_year_specific_section_capacity():
+    service, db = _service_with_db()
+    service.section_repo.get_by_id = AsyncMock(return_value=SimpleNamespace(year_level=2))
+    db.get.return_value = SimpleNamespace(id=21)
+    db.execute.return_value = _QueryResult(rows=[SimpleNamespace(
+        lecture_slots_needed=30,
+        tutorial_slots_needed=3,
+        lab_slots_needed=2,
+    )])
+    service._invalidate_entity_caches = AsyncMock()
+    payload = SectionSubjectMapRequest(
+        section_id=7,
+        subject_id=21,
+        lecture_slots_needed=2,
+        tutorial_slots_needed=0,
+        lab_slots_needed=0,
+    )
+
+    with pytest.raises(CapacityExceededException, match="2nd-year section limit of 36"):
+        await service.batch_assign_section_subject(payload)
+
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_assignment_listing_returns_database_empty_state_without_seed_rows():
+    service, db = _service_with_db()
+    db.execute.side_effect = [_QueryResult(scalar_value=0)]
+
+    assignments = await service.list_assignments()
+
+    assert assignments == []
+    assert db.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_master_entity_lists_return_database_empty_state_without_seed_rows():
+    service, _ = _service_with_db()
+    service.faculty_repo.count = AsyncMock(return_value=0)
+    service.room_repo.count = AsyncMock(return_value=0)
+    service.subject_repo.count = AsyncMock(return_value=0)
+    service.section_repo.count = AsyncMock(return_value=0)
+
+    assert await service.list_faculty() == []
+    assert await service.list_rooms() == []
+    assert await service.list_subjects() == []
+    assert await service.list_sections() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_clone_section_curriculum_copies_all_rows_atomically():
+    service, db = _service_with_db()
+    service.section_repo.get_by_id = AsyncMock(side_effect=[
+        SimpleNamespace(id=1, year_level=2),
+        SimpleNamespace(id=2, year_level=2),
+    ])
+    source_row = SimpleNamespace(
+        subject_id=9,
+        lecture_slots_needed=3,
+        tutorial_slots_needed=1,
+        lab_slots_needed=0,
+        lecture_faculty_id=11,
+        tutorial_faculty_id=None,
+        lab_lead_faculty_id=None,
+        lab_co_faculty_ids=[],
+        lab_consecutive_override=None,
+    )
+    db.execute.side_effect = [_QueryResult(rows=[source_row]), _QueryResult(scalar_value=0)]
+    service._invalidate_entity_caches = AsyncMock()
+
+    result = await service.clone_section_subject_assignments(SectionSubjectCloneRequest(
+        source_section_id=1,
+        target_section_id=2,
+    ))
+
+    assert result.copied_assignments == 1
+    assert result.total_slots == 4
+    db.add_all.assert_called_once()
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_delete_section_curriculum_mapping_blocks_historical_timetable_references():
+    assignment = SimpleNamespace(id=12, section_id=7, subject_id=21)
+    db = SimpleNamespace(
+        get=AsyncMock(return_value=assignment),
+        execute=AsyncMock(return_value=_QueryResult(scalar_value=3)),
+        delete=AsyncMock(),
+        commit=AsyncMock(),
+    )
+    service = ConfigureService(db)
+
+    with pytest.raises(ConflictException, match="3 timetable entries"):
+        await service.delete_section_subject_assignment(12)
+
+    db.delete.assert_not_awaited()
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_delete_unreferenced_section_curriculum_mapping_commits_and_invalidates(monkeypatch):
+    assignment = SimpleNamespace(id=12, section_id=7, subject_id=21)
+    db = SimpleNamespace(
+        get=AsyncMock(return_value=assignment),
+        execute=AsyncMock(return_value=_QueryResult(scalar_value=0)),
+        delete=AsyncMock(),
+        commit=AsyncMock(),
+    )
+    service = ConfigureService(db)
+    invalidate = AsyncMock()
+    monkeypatch.setattr(ConfigureService, "_invalidate_entity_caches", invalidate)
+
+    await service.delete_section_subject_assignment(12)
+
+    db.delete.assert_awaited_once_with(assignment)
+    db.commit.assert_awaited_once()
+    assert [call.args[0] for call in invalidate.await_args_list] == ["sections", "subjects"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_assignment_delete_api_uses_the_registered_configuration_route():
+    service = SimpleNamespace(delete_section_subject_assignment=AsyncMock())
+    app.dependency_overrides[get_configure_service] = lambda: service
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.delete("/api/v1/configure/assignments/12")
+
+        assert response.status_code == 204
+        service.delete_section_subject_assignment.assert_awaited_once_with(12)
+    finally:
+        app.dependency_overrides.pop(get_configure_service, None)
+
+
+@pytest.mark.no_db
+def test_configuration_routes_cover_institutional_crud_and_bulk_preview():
+    route_methods = {
+        (route.path, method)
+        for route in configure_router.routes
+        for method in getattr(route, "methods", set())
+    }
+    expected = {
+        ("/departments", "GET"),
+        ("/departments", "POST"),
+        ("/branches", "GET"),
+        ("/branches/{branch_id}", "PUT"),
+        ("/academic-years", "POST"),
+        ("/combined-cohorts/{cohort_id}", "PUT"),
+        ("/slot-locks/{lock_id}", "DELETE"),
+        ("/time-slots", "GET"),
+        ("/assignments", "GET"),
+        ("/assignments", "POST"),
+        ("/assignments/clone", "POST"),
+        ("/assignments/{assignment_id}", "DELETE"),
+        ("/import-csv/preview", "POST"),
+        ("/export-data", "GET"),
+    }
+
+    assert expected.issubset(route_methods)
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_timetable_referenced_slot_cannot_be_moved_to_break_period():
+    service = InstitutionalConfigureService(SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(
+            id=17,
+            day="MON",
+            period=1,
+            slot_label="P1",
+            start_time="08:15",
+            end_time="09:05",
+            is_blocked=False,
+        )),
+        execute=AsyncMock(return_value=_QueryResult(scalar_value=2)),
+    ))
+
+    with pytest.raises(ConflictException, match="used by 2 timetable entries"):
+        await service.update_time_slot(17, TimeSlotUpdate(period=None))
+
+
+@pytest.mark.no_db
+def test_snapshot_period_zero_tea_break_is_a_valid_time_slot_response():
+    slot = TimeSlotResponse.model_validate({
+        "id": 1,
+        "day": "MON",
+        "period": 0,
+        "slot_label": "TEA BREAK",
+        "start_time": time(9, 55),
+        "end_time": time(10, 10),
+        "is_blocked": True,
+    })
+
+    assert slot.period == 0
+    assert slot.is_blocked is True
+
+
+@pytest.mark.no_db
+def test_period_zero_time_slot_must_be_a_labeled_blocked_interval():
+    slot = TimeSlotCreate(
+        day="MON",
+        period=0,
+        slot_label="TEA BREAK",
+        start_time=time(9, 55),
+        end_time=time(10, 10),
+        is_blocked=True,
+    )
+    assert slot.period == 0
+
+    with pytest.raises(ValueError, match="period 0"):
+        TimeSlotCreate(
+            day="MON",
+            period=0,
+            slot_label="TEA BREAK",
+            start_time=time(9, 55),
+            end_time=time(10, 10),
+            is_blocked=False,
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_period_zero_break_rows_are_unique_per_day():
+    service = InstitutionalConfigureService(SimpleNamespace(
+        execute=AsyncMock(return_value=_QueryResult(scalar_one_or_none_value=4)),
+    ))
+
+    with pytest.raises(ConflictException, match="blocked interval row already exists"):
+        await service._validate_time_slot({
+            "day": "MON",
+            "period": 0,
+            "slot_label": "TEA BREAK",
+            "start_time": time(9, 55),
+            "end_time": time(10, 10),
+            "is_blocked": True,
+        })
+
+
+@pytest.mark.no_db
+def test_hard_slot_locks_reject_mutations_outside_institutional_windows():
+    with pytest.raises(ConflictException, match="Wednesday and Thursday periods 7-8"):
+        InstitutionalConfigureService._validate_slot_lock_policy({
+            "lock_type": "MINORS_HONORS",
+            "day": "WED",
+            "period": 6,
+            "target_year_level": 3,
+            "is_active": True,
+        })
+
+    with pytest.raises(ConflictException, match="cannot be deactivated"):
+        InstitutionalConfigureService._validate_slot_lock_policy({
+            "lock_type": "COUNSELLING",
+            "day": "WED",
+            "period": 5,
+            "target_year_level": None,
+            "is_active": False,
+        })
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_hard_slot_lock_cannot_be_deleted():
+    db = SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(lock_type="COUNSELLING")),
+        delete=AsyncMock(),
+    )
+    service = InstitutionalConfigureService(db)
+
+    with pytest.raises(ConflictException, match="cannot be deleted"):
+        await service.delete_slot_lock(5)
+
+    db.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_csv_import_commits_valid_file_as_one_batch():
+    service, db = _service_with_db()
+    db.execute.side_effect = [
+        _QueryResult(rows=[]),
+        _QueryResult(rows=[1]),
+        _QueryResult(rows=[1]),
+        _QueryResult(rows=[1]),
+    ]
+    service._invalidate_entity_caches = AsyncMock()
+
+    result = await service.import_csv_data(
+        "rooms",
+        b"code,room_type,capacity,dept_id\nR101,classroom,60,1\nR102,computer_lab,40,1\n",
+    )
+
+    assert result.success is True
+    assert result.imported_count == 2
+    assert result.total_rows == 2
+    db.add_all.assert_called_once()
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_csv_import_preview_reports_duplicates_and_does_not_partially_commit():
+    service, db = _service_with_db()
+    db.execute.side_effect = [
+        _QueryResult(rows=[]),
+        _QueryResult(rows=[1]),
+        _QueryResult(rows=[1]),
+        _QueryResult(rows=[1]),
+    ]
+
+    preview = await service.preview_csv_data(
+        "rooms",
+        b"code,room_type,capacity,dept_id\nR101,classroom,60,1\nR101,classroom,60,1\n",
+    )
+    db.execute.side_effect = [
+        _QueryResult(rows=[]),
+        _QueryResult(rows=[1]),
+        _QueryResult(rows=[1]),
+        _QueryResult(rows=[1]),
+    ]
+    result = await service.import_csv_data(
+        "rooms",
+        b"code,room_type,capacity,dept_id\nR101,classroom,60,1\nR101,classroom,60,1\n",
+    )
+
+    assert preview.can_commit is False
+    assert preview.valid_count == 1
+    assert preview.total_rows == 2
+    assert any("already exists" in error for error in preview.errors)
+    assert result.success is False
+    assert result.imported_count == 0
+    db.add_all.assert_not_called()
+    db.commit.assert_not_awaited()

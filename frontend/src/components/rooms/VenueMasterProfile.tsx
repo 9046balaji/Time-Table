@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmMasterDeletion } from '@/lib/master-delete-review';
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Search,
@@ -257,6 +258,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
     setIsDeleting(true);
     setMutationError(null);
     try {
+      if (!await confirmMasterDeletion('rooms', id, `venue ${editingRoom?.code || id}`)) return;
       await onDeleteRoom(id);
       setShowEditModal(false);
       setEditingRoom(null);
@@ -289,7 +291,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         </div>
 
         {/* Quick Category Filters */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             onClick={() => { setQuickFilter("ALL"); setCurrentPage(1); }}
             aria-pressed={quickFilter === "ALL"}
@@ -348,7 +350,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         </div>
 
         {/* Sort + View Toggle & Add Button */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <input
             ref={importInputRef}
             type="file"
@@ -450,7 +452,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
       {!loading && !loadError && filteredRooms.length === 0 && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
           <Building2 className="mx-auto h-8 w-8 text-slate-400" />
-          <h3 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-white">No venues match this view</h3>
+          <h3 className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">No venues match this view</h3>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Clear the search or filter, or register a new venue.</p>
         </div>
       )}
@@ -484,17 +486,17 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                     setSelectedRoom(rm);
                   }
                 }}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[200px]"
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md  transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[200px]"
               >
                 <div>
                   {/* Header Tag */}
                   <div className="flex justify-between items-start mb-2">
-                    <span className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
                       ROOM {rm.code}
                     </span>
 
                     {isGpu ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
                         <Cpu className="w-3 h-3 text-amber-600" /> GPU Compute Rig
                       </span>
                     ) : (
@@ -504,7 +506,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                     )}
                   </div>
 
-                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                  <h3 className="font-semibold text-slate-900 dark:text-white text-base group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                     {rm.block || "Block not recorded"}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -520,7 +522,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       </div>
 
                       {rm.occupied_slots !== undefined && (
-                        <div className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                        <div className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-semibold border ${
                           rm.occupied_slots === 0
                             ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
                             : rm.occupied_slots > 48
@@ -566,7 +568,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-[10px] font-bold tracking-wider">
+              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-xs font-bold tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Room Code</th>
                   <th className="py-3.5 px-4">Venue Type</th>
@@ -624,11 +626,11 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       </td>
                       <td className="py-3.5 px-4 font-bold">
                         <div className="flex flex-col gap-0.5">
-                          <span className="text-xs text-slate-900 dark:text-white font-extrabold">
+                          <span className="text-xs text-slate-900 dark:text-white font-semibold">
                             {rm.occupied_slots !== undefined ? `${rm.occupied_slots} / 48 slots` : '—'}
                           </span>
                           {rm.utilization_pct !== undefined && (
-                            <span className={`text-[10px] font-bold ${
+                            <span className={`text-xs font-bold ${
                               rm.occupied_slots && rm.occupied_slots > 48 ? 'text-amber-600' : 'text-slate-500'
                             }`}>
                               {rm.utilization_pct}% utilization
@@ -638,11 +640,11 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         {isGpu ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                             <Cpu className="w-3 h-3 text-amber-600" /> GPU Compute Rig
                           </span>
                         ) : (
-                          <span className="text-slate-500 dark:text-slate-400 text-[11px]">Standard Rig</span>
+                          <span className="text-slate-500 dark:text-slate-400 text-xs">Standard Rig</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">

@@ -39,6 +39,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
   const [modalTab, setModalTab] = useState<"credits" | "solver" | "venues">("credits");
   const [copiedSummary, setCopiedSummary] = useState(false);
 
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedSubject), onClose);
   if (!selectedSubject) return null;
 
   const handleCopySummary = () => {
@@ -50,7 +51,6 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
     setTimeout(() => setCopiedSummary(false), 2000);
   };
 
-  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose);
 
   return (
     <div 

@@ -4,7 +4,23 @@ import {
   Faculty,
   Room,
   Subject,
+  SectionSubjectAssignment,
   SectionSubjectMapRequest,
+  SectionSubjectCloneResult,
+  DepartmentMaster,
+  BranchMaster,
+  AcademicYearMaster,
+  CombinedCohortMaster,
+  InstitutionalSlotLockMaster,
+  ConfiguredTimeSlot,
+  CSVImportPreview,
+  CSVImportResult,
+  MasterImportEntity,
+  MasterHistoryEntry,
+  MasterReadiness,
+  MasterImpact,
+  BulkMasterStateChange,
+  BulkMasterStateResult,
   ValidationReport,
   TimetableGenerationRequest,
   WizardGenerationResponse,
@@ -85,16 +101,22 @@ interface CacheEntry<T> {
 const cacheStore = new Map<string, CacheEntry<unknown>>();
 const pendingRequests = new Map<string, Promise<unknown>>();
 const DEFAULT_TTL_MS = 30000;
+let cacheGeneration = 0;
 
 export function invalidateApiCache(prefix?: string): void {
+  cacheGeneration += 1;
   if (!prefix) {
     cacheStore.clear();
+    pendingRequests.clear();
     return;
   }
   for (const key of cacheStore.keys()) {
     if (key.startsWith(prefix)) {
       cacheStore.delete(key);
     }
+  }
+  for (const key of pendingRequests.keys()) {
+    if (key.startsWith(prefix)) pendingRequests.delete(key);
   }
 }
 
@@ -139,12 +161,16 @@ async function cachedGet<T>(
     return pendingRequests.get(fullUrl) as Promise<{ data: T }>;
   }
 
-  const promise = api.get<T>(fullUrl).then((res) => {
-    cacheStore.set(fullUrl, { data: res.data, timestamp: Date.now() });
-    pendingRequests.delete(fullUrl);
+  const requestGeneration = cacheGeneration;
+  let promise: Promise<{ data: T }>;
+  promise = api.get<T>(fullUrl).then((res) => {
+    if (requestGeneration === cacheGeneration) {
+      cacheStore.set(fullUrl, { data: res.data, timestamp: Date.now() });
+    }
+    if (pendingRequests.get(fullUrl) === promise) pendingRequests.delete(fullUrl);
     return { data: res.data };
   }).catch((err) => {
-    pendingRequests.delete(fullUrl);
+    if (pendingRequests.get(fullUrl) === promise) pendingRequests.delete(fullUrl);
     throw err;
   });
 
@@ -156,6 +182,10 @@ export const timetableApi = {
   getSections: (versionId?: number | string) => {
     const vid = resolveVid(versionId);
     return cachedGet<{ total: number; count: number; items: Section[] }>('/api/v1/sections', vid ? { version_id: vid } : undefined);
+  },
+  getConfiguredSections: (versionId?: number | string) => {
+    const vid = resolveVid(versionId);
+    return cachedGet<Section[]>('/api/v1/configure/sections', vid ? { version_id: vid } : undefined);
   },
   createSection: (data: Partial<Section>) => {
     invalidateApiCache('/api/v1/sections');
@@ -225,7 +255,111 @@ export const timetableApi = {
 
   batchAssignSectionSubject: (data: SectionSubjectMapRequest) => {
     invalidateApiCache('/api/v1/configure');
-    return api.post('/api/v1/configure/section-subjects/batch-assign', data);
+    return api.post('/api/v1/configure/assignments', data);
+  },
+  cloneSectionSubjectAssignments: (sourceSectionId: number, targetSectionId: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<SectionSubjectCloneResult>('/api/v1/configure/assignments/clone', {
+      source_section_id: sourceSectionId,
+      target_section_id: targetSectionId,
+    });
+  },
+  deleteSectionSubjectAssignment: (assignmentId: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/assignments/${assignmentId}`);
+  },
+  getSectionSubjectAssignments: (params?: { section_id?: number; subject_id?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.section_id !== undefined) query.append('section_id', String(params.section_id));
+    if (params?.subject_id !== undefined) query.append('subject_id', String(params.subject_id));
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return cachedGet<SectionSubjectAssignment[]>(`/api/v1/configure/assignments${queryString}`);
+  },
+
+  getMasterRecordHistory: (entityType: string, entityId: number) => api.get<MasterHistoryEntry[]>('/api/v1/configure/history', { params: { entity_type: entityType, entity_id: entityId } }),
+  getMasterReadiness: () => api.get<MasterReadiness>('/api/v1/configure/readiness'),
+  getMasterImpact: (entityType: string, entityId: number) => api.get<MasterImpact>('/api/v1/configure/impact', { params: { entity_type: entityType, entity_id: entityId } }),
+  bulkMasterState: (entityType: 'rooms' | 'sections' | 'combined_cohorts', changes: BulkMasterStateChange[], reason: string) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<BulkMasterStateResult>('/api/v1/configure/bulk-state', { entity_type: entityType, changes, reason });
+  },
+  getDepartments: () => cachedGet<DepartmentMaster[]>('/api/v1/configure/departments'),
+  createDepartment: (data: Omit<DepartmentMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<DepartmentMaster>('/api/v1/configure/departments', data);
+  },
+  updateDepartment: (id: number, data: Partial<DepartmentMaster>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<DepartmentMaster>(`/api/v1/configure/departments/${id}`, data);
+  },
+  deleteDepartment: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/departments/${id}`);
+  },
+  getBranches: () => cachedGet<BranchMaster[]>('/api/v1/configure/branches'),
+  createBranch: (data: Omit<BranchMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<BranchMaster>('/api/v1/configure/branches', data);
+  },
+  updateBranch: (id: number, data: Partial<BranchMaster>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<BranchMaster>(`/api/v1/configure/branches/${id}`, data);
+  },
+  deleteBranch: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/branches/${id}`);
+  },
+  getAcademicYears: () => cachedGet<AcademicYearMaster[]>('/api/v1/configure/academic-years'),
+  createAcademicYear: (data: Omit<AcademicYearMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<AcademicYearMaster>('/api/v1/configure/academic-years', data);
+  },
+  updateAcademicYear: (id: number, data: Partial<AcademicYearMaster>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<AcademicYearMaster>(`/api/v1/configure/academic-years/${id}`, data);
+  },
+  deleteAcademicYear: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/academic-years/${id}`);
+  },
+  getCombinedCohorts: () => cachedGet<CombinedCohortMaster[]>('/api/v1/configure/combined-cohorts'),
+  createCombinedCohort: (data: Omit<CombinedCohortMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<CombinedCohortMaster>('/api/v1/configure/combined-cohorts', data);
+  },
+  updateCombinedCohort: (id: number, data: Partial<CombinedCohortMaster>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<CombinedCohortMaster>(`/api/v1/configure/combined-cohorts/${id}`, data);
+  },
+  deleteCombinedCohort: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/combined-cohorts/${id}`);
+  },
+  getSlotLocks: () => cachedGet<InstitutionalSlotLockMaster[]>('/api/v1/configure/slot-locks'),
+  createSlotLock: (data: Omit<InstitutionalSlotLockMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<InstitutionalSlotLockMaster>('/api/v1/configure/slot-locks', data);
+  },
+  updateSlotLock: (id: number, data: Partial<InstitutionalSlotLockMaster>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<InstitutionalSlotLockMaster>(`/api/v1/configure/slot-locks/${id}`, data);
+  },
+  deleteSlotLock: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/slot-locks/${id}`);
+  },
+  getConfiguredTimeSlots: () => cachedGet<ConfiguredTimeSlot[]>('/api/v1/configure/time-slots'),
+  createConfiguredTimeSlot: (data: Omit<ConfiguredTimeSlot, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<ConfiguredTimeSlot>('/api/v1/configure/time-slots', data);
+  },
+  updateConfiguredTimeSlot: (id: number, data: Partial<ConfiguredTimeSlot>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<ConfiguredTimeSlot>(`/api/v1/configure/time-slots/${id}`, data);
+  },
+  deleteConfiguredTimeSlot: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/time-slots/${id}`);
   },
 
   importCSV: (entityType: string, file: File) => {
@@ -236,6 +370,23 @@ export const timetableApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  previewCSV: (entityType: MasterImportEntity, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post<CSVImportPreview>(`/api/v1/configure/import-csv/preview?entity_type=${entityType}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  importCSVData: (entityType: MasterImportEntity, file: File) => {
+    invalidateApiCache('/api/v1/configure');
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post<CSVImportResult>(`/api/v1/configure/import-csv?entity_type=${entityType}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  downloadCSVTemplate: (entityType: MasterImportEntity) => api.get<Blob>(`/api/v1/configure/import-csv/template?entity_type=${entityType}`, { responseType: 'blob' }),
+  exportMasterData: () => api.get<Blob>('/api/v1/configure/export-data', { responseType: 'blob' }),
 
   getVersions: () => api.get<TimetableVersionInfo[]>('/api/v1/timetable/versions?nocache=1'),
   getTimetable: (versionId?: number | string, sectionName?: string) => {

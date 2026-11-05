@@ -1,5 +1,8 @@
 "use client";
 
+import { confirmMasterDeletion } from '@/lib/master-delete-review';
+import { useDirtyForm } from "@/hooks/useDirtyForm";
+import { formatApiError } from "@/lib/api-errors";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Users,
@@ -123,7 +126,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData, resetForm] = useDirtyForm({
     name: "",
     employee_id: "",
     designation: "Assistant Professor",
@@ -137,7 +140,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     is_external: false,
     subjects_taught_str: "",
     availability: createDefaultAvailability()
-  });
+  }, showEditModal);
 
   // Filtered & Sorted Faculty Roster
   const filteredFaculty = useMemo(() => {
@@ -277,7 +280,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const handleOpenAddModal = () => {
     setEditingFaculty(null);
     setMutationError(null);
-    setFormData({
+    resetForm({
       name: "",
       employee_id: "",
       designation: "Assistant Professor",
@@ -298,7 +301,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const handleOpenEditModal = (fac: Faculty) => {
     setEditingFaculty(fac);
     setMutationError(null);
-    setFormData({
+    resetForm({
       name: fac.name || "",
       employee_id: fac.employee_id || `VF-ACSE-${fac.id}`,
       designation: fac.designation || "Assistant Professor",
@@ -344,8 +347,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         await onAddFaculty(payload);
       }
       setShowEditModal(false);
-    } catch {
-      setMutationError("The faculty record was not saved. Review the fields and try again.");
+    } catch (error: unknown) {
+      setMutationError(formatApiError(error, "The faculty record was not saved. Review the fields and try again."));
     } finally {
       setIsSaving(false);
     }
@@ -356,13 +359,14 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       setIsDeleting(true);
       setMutationError(null);
       try {
+        if (!await confirmMasterDeletion('faculty', editingFaculty.id, `instructor ${editingFaculty.name}`)) return;
         await onDeleteFaculty(editingFaculty.id);
         setShowEditModal(false);
         if (selectedFaculty?.id === editingFaculty.id) {
           setSelectedFacultyId(null);
         }
-      } catch {
-        setMutationError("The faculty record could not be deleted. It may still be referenced by assignments or schedules.");
+      } catch (error: unknown) {
+        setMutationError(formatApiError(error, "The faculty record could not be deleted. It may still be referenced by assignments or schedules."));
       } finally {
         setIsDeleting(false);
       }
@@ -422,7 +426,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         </div>
 
         {/* Quick Roster Filters */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             onClick={() => setQuickFilter("ALL")}
             aria-pressed={quickFilter === "ALL"}
@@ -492,7 +496,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         </div>
 
         {/* Sort + View Toggle & Add Button */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {/* Sort control */}
           <select
             value={sortBy}
@@ -609,15 +613,15 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                     setSelectedFacultyId(fac.id);
                   }
                 }}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/60 dark:hover:border-blue-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/60 dark:hover:border-blue-500/60 hover:shadow-md  transition-all duration-200 cursor-pointer relative flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
                 <div>
                   <div className="flex justify-between items-start mb-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/80 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800 font-mono">
+                      <span className="text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/80 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800 font-mono">
                         {empId}
                       </span>
-                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400 font-medium">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                         {fac.designation}
                       </span>
                     </div>
@@ -636,21 +640,21 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2.5 mb-2">
-                    <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-[11px] flex items-center justify-center shadow-xs shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-xs flex items-center justify-center shadow-xs shrink-0">
                       {fac.name.slice(0, 2).toUpperCase()}
                     </div>
                     <div className="min-w-0">
                       <h3 className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
                         {fac.name}
                       </h3>
-                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         {fac.email || "Department of ACSE"}
                       </p>
                     </div>
                   </div>
 
                   <div className="mt-2.5 space-y-1">
-                    <div className="flex justify-between text-[11px] font-semibold">
+                    <div className="flex justify-between text-xs font-semibold">
                       <span className="text-slate-500 dark:text-slate-400">Weekly Workload</span>
                       <span className={isOverloaded ? "text-red-600 dark:text-red-400 font-bold" : isNearCap ? "text-amber-600 dark:text-amber-400 font-bold" : "text-slate-800 dark:text-slate-200 font-medium"}>
                         {curHours} / {maxHours}h ({loadPercentage}%)
@@ -669,16 +673,16 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
                   <div className="mt-2.5 flex flex-wrap gap-1">
                     {coursesList.length === 0 ? (
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400 italic">No subjects assigned</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No subjects assigned</span>
                     ) : (
                       <>
                         {coursesList.slice(0, 4).map((course, cIdx) => (
-                          <span key={cIdx} className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold border border-slate-200/80 dark:border-slate-700/80">
+                          <span key={cIdx} className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold border border-slate-200/80 dark:border-slate-700/80">
                             {course}
                           </span>
                         ))}
                         {coursesList.length > 4 && (
-                          <span className="text-[10px] bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 rounded-md font-semibold">
+                          <span className="text-xs bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 rounded-md font-semibold">
                             +{coursesList.length - 4}
                           </span>
                         )}
@@ -687,7 +691,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-blue-600 dark:text-blue-400 font-semibold group-hover:translate-x-0.5 transition-transform">
+                <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-blue-600 dark:text-blue-400 font-semibold group-hover:translate-x-0.5 transition-transform">
                   <span>Inspect Schedule Dossier</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </div>
@@ -696,7 +700,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
           })}
         </div>
       ) : !loadError ? (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
@@ -733,16 +737,16 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                     >
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-blue-600 text-white font-black text-[10px] flex items-center justify-center">
+                        <div className="w-7 h-7 rounded-lg bg-blue-600 text-white font-semibold text-xs flex items-center justify-center">
                           {fac.name.slice(0, 2).toUpperCase()}
                         </div>
                         <span>{fac.name}</span>
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 font-mono text-[11px]">
+                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 font-mono text-xs">
                         {empId}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md font-bold text-[10px] border border-blue-200 dark:border-blue-800">
+                        <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md font-bold text-xs border border-blue-200 dark:border-blue-800">
                           {fac.designation}
                         </span>
                       </td>

@@ -1,7 +1,11 @@
 import io
 import csv
+import json
+from datetime import timezone
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, UploadFile, File, Query, status
+from fastapi import APIRouter, Depends, UploadFile, File, Query, status, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -13,15 +17,74 @@ from app.schemas.configure import (
     SubjectCreate, SubjectUpdate, SubjectResponse,
     SectionCreate, SectionUpdate, SectionResponse,
     SectionSubjectMapRequest, SectionSubjectMapResponse,
-    CSVImportResult, SystemSettingsPayload
+    SectionSubjectCloneRequest, SectionSubjectCloneResponse,
+    CSVImportResult, CSVImportPreview, SystemSettingsPayload
 )
+from app.schemas.institutional_configure import (
+    AcademicYearCreate, AcademicYearResponse, AcademicYearUpdate,
+    BranchCreate, BranchResponse, BranchUpdate,
+    CombinedCohortCreate, CombinedCohortResponse, CombinedCohortUpdate,
+    DepartmentCreate, DepartmentResponse, DepartmentUpdate,
+    InstitutionalSlotLockCreate, InstitutionalSlotLockResponse, InstitutionalSlotLockUpdate,
+    TimeSlotCreate, TimeSlotResponse, TimeSlotUpdate,
+    BulkMasterStateRequest,
+)
+from app.services.institutional_configure_service import InstitutionalConfigureService
+from app.core.auth import get_current_user
+from app.services.master_data_audit import MASTER_TABLES
+from app.models.audit_log import AuditLog
+from app.services.master_data_revision import check_master_revision, guard_master_write
+from app.services.master_data_readiness import master_data_readiness
+from app.services.master_data_impact import master_data_impact
+from app.services.master_data_bulk import bulk_master_state
 
 router = APIRouter()
 
 
-def get_configure_service(db: AsyncSession = Depends(get_db)) -> ConfigureService:
+@router.get("/readiness")
+async def get_master_data_readiness(db: AsyncSession = Depends(get_db)):
+    return await master_data_readiness(db)
+
+
+@router.get("/impact")
+async def get_master_data_impact(entity_type: str, entity_id: int, db: AsyncSession = Depends(get_db)):
+    return await master_data_impact(db, entity_type, entity_id)
+
+
+@router.post("/bulk-state")
+async def update_bulk_master_state(request: Request, payload: BulkMasterStateRequest, db: AsyncSession = Depends(get_db), user: Dict[str, Any] = Depends(get_current_user)):
+    db.info["master_data_actor"] = user.get("sub", "unknown")
+    await guard_master_write(request, db)
+    return await bulk_master_state(db, payload)
+
+
+async def get_configure_service(request: Request, db: AsyncSession = Depends(get_db), user: Dict[str, Any] = Depends(get_current_user)) -> ConfigureService:
     """Dependency injection helper providing ConfigureService instance."""
+    db.info["master_data_actor"] = user.get("sub", "unknown")
+    await guard_master_write(request, db)
+    await check_master_revision(request, db)
     return ConfigureService(db)
+
+
+async def get_institutional_configure_service(request: Request, db: AsyncSession = Depends(get_db), user: Dict[str, Any] = Depends(get_current_user)) -> InstitutionalConfigureService:
+    db.info["master_data_actor"] = user.get("sub", "unknown")
+    await guard_master_write(request, db)
+    await check_master_revision(request, db)
+    return InstitutionalConfigureService(db)
+
+
+@router.get("/history")
+async def master_record_history(entity_type: str, entity_id: int, db: AsyncSession = Depends(get_db)):
+    if entity_type not in MASTER_TABLES:
+        raise HTTPException(status_code=400, detail="Unknown master entity type.")
+    rows = (await db.execute(select(AuditLog).where(
+        AuditLog.entity_type == entity_type, AuditLog.entity_id == str(entity_id),
+        AuditLog.action.in_(["MASTER_CREATE", "MASTER_UPDATE", "MASTER_DELETE"]),
+    ).order_by(AuditLog.id.desc()).limit(100))).scalars().all()
+    return jsonable_encoder([{
+        "id": row.id, "actor": row.user_id, "action": row.action, "timestamp": row.timestamp if row.timestamp.tzinfo else row.timestamp.replace(tzinfo=timezone.utc),
+        "before": row.old_values, "after": row.new_values,
+    } for row in rows])
 
 
 # ---------------------------------------------------------
@@ -281,14 +344,43 @@ async def delete_section(
     return None
 
 
+@router.get("/import-csv/template")
+async def get_csv_template(entity_type: str = Query(..., description="faculty | rooms | subjects | sections | assignments")):
+    templates = {
+        "faculty": "name,employee_id,dept_id,designation,cadre,admin_role,relief_hours,phone,email,max_hours_per_week,max_daily_classes,is_external,availability\n",
+        "rooms": "code,dept_id,room_type,capacity,floor,block,gpu_capable,is_available,aliases\n",
+        "subjects": "code,full_name,dept_id,lecture_hours,tutorial_hours,lab_hours,is_lab,gpu_required,slot_type,requires_consecutive\n",
+        "sections": "name,label,year_level,strength,branch_id,academic_year_id,is_active\n",
+        "assignments": "section_id,subject_id,lecture_slots_needed,tutorial_slots_needed,lab_slots_needed,lecture_faculty_id,tutorial_faculty_id,lab_lead_faculty_id,lab_co_faculty_ids,lab_consecutive_override\n",
+    }
+    normalized_type = entity_type.strip().lower()
+    if normalized_type not in templates:
+        raise HTTPException(status_code=400, detail="Choose faculty, rooms, subjects, sections, or assignments.")
+    return Response(
+        content=templates[normalized_type],
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={normalized_type}-template.csv"},
+    )
+
+
+@router.post("/import-csv/preview", response_model=CSVImportPreview, summary="Validate CSV data without writing it")
+async def preview_csv_data(
+    entity_type: str = Query(..., description="faculty | rooms | subjects | sections | assignments"),
+    file: UploadFile = File(...),
+    service: ConfigureService = Depends(get_configure_service),
+):
+    content = await file.read()
+    return await service.preview_csv_data(entity_type=entity_type, content=content)
+
+
 @router.post(
     "/import-csv",
     response_model=CSVImportResult,
-    summary="Bulk import entities from CSV file",
-    description="Import faculty, rooms, subjects, or sections from uploaded CSV file."
+    summary="Import validated entities from CSV file",
+    description="All-or-nothing import for faculty, rooms, subjects, sections, or new curriculum assignments after previewing row validation."
 )
 async def import_csv_data(
-    entity_type: str = Query(..., description="faculty | rooms | subjects | sections"),
+    entity_type: str = Query(..., description="faculty | rooms | subjects | sections | assignments"),
     file: UploadFile = File(...),
     service: ConfigureService = Depends(get_configure_service)
 ):
@@ -321,6 +413,161 @@ async def map_section_subject(
     service: ConfigureService = Depends(get_configure_service)
 ):
     return await service.batch_assign_section_subject(payload)
+
+
+@router.post("/assignments/clone", response_model=SectionSubjectCloneResponse)
+async def clone_section_subject_assignments(
+    payload: SectionSubjectCloneRequest,
+    service: ConfigureService = Depends(get_configure_service),
+):
+    return await service.clone_section_subject_assignments(payload)
+
+
+@router.delete("/assignments/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_section_subject_assignment(
+    assignment_id: int,
+    service: ConfigureService = Depends(get_configure_service),
+):
+    await service.delete_section_subject_assignment(assignment_id)
+
+
+# ---------------------------------------------------------
+# INSTITUTIONAL REFERENCE MASTERS
+# ---------------------------------------------------------
+@router.get("/departments", response_model=List[DepartmentResponse])
+async def list_departments(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.list_departments()
+
+
+@router.post("/departments", response_model=DepartmentResponse, status_code=status.HTTP_201_CREATED)
+async def create_department(payload: DepartmentCreate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.create_department(payload)
+
+
+@router.put("/departments/{department_id}", response_model=DepartmentResponse)
+async def update_department(department_id: int, payload: DepartmentUpdate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.update_department(department_id, payload)
+
+
+@router.delete("/departments/{department_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_department(department_id: int, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    await service.delete_department(department_id)
+    return None
+
+
+@router.get("/branches", response_model=List[BranchResponse])
+async def list_branches(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.list_branches()
+
+
+@router.post("/branches", response_model=BranchResponse, status_code=status.HTTP_201_CREATED)
+async def create_branch(payload: BranchCreate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.create_branch(payload)
+
+
+@router.put("/branches/{branch_id}", response_model=BranchResponse)
+async def update_branch(branch_id: int, payload: BranchUpdate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.update_branch(branch_id, payload)
+
+
+@router.delete("/branches/{branch_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_branch(branch_id: int, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    await service.delete_branch(branch_id)
+    return None
+
+
+@router.get("/academic-years", response_model=List[AcademicYearResponse])
+async def list_academic_years(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.list_academic_years()
+
+
+@router.post("/academic-years", response_model=AcademicYearResponse, status_code=status.HTTP_201_CREATED)
+async def create_academic_year(payload: AcademicYearCreate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.create_academic_year(payload)
+
+
+@router.put("/academic-years/{academic_year_id}", response_model=AcademicYearResponse)
+async def update_academic_year(academic_year_id: int, payload: AcademicYearUpdate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.update_academic_year(academic_year_id, payload)
+
+
+@router.delete("/academic-years/{academic_year_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_academic_year(academic_year_id: int, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    await service.delete_academic_year(academic_year_id)
+    return None
+
+
+@router.get("/combined-cohorts", response_model=List[CombinedCohortResponse])
+async def list_combined_cohorts(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.list_combined_cohorts()
+
+
+@router.post("/combined-cohorts", response_model=CombinedCohortResponse, status_code=status.HTTP_201_CREATED)
+async def create_combined_cohort(payload: CombinedCohortCreate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.create_combined_cohort(payload)
+
+
+@router.put("/combined-cohorts/{cohort_id}", response_model=CombinedCohortResponse)
+async def update_combined_cohort(cohort_id: int, payload: CombinedCohortUpdate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.update_combined_cohort(cohort_id, payload)
+
+
+@router.delete("/combined-cohorts/{cohort_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_combined_cohort(cohort_id: int, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    await service.delete_combined_cohort(cohort_id)
+    return None
+
+
+@router.get("/slot-locks", response_model=List[InstitutionalSlotLockResponse])
+async def list_slot_locks(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.list_slot_locks()
+
+
+@router.post("/slot-locks", response_model=InstitutionalSlotLockResponse, status_code=status.HTTP_201_CREATED)
+async def create_slot_lock(payload: InstitutionalSlotLockCreate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.create_slot_lock(payload)
+
+
+@router.put("/slot-locks/{lock_id}", response_model=InstitutionalSlotLockResponse)
+async def update_slot_lock(lock_id: int, payload: InstitutionalSlotLockUpdate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.update_slot_lock(lock_id, payload)
+
+
+@router.delete("/slot-locks/{lock_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_slot_lock(lock_id: int, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    await service.delete_slot_lock(lock_id)
+    return None
+
+
+@router.get("/time-slots", response_model=List[TimeSlotResponse])
+async def list_time_slots(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.list_time_slots()
+
+
+@router.get("/export-data")
+async def export_master_data(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    content = json.dumps(jsonable_encoder(await service.export_master_data()), ensure_ascii=False, indent=2)
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="vfstr-master-data-backup.json"'},
+    )
+
+
+@router.post("/time-slots", response_model=TimeSlotResponse, status_code=status.HTTP_201_CREATED)
+async def create_time_slot(payload: TimeSlotCreate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.create_time_slot(payload)
+
+
+@router.put("/time-slots/{slot_id}", response_model=TimeSlotResponse)
+async def update_time_slot(slot_id: int, payload: TimeSlotUpdate, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    return await service.update_time_slot(slot_id, payload)
+
+
+@router.delete("/time-slots/{slot_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_time_slot(slot_id: int, service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+    await service.delete_time_slot(slot_id)
+    return None
 
 
 @router.get(

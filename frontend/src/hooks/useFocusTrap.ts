@@ -40,6 +40,8 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
 
   const containerRef = useRef<T>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -75,10 +77,10 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
       if (!containerRef.current) return;
 
       if (e.key === 'Escape') {
-        if (onClose) {
+        if (onCloseRef.current) {
           e.preventDefault();
           e.stopPropagation();
-          onClose();
+          onCloseRef.current();
         }
         return;
       }
@@ -140,7 +142,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
         prev.focus();
       }
     };
-  }, [isOpen, onClose, initialFocusRef, lockScroll]);
+  }, [isOpen, initialFocusRef, lockScroll]);
 
   return containerRef;
 }

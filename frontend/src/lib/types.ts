@@ -1,16 +1,48 @@
-export interface Section {
+export interface MasterVersionedRecord {
+  updated_at?: string;
+  expected_updated_at?: string;
+}
+
+export interface MasterReadiness {
+  counts: Record<string, number>;
+  issues: Array<{ code: string; message: string; tab: string; entity_id: number | null; severity: string }>;
+}
+
+export interface MasterImpact {
+  references: Array<{ relationship: string; count: number }>;
+  affected_versions: Array<{ id: number; label: string; is_current: boolean }>;
+  scope: string;
+}
+
+export interface BulkMasterStateChange { id: number; value: boolean; expected_updated_at: string }
+export interface BulkMasterStateResult { entity_type: 'rooms' | 'sections' | 'combined_cohorts'; changed_count: number; undo_changes: BulkMasterStateChange[] }
+
+export interface MasterHistoryEntry {
+  id: number;
+  actor: string | null;
+  action: string;
+  timestamp: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+export interface Section extends MasterVersionedRecord {
   id: number;
   name: string;
   label?: string;
   branch_id?: number;
   year_level?: number | string; // integer from configure API, "2nd Year" string from sections API
   year?: number;                // integer from sections API (/api/v1/sections)
+  academic_year_id?: number;
   branch?: string;
   strength: number;
   is_active?: boolean;
+  scheduled_slots?: number;
+  anchor_room_id?: number | null;
+  anchor_room_code?: string | null;
 }
 
-export interface Faculty {
+export interface Faculty extends MasterVersionedRecord {
   id: number;
   name: string;
   employee_id?: string;
@@ -60,7 +92,7 @@ export interface FacultyScheduleEntry {
   };
 }
 
-export interface Room {
+export interface Room extends MasterVersionedRecord {
   id: number;
   code: string;
   room_type?: string;
@@ -90,7 +122,7 @@ export interface RoomScheduleEntry {
   spanPeriods?: number;
 }
 
-export interface Subject {
+export interface Subject extends MasterVersionedRecord {
   id: number;
   code: string;
   full_name: string;
@@ -106,16 +138,110 @@ export interface Subject {
   requires_consecutive?: number;
 }
 
-export interface SectionSubjectMapRequest {
+export interface SectionSubjectMapRequest extends MasterVersionedRecord {
   section_id: number;
   subject_id: number;
-  lecture_faculty_id?: number;
-  tutorial_faculty_id?: number;
-  lab_lead_faculty_id?: number;
-  lab_co_faculty_ids?: number[];
+  lecture_faculty_id?: number | null;
+  tutorial_faculty_id?: number | null;
+  lab_lead_faculty_id?: number | null;
+  lab_co_faculty_ids?: number[] | null;
   lecture_slots_needed: number;
   tutorial_slots_needed: number;
   lab_slots_needed: number;
+  lab_consecutive_override?: number | null;
+}
+
+export interface SectionSubjectAssignment extends SectionSubjectMapRequest {
+  id: number;
+  section_name: string;
+  subject_code: string;
+  subject_name: string;
+  lab_co_faculty_ids: number[] | null;
+  total_slots: number;
+}
+
+export interface SectionSubjectCloneResult {
+  copied_assignments: number;
+  total_slots: number;
+}
+
+export interface DepartmentMaster extends MasterVersionedRecord {
+  id: number;
+  code: string;
+  name: string;
+  head_faculty_id?: number | null;
+  program_type?: string | null;
+}
+
+export interface BranchMaster extends MasterVersionedRecord {
+  id: number;
+  dept_id: number;
+  code: string;
+  name: string;
+}
+
+export interface AcademicYearMaster extends MasterVersionedRecord {
+  id: number;
+  year: number;
+  semester: number;
+  label?: string | null;
+  is_current: boolean;
+  start_date?: string | null;
+  end_date?: string | null;
+}
+
+export interface CombinedCohortMaster extends MasterVersionedRecord {
+  id: number;
+  code: string;
+  primary_section_id?: number | null;
+  primary_section_name: string;
+  secondary_section_names: string[];
+  subject_code: string;
+  subject_name?: string | null;
+  designated_room_id?: number | null;
+  designated_room_code?: string | null;
+  room_capacity_needed: number;
+  is_active: boolean;
+}
+
+export interface InstitutionalSlotLockMaster extends MasterVersionedRecord {
+  id: number;
+  lock_type: string;
+  day: string;
+  period: number;
+  target_year_level?: number | null;
+  description?: string | null;
+  is_active: boolean;
+}
+
+export interface ConfiguredTimeSlot extends MasterVersionedRecord {
+  id: number;
+  day: string;
+  period?: number | null;
+  slot_label?: string | null;
+  start_time: string;
+  end_time: string;
+  is_blocked: boolean;
+}
+
+export type MasterImportEntity = "faculty" | "rooms" | "subjects" | "sections" | "assignments";
+
+export interface CSVImportPreview {
+  entity_type: MasterImportEntity;
+  valid_count: number;
+  total_rows: number;
+  accepted_rows: number[];
+  errors: string[];
+  can_commit: boolean;
+}
+
+export interface CSVImportResult {
+  success: boolean;
+  imported_count: number;
+  valid_count: number;
+  total_rows: number;
+  errors: string[];
+  message: string;
 }
 
 export interface DragDropSwapRequest {

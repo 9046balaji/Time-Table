@@ -1,7 +1,9 @@
 import os
 import io
 import csv
+import json
 import logging
+from copy import deepcopy
 from typing import List, Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text, func, or_, inspect
@@ -27,6 +29,10 @@ from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.models.combined_cohort import CombinedCohort
 from app.models.clash_report import ClashReport
 from app.models.department import Department
+from app.models.branch import Branch
+from app.models.academic_year import AcademicYear
+from app.models.branch import Branch
+from app.models.academic_year import AcademicYear
 from app.models.multi_faculty_assignment import MultiFacultyAssignment
 from app.core.redis_cache import RedisCacheManager
 from app.schemas.configure import (
@@ -35,7 +41,9 @@ from app.schemas.configure import (
     SubjectCreate, SubjectUpdate, SubjectResponse,
     SectionCreate, SectionUpdate, SectionResponse,
     SectionSubjectMapRequest, SectionSubjectMapResponse,
-    CSVImportResult
+    SectionSubjectCloneRequest, SectionSubjectCloneResponse,
+    CSVImportResult, CSVImportPreview,
+    FacultyCreate, SubjectCreate, SectionCreate,
 )
 
 
@@ -105,6 +113,8 @@ class ConfigureService:
         version_id: Optional[int] = None
     ) -> List[FacultyResponse]:
         total_count = await self.faculty_repo.count()
+        if total_count == 0:
+            return []
         if total_count > 0:
             items = await self.faculty_repo.find_by_filters(dept_id=dept_id, designation=designation, search=search)
             target_vid = await self._resolve_version_id(version_id)
@@ -156,15 +166,7 @@ class ConfigureService:
             return res_list
 
 
-        # Seed cache fallback only if DB table is completely empty/unseeded
-        from app.core.seed_cache import get_seed_data
-        seed = get_seed_data()
-        fallback = [FacultyResponse(**f) for f in seed.get("faculty", [])]
-        if designation:
-            fallback = [f for f in fallback if f.designation == designation]
-        if search:
-            fallback = [f for f in fallback if search.lower() in f.name.lower()]
-        return fallback
+        return []
 
     async def create_faculty(self, payload: FacultyCreate) -> FacultyResponse:
         if payload.employee_id:
@@ -288,6 +290,8 @@ class ConfigureService:
         version_id: Optional[int] = None
     ) -> List[RoomResponse]:
         total_count = await self.room_repo.count()
+        if total_count == 0:
+            return []
         if total_count > 0:
             items = await self.room_repo.find_by_filters(
                 room_type=room_type,
@@ -331,23 +335,7 @@ class ConfigureService:
             return res_list
 
 
-        # Seed cache fallback only if DB table is completely empty/unseeded
-        from app.core.seed_cache import get_seed_data
-        seed = get_seed_data()
-        fallback = [RoomResponse(**r) for r in seed.get("rooms", [])]
-        if room_type:
-            fallback = [r for r in fallback if r.room_type == room_type]
-        if block:
-            fallback = [r for r in fallback if r.block == block]
-        if floor:
-            fallback = [r for r in fallback if str(r.floor) == str(floor)]
-        if gpu_capable is not None:
-            fallback = [r for r in fallback if r.gpu_capable == gpu_capable]
-        if is_available is not None:
-            fallback = [r for r in fallback if r.is_available == is_available]
-        if search:
-            fallback = [r for r in fallback if search.lower() in r.code.lower()]
-        return fallback
+        return []
 
     async def create_room(self, payload: RoomCreate) -> RoomResponse:
         existing = await self.room_repo.get_by_code(payload.code)
@@ -360,9 +348,18 @@ class ConfigureService:
 
     async def update_room(self, room_id: int, payload: RoomUpdate) -> RoomResponse:
         if payload.code:
+            current_room = await self.room_repo.get_by_id(room_id, lock_for_update=True)
+            if current_room is None:
+                raise ResourceNotFoundException("Room venue", room_id)
             existing = await self.room_repo.get_by_code(payload.code)
             if existing and existing.id != room_id:
                 raise ConflictException(f"Room code '{payload.code}' already exists.")
+            cohorts = (await self.db.execute(select(CombinedCohort).where(or_(CombinedCohort.designated_room_id == room_id, func.upper(CombinedCohort.designated_room_code) == current_room.code.upper())).order_by(CombinedCohort.id).with_for_update())).scalars().all()
+            for cohort in cohorts:
+                cohort.designated_room_code = payload.code
+            anchors = (await self.db.execute(select(Section).where(or_(Section.anchor_room_id == room_id, func.upper(Section.anchor_room_code) == current_room.code.upper())).order_by(Section.id).with_for_update())).scalars().all()
+            for section in anchors:
+                section.anchor_room_code = payload.code
         updated = await self.room_repo.update(room_id, payload.model_dump(exclude_unset=True))
         if not updated:
             raise ResourceNotFoundException("Room venue", room_id)
@@ -370,6 +367,9 @@ class ConfigureService:
         return self._room_response(updated)
 
     async def delete_room(self, room_id: int) -> None:
+        room = await self.room_repo.get_by_id(room_id, lock_for_update=True)
+        if room is None:
+            raise ResourceNotFoundException("Room venue", room_id)
         references = {
             "timetable assignments": (
                 await self.db.execute(
@@ -378,12 +378,12 @@ class ConfigureService:
             ).scalar() or 0,
             "section anchors": (
                 await self.db.execute(
-                    select(func.count()).select_from(Section).where(Section.anchor_room_id == room_id)
+                    select(func.count()).select_from(Section).where(or_(Section.anchor_room_id == room_id, func.upper(Section.anchor_room_code) == room.code.upper()))
                 )
             ).scalar() or 0,
             "combined cohorts": (
                 await self.db.execute(
-                    select(func.count()).select_from(CombinedCohort).where(CombinedCohort.designated_room_id == room_id)
+                    select(func.count()).select_from(CombinedCohort).where(or_(CombinedCohort.designated_room_id == room_id, func.upper(CombinedCohort.designated_room_code) == room.code.upper()))
                 )
             ).scalar() or 0,
             "clash reports": (
@@ -414,38 +414,80 @@ class ConfigureService:
         search: Optional[str] = None
     ) -> List[SubjectResponse]:
         total_count = await self.subject_repo.count()
+        if total_count == 0:
+            return []
         if total_count > 0:
             items = await self.subject_repo.find_by_filters(slot_type=slot_type, is_lab=is_lab, search=search)
             return [SubjectResponse.model_validate(s) for s in items]
 
-        # Seed cache fallback only if DB table is completely empty/unseeded
-        from app.core.seed_cache import get_seed_data
-        seed = get_seed_data()
-        fallback = [SubjectResponse(**s) for s in seed.get("subjects", [])]
-        if slot_type:
-            fallback = [s for s in fallback if s.slot_type == slot_type]
-        if search:
-            fallback = [s for s in fallback if search.lower() in s.code.lower() or search.lower() in s.full_name.lower()]
-        return fallback
+        return []
 
     async def create_subject(self, payload: SubjectCreate) -> SubjectResponse:
-        existing = await self.subject_repo.get_by_code(payload.code)
-        if existing:
+        existing = await self.db.execute(select(Subject.id).where(func.upper(Subject.code) == payload.code.strip().upper()))
+        if existing.scalar_one_or_none() is not None:
             raise ConflictException(f"Subject code '{payload.code}' already exists.")
 
         created = await self.subject_repo.create(payload.model_dump())
+        await self._invalidate_entity_caches("subjects")
         return SubjectResponse.model_validate(created)
 
     async def update_subject(self, subject_id: int, payload: SubjectUpdate) -> SubjectResponse:
-        updated = await self.subject_repo.update(subject_id, payload.model_dump(exclude_unset=True))
+        current = await self.subject_repo.get_by_id(subject_id, lock_for_update=True)
+        if current is None:
+            raise ResourceNotFoundException("Subject curriculum", subject_id)
+        changes = payload.model_dump(exclude_unset=True)
+        code = changes.get("code")
+        if code:
+            existing = await self.db.execute(select(Subject.id).where(func.upper(Subject.code) == code.strip().upper(), Subject.id != subject_id))
+            if existing.scalar_one_or_none() is not None:
+                raise ConflictException(f"Subject code '{code}' already exists.")
+        if "code" in changes or "full_name" in changes:
+            cohorts = (await self.db.execute(select(CombinedCohort).where(func.upper(CombinedCohort.subject_code) == current.code.upper()).order_by(CombinedCohort.id).with_for_update())).scalars().all()
+            for cohort in cohorts:
+                cohort.subject_code = code or current.code
+                cohort.subject_name = changes.get("full_name", current.full_name)
+        if "requires_consecutive" in changes and changes["requires_consecutive"] is None:
+            current.requires_consecutive = None
+        updated = await self.subject_repo.update(subject_id, changes)
         if not updated:
             raise ResourceNotFoundException("Subject curriculum", subject_id)
+        await self._invalidate_entity_caches("subjects")
         return SubjectResponse.model_validate(updated)
 
     async def delete_subject(self, subject_id: int) -> None:
+        subject = await self.subject_repo.get_by_id(subject_id, lock_for_update=True)
+        if not subject:
+            raise ResourceNotFoundException("Subject curriculum", subject_id)
+
+        section_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(SectionSubject).where(
+                    SectionSubject.subject_id == subject_id
+                )
+            )
+        ).scalar() or 0
+        timetable_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(TimetableEntry).where(
+                    TimetableEntry.subject_id == subject_id
+                )
+            )
+        ).scalar() or 0
+        cohort_refs = 0
+        if not section_refs and not timetable_refs:
+            cohort_refs = (await self.db.execute(select(func.count()).select_from(CombinedCohort).where(func.upper(CombinedCohort.subject_code) == subject.code.upper()))).scalar() or 0
+        if section_refs or timetable_refs or cohort_refs:
+            timetable_label = "entry" if timetable_refs == 1 else "entries"
+            raise ConflictException(
+                f"Course cannot be deleted while referenced by {section_refs} section curriculum assignment(s) "
+                f"and {timetable_refs} timetable {timetable_label}, and {cohort_refs} combined cohort(s). "
+                "Remove or replace those references first."
+            )
+
         deleted = await self.subject_repo.delete(subject_id)
         if not deleted:
             raise ResourceNotFoundException("Subject curriculum", subject_id)
+        await self._invalidate_entity_caches("subjects")
 
     # ---------------------------------------------------------
     # SECTION SERVICES
@@ -458,6 +500,8 @@ class ConfigureService:
         version_id: Optional[int] = None
     ) -> List[SectionResponse]:
         total_count = await self.section_repo.count()
+        if total_count == 0:
+            return []
         if total_count > 0:
             items = await self.section_repo.find_by_filters(year_level=year_level, branch_id=branch_id, search=search)
             target_vid = await self._resolve_version_id(version_id)
@@ -485,15 +529,24 @@ class ConfigureService:
             return res_list
 
 
-        # Seed cache fallback only if DB table is completely empty/unseeded
-        from app.core.seed_cache import get_seed_data
-        seed = get_seed_data()
-        fallback = [SectionResponse(**s) for s in seed.get("sections", [])]
-        if year_level is not None:
-            fallback = [s for s in fallback if s.year_level == year_level]
-        if search:
-            fallback = [s for s in fallback if search.lower() in s.name.lower()]
-        return fallback
+        return []
+
+    async def _validated_section_anchor(self, changes: Dict[str, Any], current=None) -> Dict[str, Any]:
+        if "anchor_room_id" in changes:
+            room_id, code = changes["anchor_room_id"], changes.get("anchor_room_code")
+        elif "anchor_room_code" in changes:
+            room_id, code = None, changes["anchor_room_code"]
+        else:
+            room_id = getattr(current, "anchor_room_id", None)
+            code = getattr(current, "anchor_room_code", None)
+        room = await self.db.get(Room, room_id) if room_id is not None else await self.room_repo.get_by_code(code) if code else None
+        if (room_id is not None or code) and room is None:
+            raise ConflictException("Choose an anchor venue that exists in the venue master.")
+        active = changes.get("is_active", getattr(current, "is_active", True))
+        strength = changes.get("strength", getattr(current, "strength", 60))
+        if room is not None and active and (not room.is_available or room.capacity < strength):
+            raise ConflictException(f"Anchor venue {room.code} must be available and seat all {strength} students before activating the section.")
+        return {**changes, "anchor_room_id": room.id if room else None, "anchor_room_code": room.code if room else None}
 
     async def create_section(self, payload: SectionCreate) -> SectionResponse:
         existing = await self.section_repo.get_by_name(payload.name)
@@ -502,44 +555,173 @@ class ConfigureService:
 
         data = payload.model_dump()
         name_upper = (payload.name or "").upper()
-        if "CSBS" in name_upper:
-            data["branch_id"] = 4
-        elif "IOT" in name_upper:
-            data["branch_id"] = 5
-        elif "DS" in name_upper or "DATA" in name_upper:
-            data["branch_id"] = 3
-        elif "AIML" in name_upper or "AI" in name_upper:
-            data["branch_id"] = 1
-        elif "CS" in name_upper:
-            data["branch_id"] = 2
+        # Preserve explicit form/API selections. Infer from legacy section names
+        # only when callers omitted these fields entirely.
+        if "branch_id" not in payload.model_fields_set:
+            if "CSBS" in name_upper:
+                data["branch_id"] = 4
+            elif "IOT" in name_upper:
+                data["branch_id"] = 5
+            elif "DS" in name_upper or "DATA" in name_upper:
+                data["branch_id"] = 3
+            elif "AIML" in name_upper or "AI" in name_upper:
+                data["branch_id"] = 1
+            elif "CS" in name_upper:
+                data["branch_id"] = 2
 
-        if "IV " in name_upper or "4TH" in name_upper:
-            data["year_level"] = 4
-        elif "III " in name_upper or "3RD" in name_upper:
-            data["year_level"] = 3
-        elif "II " in name_upper or "2ND" in name_upper:
-            data["year_level"] = 2
-        elif "I " in name_upper or "1ST" in name_upper:
-            data["year_level"] = 1
+        if "year_level" not in payload.model_fields_set:
+            if "IV " in name_upper or "4TH" in name_upper:
+                data["year_level"] = 4
+            elif "III " in name_upper or "3RD" in name_upper:
+                data["year_level"] = 3
+            elif "II " in name_upper or "2ND" in name_upper:
+                data["year_level"] = 2
+            elif "I " in name_upper or "1ST" in name_upper:
+                data["year_level"] = 1
 
+        if await self.db.get(Branch, data["branch_id"]) is None:
+            raise ResourceNotFoundException("Branch", data["branch_id"])
+        if await self.db.get(AcademicYear, data["academic_year_id"]) is None:
+            raise ResourceNotFoundException("Academic year", data["academic_year_id"])
+        duplicate_key = await self.db.execute(select(Section.id).where(
+            Section.branch_id == data["branch_id"],
+            Section.year_level == data["year_level"],
+            Section.label == data["label"],
+            Section.academic_year_id == data["academic_year_id"],
+        ))
+        if duplicate_key.scalar_one_or_none() is not None:
+            raise ConflictException("A section with the same branch, year, label, and academic period already exists.")
+
+        data = await self._validated_section_anchor(data)
         created = await self.section_repo.create(data)
+        await self._invalidate_entity_caches("sections")
         return SectionResponse.model_validate(created)
 
     async def update_section(self, section_id: int, payload: SectionUpdate) -> SectionResponse:
-        updated = await self.section_repo.update(section_id, payload.model_dump(exclude_unset=True))
+        current = await self.section_repo.get_by_id(section_id, lock_for_update=True)
+        if not current:
+            raise ResourceNotFoundException("Section", section_id)
+        changes = payload.model_dump(exclude_unset=True)
+        branch_id = changes.get("branch_id", current.branch_id)
+        academic_year_id = changes.get("academic_year_id", current.academic_year_id)
+        year_level = changes.get("year_level", current.year_level)
+        label = changes.get("label", current.label)
+        name = changes.get("name", current.name)
+        if branch_id is not None and await self.db.get(Branch, branch_id) is None:
+            raise ResourceNotFoundException("Branch", branch_id)
+        if academic_year_id is not None and await self.db.get(AcademicYear, academic_year_id) is None:
+            raise ResourceNotFoundException("Academic year", academic_year_id)
+        duplicate_key = await self.db.execute(select(Section.id).where(
+            Section.branch_id == branch_id,
+            Section.year_level == year_level,
+            Section.label == label,
+            Section.academic_year_id == academic_year_id,
+            Section.id != section_id,
+        ))
+        if duplicate_key.scalar_one_or_none() is not None:
+            raise ConflictException("A section with the same branch, year, label, and academic period already exists.")
+        if name and name.strip().lower() != current.name.strip().lower():
+            duplicate_name = await self.db.execute(select(Section.id).where(func.lower(Section.name) == name.strip().lower(), Section.id != section_id))
+            if duplicate_name.scalar_one_or_none() is not None:
+                raise ConflictException(f"Section name '{name}' already exists.")
+            cohorts = (await self.db.execute(select(CombinedCohort).order_by(CombinedCohort.id).with_for_update())).scalars().all()
+            for cohort in cohorts:
+                if cohort.primary_section_id == section_id or cohort.primary_section_name == current.name:
+                    cohort.primary_section_name = name
+                if current.name in (cohort.secondary_section_names or []):
+                    cohort.secondary_section_names = [name if member == current.name else member for member in cohort.secondary_section_names]
+        if any(key in changes for key in ("anchor_room_id", "anchor_room_code", "strength", "is_active")):
+            changes = await self._validated_section_anchor(changes, current)
+            if changes["anchor_room_id"] is None:
+                current.anchor_room_id = None
+                current.anchor_room_code = None
+        updated = await self.section_repo.update(section_id, changes)
         if not updated:
             raise ResourceNotFoundException("Section", section_id)
+        await self._invalidate_entity_caches("sections")
         return SectionResponse.model_validate(updated)
 
     async def delete_section(self, section_id: int) -> None:
+        section = await self.section_repo.get_by_id(section_id, lock_for_update=True)
+        if not section:
+            raise ResourceNotFoundException("Section", section_id)
+
+        curriculum_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(SectionSubject).where(
+                    SectionSubject.section_id == section_id
+                )
+            )
+        ).scalar() or 0
+        timetable_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(TimetableEntry).where(
+                    TimetableEntry.section_id == section_id
+                )
+            )
+        ).scalar() or 0
+        primary_cohort_refs = (
+            await self.db.execute(
+                select(func.count()).select_from(CombinedCohort).where(
+                    or_(CombinedCohort.primary_section_id == section_id, CombinedCohort.primary_section_name == section.name)
+                )
+            )
+        ).scalar() or 0
+        secondary_cohort_rows = (
+            await self.db.execute(
+                select(CombinedCohort.secondary_section_names).where(
+                    CombinedCohort.secondary_section_names.is_not(None)
+                )
+            )
+        ).scalars().all()
+        secondary_cohort_refs = sum(
+            1 for names in secondary_cohort_rows
+            if isinstance(names, list) and section.name in names
+        )
+        cohort_refs = primary_cohort_refs + secondary_cohort_refs
+
+        if curriculum_refs or timetable_refs or cohort_refs:
+            timetable_label = "entry" if timetable_refs == 1 else "entries"
+            raise ConflictException(
+                f"Section cannot be deleted while referenced by {curriculum_refs} curriculum assignment(s), "
+                f"{timetable_refs} timetable {timetable_label}, "
+                f"and {cohort_refs} combined cohort(s). Deactivate the section or remove/reassign these references first."
+            )
+
         deleted = await self.section_repo.delete(section_id)
         if not deleted:
             raise ResourceNotFoundException("Section", section_id)
+        await self._invalidate_entity_caches("sections")
 
     # ---------------------------------------------------------
     # SECTION-SUBJECT TEAM MAPPING
     # ---------------------------------------------------------
     async def batch_assign_section_subject(self, payload: SectionSubjectMapRequest) -> SectionSubjectMapResponse:
+        section = await self.section_repo.get_by_id(payload.section_id, lock_for_update=True)
+        if not section:
+            raise ResourceNotFoundException("Section", payload.section_id)
+        if await self.db.get(Subject, payload.subject_id) is None:
+            raise ResourceNotFoundException("Course curriculum", payload.subject_id)
+
+        requested_faculty_ids = {
+            faculty_id for faculty_id in (
+                payload.lecture_faculty_id,
+                payload.tutorial_faculty_id,
+                payload.lab_lead_faculty_id,
+                *(payload.lab_co_faculty_ids or []),
+            ) if faculty_id is not None
+        }
+        if requested_faculty_ids:
+            found_faculty_ids = set((await self.db.execute(
+                select(Faculty.id).where(Faculty.id.in_(requested_faculty_ids))
+            )).scalars().all())
+            missing_faculty_ids = sorted(requested_faculty_ids - found_faculty_ids)
+            if missing_faculty_ids:
+                missing_text = ", ".join(str(faculty_id) for faculty_id in missing_faculty_ids)
+                raise ConflictException(f"Assignment references unknown faculty ID(s): {missing_text}.")
+
+        year_caps = {2: 36, 3: 45, 4: 39}
+        weekly_cap = year_caps.get(section.year_level, 48)
         stmt = select(SectionSubject).where(
             SectionSubject.section_id == payload.section_id,
             SectionSubject.subject_id != payload.subject_id
@@ -549,15 +731,21 @@ class ConfigureService:
         existing_slots = sum(m.lecture_slots_needed + m.tutorial_slots_needed + m.lab_slots_needed for m in existing_maps)
         new_slots = payload.lecture_slots_needed + payload.tutorial_slots_needed + payload.lab_slots_needed
 
-        if (existing_slots + new_slots) > 48:
-            raise CapacityExceededException(f"Total weekly slots ({existing_slots + new_slots}) exceeds maximum weekly timetable capacity of 48 slots/week.")
-
-        stmt = select(SectionSubject).where(
+        sec_sub = (await self.db.execute(select(SectionSubject).where(
             SectionSubject.section_id == payload.section_id,
-            SectionSubject.subject_id == payload.subject_id
+            SectionSubject.subject_id == payload.subject_id,
+        ))).scalar_one_or_none()
+        previous_slots = 0 if sec_sub is None else (
+            sec_sub.lecture_slots_needed + sec_sub.tutorial_slots_needed + sec_sub.lab_slots_needed
         )
-        res = await self.db.execute(stmt)
-        sec_sub = res.scalar_one_or_none()
+        # Imported legacy curricula may already exceed policy. Permit repairs,
+        # but never allow a new mapping or increased demand to worsen that state.
+        if (existing_slots + new_slots) > weekly_cap and (sec_sub is None or new_slots > previous_slots):
+            raise CapacityExceededException(
+                f"Total weekly curriculum demand ({existing_slots + new_slots}) exceeds the "
+                f"{section.year_level}{'st' if section.year_level == 1 else 'nd' if section.year_level == 2 else 'rd' if section.year_level == 3 else 'th'}-year "
+                f"section limit of {weekly_cap} slots/week."
+            )
 
         if sec_sub:
             sec_sub.lecture_faculty_id = payload.lecture_faculty_id
@@ -567,15 +755,20 @@ class ConfigureService:
             sec_sub.lecture_slots_needed = payload.lecture_slots_needed
             sec_sub.tutorial_slots_needed = payload.tutorial_slots_needed
             sec_sub.lab_slots_needed = payload.lab_slots_needed
+            if "lab_consecutive_override" in payload.model_fields_set:
+                sec_sub.lab_consecutive_override = payload.lab_consecutive_override
         else:
             sec_sub = SectionSubject(**payload.model_dump())
             self.db.add(sec_sub)
 
         await self.db.commit()
         await self.db.refresh(sec_sub)
+        await self._invalidate_entity_caches("sections")
+        await self._invalidate_entity_caches("subjects")
         total_slots = sec_sub.lecture_slots_needed + sec_sub.tutorial_slots_needed + sec_sub.lab_slots_needed
         return SectionSubjectMapResponse(
             id=sec_sub.id,
+            updated_at=sec_sub.updated_at,
             section_id=sec_sub.section_id,
             subject_id=sec_sub.subject_id,
             lecture_faculty_id=sec_sub.lecture_faculty_id,
@@ -585,8 +778,75 @@ class ConfigureService:
             lecture_slots_needed=sec_sub.lecture_slots_needed,
             tutorial_slots_needed=sec_sub.tutorial_slots_needed,
             lab_slots_needed=sec_sub.lab_slots_needed,
+            lab_consecutive_override=sec_sub.lab_consecutive_override,
             total_slots=total_slots
         )
+
+    async def clone_section_subject_assignments(self, payload: SectionSubjectCloneRequest) -> SectionSubjectCloneResponse:
+        if payload.source_section_id == payload.target_section_id:
+            raise ConflictException("Choose a different source section to use as the curriculum template.")
+        source_section = await self.section_repo.get_by_id(payload.source_section_id)
+        if not source_section:
+            raise ResourceNotFoundException("Curriculum template section", payload.source_section_id)
+        target_section = await self.section_repo.get_by_id(payload.target_section_id, lock_for_update=True)
+        if not target_section:
+            raise ResourceNotFoundException("Target section", payload.target_section_id)
+
+        source_result = await self.db.execute(select(SectionSubject).where(SectionSubject.section_id == payload.source_section_id))
+        source_rows = source_result.scalars().all()
+        if not source_rows:
+            raise ConflictException("The selected template section has no curriculum assignments to copy.")
+
+        target_count = (await self.db.execute(
+            select(func.count()).select_from(SectionSubject).where(SectionSubject.section_id == payload.target_section_id)
+        )).scalar() or 0
+        if target_count:
+            raise ConflictException("The target section already has curriculum assignments. Remove or revise them before applying a template.")
+
+        total_slots = sum(row.lecture_slots_needed + row.tutorial_slots_needed + row.lab_slots_needed for row in source_rows)
+        weekly_cap = {2: 36, 3: 45, 4: 39}.get(target_section.year_level, 48)
+        if total_slots > weekly_cap:
+            raise CapacityExceededException(
+                f"The template requires {total_slots} weekly slots, exceeding the target section's {weekly_cap}-slot limit."
+            )
+
+        clones = [SectionSubject(
+            section_id=payload.target_section_id,
+            subject_id=row.subject_id,
+            lecture_slots_needed=row.lecture_slots_needed,
+            tutorial_slots_needed=row.tutorial_slots_needed,
+            lab_slots_needed=row.lab_slots_needed,
+            lecture_faculty_id=row.lecture_faculty_id,
+            tutorial_faculty_id=row.tutorial_faculty_id,
+            lab_lead_faculty_id=row.lab_lead_faculty_id,
+            lab_co_faculty_ids=row.lab_co_faculty_ids,
+            lab_consecutive_override=row.lab_consecutive_override,
+        ) for row in source_rows]
+        self.db.add_all(clones)
+        await self.db.commit()
+        await self._invalidate_entity_caches("sections")
+        await self._invalidate_entity_caches("subjects")
+        return SectionSubjectCloneResponse(copied_assignments=len(clones), total_slots=total_slots)
+
+    async def delete_section_subject_assignment(self, assignment_id: int) -> None:
+        assignment = await self.db.get(SectionSubject, assignment_id, with_for_update=True)
+        if assignment is None:
+            raise ResourceNotFoundException("Section course assignment", assignment_id)
+        timetable_refs = (await self.db.execute(
+            select(func.count()).select_from(TimetableEntry).where(
+                TimetableEntry.section_id == assignment.section_id,
+                TimetableEntry.subject_id == assignment.subject_id,
+            )
+        )).scalar() or 0
+        if timetable_refs:
+            raise ConflictException(
+                f"Course assignment cannot be removed while referenced by {timetable_refs} timetable entr{'y' if timetable_refs == 1 else 'ies'}. "
+                "Regenerate or clear affected timetable versions first."
+            )
+        await self.db.delete(assignment)
+        await self.db.commit()
+        await self._invalidate_entity_caches("sections")
+        await self._invalidate_entity_caches("subjects")
 
     async def list_assignments(
         self,
@@ -595,130 +855,358 @@ class ConfigureService:
     ) -> List[Dict[str, Any]]:
         from sqlalchemy.orm import selectinload
         try:
-            stmt = select(SectionSubject).options(
-                selectinload(SectionSubject.section),
-                selectinload(SectionSubject.subject)
-            )
-            if section_id:
-                stmt = stmt.where(SectionSubject.section_id == section_id)
-            if subject_id:
-                stmt = stmt.where(SectionSubject.subject_id == subject_id)
-            res = await self.db.execute(stmt)
-            items = res.scalars().all()
-            if items:
+            total_count = (
+                await self.db.execute(
+                    select(func.count()).select_from(SectionSubject)
+                )
+            ).scalar() or 0
+            if total_count == 0:
+                return []
+            if total_count > 0:
+                stmt = select(SectionSubject).options(
+                    selectinload(SectionSubject.section),
+                    selectinload(SectionSubject.subject)
+                )
+                if section_id is not None:
+                    stmt = stmt.where(SectionSubject.section_id == section_id)
+                if subject_id is not None:
+                    stmt = stmt.where(SectionSubject.subject_id == subject_id)
+                res = await self.db.execute(stmt)
+                items = res.scalars().all()
                 return [
                     {
                         "id": m.id,
                         "section_id": m.section_id,
                         "section_name": m.section.name if m.section else "",
+                        "updated_at": m.updated_at,
                         "subject_id": m.subject_id,
                         "subject_code": m.subject.code if m.subject else "",
                         "subject_name": m.subject.full_name if m.subject else "",
                         "lecture_faculty_id": m.lecture_faculty_id,
+                        "tutorial_faculty_id": m.tutorial_faculty_id,
+                        "lab_lead_faculty_id": m.lab_lead_faculty_id,
+                        "lab_co_faculty_ids": m.lab_co_faculty_ids or [],
                         "lecture_slots_needed": m.lecture_slots_needed,
                         "tutorial_slots_needed": m.tutorial_slots_needed,
                         "lab_slots_needed": m.lab_slots_needed,
+                        "lab_consecutive_override": m.lab_consecutive_override,
                         "total_slots": m.lecture_slots_needed + m.tutorial_slots_needed + m.lab_slots_needed
                     }
                     for m in items
                 ]
         except Exception as ex:
-            import logging
-            logging.getLogger(__name__).warning("[Assignments DB Query Warning] %s", ex)
+            logger.exception("[Assignments DB Query Error]")
+            raise
 
-        from app.core.seed_cache import get_seed_data
-        seed = get_seed_data()
-        return seed.get("assignments", [])
+        return []
 
     # ---------------------------------------------------------
     # BULK CSV IMPORT
     # ---------------------------------------------------------
-    async def import_csv_data(self, entity_type: str, content: bytes) -> CSVImportResult:
-        decoded = content.decode("utf-8")
-        reader = csv.DictReader(io.StringIO(decoded))
-        imported_count = 0
-        errors = []
-        existing_room_codes: set[str] = set()
-        if entity_type == "rooms":
-            existing_room_codes = {
-                str(code).strip().upper()
-                for code in (await self.db.execute(select(Room.code))).scalars().all()
-                if code
-            }
+    @staticmethod
+    def _csv_bool(value: Optional[str], default: bool = False) -> bool:
+        if value is None or not value.strip():
+            return default
+        normalized = value.strip().lower()
+        if normalized in {"true", "1", "yes", "y"}:
+            return True
+        if normalized in {"false", "0", "no", "n"}:
+            return False
+        raise ValueError(f"Expected true/false, got '{value}'.")
 
-        for row_idx, row in enumerate(reader, start=2):
-            try:
-                if entity_type == "faculty":
-                    fac = Faculty(
-                        name=row["name"].strip(),
-                        employee_id=row.get("employee_id", "").strip() or None,
-                        designation=row.get("designation", "Assistant Professor").strip(),
-                        max_hours_per_week=int(row.get("max_hours_per_week", 16)),
-                        max_daily_classes=int(row.get("max_daily_classes", 5)),
-                        is_external=row.get("is_external", "").lower() in ["true", "1", "yes"]
-                    )
-                    self.db.add(fac)
-                    imported_count += 1
-                elif entity_type == "rooms":
-                    aliases_raw = row.get("aliases", "")
-                    aliases = [value.strip() for value in aliases_raw.replace(";", "|").split("|") if value.strip()]
-                    room_payload = RoomCreate(
-                        code=row["code"],
-                        room_type=row.get("room_type", "classroom"),
-                        capacity=int(row.get("capacity", 60)),
-                        floor=row.get("floor", "6") or None,
-                        block=row.get("block", "U-Block"),
-                        gpu_capable=row.get("gpu_capable", "").lower() in ["true", "1", "yes"],
-                        is_available=row.get("is_available", "true").lower() in ["true", "1", "yes"],
-                        aliases=aliases,
-                    )
-                    if room_payload.code in existing_room_codes:
-                        raise ValueError(f"Room code '{room_payload.code}' already exists")
-                    room = Room(**room_payload.model_dump(exclude={"occupied_slots", "session_count", "utilization_pct"}))
-                    self.db.add(room)
-                    existing_room_codes.add(room_payload.code)
-                    imported_count += 1
-                elif entity_type == "subjects":
-                    sub = Subject(
-                        code=row["code"].strip(),
-                        full_name=row["full_name"].strip(),
-                        lecture_hours=int(row.get("lecture_hours", 3)),
-                        tutorial_hours=int(row.get("tutorial_hours", 0)),
-                        lab_hours=int(row.get("lab_hours", 0)),
-                        is_lab=row.get("is_lab", "").lower() in ["true", "1", "yes"],
-                        gpu_required=row.get("gpu_required", "").lower() in ["true", "1", "yes"],
-                        slot_type=row.get("slot_type", "L").strip()
-                    )
-                    self.db.add(sub)
-                    imported_count += 1
-                elif entity_type == "sections":
-                    sec = Section(
-                        name=row["name"].strip(),
-                        label=row.get("label", "A").strip(),
-                        year_level=int(row.get("year_level", 2)),
-                        strength=int(row.get("strength", 60)),
-                        branch_id=int(row.get("branch_id", 1)),
-                        academic_year_id=int(row.get("academic_year_id", 1))
-                    )
-                    self.db.add(sec)
-                    imported_count += 1
-            except Exception as e:
-                errors.append(f"Row {row_idx}: {str(e)}")
-
+    async def _prepare_csv_import(self, entity_type: str, content: bytes, for_commit: bool = False):
+        entity = entity_type.strip().lower()
+        if entity == "assignments":
+            return await self._prepare_assignment_csv_import(content, for_commit=for_commit)
+        if entity not in {"faculty", "rooms", "subjects", "sections"}:
+            return [], [], 0, ["Unsupported CSV entity. Choose faculty, rooms, subjects, sections, or assignments."]
         try:
-            await self.db.commit()
-        except Exception as ex:
-            await self.db.rollback()
-            errors.append(f"Import transaction failed: {ex}")
-            imported_count = 0
-        if entity_type == "rooms" and imported_count:
-            from app.services.constraint_context_service import ConstraintContextService
-            ConstraintContextService.invalidate_cache()
-        return CSVImportResult(
-            success=imported_count > 0,
-            imported_count=imported_count,
+            decoded = content.decode("utf-8-sig")
+        except UnicodeDecodeError as error:
+            return [], [], 0, [f"CSV must use UTF-8 encoding: {error}"]
+
+        reader = csv.DictReader(io.StringIO(decoded))
+        fieldnames = {str(name).strip().lower() for name in (reader.fieldnames or []) if name}
+        required_headers = {
+            "faculty": {"name"},
+            "rooms": {"code"},
+            "subjects": {"code", "full_name"},
+            "sections": {"name", "label", "year_level", "strength", "branch_id", "academic_year_id"},
+        }[entity]
+        missing_headers = sorted(required_headers - fieldnames)
+        if missing_headers:
+            return [], [], 0, [f"Missing required CSV column(s): {', '.join(missing_headers)}."]
+
+        raw_rows = list(reader)
+        if not raw_rows:
+            return [], [], 0, ["CSV contains a header but no data rows."]
+
+        existing_codes: set[str] = set()
+        existing_employee_ids: set[str] = set()
+        existing_section_keys: set[tuple] = set()
+        if entity == "rooms":
+            existing_codes = {str(value).strip().upper() for value in (await self.db.execute(select(Room.code))).scalars().all() if value}
+        elif entity == "subjects":
+            existing_codes = {str(value).strip().upper() for value in (await self.db.execute(select(Subject.code))).scalars().all() if value}
+        elif entity == "faculty":
+            existing_employee_ids = {str(value).strip().upper() for value in (await self.db.execute(select(Faculty.employee_id))).scalars().all() if value}
+        elif entity == "sections":
+            existing_section_keys = set((await self.db.execute(select(Section.branch_id, Section.year_level, Section.label, Section.academic_year_id))).all())
+        existing_section_names = {str(value).strip().lower() for value in (await self.db.execute(select(Section.name))).scalars().all()} if entity == "sections" else set()
+
+        department_ids = set((await self.db.execute(select(Department.id))).scalars().all())
+        default_department_id = 1 if 1 in department_ids else None
+        branch_ids = set((await self.db.execute(select(Branch.id))).scalars().all())
+        academic_year_ids = set((await self.db.execute(select(AcademicYear.id))).scalars().all())
+        objects = []
+        accepted_rows: List[int] = []
+        errors: List[str] = []
+        seen_codes: set[str] = set()
+        seen_employee_ids: set[str] = set()
+        seen_section_keys: set[tuple] = set()
+        seen_section_names: set[str] = set()
+
+        for row_index, raw_row in enumerate(raw_rows, start=2):
+            row = {str(key).strip().lower(): (value or "").strip() for key, value in raw_row.items() if key}
+            try:
+                missing_values = sorted(name for name in required_headers if not row.get(name))
+                if missing_values:
+                    raise ValueError(f"Required value(s) missing: {', '.join(missing_values)}.")
+                if entity == "faculty":
+                    employee_id = row.get("employee_id", "").upper() or None
+                    if employee_id and (employee_id in existing_employee_ids or employee_id in seen_employee_ids):
+                        raise ValueError(f"Employee ID '{employee_id}' already exists in the database or this file.")
+                    payload = FacultyCreate.model_validate({
+                        "name": row.get("name"),
+                        "employee_id": employee_id,
+                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else default_department_id,
+                        "designation": row.get("designation") or "Assistant Professor",
+                        "cadre": row.get("cadre") or None,
+                        "admin_role": row.get("admin_role") or None,
+                        "relief_hours": int(row.get("relief_hours") or 0),
+                        "phone": row.get("phone") or "N/A",
+                        "email": row.get("email") or None,
+                        "max_hours_per_week": int(row.get("max_hours_per_week") or 16),
+                        "max_daily_classes": int(row.get("max_daily_classes") or 5),
+                        "is_external": self._csv_bool(row.get("is_external"), False),
+                        "availability": json.loads(row["availability"]) if row.get("availability") else None,
+                    })
+                    if payload.dept_id is not None and payload.dept_id not in department_ids:
+                        raise ValueError(f"Department ID {payload.dept_id} does not exist.")
+                    obj = Faculty(
+                        name=payload.name, employee_id=payload.employee_id, dept_id=payload.dept_id,
+                        designation=payload.designation, cadre=payload.cadre, admin_role=payload.admin_role,
+                        relief_hours=payload.relief_hours, phone=payload.phone, email=payload.email,
+                        max_hours_per_week=payload.max_hours_per_week, max_daily_classes=payload.max_daily_classes,
+                        is_external=payload.is_external, availability=payload.availability,
+                    )
+                    if employee_id:
+                        seen_employee_ids.add(employee_id)
+                elif entity == "rooms":
+                    aliases = [value.strip() for value in row.get("aliases", "").replace(";", "|").split("|") if value.strip()]
+                    payload = RoomCreate.model_validate({
+                        "code": row.get("code"),
+                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else default_department_id,
+                        "room_type": row.get("room_type") or "classroom",
+                        "capacity": int(row.get("capacity") or 60),
+                        "floor": row.get("floor") or None,
+                        "block": row.get("block") or "U-Block",
+                        "gpu_capable": self._csv_bool(row.get("gpu_capable"), False),
+                        "is_available": self._csv_bool(row.get("is_available"), True),
+                        "aliases": aliases,
+                    })
+                    if payload.code in existing_codes or payload.code in seen_codes:
+                        raise ValueError(f"Room code '{payload.code}' already exists in the database or this file.")
+                    if payload.dept_id is not None and payload.dept_id not in department_ids:
+                        raise ValueError(f"Department ID {payload.dept_id} does not exist.")
+                    obj = Room(**payload.model_dump(exclude={"occupied_slots", "session_count", "utilization_pct"}))
+                    seen_codes.add(payload.code)
+                elif entity == "subjects":
+                    payload = SubjectCreate.model_validate({
+                        "code": (row.get("code") or "").upper(),
+                        "full_name": row.get("full_name"),
+                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else default_department_id,
+                        "lecture_hours": int(row.get("lecture_hours") or 3),
+                        "tutorial_hours": int(row.get("tutorial_hours") or 0),
+                        "lab_hours": int(row.get("lab_hours") or 0),
+                        "is_lab": self._csv_bool(row.get("is_lab"), False),
+                        "gpu_required": self._csv_bool(row.get("gpu_required"), False),
+                        "slot_type": row.get("slot_type") or "L",
+                        "requires_consecutive": int(row["requires_consecutive"]) if row.get("requires_consecutive") else None,
+                    })
+                    if payload.code.upper() in existing_codes or payload.code.upper() in seen_codes:
+                        raise ValueError(f"Course code '{payload.code}' already exists in the database or this file.")
+                    if payload.dept_id is not None and payload.dept_id not in department_ids:
+                        raise ValueError(f"Department ID {payload.dept_id} does not exist.")
+                    obj = Subject(**payload.model_dump())
+                    seen_codes.add(payload.code.upper())
+                else:
+                    payload = SectionCreate.model_validate({
+                        "name": row.get("name"),
+                        "label": row.get("label"),
+                        "year_level": int(row["year_level"]),
+                        "strength": int(row["strength"]),
+                        "branch_id": int(row["branch_id"]),
+                        "academic_year_id": int(row["academic_year_id"]),
+                        "is_active": self._csv_bool(row.get("is_active"), True),
+                    })
+                    if payload.branch_id not in branch_ids:
+                        raise ValueError(f"Branch ID {payload.branch_id} does not exist.")
+                    if payload.academic_year_id not in academic_year_ids:
+                        raise ValueError(f"Academic year ID {payload.academic_year_id} does not exist.")
+                    key = (payload.branch_id, payload.year_level, payload.label, payload.academic_year_id)
+                    normalized_name = payload.name.strip().lower()
+                    if normalized_name in existing_section_names or normalized_name in seen_section_names:
+                        raise ValueError(f"Section name '{payload.name}' already exists.")
+                    if key in existing_section_keys or key in seen_section_keys:
+                        raise ValueError("Branch, year, label, and academic-period combination already exists.")
+                    obj = Section(**payload.model_dump(exclude={"scheduled_slots"}))
+                    seen_section_keys.add(key)
+                    seen_section_names.add(normalized_name)
+                objects.append(obj)
+                accepted_rows.append(row_index)
+            except Exception as error:
+                errors.append(f"Row {row_index}: {error}")
+        return objects, accepted_rows, len(raw_rows), errors
+
+    async def _prepare_assignment_csv_import(self, content: bytes, for_commit: bool = False):
+        try:
+            decoded = content.decode("utf-8-sig")
+        except UnicodeDecodeError as error:
+            return [], [], 0, [f"CSV must use UTF-8 encoding: {error}"]
+        reader = csv.DictReader(io.StringIO(decoded))
+        required_headers = {
+            "section_id", "subject_id", "lecture_slots_needed", "tutorial_slots_needed", "lab_slots_needed"
+        }
+        fieldnames = {str(name).strip().lower() for name in (reader.fieldnames or []) if name}
+        missing_headers = sorted(required_headers - fieldnames)
+        if missing_headers:
+            return [], [], 0, [f"Missing required CSV column(s): {', '.join(missing_headers)}."]
+        raw_rows = list(reader)
+        if not raw_rows:
+            return [], [], 0, ["CSV contains a header but no data rows."]
+
+        section_statement = select(Section.id, Section.year_level).order_by(Section.id.asc())
+        if for_commit:
+            section_statement = section_statement.with_for_update()
+        sections = (await self.db.execute(section_statement)).all()
+        section_years = {int(section_id): int(year_level) for section_id, year_level in sections}
+        subject_ids = set((await self.db.execute(select(Subject.id))).scalars().all())
+        faculty_ids = set((await self.db.execute(select(Faculty.id))).scalars().all())
+        existing_rows = (await self.db.execute(select(
+            SectionSubject.section_id,
+            SectionSubject.subject_id,
+            SectionSubject.lecture_slots_needed,
+            SectionSubject.tutorial_slots_needed,
+            SectionSubject.lab_slots_needed,
+        ))).all()
+        existing_pairs = {(int(row[0]), int(row[1])) for row in existing_rows}
+        used_by_section: Dict[int, int] = {}
+        for section_id, _subject_id, lecture, tutorial, lab in existing_rows:
+            used_by_section[int(section_id)] = used_by_section.get(int(section_id), 0) + int(lecture or 0) + int(tutorial or 0) + int(lab or 0)
+
+        objects = []
+        accepted_rows: List[int] = []
+        errors: List[str] = []
+        seen_pairs = set(existing_pairs)
+        caps = {2: 36, 3: 45, 4: 39}
+        for row_index, raw_row in enumerate(raw_rows, start=2):
+            row = {str(key).strip().lower(): (value or "").strip() for key, value in raw_row.items() if key}
+            try:
+                missing_values = sorted(name for name in required_headers if not row.get(name))
+                if missing_values:
+                    raise ValueError(f"Required value(s) missing: {', '.join(missing_values)}.")
+                co_faculty_text = row.get("lab_co_faculty_ids", "").replace(";", "|")
+                co_faculty_ids = [int(value.strip()) for value in co_faculty_text.split("|") if value.strip()]
+                payload = SectionSubjectMapRequest.model_validate({
+                    "section_id": int(row["section_id"]),
+                    "subject_id": int(row["subject_id"]),
+                    "lecture_slots_needed": int(row["lecture_slots_needed"]),
+                    "tutorial_slots_needed": int(row["tutorial_slots_needed"]),
+                    "lab_slots_needed": int(row["lab_slots_needed"]),
+                    "lecture_faculty_id": int(row["lecture_faculty_id"]) if row.get("lecture_faculty_id") else None,
+                    "tutorial_faculty_id": int(row["tutorial_faculty_id"]) if row.get("tutorial_faculty_id") else None,
+                    "lab_lead_faculty_id": int(row["lab_lead_faculty_id"]) if row.get("lab_lead_faculty_id") else None,
+                    "lab_co_faculty_ids": co_faculty_ids,
+                    "lab_consecutive_override": int(row["lab_consecutive_override"]) if row.get("lab_consecutive_override") else None,
+                })
+                if payload.section_id not in section_years:
+                    raise ValueError(f"Section ID {payload.section_id} does not exist.")
+                if payload.subject_id not in subject_ids:
+                    raise ValueError(f"Course ID {payload.subject_id} does not exist.")
+                pair = (payload.section_id, payload.subject_id)
+                if pair in seen_pairs:
+                    raise ValueError(f"Section ID {payload.section_id} already has a mapping for course ID {payload.subject_id}.")
+                requested_faculty_ids = {
+                    faculty_id for faculty_id in (
+                        payload.lecture_faculty_id, payload.tutorial_faculty_id, payload.lab_lead_faculty_id,
+                        *(payload.lab_co_faculty_ids or []),
+                    ) if faculty_id is not None
+                }
+                missing_faculty = sorted(requested_faculty_ids - faculty_ids)
+                if missing_faculty:
+                    raise ValueError(f"Faculty ID(s) do not exist: {', '.join(str(value) for value in missing_faculty)}.")
+                proposed = payload.lecture_slots_needed + payload.tutorial_slots_needed + payload.lab_slots_needed
+                cap = caps.get(section_years[payload.section_id], 48)
+                if used_by_section.get(payload.section_id, 0) + proposed > cap:
+                    raise ValueError(f"Section ID {payload.section_id} would exceed its {cap}-slot weekly curriculum limit.")
+                obj = SectionSubject(
+                    **payload.model_dump(),
+                )
+                objects.append(obj)
+                accepted_rows.append(row_index)
+                seen_pairs.add(pair)
+                used_by_section[payload.section_id] = used_by_section.get(payload.section_id, 0) + proposed
+            except Exception as error:
+                errors.append(f"Row {row_index}: {error}")
+        return objects, accepted_rows, len(raw_rows), errors
+
+    async def preview_csv_data(self, entity_type: str, content: bytes) -> CSVImportPreview:
+        _, accepted_rows, total_rows, errors = await self._prepare_csv_import(entity_type, content)
+        normalized_type = entity_type.strip().lower()
+        return CSVImportPreview(
+            entity_type=normalized_type,
+            valid_count=len(accepted_rows),
+            total_rows=total_rows,
+            accepted_rows=accepted_rows,
             errors=errors,
-            message=f"Successfully imported {imported_count} {entity_type} records from CSV."
+            can_commit=total_rows > 0 and not errors and len(accepted_rows) == total_rows,
+        )
+
+    async def import_csv_data(self, entity_type: str, content: bytes) -> CSVImportResult:
+        objects, accepted_rows, total_rows, errors = await self._prepare_csv_import(entity_type, content, for_commit=True)
+        normalized_type = entity_type.strip().lower()
+        if errors or not objects:
+            return CSVImportResult(
+                success=False,
+                imported_count=0,
+                valid_count=len(accepted_rows),
+                total_rows=total_rows,
+                errors=errors or ["CSV contains no valid records."],
+                message="Nothing was imported. Correct the reported rows and retry; imports are all-or-nothing.",
+            )
+        try:
+            self.db.add_all(objects)
+            await self.db.commit()
+        except Exception as error:
+            await self.db.rollback()
+            logger.exception("CSV import transaction failed for %s", normalized_type)
+            return CSVImportResult(
+                success=False,
+                imported_count=0,
+                valid_count=len(accepted_rows),
+                total_rows=total_rows,
+                errors=[f"Import transaction failed: {error}"],
+                message="Nothing was imported because the database transaction failed.",
+            )
+        await self._invalidate_entity_caches(normalized_type)
+        return CSVImportResult(
+            success=True,
+            imported_count=len(objects),
+            valid_count=len(objects),
+            total_rows=total_rows,
+            errors=[],
+            message=f"Successfully imported {len(objects)} {normalized_type} records from CSV.",
         )
 
     # ---------------------------------------------------------
@@ -800,34 +1288,37 @@ class ConfigureService:
                         self._SETTINGS_CACHE[k].update(v)
                     else:
                         self._SETTINGS_CACHE[k] = v
-        except Exception as ex:
-            import logging
-            logging.getLogger(__name__).warning("[SystemSettings DB Fetch Warning] %s", ex)
-        return self._SETTINGS_CACHE
+        except Exception:
+            await self.db.rollback()
+            logger.exception("[SystemSettings DB Fetch Error]")
+            raise
+        return deepcopy(type(self)._SETTINGS_CACHE)
 
     async def save_system_settings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        candidate = deepcopy(type(self)._SETTINGS_CACHE)
         for key in ["profile", "academic_policies", "solver_config", "soft_constraint_weights", "webhooks", "whatsapp", "exam", "maintenance", "theme"]:
             if key in payload and payload[key] is not None:
-                if isinstance(payload[key], dict) and key in self._SETTINGS_CACHE:
-                    self._SETTINGS_CACHE[key].update(payload[key])
+                if isinstance(payload[key], dict) and key in candidate:
+                    candidate[key].update(payload[key])
                 else:
-                    self._SETTINGS_CACHE[key] = payload[key]
+                    candidate[key] = payload[key]
 
         try:
             stmt = select(SystemSetting).where(SystemSetting.key == "global_settings")
             res = await self.db.execute(stmt)
             db_setting = res.scalar_one_or_none()
             if db_setting:
-                db_setting.value = self._SETTINGS_CACHE
+                db_setting.value = candidate
             else:
-                db_setting = SystemSetting(key="global_settings", value=self._SETTINGS_CACHE)
+                db_setting = SystemSetting(key="global_settings", value=candidate)
                 self.db.add(db_setting)
             await self.db.commit()
-        except Exception as ex:
-            import logging
-            logging.getLogger(__name__).warning("[SystemSettings DB Save Warning] %s", ex)
+        except Exception:
             await self.db.rollback()
+            logger.exception("[SystemSettings DB Save Error]")
+            raise
 
-        return self._SETTINGS_CACHE
+        type(self)._SETTINGS_CACHE = candidate
+        return deepcopy(candidate)
 
 

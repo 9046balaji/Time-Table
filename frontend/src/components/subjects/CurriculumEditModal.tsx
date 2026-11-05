@@ -1,5 +1,9 @@
 "use client";
 
+import { confirmMasterDeletion } from '@/lib/master-delete-review';
+import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
+import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
+import { formatApiError } from "@/lib/api-errors";
 import React, { useState, useEffect } from "react";
 import {
   BookOpen,
@@ -18,8 +22,12 @@ interface CurriculumEditModalProps {
   isOpen: boolean;
   editingSubject: Partial<Subject> | null;
   onClose: () => void;
-  onSave: (payload: Partial<Subject>) => void;
-  onDelete?: (id: number) => void;
+  onSave: (payload: Partial<Subject>) => Promise<void> | void;
+  onDelete?: (id: number) => Promise<void> | void;
+}
+
+function getMutationError(error: unknown): string {
+  return formatApiError(error);
 }
 
 export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
@@ -29,7 +37,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
   onSave,
   onDelete,
 }) => {
-  const [formData, setFormData] = useState({
+  const [formData, setFormData, resetForm] = useDirtyForm({
     code: "",
     full_name: "",
     year_level: "II Year",
@@ -40,13 +48,19 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
     slot_type: "L",
     requires_consecutive: 2,
     gpu_required: false
-  });
+  }, isOpen);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
 
   useEffect(() => {
+    setMutationError(null);
+    setIsSaving(false);
+    setIsDeleting(false);
     if (editingSubject) {
-      setFormData({
+      resetForm({
         code: editingSubject.code || "",
-        full_name: editingSubject.full_name || (editingSubject as any).name || "",
+        full_name: editingSubject.full_name || (editingSubject as Partial<Subject> & { name?: string }).name || "",
         year_level: String(editingSubject.year_level || "II Year"),
         branch: editingSubject.branch || "CSE (AIML)",
         lecture_hours: editingSubject.lecture_hours ?? 3,
@@ -57,7 +71,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         gpu_required: editingSubject.gpu_required ?? false
       });
     } else {
-      setFormData({
+      resetForm({
         code: "",
         full_name: "",
         year_level: "II Year",
@@ -70,9 +84,8 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         gpu_required: false
       });
     }
-  }, [editingSubject, isOpen]);
+  }, [editingSubject, isOpen, resetForm]);
 
-  if (!isOpen) return null;
 
   const handleSelectSlotType = (type: "L" | "P" | "T" | "T&P") => {
     setFormData((prev) => {
@@ -110,37 +123,55 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving || isDeleting) return;
+    setIsSaving(true);
+    setMutationError(null);
     const isLab = formData.slot_type === "P" || formData.lab_hours > 0;
-    onSave({
-      code: formData.code,
-      full_name: formData.full_name,
-      lecture_hours: Number(formData.lecture_hours),
-      tutorial_hours: Number(formData.tutorial_hours),
-      lab_hours: Number(formData.lab_hours),
-      slot_type: formData.slot_type,
-      is_lab: isLab,
-      requires_consecutive: Number(formData.requires_consecutive),
-      gpu_required: formData.gpu_required
-    });
-  };
-
-  const handleDelete = () => {
-    if (!editingSubject || !editingSubject.id || !onDelete) return;
-    const confirmDelete = window.confirm(
-      `Are you sure you want to permanently delete course "${editingSubject.code}: ${editingSubject.full_name || (editingSubject as any).name}"?`
-    );
-    if (confirmDelete) {
-      onDelete(editingSubject.id);
+    try {
+      await onSave({
+        code: formData.code,
+        full_name: formData.full_name,
+        lecture_hours: Number(formData.lecture_hours),
+        tutorial_hours: Number(formData.tutorial_hours),
+        lab_hours: Number(formData.lab_hours),
+        slot_type: formData.slot_type,
+        is_lab: isLab,
+        requires_consecutive: Number(formData.requires_consecutive),
+        gpu_required: formData.gpu_required
+      });
+    } catch (error: unknown) {
+      setMutationError(getMutationError(error));
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
+  const handleDelete = async () => {
+    if (!editingSubject || !editingSubject.id || !onDelete || isSaving || isDeleting) return;
+    setIsDeleting(true);
+    setMutationError(null);
+    try {
+      if (!await confirmMasterDeletion('subjects', editingSubject.id, `course ${editingSubject.code}`)) return;
+      await onDelete(editingSubject.id);
+    } catch (error: unknown) {
+      setMutationError(getMutationError(error));
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleClose = () => {
+    if (!isSaving && !isDeleting && confirmDiscardMasterChanges()) onClose();
+  };
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, handleClose);
+
+  if (!isOpen) return null;
 
   return (
     <div 
-      onClick={onClose}
+      onClick={handleClose}
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
     >
       <div 
@@ -150,13 +181,13 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         aria-labelledby="curriculum-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
             {/* Dynamic Subject Monogram Avatar */}
-            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-black shadow-md border transition-all ${
+            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-all ${
               formData.gpu_required
                 ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-400/40 shadow-purple-500/20"
                 : formData.slot_type === "P"
@@ -166,26 +197,26 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 : "bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-blue-400/40 shadow-blue-500/20"
             }`}>
               <BookOpen className="w-5 h-5 mb-0.5 opacity-90" />
-              <span className="text-xs font-black tracking-tight leading-none truncate max-w-[50px]">
+              <span className="text-xs font-semibold tracking-tight leading-none truncate max-w-[50px]">
                 {formData.code || "CRS"}
               </span>
             </div>
 
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 id="curriculum-edit-title" className="font-extrabold text-slate-900 dark:text-white text-lg tracking-tight">
+                <h3 id="curriculum-edit-title" className="font-semibold text-slate-900 dark:text-white text-lg tracking-tight">
                   {editingSubject ? "Edit Course Curriculum" : "Add Master Course"}
                 </h3>
                 {formData.code && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 font-black text-[11px] border border-purple-200 dark:border-purple-800">
+                  <span className="px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 font-semibold text-xs border border-purple-200 dark:border-purple-800">
                     {formData.code}
                   </span>
                 )}
-                <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 font-extrabold text-[10px] border border-blue-200 dark:border-blue-800">
+                <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 font-semibold text-xs border border-blue-200 dark:border-blue-800">
                   Total {Number(formData.lecture_hours || 0) + Number(formData.tutorial_hours || 0) + Number(formData.lab_hours || 0)}h / Wk
                 </span>
                 {formData.gpu_required && (
-                  <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 font-extrabold text-[10px] border border-purple-200 dark:border-purple-800 flex items-center gap-1">
+                  <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 font-semibold text-xs border border-purple-200 dark:border-purple-800 flex items-center gap-1">
                     <Sparkles className="w-3 h-3 text-purple-600" /> GPU Lab Required
                   </span>
                 )}
@@ -200,7 +231,8 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
 
           <button 
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
+            disabled={isSaving || isDeleting}
             aria-label="Close modal"
             className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
           >
@@ -213,7 +245,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
 
           {/* SECTION 1: COURSE IDENTIFICATION */}
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
               <Hash className="w-4 h-4 text-purple-600 dark:text-purple-400" />
               <span>Course Identification</span>
             </div>
@@ -293,7 +325,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 return (
                   <div
                     key={item.type}
-                    onClick={() => handleSelectSlotType(item.type as any)}
+                    onClick={() => handleSelectSlotType(item.type as "L" | "P" | "T" | "T&P")}
                     className={`p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
                       isSelected
                         ? "bg-purple-50/90 dark:bg-purple-950/60 border-purple-600 dark:border-purple-500 ring-2 ring-purple-500/20 shadow-sm"
@@ -301,7 +333,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between">
-                      <span className="font-extrabold text-xs text-slate-900 dark:text-white">
+                      <span className="font-semibold text-xs text-slate-900 dark:text-white">
                         {item.title}
                       </span>
                       <div className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
@@ -310,7 +342,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                         {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                       </div>
                     </div>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-2 font-medium">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium">
                       {item.desc}
                     </span>
                   </div>
@@ -322,11 +354,11 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
           {/* SECTION 3: L-T-P CREDIT DISTRIBUTION INTERACTIVE STEPPERS */}
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 <SlidersHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>L-T-P Teaching Hours Breakdown</span>
               </div>
-              <span className="font-black text-xs text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/80 px-2.5 py-0.5 rounded-lg border border-purple-200 dark:border-purple-800">
+              <span className="font-semibold text-xs text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/80 px-2.5 py-0.5 rounded-lg border border-purple-200 dark:border-purple-800">
                 {formData.lecture_hours}L + {formData.tutorial_hours}T + {formData.lab_hours}P = {Number(formData.lecture_hours) + Number(formData.tutorial_hours) + Number(formData.lab_hours)} Hours/Wk
               </span>
             </div>
@@ -336,7 +368,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
                   <span className="font-bold text-slate-700 dark:text-slate-300">Lecture (L) Hrs</span>
-                  <span className="font-extrabold text-blue-600 dark:text-blue-400">{formData.lecture_hours} h/wk</span>
+                  <span className="font-semibold text-blue-600 dark:text-blue-400">{formData.lecture_hours} h/wk</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -368,7 +400,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
                   <span className="font-bold text-slate-700 dark:text-slate-300">Tutorial (T) Hrs</span>
-                  <span className="font-extrabold text-amber-600 dark:text-amber-400">{formData.tutorial_hours} h/wk</span>
+                  <span className="font-semibold text-amber-600 dark:text-amber-400">{formData.tutorial_hours} h/wk</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -400,7 +432,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
                   <span className="font-bold text-slate-700 dark:text-slate-300">Practical (P) Hrs</span>
-                  <span className="font-extrabold text-indigo-600 dark:text-indigo-400">{formData.lab_hours} h/wk</span>
+                  <span className="font-semibold text-indigo-600 dark:text-indigo-400">{formData.lab_hours} h/wk</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -446,10 +478,10 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 <Cpu className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-xs font-extrabold text-slate-900 dark:text-white">
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
                   Requires High-Performance GPU Hardware Acceleration
                 </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Instructs solver to allocate AFTF-12/13/14 GPU nodes for intensive DL/CV/MLOP practicals.
                 </p>
               </div>
@@ -465,22 +497,30 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
           </div>
 
           {/* MODAL FOOTER ACTIONS BAR */}
+          {mutationError && (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+              {mutationError}
+            </p>
+          )}
+
           <div className="flex items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
             {editingSubject && onDelete ? (
               <button
                 type="button"
                 onClick={handleDelete}
+                disabled={isSaving || isDeleting}
                 className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border border-red-200 dark:border-red-900 shadow-2xs hover:shadow-sm"
               >
                 <Trash2 className="w-4 h-4" />
-                <span>Delete Course</span>
+                <span>{isDeleting ? "Deleting…" : "Delete Course"}</span>
               </button>
             ) : <div />}
 
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
+                disabled={isSaving || isDeleting}
                 className="px-5 py-2.5 border border-slate-200 dark:border-slate-700 rounded-2xl text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
               >
                 Cancel
@@ -488,15 +528,17 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
 
               <button
                 type="submit"
-                className="px-6 py-2.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:via-indigo-700 hover:to-blue-700 text-white rounded-2xl text-xs font-extrabold shadow-lg shadow-purple-500/25 hover:shadow-xl hover:shadow-purple-500/35 cursor-pointer transition-all inline-flex items-center gap-2 hover:-translate-y-0.5 active:translate-y-0"
+                disabled={isSaving || isDeleting}
+                className="px-6 py-2.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:via-indigo-700 hover:to-blue-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-purple-500/25 hover:shadow-xl hover:shadow-purple-500/35 cursor-pointer transition-all inline-flex items-center gap-2  active:translate-y-0"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>{editingSubject ? "Update Course Specification" : "Register Master Course"}</span>
+                <span>{isSaving ? "Saving…" : editingSubject ? "Update Course Specification" : "Register Master Course"}</span>
               </button>
             </div>
           </div>
 
         </form>
+        {editingSubject?.id && <MasterRecordHistory key={editingSubject.id} entityType="subjects" entityId={editingSubject.id} />}
       </div>
     </div>
   );

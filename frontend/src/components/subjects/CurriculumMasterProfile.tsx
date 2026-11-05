@@ -19,9 +19,9 @@ interface CurriculumMasterProfileProps {
   initialSearch?: string;
   activeVersionId?: number | string;
   activeVersionLabel?: string;
-  onAddSubject?: (newSub: Partial<Subject>) => void;
-  onUpdateSubject?: (id: number, updatedSub: Partial<Subject>) => void;
-  onDeleteSubject?: (id: number) => void;
+  onAddSubject?: (newSub: Partial<Subject>) => Promise<void>;
+  onUpdateSubject?: (id: number, updatedSub: Partial<Subject>) => Promise<void>;
+  onDeleteSubject?: (id: number) => Promise<void>;
 }
 
 export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = ({
@@ -60,12 +60,12 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         if (searchQuery) {
           const q = searchQuery.toLowerCase();
           const matchCode = (sub.code || "").toLowerCase().includes(q);
-          const matchName = (sub.full_name || (sub as any).name || "").toLowerCase().includes(q);
-          const matchDept = ((sub as any).department || "").toLowerCase().includes(q);
-          const matchCredits = String((sub as any).credits || "").includes(q);
+          const matchName = (sub.full_name || sub.name || "").toLowerCase().includes(q);
+
+          const matchHours = String(sub.lecture_hours + sub.tutorial_hours + sub.lab_hours).includes(q);
           const matchSlotType = (sub.slot_type || "").toLowerCase().includes(q);
-          const matchCat = ((sub as any).category || "").toLowerCase().includes(q);
-          if (!matchCode && !matchName && !matchDept && !matchCredits && !matchSlotType && !matchCat) return false;
+
+          if (!matchCode && !matchName && !matchHours && !matchSlotType) return false;
         }
 
         const isLab = sub.is_lab || sub.slot_type === "P" || (sub.lab_hours || 0) > 0;
@@ -78,8 +78,8 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         return true;
       })
       .sort((a, b) => {
-        const nameA = a.full_name || (a as any).name || a.code || "";
-        const nameB = b.full_name || (b as any).name || b.code || "";
+        const nameA = a.full_name || a.name || a.code || "";
+        const nameB = b.full_name || b.name || b.code || "";
 
         if (sortBy === "NAME_ASC") {
           const diff = nameA.localeCompare(nameB);
@@ -93,14 +93,14 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
           return compareCodes(b.code || "", a.code || "");
         }
         if (sortBy === "HOURS_DESC") {
-          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0) + Number((a as any).credits || 0);
-          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0) + Number((b as any).credits || 0);
+          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
+          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
           const diff = hB - hA;
           return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
         }
         if (sortBy === "HOURS_ASC") {
-          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0) + Number((a as any).credits || 0);
-          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0) + Number((b as any).credits || 0);
+          const hA = (a.lecture_hours || 0) + (a.tutorial_hours || 0) + (a.lab_hours || 0);
+          const hB = (b.lecture_hours || 0) + (b.tutorial_hours || 0) + (b.lab_hours || 0);
           const diff = hA - hB;
           return diff !== 0 ? diff : compareCodes(a.code || "", b.code || "");
         }
@@ -152,19 +152,19 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
     setShowEditModal(true);
   };
 
-  const handleSaveForm = (payload: Partial<Subject>) => {
+  const handleSaveForm = async (payload: Partial<Subject>) => {
     if (editingSubject && editingSubject.id && onUpdateSubject) {
-      onUpdateSubject(editingSubject.id, payload);
+      await onUpdateSubject(editingSubject.id, payload);
     } else if (onAddSubject) {
-      onAddSubject(payload);
+      await onAddSubject(payload);
     }
     setShowEditModal(false);
     setEditingSubject(null);
   };
 
-  const handleDeleteCurrentSubject = (id: number) => {
+  const handleDeleteCurrentSubject = async (id: number) => {
     if (onDeleteSubject) {
-      onDeleteSubject(id);
+      await onDeleteSubject(id);
       setShowEditModal(false);
       setEditingSubject(null);
       if (selectedSubject?.id === id) {
@@ -192,7 +192,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         </div>
 
         {/* Quick Category Filters */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             onClick={() => { setQuickFilter("ALL"); setCurrentPage(1); }}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
@@ -236,18 +236,18 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         </div>
 
         {/* Sort + View Toggle & Add Button */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer"
           >
             <option value="CODE_ASC">Sort: Code A–Z</option>
             <option value="CODE_DESC">Sort: Code Z–A</option>
             <option value="NAME_ASC">Sort: Title A–Z</option>
             <option value="NAME_DESC">Sort: Title Z–A</option>
-            <option value="HOURS_DESC">Sort: Credits ↓</option>
-            <option value="HOURS_ASC">Sort: Credits ↑</option>
+            <option value="HOURS_DESC">Sort: Weekly periods ↓</option>
+            <option value="HOURS_ASC">Sort: Weekly periods ↑</option>
           </select>
 
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
@@ -295,17 +295,17 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               <div
                 key={sub.id || sub.code}
                 onClick={() => setSelectedSubject(sub)}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-purple-500/60 dark:hover:border-purple-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
+                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-purple-500/60 dark:hover:border-purple-500/60 hover:shadow-md  transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
               >
                 <div>
                   {/* Header Tag */}
                   <div className="flex justify-between items-start mb-2">
-                    <span className="text-[11px] font-extrabold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/80 px-2.5 py-0.5 rounded-lg border border-purple-200 dark:border-purple-800 font-mono">
+                    <span className="text-xs font-semibold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/80 px-2.5 py-0.5 rounded-lg border border-purple-200 dark:border-purple-800 font-mono">
                       {sub.code}
                     </span>
 
                     {sub.gpu_required ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
                         <Cpu className="w-3 h-3 text-amber-600" /> GPU Required
                       </span>
                     ) : (
@@ -315,8 +315,8 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                     )}
                   </div>
 
-                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
-                    {sub.full_name || (sub as any).name}
+                  <h3 className="font-semibold text-slate-900 dark:text-white text-base group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
+                    {sub.full_name || sub.name}
                   </h3>
 
                   {/* Credit Breakdown Bar */}
@@ -349,7 +349,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-[10px] font-bold tracking-wider">
+              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-xs font-bold tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Course Code</th>
                   <th className="py-3.5 px-4">Course Full Name</th>
@@ -374,10 +374,10 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                         </span>
                       </td>
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                        {sub.full_name || (sub as any).name}
+                        {sub.full_name || sub.name}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                           isLab ? 'bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800' : 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
                         }`}>
                           {isLab ? 'Practical Lab' : 'Lecture'}
@@ -387,17 +387,17 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                         <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-200">
                           {sub.lecture_hours || 0}-{sub.tutorial_hours || 0}-{sub.lab_hours || 0}
                         </span>
-                        <span className="text-slate-500 dark:text-slate-400 text-[10px] ml-1.5 font-medium">
+                        <span className="text-slate-500 dark:text-slate-400 text-xs ml-1.5 font-medium">
                           ({(sub.lecture_hours || 0) + (sub.tutorial_hours || 0) + (sub.lab_hours || 0)}h/wk)
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
                         {sub.gpu_required ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                             <Cpu className="w-3 h-3 text-amber-600" /> GPU Required
                           </span>
                         ) : (
-                          <span className="text-slate-500 dark:text-slate-400 text-[11px]">Standard Venue</span>
+                          <span className="text-slate-500 dark:text-slate-400 text-xs">Standard Venue</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">

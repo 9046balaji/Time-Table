@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
+import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
+import React, { useEffect } from "react";
 import {
   X,
   Cpu,
@@ -41,8 +43,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
   isDeleting = false,
   mutationError = null,
 }) => {
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [formData, setFormData] = useState({
+  const [formData, setFormData, resetForm] = useDirtyForm({
     code: "",
     room_type: "classroom",
     capacity: 66,
@@ -51,15 +52,15 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
     gpu_capable: false,
     is_available: true,
     aliases: ""
-  });
+  }, isOpen);
   const closeWhenIdle = () => {
-    if (!isSaving && !isDeleting) onClose();
+    if (!isSaving && !isDeleting && confirmDiscardMasterChanges()) onClose();
   };
   const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, closeWhenIdle);
 
   useEffect(() => {
     if (editingRoom) {
-      setFormData({
+      resetForm({
         code: editingRoom.code || "",
         room_type: editingRoom.room_type || editingRoom.type || "classroom",
         capacity: editingRoom.capacity ?? 60,
@@ -70,7 +71,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
         aliases: (editingRoom.aliases || []).join(", ")
       });
     } else {
-      setFormData({
+      resetForm({
         code: "",
         room_type: "classroom",
         capacity: 66,
@@ -81,8 +82,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
         aliases: ""
       });
     }
-    setConfirmDelete(false);
-  }, [editingRoom, isOpen]);
+  }, [editingRoom, isOpen, resetForm]);
 
   if (!isOpen) return null;
 
@@ -125,13 +125,13 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
         aria-labelledby="venue-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
             {/* Live Venue Code Avatar */}
-            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-black shadow-md border transition-all ${
+            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-all ${
               formData.gpu_capable || formData.room_type === "gpu_lab"
                 ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-400/40 shadow-purple-500/20"
                 : formData.room_type === "computer_lab"
@@ -145,23 +145,23 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
               ) : (
                 <Building2 className="w-5 h-5 mb-0.5" />
               )}
-              <span className="text-xs font-black tracking-tight leading-none truncate max-w-[50px]">
+              <span className="text-xs font-semibold tracking-tight leading-none truncate max-w-[50px]">
                 {formData.code || "NEW"}
               </span>
             </div>
 
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 id="venue-edit-title" className="font-extrabold text-slate-900 dark:text-white text-lg tracking-tight">
+                <h3 id="venue-edit-title" className="font-semibold text-slate-900 dark:text-white text-lg tracking-tight">
                   {editingRoom ? "Edit Venue Specifications" : "Register Master Venue"}
                 </h3>
                 {formData.code && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 font-black text-[11px] border border-emerald-200 dark:border-emerald-800">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 font-semibold text-xs border border-emerald-200 dark:border-emerald-800">
                     Room {formData.code}
                   </span>
                 )}
                 {formData.gpu_capable && (
-                  <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 font-extrabold text-[10px] border border-purple-200 dark:border-purple-800 flex items-center gap-1">
+                  <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 font-semibold text-xs border border-purple-200 dark:border-purple-800 flex items-center gap-1">
                     <Sparkles className="w-3 h-3 text-purple-600" /> GPU Node
                   </span>
                 )}
@@ -190,7 +190,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
 
           {/* SECTION 1: VENUE IDENTIFICATION */}
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
               <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>Venue Identification</span>
             </div>
@@ -236,7 +236,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
 
             {/* Quick Block Presets */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold">Quick Block:</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400 font-bold">Quick Block:</span>
               {[
                 "Aryabhatta Bhavan / U-Block",
                 "Divisional Bhavan / H-Block",
@@ -247,7 +247,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                   key={blk}
                   type="button"
                   onClick={() => setFormData({ ...formData, block: blk })}
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-lg border transition-all cursor-pointer ${
+                  className={`text-xs font-semibold px-2 py-0.5 rounded-lg border transition-all cursor-pointer ${
                     formData.block === blk
                       ? "bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800"
                       : "bg-slate-50 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 border-slate-200 dark:border-slate-700"
@@ -270,7 +270,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                 placeholder="Comma-separated, e.g. 607, NB607"
                 className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
               />
-              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Aliases are used to reconcile imported schedules and solver room references.
               </p>
             </div>
@@ -358,7 +358,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                         }`}>
                           <ItemIcon className="w-3.5 h-3.5" />
                         </div>
-                        <span className="font-extrabold text-xs text-slate-900 dark:text-white">
+                        <span className="font-semibold text-xs text-slate-900 dark:text-white">
                           {item.title}
                         </span>
                       </div>
@@ -370,7 +370,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                         {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                       </div>
                     </div>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-2 font-medium">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium">
                       {item.desc}
                     </span>
                   </div>
@@ -382,11 +382,11 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
           {/* SECTION 3: SEATING CAPACITY & COHORT CAPACITY SLIDER */}
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 <Users className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                 <span>Seating Capacity & Section Suitability</span>
               </div>
-              <span className="font-black text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+              <span className="font-semibold text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
                 {formData.capacity} Seats Allotted
               </span>
             </div>
@@ -422,7 +422,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
               {/* Quick Capacity Presets */}
               <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold">Presets:</span>
+                  <span className="text-xs text-slate-600 dark:text-slate-400 font-bold">Presets:</span>
                   {[
                     { label: "30 (Tutorial)", val: 30 },
                     { label: "60 (Standard)", val: 60 },
@@ -445,7 +445,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                   ))}
                 </div>
 
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                   <span>{formData.capacity >= 66 ? "Fully fits standard ACSE cohort (66 students)" : "Small group / tutorial venue"}</span>
                 </div>
@@ -455,7 +455,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
 
           {/* SECTION 4: FLOOR LEVEL & CAMPUS ARCHITECTURE */}
           <div className="space-y-2 pt-1">
-            <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
               <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <span>Floor Level & Elevation</span>
             </div>
@@ -511,10 +511,10 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                 <Cpu className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-xs font-extrabold text-slate-900 dark:text-white">
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
                   High-Performance GPU Accelerated Hardware (Supports DL / CV / MLOP)
                 </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Enables preferential solver routing for Deep Learning, Computer Vision, and AI Lab sessions.
                 </p>
               </div>
@@ -543,15 +543,15 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
             <div className="flex items-center gap-3">
               <CheckCircle2 className={`w-5 h-5 ${formData.is_available ? "text-emerald-600" : "text-amber-600"}`} />
               <div>
-                <h4 className="text-xs font-extrabold text-slate-900 dark:text-white">
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
                   {formData.is_available ? "Available for scheduling" : "Unavailable for scheduling"}
                 </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Unavailable venues are excluded from new solver runs while historical schedules remain intact.
                 </p>
               </div>
             </div>
-            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${
+            <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
               formData.is_available ? "bg-emerald-600 text-white" : "bg-amber-600 text-white"
             }`}>
               {formData.is_available ? "ACTIVE" : "UNAVAILABLE"}
@@ -567,38 +567,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
 
           {/* MODAL FOOTER ACTIONS BAR */}
           <div className="flex items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
-            {editingRoom && onDelete ? (confirmDelete ? (
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-red-700 dark:text-red-300">Delete this unreferenced venue?</span>
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={() => setConfirmDelete(false)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
-                >
-                  Keep venue
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={() => void handleDelete()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
-                >
-                  {isDeleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {isDeleting ? "Deleting…" : "Confirm delete"}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={isSaving || isDeleting}
-                onClick={() => setConfirmDelete(true)}
-                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border border-red-200 dark:border-red-900 shadow-2xs hover:shadow-sm disabled:opacity-50"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Delete Venue</span>
-              </button>
-            )) : <div />}
+            {editingRoom && onDelete ? <button type="button" disabled={isSaving || isDeleting} onClick={() => void handleDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300">{isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}{isDeleting ? 'Reviewing deletion…' : 'Delete Venue'}</button> : <div />}
 
             <div className="flex items-center gap-2.5">
               <button
@@ -613,7 +582,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving || isDeleting}
-                className="px-6 py-2.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-700 hover:via-teal-700 hover:to-cyan-700 text-white rounded-2xl text-xs font-extrabold shadow-lg shadow-emerald-500/25 cursor-pointer transition-all inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                className="px-6 py-2.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-700 hover:via-teal-700 hover:to-cyan-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-emerald-500/25 cursor-pointer transition-all inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving venue…" : editingRoom ? "Update Venue Specifications" : "Register Master Venue"}</span>
@@ -622,6 +591,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
           </div>
 
         </form>
+        {editingRoom?.id && <MasterRecordHistory key={editingRoom.id} entityType="rooms" entityId={editingRoom.id} />}
       </div>
     </div>
   );

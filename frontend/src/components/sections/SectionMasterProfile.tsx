@@ -20,9 +20,9 @@ interface SectionMasterProfileProps {
   initialSearch?: string;
   activeVersionId?: number | string;
   activeVersionLabel?: string;
-  onAddSection?: (newSec: Partial<Section>) => void;
-  onUpdateSection?: (id: number, updatedSec: Partial<Section>) => void;
-  onDeleteSection?: (id: number) => void;
+  onAddSection?: (newSec: Partial<Section>) => Promise<void>;
+  onUpdateSection?: (id: number, updatedSec: Partial<Section>) => Promise<void>;
+  onDeleteSection?: (id: number) => Promise<void>;
 }
 
 export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
@@ -47,7 +47,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 
   // Selected Section for Centered Master Dossier Modal
   const [selectedSection, setSelectedSection] = useState<Section | null>(null);
-  const [sectionSchedule, setSectionSchedule] = useState<any[]>([]);
+  const [sectionSchedule, setSectionSchedule] = useState<Record<string, unknown>[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
 
   // Edit Modal State
@@ -61,8 +61,10 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       const secIdentifier = selectedSection.name || String(selectedSection.id);
       timetableApi.getSectionTimetable(secIdentifier, activeVersionId)
         .then((res) => {
-          const items = Array.isArray(res.data) ? res.data : (res.data as any)?.entries || (res.data as any)?.items || [];
-          setSectionSchedule(items);
+          const raw: unknown = res.data;
+          const envelope = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
+          const items: unknown[] = Array.isArray(raw) ? raw : Array.isArray(envelope.entries) ? envelope.entries : Array.isArray(envelope.items) ? envelope.items : [];
+          setSectionSchedule(items.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null));
         })
         .catch(() => setSectionSchedule([]))
         .finally(() => setLoadingSchedule(false));
@@ -73,7 +75,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 
   // Filtered & Sorted Sections
   const getYearNum = (s: Section): number => {
-    const raw = (s as any).year ?? s.year_level;
+    const raw = s.year ?? s.year_level;
     if (typeof raw === 'number' && !isNaN(raw) && raw >= 1 && raw <= 4) return raw;
     const str = String(raw ?? s.name ?? '').trim();
     if (/^IV\b/i.test(str) || /\bYear\s*4\b/i.test(str) || /\b4th\b/i.test(str)) return 4;
@@ -195,19 +197,19 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
     setShowEditModal(true);
   };
 
-  const handleSaveForm = (payload: Partial<Section>) => {
+  const handleSaveForm = async (payload: Partial<Section>) => {
     if (editingSection && editingSection.id && onUpdateSection) {
-      onUpdateSection(editingSection.id, payload);
+      await onUpdateSection(editingSection.id, payload);
     } else if (onAddSection) {
-      onAddSection(payload);
+      await onAddSection(payload);
     }
     setShowEditModal(false);
     setEditingSection(null);
   };
 
-  const handleDeleteCurrentSection = (id: number) => {
+  const handleDeleteCurrentSection = async (id: number) => {
     if (onDeleteSection) {
-      onDeleteSection(id);
+      await onDeleteSection(id);
       setShowEditModal(false);
       setEditingSection(null);
       if (selectedSection?.id === id) {
@@ -235,7 +237,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         </div>
 
         {/* Quick Category Filters */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             onClick={() => { setYearFilter("ALL"); setCurrentPage(1); }}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
@@ -291,10 +293,10 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         </div>
 
         {/* Sort + View Toggle & Add Button */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
           >
             <option value="NAME_ASC">Sort: Name A–Z</option>
@@ -341,7 +343,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       {viewMode === "grid" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedSections.map((sec) => {
-            const yearNum = (sec as any).year ?? sec.year_level ?? 2;
+            const yearNum = sec.year ?? sec.year_level ?? 2;
             const yearInt = typeof yearNum === 'number' ? yearNum : parseInt(String(yearNum).replace(/\D/g, ''), 10) || 2;
 
             // Extract program code from section name e.g. "II AIML-A" -> "AIML"
@@ -373,46 +375,44 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
             <div
               key={sec.id || sec.name}
               onClick={() => setSelectedSection(sec)}
-              className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-amber-500/60 dark:hover:border-amber-500/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer relative flex flex-col gap-2.5"
+              className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-amber-500/60 dark:hover:border-amber-500/60 hover:shadow-md  transition-all duration-200 cursor-pointer relative flex flex-col gap-2.5"
             >
               {/* Header Row: Name + Year Badge */}
               <div className="flex items-start justify-between gap-1">
                 <div className="min-w-0 flex-1">
-                  <span className="text-xs font-black text-slate-900 dark:text-white group-hover:text-amber-600 transition-colors leading-tight block truncate">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white group-hover:text-amber-600 transition-colors leading-tight block truncate">
                     {sec.name}
                   </span>
                   {sec.branch && (
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium block truncate mt-0.5">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 font-medium block truncate mt-0.5">
                       {sec.branch}
                     </span>
                   )}
                 </div>
-                <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full border shrink-0 ${yearColor}`}>
+                <span className={`px-2 py-0.5 text-xs font-bold rounded-full border shrink-0 ${yearColor}`}>
                   Yr {yearInt}
                 </span>
               </div>
 
               {/* Program + Status Row */}
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-300 font-mono">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 font-mono">
                   {programCode}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-                  Active
+                <span className={`inline-flex items-center gap-1 text-xs font-semibold ${sec.is_active ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-400'}`}>
+                  <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full inline-block ${sec.is_active ? 'bg-emerald-600' : 'bg-slate-400'}`} />
+                  {sec.is_active === true ? "Active" : sec.is_active === false ? "Inactive" : "Status not recorded"}
                 </span>
               </div>
 
               {/* Weekly Slots Target + Capacity */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10.5px] font-semibold">
+                <div className="flex items-center justify-between text-xs font-semibold">
                   <span className="text-slate-500 dark:text-slate-400">Weekly Slots</span>
                   <span className="text-slate-800 dark:text-slate-200 font-bold">{weeklyTarget} h/wk target</span>
                 </div>
-                <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div className="h-full bg-gradient-to-r from-amber-400 to-orange-500 rounded-full" style={{ width: '72%' }} />
-                </div>
-                <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                <p className="text-sm text-slate-600 dark:text-slate-300">{sec.scheduled_slots ?? 0} scheduled periods in the selected version</p>
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                   <span>Enrolled Students</span>
                   <span className="font-bold text-slate-700 dark:text-slate-300">{sec.strength || 60}</span>
                 </div>
@@ -422,7 +422,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               {specialRules.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {specialRules.map((rule) => (
-                    <span key={rule.label} className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${rule.color}`}>
+                    <span key={rule.label} className={`text-xs font-bold px-1.5 py-0.5 rounded ${rule.color}`}>
                       {rule.label}
                     </span>
                   ))}
@@ -430,7 +430,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               )}
 
               {/* Footer */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-amber-600 dark:text-amber-400 font-bold group-hover:translate-x-0.5 transition-transform">
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-amber-600 dark:text-amber-400 font-bold group-hover:translate-x-0.5 transition-transform">
                 <span>View Timetable</span>
                 <span>→</span>
               </div>
@@ -442,7 +442,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-[10px] font-bold tracking-wider">
+              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-xs font-bold tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Section Name</th>
                   <th className="py-3.5 px-4">Year Level</th>
@@ -453,7 +453,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
                 {paginatedSections.map((sec) => {
-                  const yearNum = (sec as any).year ?? sec.year_level ?? 2;
+                  const yearNum = sec.year ?? sec.year_level ?? 2;
                   const yearInt = typeof yearNum === 'number' ? yearNum : parseInt(String(yearNum).replace(/\D/g, ''), 10) || 2;
                   return (
                   <tr
