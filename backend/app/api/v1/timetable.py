@@ -321,6 +321,17 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                     )
                     entry_obj = slot_lookup.scalar_one_or_none()
 
+                # Capture the exact server-side before state while the version lock is held.
+                before_row = None
+                if entry_obj:
+                    before_data = await TimetableService.get_version_timetable(
+                        db, version_id=version_id, section_name="ALL", bypass_cache=True
+                    )
+                    before_row = next(
+                        (row for row in before_data.get("entries", []) if str(row.get("id")) == str(entry_obj.id)),
+                        None,
+                    )
+
                 if entry_obj:
                     if req.get("subject_code"):
                         entry_obj.raw_subject_text = subj_code
@@ -372,7 +383,9 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                 await db.flush()
 
                 # Transactional Conflict Validation (Bottleneck 2.2 fix from problems.md)
-                all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+                all_tt = await TimetableService.get_version_timetable(
+                    db, version_id=version_id, section_name="ALL", bypass_cache=True
+                )
                 try:
                     from backend.solver.conflict_checker import ConflictChecker
                 except ImportError:
@@ -391,6 +404,26 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                         "faculty_clashes": report.faculty_clashes
                     }
 
+                after_row = next(
+                    (row for row in all_tt.get("entries", []) if entry_obj and str(row.get("id")) == str(entry_obj.id)),
+                    None,
+                )
+                change_set_id = None
+                from app.services.notifications.state_diff_engine import TimetableStateDiffEngine
+                before_rows = [before_row] if before_row else []
+                after_rows = [after_row] if after_row else []
+                if TimetableStateDiffEngine.compute_diff(before_rows, after_rows):
+                    from app.models.notification import TimetableChangeSet
+                    change_set = TimetableChangeSet(
+                        version_id=version_id,
+                        trigger_source="manual_slot_update",
+                        before_entries=before_rows,
+                        after_entries=after_rows,
+                    )
+                    db.add(change_set)
+                    await db.flush()
+                    change_set_id = change_set.id
+
                 await db.commit()
                 await RedisCacheManager.invalidate_version_cache(version_id)
         except Exception as ex:
@@ -407,6 +440,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
     return {
         "success": True,
         "message": f"Updated slot for Section {sec_name} on {day} Period {period}.",
+        "change_set_id": change_set_id if db is not None else None,
         "updated_slot": {
             "id": entry_obj.id if (db is not None and entry_obj) else (entry_id or f"slot_{int(time.time() * 1000)}"),
             "section": sec_name,
@@ -417,6 +451,60 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
             "faculty": fac_names
         }
     }
+
+
+@router.get("/notifications/change-sets/pending", response_model=Dict[str, Any])
+async def get_pending_timetable_change_notification(
+    version_id: Optional[int] = Query(None), db: AsyncSession = Depends(get_db)
+):
+    from sqlalchemy import select
+    from app.models.notification import TimetableChangeSet
+
+    stmt = select(TimetableChangeSet).where(TimetableChangeSet.status == "PENDING")
+    if version_id is not None:
+        stmt = stmt.where(TimetableChangeSet.version_id == version_id)
+    change_set = (await db.execute(stmt.order_by(TimetableChangeSet.id.desc()).limit(1))).scalar_one_or_none()
+    if change_set is None:
+        return {"change_set_id": None}
+    return {"change_set_id": change_set.id, "version_id": change_set.version_id}
+
+
+@router.post("/notifications/change-sets/{change_set_id}/dispatch", response_model=Dict[str, Any])
+async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncSession = Depends(get_db)):
+    """Dispatch the saved edit's section and affected-faculty schedules exactly once."""
+    from sqlalchemy import select
+    from app.models.notification import TimetableChangeSet
+
+    result = await db.execute(
+        select(TimetableChangeSet).where(TimetableChangeSet.id == change_set_id).with_for_update()
+    )
+    change_set = result.scalar_one_or_none()
+    if change_set is None:
+        raise HTTPException(status_code=404, detail="Timetable change set not found")
+    if change_set.status != "PENDING":
+        return {
+            "status": change_set.status,
+            "change_set_id": change_set.id,
+            "dispatch_id": change_set.dispatch_id,
+            "message": "This timetable change notification has already been processed.",
+        }
+
+    change_set.status = "PROCESSING"
+    await db.commit()
+    try:
+        from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
+        return await TargetedTimetableNotificationAgent.dispatch_change_set(db, change_set)
+    except Exception as exc:
+        await db.rollback()
+        failed_result = await db.execute(
+            select(TimetableChangeSet).where(TimetableChangeSet.id == change_set_id).with_for_update()
+        )
+        failed_change_set = failed_result.scalar_one_or_none()
+        if failed_change_set:
+            failed_change_set.status = "FAILED"
+            failed_change_set.error_detail = str(exc)[:2000]
+            await db.commit()
+        raise HTTPException(status_code=500, detail="Timetable notification dispatch failed") from exc
 
 
 @router.delete("/slot/{entry_id}", response_model=Dict[str, Any])

@@ -305,6 +305,10 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
 @pytest.mark.asyncio
 @pytest.mark.no_db
 async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_timetable_data, async_db_session, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+
     from httpx import AsyncClient, ASGITransport
     from main import app
 
@@ -323,7 +327,9 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
         return result
 
     adapter.send_substitute_request = send_confirmed
-    monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "console")
+    webhook_secret = "test-waha-webhook-secret"
+    monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "waha")
+    monkeypatch.setenv("WAHA_WEBHOOK_HMAC_KEY", webhook_secret)
 
     from app.core.database import get_db
     async def fixture_db():
@@ -355,12 +361,17 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
         assert any(r["token"] == token for r in list_data["requests"])
 
         # 3. Simulate WhatsApp webhook reply
+        hook_payload = {"From": f"whatsapp:{f2.phone}", "Body": f"YES {token}"}
+        raw_body = json.dumps(hook_payload, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(webhook_secret.encode("utf-8"), raw_body, hashlib.sha512).hexdigest()
         hook_resp = await client.post(
             "/api/v1/agent/substitute/webhook",
-            json={
-                "From": f"whatsapp:{f2.phone}",
-                "Body": f"YES {token}"
-            }
+            content=raw_body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Webhook-Hmac": signature,
+                "X-Webhook-Hmac-Algorithm": "sha512",
+            },
         )
         assert hook_resp.status_code == 200, hook_resp.text
         hook_data = hook_resp.json()

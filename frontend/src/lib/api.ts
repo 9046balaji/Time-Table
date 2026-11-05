@@ -605,6 +605,10 @@ export const timetableApi = {
     format?: 'pdf' | 'xlsx' | 'both';
     mode?: 'modified' | 'all';
   }) => api.post('/api/v1/agent/whatsapp/dispatch-timetable-pdf', payload),
+  getPendingTimetableChangeSet: (versionId: number) =>
+    api.get(`/api/v1/timetable/notifications/change-sets/pending?version_id=${versionId}`),
+  dispatchTimetableChangeSet: (changeSetId: number) =>
+    api.post(`/api/v1/timetable/notifications/change-sets/${changeSetId}/dispatch`),
   sendWhatsAppTestFile: (phone: string, fileType: 'pdf' | 'xlsx' | 'image') =>
     api.post('/api/v1/agent/whatsapp/send-test-file', { to_phone: phone, file_type: fileType }),
 };

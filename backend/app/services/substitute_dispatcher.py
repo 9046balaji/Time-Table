@@ -911,9 +911,15 @@ class SubstituteDispatcher:
 
         # 1. Parse Action from body using word boundaries to prevent token hex false positives
         if not action:
-            if re.search(r'\b(REJECT|NO|DECLINE|PASS|DENY)\b', raw_body) or raw_body.strip() in ("2", "0"):
+            if (
+                re.search(r'\b(REJECT|NO|DECLINE|PASS|DENY)\b', raw_body)
+                or re.match(r'^\s*(?:2|0)(?:\s|$)', raw_body)
+            ):
                 action = "REJECT"
-            elif re.search(r'\b(ACCEPT|YES|CONFIRM|AGREE|OK)\b', raw_body) or raw_body.strip() == "1":
+            elif (
+                re.search(r'\b(ACCEPT|YES|CONFIRM|AGREE|OK)\b', raw_body)
+                or re.match(r'^\s*1(?:\s|$)', raw_body)
+            ):
                 action = "ACCEPT"
 
         if action not in ("ACCEPT", "REJECT"):

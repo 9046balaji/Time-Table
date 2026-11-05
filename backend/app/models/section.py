@@ -13,6 +13,7 @@ class Section(BaseModel):
     name = Column(String(50), nullable=False, index=True)  # "II AIML-A"
 
     strength = Column(Integer, default=60, nullable=False)
+    whatsapp_chat_id = Column(String(64), nullable=True)
     academic_year_id = Column(Integer, ForeignKey("academic_years.id"), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
 

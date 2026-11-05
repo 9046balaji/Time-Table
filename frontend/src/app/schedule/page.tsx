@@ -28,7 +28,8 @@ import {
   Users,
   Building2,
   FlaskConical,
-  ArrowRightLeft
+  ArrowRightLeft,
+  Send
 } from "lucide-react";
 import { TimetableGrid, SlotEntry } from "@/components/timetable/TimetableGrid";
 import { SlotEditorModal } from "@/components/timetable/SlotEditorModal";
@@ -133,6 +134,33 @@ export default function SchedulePage() {
   const [facultyTimetableData, setFacultyTimetableData] = useState<any>(null);
   const [loadingFacultyTimetable, setLoadingFacultyTimetable] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [notificationChangeSet, setNotificationChangeSet] = useState<number | null>(null);
+  const [sendingTimetableNotice, setSendingTimetableNotice] = useState(false);
+
+  useEffect(() => {
+    if (!selectedVersionId) return;
+    timetableApi.getPendingTimetableChangeSet(selectedVersionId)
+      .then((response) => setNotificationChangeSet(response.data?.change_set_id ?? null))
+      .catch(() => setNotificationChangeSet(null));
+  }, [selectedVersionId]);
+
+  const sendChangedTimetables = async () => {
+    if (!notificationChangeSet || sendingTimetableNotice) return;
+    setSendingTimetableNotice(true);
+    try {
+      const response = await timetableApi.dispatchTimetableChangeSet(notificationChangeSet);
+      const result = response.data;
+      const sentCount = Number(result?.delivered_count || 0);
+      const failedCount = Number(result?.failed_count || 0);
+      toast.success("Timetable notification processed", `${sentCount} recipient(s) sent; ${failedCount} skipped or failed.`);
+      const pending = await timetableApi.getPendingTimetableChangeSet(selectedVersionId);
+      setNotificationChangeSet(pending.data?.change_set_id ?? null);
+    } catch {
+      toast.error("Notification failed", "Could not send the updated timetables. Check the WhatsApp gateway and try again.");
+    } finally {
+      setSendingTimetableNotice(false);
+    }
+  };
 
   // Restore saved section & mode from URL query or localStorage on initial mount
   useEffect(() => {
@@ -592,6 +620,10 @@ export default function SchedulePage() {
         faculty_names: facNames,
       });
 
+      if (Number.isInteger(updateRes?.data?.change_set_id)) {
+        setNotificationChangeSet(updateRes.data.change_set_id);
+      }
+
       if (updateRes?.data && (updateRes.data.success === false || updateRes.data.status === "conflict")) {
         // Rollback Optimistic Change on Conflict
         setEntries((prevEntries) => {
@@ -868,6 +900,9 @@ export default function SchedulePage() {
         );
         return;
       }
+      if (Number.isInteger(res?.data?.change_set_id)) {
+        setNotificationChangeSet(res.data.change_set_id);
+      }
       toast.success(
         "Slot Updated",
         `Updated slot for ${updatedData.section_name} on ${updatedData.day} Period ${updatedData.period}`
@@ -1003,6 +1038,21 @@ export default function SchedulePage() {
 
   return (
     <div className="space-y-2 w-full max-w-full pb-4">
+
+      {notificationChangeSet !== null && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground shadow-sm" role="status">
+          <div>
+            <p className="text-sm font-semibold">Timetable change saved</p>
+            <p className="text-xs text-muted-foreground">Send the updated section schedule and the revised personal schedules for affected faculty.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={sendChangedTimetables} disabled={sendingTimetableNotice} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
+              {sendingTimetableNotice ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              {sendingTimetableNotice ? "Sending…" : "Send notification"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Undo Action Pill */}
       {lastSwapHistory && (

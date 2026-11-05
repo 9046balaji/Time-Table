@@ -334,7 +334,10 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
 
     @staticmethod
     def format_chat_id(phone: str) -> str:
-        """Converts raw phone number (e.g. '+91 98000 00001') to WAHA international JID: '919800000001@c.us'."""
+        """Preserve explicit WAHA contact/group JIDs; normalize plain phone numbers to contact JIDs."""
+        supplied_id = str(phone or "").strip()
+        if supplied_id.endswith(("@c.us", "@g.us")):
+            return supplied_id
         digits = re.sub(r"[^0-9]", "", phone)
         if len(digits) == 10 and not digits.startswith("91"):
             digits = f"91{digits}"

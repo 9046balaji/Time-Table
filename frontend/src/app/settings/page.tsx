@@ -1874,13 +1874,13 @@ export default function SettingsPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
                   <p className="min-w-0 text-[11px] text-slate-500 dark:text-slate-400">
                     {pdfDispatchMode === 'modified'
-                      ? 'Diff engine checks slot relocations and sends revised schedules only to affected instructors.'
+                      ? 'For an edit notification, save the change from Schedule and use its Send notification action; it uses the exact saved before/after state.'
                       : 'Initial timetable publish: Generates and dispatches schedules for all teaching faculty.'}
                   </p>
                   <button
                     type="button"
                     onClick={handleDispatchPdf}
-                    disabled={dispatchingPdf}
+                    disabled={dispatchingPdf || pdfDispatchMode === 'modified'}
                     className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {dispatchingPdf ? (
@@ -1891,7 +1891,7 @@ export default function SettingsPage() {
                     ) : (
                       <>
                         <FileText className="w-3.5 h-3.5" />
-                        <span>Dispatch Schedules ({pdfDispatchFormat.toUpperCase()})</span>
+                        <span>{pdfDispatchMode === 'modified' ? 'Notify from Schedule' : `Dispatch Schedules (${pdfDispatchFormat.toUpperCase()})`}</span>
                       </>
                     )}
                   </button>

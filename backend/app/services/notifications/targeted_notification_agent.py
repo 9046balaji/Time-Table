@@ -366,7 +366,10 @@ class TargetedTimetableNotificationAgent:
                 target_phone = test_phone_override
             else:
                 caption = body
-                target_phone = getattr(f_obj, "phone", None) or "8309636226"
+                target_phone = getattr(f_obj, "phone", None) if f_obj else None
+                if not target_phone or str(target_phone).strip().upper() == "N/A":
+                    results.append({"faculty": official_name, "faculty_id": fac_id, "status": "SKIPPED_NO_WHATSAPP_CONTACT"})
+                    continue
 
             files_to_send: List[tuple[bytes, str]] = []
 
@@ -419,4 +422,141 @@ class TargetedTimetableNotificationAgent:
             "total_targeted": len(faculty_changes_map),
             "dispatched_count": len(results),
             "dispatches": results
+        }
+
+    @classmethod
+    async def dispatch_change_set(cls, db: Any, change_set: Any) -> Dict[str, Any]:
+        """Send only changed section and affected-faculty schedules for a saved edit."""
+        from sqlalchemy import select
+        from app.models.faculty import Faculty
+        from app.models.section import Section
+        from app.models.notification import NotificationDispatch, NotificationRecipient
+        from app.services.export_service import ExportService
+        from app.services.notification_gateway import get_notification_gateway
+
+        changes = TimetableStateDiffEngine.compute_diff(
+            change_set.before_entries or [], change_set.after_entries or []
+        )
+        if not changes:
+            return {"status": "NO_CHANGES", "dispatched_count": 0, "dispatches": []}
+
+        section_names = sorted({change.section for change in changes})
+        faculty_names = sorted({
+            name.strip()
+            for change in changes
+            for raw in (change.old_faculty, change.new_faculty)
+            for name in (raw or "").split(",")
+            if name.strip()
+        })
+        faculty_result = await db.execute(select(Faculty))
+        faculty_by_name = {faculty.name.strip().casefold(): faculty for faculty in faculty_result.scalars().all()}
+        section_result = await db.execute(select(Section).where(Section.name.in_(section_names)))
+        sections_by_name = {section.name.strip().upper(): section for section in section_result.scalars().all()}
+        gateway = get_notification_gateway()
+        dispatches: List[Dict[str, Any]] = []
+
+        def summaries_for(name: str, is_section: bool) -> List[str]:
+            output = []
+            for change in changes:
+                if is_section and change.section.upper() == name.upper():
+                    output.append(change.human_summary)
+                elif not is_section and name.casefold() in {
+                    value.strip().casefold()
+                    for raw in (change.old_faculty, change.new_faculty)
+                    for value in (raw or "").split(",")
+                }:
+                    output.append(change.human_summary)
+            return list(dict.fromkeys(output))
+
+        for section_name in section_names:
+            section = sections_by_name.get(section_name.upper())
+            phone = getattr(section, "whatsapp_chat_id", None) if section else None
+            if not phone or not str(phone).strip().endswith("@g.us"):
+                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "status": "SKIPPED_NO_VALID_WHATSAPP_GROUP_ID"})
+                continue
+            section_id = next((row.get("section_id") for row in change_set.after_entries + change_set.before_entries if str(row.get("section", "")).upper() == section_name.upper()), None)
+            if not section_id:
+                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "status": "FAILED_NO_SECTION_ID"})
+                continue
+            try:
+                content = await ExportService.generate_single_section_pdf(
+                    db, section_id=int(section_id), version_id=change_set.version_id
+                )
+                body = "Timetable update for your section:\n" + "\n".join(summaries_for(section_name, True))
+                result = await gateway.send_document(
+                    to_phone=phone, file_bytes=content,
+                    filename=f"Timetable_{section_name.replace(' ', '_')}_V{change_set.version_id}.pdf",
+                    caption=body,
+                )
+                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "phone": phone, "status": result.get("status"), "message_id": result.get("message_id"), "filename": f"Timetable_{section_name.replace(' ', '_')}_V{change_set.version_id}.pdf", "message": body})
+            except Exception as exc:
+                logger.exception("Section timetable notification failed for %s", section_name)
+                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "status": "FAILED", "error": str(exc)})
+
+        for faculty_name in faculty_names:
+            faculty = faculty_by_name.get(faculty_name.casefold())
+            if faculty is None:
+                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty_name, "status": "SKIPPED_NO_FACULTY_RECORD"})
+                continue
+            phone = getattr(faculty, "phone", None)
+            if not phone or str(phone).strip().upper() == "N/A":
+                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty_name, "status": "SKIPPED_NO_WHATSAPP_CONTACT"})
+                continue
+            try:
+                content = await ExportService.generate_single_faculty_pdf(
+                    db, faculty_id=faculty.id, version_id=change_set.version_id
+                )
+                body = "Your teaching timetable has changed:\n" + "\n".join(summaries_for(faculty_name, False))
+                filename = f"Timetable_{faculty.name.replace(' ', '_')}_V{change_set.version_id}.pdf"
+                result = await gateway.send_document(to_phone=phone, file_bytes=content, filename=filename, caption=body)
+                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty.name, "phone": phone, "status": result.get("status"), "message_id": result.get("message_id"), "filename": filename, "message": body})
+            except Exception as exc:
+                logger.exception("Faculty timetable notification failed for %s", faculty_name)
+                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty_name, "status": "FAILED", "error": str(exc)})
+
+        accepted = {"DISPATCHED_WAHA", "SIMULATED", "DELIVERED"}
+        delivered = sum(1 for item in dispatches if item.get("status") in accepted)
+        failed = len(dispatches) - delivered
+        audit = NotificationDispatch(
+            version_id=change_set.version_id,
+            trigger_source=change_set.trigger_source,
+            change_summary=f"{len(changes)} slot changes; sections: {', '.join(section_names)}; faculty: {', '.join(faculty_names)}",
+            diff_json=[{"type": change.change_type, "section": change.section, "day": change.day, "period": change.period, "summary": change.human_summary} for change in changes],
+            affected_sections_json=section_names,
+            total_recipients=len(dispatches),
+            delivered_count=delivered,
+            failed_count=failed,
+            dispatch_completed_at=datetime.now(timezone.utc),
+            metadata_json={"change_set_id": change_set.id, "dispatches": dispatches},
+        )
+        db.add(audit)
+        await db.flush()
+        for item in dispatches:
+            result = NotificationRecipient(
+                dispatch_id=audit.id,
+                stakeholder_type=item.get("recipient_type", "UNKNOWN"),
+                stakeholder_id=str(item.get("recipient", "")),
+                stakeholder_name=str(item.get("recipient", "")),
+                channel="WHATSAPP",
+                status="DELIVERED" if item.get("status") in accepted else "FAILED",
+                message_body=str(item.get("message") or "")[:2000],
+                delivery_proof={key: item.get(key) for key in ("status", "message_id", "filename", "phone") if item.get(key)},
+                error_detail=item.get("error") or (item.get("status") if item.get("status", "").startswith("SKIPPED") else None),
+                sent_at=datetime.now(timezone.utc) if item.get("status") in accepted else None,
+            )
+            db.add(result)
+        change_set.dispatch_id = audit.id
+        change_set.status = "SENT" if delivered and not failed else ("PARTIAL" if delivered else "FAILED")
+        await db.commit()
+        return {
+            "status": change_set.status,
+            "version_id": change_set.version_id,
+            "change_set_id": change_set.id,
+            "dispatch_id": audit.id,
+            "changes_count": len(changes),
+            "sections": section_names,
+            "faculty": faculty_names,
+            "delivered_count": delivered,
+            "failed_count": failed,
+            "dispatches": dispatches,
         }

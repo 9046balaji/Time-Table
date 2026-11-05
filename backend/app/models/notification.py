@@ -114,3 +114,19 @@ class VenueStaffAssignment(Base):
 
     def __repr__(self) -> str:
         return f"<VenueStaffAssignment room={self.room_code} staff={self.staff_name} role={self.role}>"
+
+
+class TimetableChangeSet(Base):
+    """Server-captured before/after data awaiting an explicit notification send."""
+    __tablename__ = "timetable_change_sets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    version_id = Column(Integer, nullable=False, index=True)
+    trigger_source = Column(String(64), nullable=False, default="manual_slot_update")
+    before_entries = Column(JSON, nullable=False, default=list)
+    after_entries = Column(JSON, nullable=False, default=list)
+    status = Column(String(24), nullable=False, default="PENDING", index=True)
+    dispatch_id = Column(Integer, ForeignKey("notification_dispatches.id", ondelete="SET NULL"), nullable=True)
+    error_detail = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

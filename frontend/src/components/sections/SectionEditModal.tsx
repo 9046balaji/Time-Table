@@ -46,6 +46,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
     anchor_room_id: null as number | null,
     anchor_room_code: '',
     strength: 66,
+    whatsapp_chat_id: "",
     is_active: true
   }, isOpen);
   const [branches, setBranches] = useState<BranchMaster[]>([]);
@@ -95,6 +96,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         anchor_room_id: editingSection.anchor_room_id ?? null,
         anchor_room_code: editingSection.anchor_room_code || '',
         strength: editingSection.strength || 66,
+        whatsapp_chat_id: editingSection.whatsapp_chat_id || "",
         is_active: editingSection.is_active ?? true
       });
     } else {
@@ -107,6 +109,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         anchor_room_id: null,
         anchor_room_code: '',
         strength: 66,
+        whatsapp_chat_id: "",
         is_active: true
       });
     }
@@ -140,6 +143,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         anchor_room_id: formData.anchor_room_id,
         anchor_room_code: formData.anchor_room_id ? rooms.find((room) => room.id === formData.anchor_room_id)?.code || formData.anchor_room_code : null,
         strength: Number(formData.strength),
+        whatsapp_chat_id: formData.whatsapp_chat_id.trim() || null,
         is_active: formData.is_active
       });
     } catch (error: unknown) {
@@ -444,6 +448,20 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
           </div>
 
           <label className="block text-sm font-semibold text-slate-700 dark:text-slate-200">Anchor venue (optional)<select value={formData.anchor_room_id ?? ''} onChange={(event) => setFormData((current) => ({ ...current, anchor_room_id: event.target.value ? Number(event.target.value) : null, anchor_room_code: rooms.find((room) => room.id === Number(event.target.value))?.code || '' }))} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 dark:border-slate-700 dark:bg-slate-900"><option value="">No anchor venue</option>{rooms.map((room) => <option key={room.id} value={room.id}>{room.code} · {room.capacity} seats{room.is_available ? '' : ' · Unavailable'}</option>)}</select></label>
+
+          <label className="block text-sm font-semibold text-slate-700 dark:text-slate-200">
+            Section WhatsApp group chat ID (optional)
+            <input
+              type="text"
+              autoComplete="off"
+              value={formData.whatsapp_chat_id}
+              onChange={(event) => setFormData((current) => ({ ...current, whatsapp_chat_id: event.target.value }))}
+              placeholder="e.g. 120363012345678901@g.us"
+              aria-describedby="section-whatsapp-help"
+              className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 dark:border-slate-700 dark:bg-slate-900"
+            />
+            <span id="section-whatsapp-help" className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">Enter the WAHA group chat ID ending in @g.us. Leave blank to skip section delivery.</span>
+          </label>
 
           {/* MODAL FOOTER ACTIONS BAR */}
           {mutationError && (

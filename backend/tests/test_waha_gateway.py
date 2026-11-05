@@ -40,6 +40,9 @@ class TestWAHAGatewayIntegration:
         # 4. Formatted with dashes
         assert adapter.format_chat_id("+91-98765-43210") == "919876543210@c.us"
 
+        # Section schedule recipients are WAHA group chat IDs, not phone contacts.
+        assert adapter.format_chat_id("120363012345678901@g.us") == "120363012345678901@g.us"
+
     @pytest.mark.asyncio
     async def test_waha_outbound_dispatch_success(self):
         """Mocks HTTP 201 response from WAHA microservice and validates return payload."""
@@ -155,7 +158,7 @@ class TestWAHAGatewayIntegration:
     async def test_waha_webhook_numeric_quick_reply_parsing(self):
         """Verifies that numeric quick replies ('1' for ACCEPT, '2' for REJECT) are accurately parsed."""
         # 1. Register a mock pending request
-        token = "TESTTOK1"
+        token = "A" * 64
         SubstituteDispatcher._pending_requests[token] = {
             "status": "PENDING",
             "phone_number": "+919800000001",
@@ -182,7 +185,7 @@ class TestWAHAGatewayIntegration:
                 "payload": {
                     "from": "919800000001@c.us",
                     "fromMe": False,
-                    "body": "1",
+                    "body": f"1 {token}",
                 },
             }
 
@@ -225,7 +228,7 @@ class TestWAHAGatewayIntegration:
             "payload": {
                 "from": "919800000002@c.us",
                 "fromMe": False,
-                "body": "2",
+                "body": f"2 {token}",
             },
         }
 

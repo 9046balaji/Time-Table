@@ -1346,18 +1346,18 @@ async def dispatch_timetable_pdfs(
 ):
     """
     Triggers TargetedTimetableNotificationAgent to dispatch individual timetable files (PDF, XLSX, or both) via WhatsApp:
-    - If mode is 'all' or before_entries is omitted: treats as NEW TIMETABLE -> sends schedule to scheduled faculty.
-    - If mode is 'modified' or before_entries is passed: computes diff -> sends schedule ONLY to affected/modified faculty.
-    - If test_phone_override is set (e.g. '8309636226'): routes all dispatches strictly to this test phone number.
+    - Initial timetable broadcast requires mode='all'.
+    - Modified dispatch requires caller-provided before_entries and is retained for API compatibility.
+    - Manual editor changes use /timetable/notifications/change-sets/{id}/dispatch.
+    - test_phone_override, when explicitly supplied, routes to that test phone.
     - format: "pdf", "xlsx", or "both".
     """
-    import copy
     from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
     from app.services.timetable_service import TimetableService
 
     version_id = int(payload.get("version_id") or 5)
-    test_phone_override = payload.get("test_phone_override") or "8309636226"
-    max_faculty = int(payload.get("max_faculty") or 2)
+    test_phone_override = payload.get("test_phone_override")
+    max_faculty = int(payload["max_faculty"]) if payload.get("max_faculty") else None
     export_format = str(payload.get("format") or payload.get("export_format") or "pdf").lower()
     mode = str(payload.get("mode") or "").lower()
     before_entries = payload.get("before_entries")
@@ -1367,12 +1367,11 @@ async def dispatch_timetable_pdfs(
         v_data = await TimetableService.get_version_timetable(db, version_id=version_id)
         after_entries = v_data.get("entries", []) if v_data else []
 
-    # If caller specifically requested modified mode without providing custom JSON diffs, simulate a realistic slot relocation
-    if mode == "modified" and before_entries is None and after_entries:
-        before_entries = copy.deepcopy(after_entries)
-        if before_entries:
-            orig_room = before_entries[0].get("room", "NB605")
-            before_entries[0]["room"] = "Room 216" if orig_room != "Room 216" else "NB605"
+    if mode == "modified" and before_entries is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Modified dispatch requires a real before_entries snapshot. Use the schedule editor's saved change notification action for manual edits.",
+        )
 
     res = await TargetedTimetableNotificationAgent.dispatch_faculty_schedule_pdfs(
         db=db,

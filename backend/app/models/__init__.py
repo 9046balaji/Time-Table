@@ -28,7 +28,7 @@ try:
     from app.models.audit_log import AuditLog
     from app.models.constraint_definition import ConstraintDefinition
     from app.models.agent import AgentSession, AgentEvent, AgentAction, AgentDecision, ApprovalRequest, AgentRun
-    from app.models.notification import NotificationDispatch, NotificationRecipient, VenueStaffAssignment
+    from app.models.notification import NotificationDispatch, NotificationRecipient, VenueStaffAssignment, TimetableChangeSet
     from app.models.combined_cohort import CombinedCohort
     from app.models.block_transit_cost import BlockTransitCost
     from app.models.institutional_slot_lock import InstitutionalSlotLock
@@ -41,7 +41,7 @@ except ImportError:
     SolverRun = ClashReport = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
     AgentSession = AgentEvent = AgentAction = AgentDecision = None  # type: ignore[assignment,misc]
     ApprovalRequest = AgentRun = None  # type: ignore[assignment,misc]
-    NotificationDispatch = NotificationRecipient = VenueStaffAssignment = None  # type: ignore[assignment,misc]
+    NotificationDispatch = NotificationRecipient = VenueStaffAssignment = TimetableChangeSet = None  # type: ignore[assignment,misc]
     CombinedCohort = BlockTransitCost = InstitutionalSlotLock = SystemSetting = None  # type: ignore[assignment,misc]
 
 __all__ = [
@@ -73,6 +73,7 @@ __all__ = [
     "NotificationDispatch",
     "NotificationRecipient",
     "VenueStaffAssignment",
+    "TimetableChangeSet",
     "CombinedCohort",
     "BlockTransitCost",
     "InstitutionalSlotLock",

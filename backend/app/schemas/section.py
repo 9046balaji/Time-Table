@@ -8,6 +8,7 @@ class SectionBase(BaseModel):
     year_level: int = Field(2, ge=1, le=4, json_schema_extra={"example": 2})
     strength: int = Field(60, ge=1, le=200)
     is_active: bool = Field(True, json_schema_extra={"example": True})
+    whatsapp_chat_id: Optional[str] = Field(None, max_length=64, description="WAHA WhatsApp group chat ID for section timetable updates")
 
 
 class SectionCreate(SectionBase):
@@ -23,6 +24,7 @@ class SectionUpdate(BaseModel):
     branch_id: Optional[int] = None
     academic_year_id: Optional[int] = None
     is_active: Optional[bool] = None
+    whatsapp_chat_id: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

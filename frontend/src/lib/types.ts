@@ -36,6 +36,7 @@ export interface Section extends MasterVersionedRecord {
   academic_year_id?: number;
   branch?: string;
   strength: number;
+  whatsapp_chat_id?: string | null;
   is_active?: boolean;
   scheduled_slots?: number;
   anchor_room_id?: number | null;
