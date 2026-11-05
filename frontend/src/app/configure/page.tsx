@@ -223,16 +223,16 @@ export default function ConfigurePage() {
               <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
                 {workspace === 'institution' ? 'Institution & Tools' : 'Master Data & Entity Configuration'}
               </h1>
-              {workspace !== 'institution' && <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-bold border border-blue-100 dark:border-blue-800">
+              {workspace !== 'institution' && activeTab !== 'assignments' && <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-bold border border-blue-100 dark:border-blue-800">
                 ACSE Scope • AY 2026-27 Sem I
               </span>}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {workspace === 'institution' ? 'Manage academic structure, teaching time and configuration data.' : 'Configure Faculty Workload Caps, Venues, Curriculum Credits, and Cohort Sections'}
+              {activeTab === 'assignments' ? 'Course demand and teaching teams, organized by section.' : workspace === 'institution' ? 'Manage academic structure, teaching time and configuration data.' : 'Configure Faculty Workload Caps, Venues, Curriculum Credits, and Cohort Sections'}
             </p>
           </div>
 
-          <div className={`flex items-center gap-2.5 flex-wrap ${workspace === 'institution' ? 'hidden' : ''}`}>
+          <div className={`flex items-center gap-2.5 flex-wrap ${workspace === 'institution' || activeTab === 'assignments' ? 'hidden' : ''}`}>
             {/* Timetable Version Switcher */}
             {versions.length > 0 && (
               <div className="flex min-w-0 max-w-full items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
@@ -298,39 +298,15 @@ export default function ConfigurePage() {
             onClick={() => setActiveTab('rooms')}
           />
           </>}
-          {workspace === 'curriculum' && <>
-          <TabButton
-            title="Curriculum Courses"
-            count={subjectList.length}
-            subtitle="L-T-P Hours &amp; Room Rules"
-            icon={<BookOpen className="w-4 h-4 text-purple-600 dark:text-purple-400" />}
-            active={activeTab === 'subjects'}
-            onClick={() => setActiveTab('subjects')}
-          />
-          <TabButton
-            title="Student Sections"
-            count={sectionList.length}
-            subtitle="Cohort Sections &amp; Years"
-            icon={<Users className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
-            active={activeTab === 'sections'}
-            onClick={() => setActiveTab('sections')}
-          />
-          <TabButton
-            title="Curriculum Assignments"
-            subtitle="Course demand &amp; faculty links"
-            icon={<Layers className="w-4 h-4 text-cyan-700 dark:text-cyan-300" />}
-            active={activeTab === 'assignments'}
-            onClick={() => setActiveTab('assignments')}
-          />
-          </>}
+          {workspace === 'curriculum' && <nav className="it-section-tabs ca-subnav col-span-full mb-0" aria-label="Curriculum configuration sections"><button type="button" aria-label="Curriculum Courses" aria-pressed={activeTab === 'subjects'} onClick={() => setActiveTab('subjects')}><BookOpen aria-hidden="true" />Courses</button><button type="button" aria-label="Student Sections" aria-pressed={activeTab === 'sections'} onClick={() => setActiveTab('sections')}><Users aria-hidden="true" />Sections</button><button type="button" aria-label="Curriculum Assignments" aria-pressed={activeTab === 'assignments'} onClick={() => setActiveTab('assignments')}><Layers aria-hidden="true" />Assignments</button></nav>}
           {workspace === 'institution' && <nav className="it-section-tabs col-span-full mb-0" aria-label="Institution and tools sections"><button type="button" aria-pressed={activeTab === 'institution'} onClick={() => setActiveTab('institution')}><Clock3 aria-hidden="true" />Institution &amp; Time</button><button type="button" aria-pressed={activeTab === 'imports'} onClick={() => setActiveTab('imports')}><FileSpreadsheet aria-hidden="true" />Import &amp; Export</button></nav>}
         </div>
       </div>
 
 
       {/* TAB 1: COMPREHENSIVE FACULTY MASTER PROFILER HUB */}
-      {workspace !== 'institution' && <MasterDataReadiness />}
-      <p className={workspace === 'institution' ? 'it-scope-note' : 'text-sm text-slate-600 dark:text-slate-300'}>{workspace === 'institution' ? 'Institutional records are shared across timetable versions.' : 'Master records are shared across timetable versions. The version selector changes workload and schedule metrics; edits are global. Review a record’s change impact before modifying published data.'}</p>
+      {workspace !== 'institution' && activeTab !== 'assignments' && <MasterDataReadiness />}
+      <p className={workspace === 'institution' || activeTab === 'assignments' ? 'it-scope-note' : 'text-sm text-slate-600 dark:text-slate-300'}>{activeTab === 'assignments' ? 'Curriculum assignments are shared across timetable versions.' : workspace === 'institution' ? 'Institutional records are shared across timetable versions.' : 'Master records are shared across timetable versions. The version selector changes workload and schedule metrics; edits are global. Review a record’s change impact before modifying published data.'}</p>
       {activeTab === 'faculty' && (
         <div className="space-y-6">
           <FacultyMasterProfile
@@ -601,7 +577,7 @@ export default function ConfigurePage() {
       )}
 
       {activeTab === 'imports' && <BulkMasterDataTools />}
-      {workspace === 'institution' && <details className="it-readiness"><summary>Data readiness checks</summary><MasterDataReadiness /></details>}
+      {(workspace === 'institution' || activeTab === 'assignments') && <details className="it-readiness"><summary>Data readiness checks</summary><MasterDataReadiness /></details>}
 
     </div>
   );
