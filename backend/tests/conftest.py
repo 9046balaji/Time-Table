@@ -14,15 +14,29 @@ if repo_root not in sys.path:
 
 import pytest
 import pytest_asyncio
+from datetime import time
 from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from app.models.base import BaseModel
+from app.models.institution import Institution
 from main import app as fastapi_app
 from app.core.database import get_db
 
 from sqlalchemy.pool import StaticPool
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
+
+async def _seed_test_institution(engine):
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        session.add(Institution(
+            id=1,
+            name="VFSTR Test Institution",
+            short_name="VFSTR",
+            domain="vfstr.test",
+            morning_start=time(8, 15),
+        ))
+        await session.commit()
 
 @pytest_asyncio.fixture(scope="function")
 async def shared_test_engine():
@@ -32,6 +46,9 @@ async def shared_test_engine():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    async with engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
+    await _seed_test_institution(engine)
     yield engine
     await engine.dispose()
 
@@ -48,6 +65,7 @@ async def async_test_engine(shared_test_engine):
 async def async_db_session(async_test_engine) -> AsyncGenerator[AsyncSession, None]:
     async_session = async_sessionmaker(async_test_engine, expire_on_commit=False, class_=AsyncSession)
     async with async_session() as session:
+        session.info["institution_id"] = 1
         yield session
 
 @pytest_asyncio.fixture(autouse=True)
@@ -76,9 +94,11 @@ async def setup_test_db_overrides(request):
 
     async with test_engine.begin() as conn:
         await conn.run_sync(BaseModel.metadata.create_all)
+    await _seed_test_institution(test_engine)
 
     async def _mock_get_db():
         async with session_factory() as session:
+            session.info["institution_id"] = 1
             yield session
 
     async def _mock_ensure_db():
@@ -89,12 +109,13 @@ async def setup_test_db_overrides(request):
     fastapi_app.dependency_overrides[get_db] = _mock_get_db
 
     from app.core.auth import get_current_user
-    mock_auth = lambda: {
-        "sub": "admin@vfstr.ac.in",
-        "role": "ADMIN",
-        "dept_id": 1,
-        "institution_id": 1,
-    }
+    def mock_auth():
+        return {
+            "sub": "admin@vfstr.ac.in",
+            "role": "ADMIN",
+            "dept_id": 1,
+            "institution_id": 1,
+        }
     fastapi_app.dependency_overrides[get_current_user] = mock_auth
     try:
         import backend.main as bm

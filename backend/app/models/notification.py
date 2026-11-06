@@ -50,6 +50,7 @@ class NotificationDispatch(Base):
     __tablename__ = "notification_dispatches"
 
     id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     version_id = Column(Integer, nullable=False, index=True)
     trigger_source = Column(String(64), nullable=False)        # e.g. "apply_timetable_change"
     change_summary = Column(Text, nullable=True)
@@ -75,6 +76,7 @@ class NotificationRecipient(Base):
     __tablename__ = "notification_recipients"
 
     id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     dispatch_id = Column(Integer, ForeignKey("notification_dispatches.id", ondelete="CASCADE"), nullable=False, index=True)
     stakeholder_type = Column(String(32), nullable=False)      # "FACULTY", "STUDENT", "HOD", "ADMIN"
     stakeholder_id = Column(String(128), nullable=False)       # faculty_id, section_name, email, phone
@@ -102,6 +104,7 @@ class VenueStaffAssignment(Base):
     __tablename__ = "venue_staff_assignments"
 
     id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     room_code = Column(String(32), nullable=False, index=True)
     staff_name = Column(String(255), nullable=False)
     role = Column(String(64), nullable=False)          # "TECHNICIAN", "SECURITY_GUARD", "LAB_ASSISTANT"

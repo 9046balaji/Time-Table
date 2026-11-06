@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON
+from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON, UniqueConstraint
 from sqlalchemy.orm import relationship, synonym
 from app.models.base import BaseModel
 
@@ -6,6 +6,7 @@ from app.models.base import BaseModel
 class Subject(BaseModel):
     __tablename__ = "subjects"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     dept_id = Column(Integer, ForeignKey("departments.id"), nullable=True)
     code = Column(String(100), nullable=False, index=True)
     full_name = Column(Text, nullable=False)
@@ -26,4 +27,8 @@ class Subject(BaseModel):
     # Synonyms for backwards compatibility with legacy services and tests
     name = synonym("full_name")
     subject_type = synonym("slot_type")
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "code", name="uq_subjects_tenant_scope"),
+    )
 

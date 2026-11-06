@@ -132,6 +132,7 @@ services:
       - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
       - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
       - WAHA_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
+      - WAHA_API_KEY_PLAIN=${WAHA_API_KEY_PLAIN:?Set the plaintext WAHA_API_KEY_PLAIN in .env}
       - WAHA_WEBHOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - LOG_DIR=/app/logs
       - BOOTSTRAP_ADMIN_EMAIL=${BOOTSTRAP_ADMIN_EMAIL}

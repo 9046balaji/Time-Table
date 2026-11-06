@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Float, DateTime, JSON
+from sqlalchemy import Column, String, Text, Integer, Float, DateTime, JSON, ForeignKey
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -6,6 +6,7 @@ from app.models.base import BaseModel
 class SolverRun(BaseModel):
     __tablename__ = "solver_runs"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     started_at = Column(DateTime(timezone=True), nullable=True)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     algorithm = Column(String(50), default="CP-SAT", nullable=False)

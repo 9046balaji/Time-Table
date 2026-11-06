@@ -37,6 +37,7 @@ def record_master_changes(session, flush_context, instances):
                 if history.deleted:
                     previous[column.name] = jsonable_encoder(history.deleted[0])
         log = AuditLog(
+            institution_id=session.info.get("institution_id", 1),
             user_id=str(actor)[:50],
             action="MASTER_CREATE" if created else "MASTER_DELETE" if deleted else "MASTER_UPDATE",
             entity_type=table,

@@ -1,3 +1,4 @@
+import os
 import asyncio
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ from app.core.config import settings
 from app.models.base import BaseModel
 import app.models  # register metadata
 
+target_db_url = os.environ.get("DATABASE_URL") or settings.DATABASE_URL
 
 def migrate(connection):
     context.configure(connection=connection, target_metadata=BaseModel.metadata)
@@ -17,14 +19,14 @@ def migrate(connection):
 
 
 async def online():
-    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(target_db_url, poolclass=NullPool)
     async with engine.connect() as connection:
         await connection.run_sync(migrate)
     await engine.dispose()
 
 
 if context.is_offline_mode():
-    context.configure(url=settings.DATABASE_URL, target_metadata=BaseModel.metadata, literal_binds=True)
+    context.configure(url=target_db_url, target_metadata=BaseModel.metadata, literal_binds=True)
     with context.begin_transaction():
         context.run_migrations()
 else:

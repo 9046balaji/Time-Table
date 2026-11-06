@@ -6,6 +6,7 @@ from app.models.base import BaseModel
 class ClashReport(BaseModel):
     __tablename__ = "clash_reports"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     timetable_version_id = Column(Integer, ForeignKey("timetable_versions.id"), nullable=False, index=True)
     clash_type = Column(String(50), nullable=False)  # ROOM, FACULTY, STUDENT_GAP, BREAK_VIOLATION
     day = Column(String(10), nullable=False)

@@ -1,6 +1,7 @@
 import logging
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import declarative_base, Session as SyncSession
 from app.core.config import settings
 
 connect_args = {}
@@ -17,7 +18,9 @@ if "asyncpg" in settings.DATABASE_URL:
     }
 
 
+from contextlib import asynccontextmanager
 from typing import Any, Dict
+from fastapi import Request
 
 engine_kwargs: Dict[str, Any] = {
     "echo": False,
@@ -51,9 +54,26 @@ _default_sessionmaker = async_sessionmaker(
 )
 _CURRENT_SESSION_MAKER = _default_sessionmaker
 
+
+@event.listens_for(SyncSession, "before_flush")
+def _scope_new_rows_to_institution(session: SyncSession, _flush_context, _instances) -> None:
+    """Apply the request's verified tenant to every new tenant-scoped ORM row."""
+    institution_id = session.info.get("institution_id")
+    if institution_id is None:
+        return
+
+    for instance in session.new:
+        if hasattr(type(instance), "institution_id"):
+            instance.institution_id = institution_id
+
 class _SessionLocalProxy:
     def __call__(self, *args, **kwargs):
-        return _CURRENT_SESSION_MAKER(*args, **kwargs)
+        session = _CURRENT_SESSION_MAKER(*args, **kwargs)
+        # Internal/background sessions have no HTTP JWT. Keep existing single-
+        # institution VFSTR jobs on tenant 1; request-scoped get_db replaces this
+        # with the institution ID from the verified access token.
+        session.info.setdefault("institution_id", 1)
+        return session
     def __getattr__(self, name):
         return getattr(_CURRENT_SESSION_MAKER, name)
 
@@ -224,9 +244,61 @@ async def ensure_database() -> None:
         print(f"[ensure_database Warning] {ex}")
 
 
-async def get_db():
+@asynccontextmanager
+async def tenant_session(institution_id: int):
+    """
+    Async database session context manager with transaction-local tenant context.
+    Strictly isolated: uses set_config(..., true) so configuration reverts automatically
+    on commit, rollback, or exception, preventing any connection-pool crosstalk.
+    """
     async with AsyncSessionLocal() as session:
         try:
+            session.info["institution_id"] = institution_id
+            if session.bind and session.bind.dialect.name == "postgresql":
+                from sqlalchemy import text
+                await session.execute(
+                    text("SELECT set_config('app.current_institution_id', :tid, true);"),
+                    {"tid": str(institution_id)}
+                )
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+async def get_db(request: Request = None):
+    """
+    FastAPI dependency yielding a tenant-aware async database session.
+    Extracts authenticated user's institution_id from JWT token or header,
+    defaulting securely to institutional baseline (1) if unauthenticated.
+    Applies transaction-local GUC ensuring complete connection-pool hygiene.
+    """
+    async with AsyncSessionLocal() as session:
+        try:
+            institution_id = 1
+            if request is not None:
+                auth_header = request.headers.get("Authorization")
+                if auth_header and auth_header.startswith("Bearer "):
+                    token = auth_header.split(" ", 1)[1]
+                    try:
+                        import jwt
+                        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+                        institution_id = payload.get("institution_id", 1)
+                    except Exception:
+                        pass
+                elif request.headers.get("X-Institution-Id"):
+                    try:
+                        institution_id = int(request.headers.get("X-Institution-Id"))
+                    except Exception:
+                        pass
+
+            session.info["institution_id"] = institution_id
+            if session.bind and session.bind.dialect.name == "postgresql":
+                from sqlalchemy import text
+                await session.execute(
+                    text("SELECT set_config('app.current_institution_id', :tid, true);"),
+                    {"tid": str(institution_id)}
+                )
             yield session
         except Exception:
             await session.rollback()

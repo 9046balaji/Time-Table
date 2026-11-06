@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, JSON
+from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, JSON, Index, func
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -6,8 +6,9 @@ from app.models.base import BaseModel
 class Room(BaseModel):
     __tablename__ = "rooms"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     dept_id = Column(Integer, ForeignKey("departments.id"), nullable=True)
-    code = Column(String(20), unique=True, index=True, nullable=False)
+    code = Column(String(20), index=True, nullable=False)
     room_type = Column(String(30), default="classroom", nullable=False)
     # Values: "classroom", "computer_lab", "gpu_lab", "project_room", "seminar_hall", "external"
     capacity = Column(Integer, default=60, nullable=False)
@@ -19,3 +20,7 @@ class Room(BaseModel):
 
     department = relationship("Department", back_populates="rooms")
     timetable_entries = relationship("TimetableEntry", back_populates="room")
+
+    __table_args__ = (
+        Index("uq_rooms_tenant_scope", institution_id, func.upper(code), unique=True),
+    )

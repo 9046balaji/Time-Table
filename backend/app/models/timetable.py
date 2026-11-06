@@ -8,6 +8,7 @@ from app.models.base import BaseModel
 class TimetableVersion(BaseModel):
     __tablename__ = "timetable_versions"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     academic_year_id = Column(Integer, ForeignKey("academic_years.id"), nullable=False)
     version_label = Column(String(20), nullable=False, index=True)  # "V5", "AUTO-V6"
     valid_from = Column(Date, nullable=True)
@@ -15,9 +16,11 @@ class TimetableVersion(BaseModel):
     solver_run_id = Column(Integer, ForeignKey("solver_runs.id"), nullable=True)
     source = Column(String(20), default="MANUAL", nullable=False)  # "MANUAL", "SOLVER", "IMPORTED"
     notes = Column(Text, nullable=True)
+    period_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
+    constraint_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
 
     __table_args__ = (
-        Index('uq_active_version_per_year', 'academic_year_id', unique=True, postgresql_where=(is_current == True), sqlite_where=(is_current == True)),
+        Index('uq_active_version_per_institution_year', 'institution_id', 'academic_year_id', unique=True, postgresql_where=(is_current == True), sqlite_where=(is_current == True)),
     )
 
     academic_year = relationship("AcademicYear", back_populates="timetable_versions")
@@ -44,6 +47,7 @@ class TimetableVersion(BaseModel):
 class TimetableEntry(BaseModel):
     __tablename__ = "timetable_entries"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     timetable_version_id = Column(Integer, ForeignKey("timetable_versions.id", ondelete="CASCADE"), nullable=False)
     section_id = Column(Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
     subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=True, index=True)

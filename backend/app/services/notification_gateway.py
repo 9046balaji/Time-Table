@@ -13,7 +13,9 @@ logger = logging.getLogger(__name__)
 
 
 def waha_api_headers() -> Dict[str, str]:
-    api_key = os.getenv("WAHA_API_KEY", "").strip()
+    # WAHA_API_KEY is configured on the gateway and may be a SHA-512 hash.
+    # API requests must use the corresponding plaintext key only.
+    api_key = os.getenv("WAHA_API_KEY_PLAIN", "").strip()
     return {"X-Api-Key": api_key} if api_key else {}
 
 

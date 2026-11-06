@@ -118,6 +118,8 @@ def test_fail_closed_when_bootstrap_unconfigured(monkeypatch):
     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD_HASH", None)
     monkeypatch.setattr(settings, "BOOTSTRAP_COORDINATOR_PASSWORD_HASH", None)
     monkeypatch.setattr(settings, "BOOTSTRAP_HOD_PASSWORD_HASH", None)
+    if hasattr(settings, "DEMO_LOGIN_PASSWORD_HASH"):
+        monkeypatch.setattr(settings, "DEMO_LOGIN_PASSWORD_HASH", None)
 
     accounts = get_bootstrap_accounts()
     assert len(accounts) == 0, "No accounts should be loaded when hashes are None"

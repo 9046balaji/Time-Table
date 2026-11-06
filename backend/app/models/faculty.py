@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON
+from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -6,8 +6,9 @@ from app.models.base import BaseModel
 class Faculty(BaseModel):
     __tablename__ = "faculty"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     dept_id = Column(Integer, ForeignKey("departments.id"), nullable=True)
-    employee_id = Column(String(30), unique=True, index=True, nullable=True)
+    employee_id = Column(String(30), index=True, nullable=True)
     name = Column(Text, nullable=False, index=True)
     designation = Column(String(50), default="Assistant Professor", nullable=False)
     cadre = Column(String(60), nullable=True)
@@ -26,3 +27,7 @@ class Faculty(BaseModel):
     section_subjects_lecture = relationship("SectionSubject", back_populates="lecture_faculty", foreign_keys="SectionSubject.lecture_faculty_id")
     section_subjects_tutorial = relationship("SectionSubject", back_populates="tutorial_faculty", foreign_keys="SectionSubject.tutorial_faculty_id")
     section_subjects_lab_lead = relationship("SectionSubject", back_populates="lab_lead_faculty", foreign_keys="SectionSubject.lab_lead_faculty_id")
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "employee_id", name="uq_faculty_tenant_scope"),
+    )

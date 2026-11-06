@@ -1232,6 +1232,17 @@ async def get_whatsapp_pairing_qr():
             res = await client.get(f"{waha_url}/api/{session}/auth/qr", headers=headers)
             if res.status_code == 200 and res.content:
                 return Response(content=res.content, media_type="image/png")
+            if res.status_code == 422:
+                connected_svg = (
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">'
+                    '<rect width="200" height="200" rx="16" fill="#f0fdf4"/>'
+                    '<circle cx="100" cy="75" r="28" fill="#22c55e"/>'
+                    '<path d="M90 75l7 7 15-15" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+                    '<text x="100" y="130" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="13" fill="#15803d">WhatsApp Connected</text>'
+                    '<text x="100" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#16a34a">Session is Active</text>'
+                    '</svg>'
+                )
+                return Response(content=connected_svg, media_type="image/svg+xml")
             logger.info(
                 "WAHA QR endpoint returned status %d for session %s; trying screenshot fallback.",
                 res.status_code,
