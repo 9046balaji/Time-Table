@@ -4,13 +4,13 @@ Tests for NeuLNS Deep RL Contextual Policy Network in RLAdaptiveLNS.
 """
 
 import pytest
-from solver.adaptive_lns_rl import RLAdaptiveLNS, DestroyOperatorType, RepairOperatorType
+from solver.adaptive_lns_rl import HAS_TORCH, RLAdaptiveLNS, DestroyOperatorType, RepairOperatorType
 from solver.conflict_checker import ConflictChecker, ClashReport, ClashDetail
 
 
 def test_neulns_policy_network_initialization_and_forward():
     engine = RLAdaptiveLNS()
-    assert engine.policy_net is not None, "NeuLNSPolicyNetwork must be initialized when torch is available"
+    assert (engine.policy_net is not None) is HAS_TORCH
 
     # Construct mock clash report
     report = ClashReport(

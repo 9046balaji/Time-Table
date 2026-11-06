@@ -17,6 +17,7 @@ Covers all 13 gaps identified in the gap analysis:
 
 import asyncio
 import os
+import importlib.util
 import pytest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -567,6 +568,11 @@ class TestObjectiveWeightTuning:
 # ============================================================
 
 class TestVonDecisionRouter:
+    pytestmark = pytest.mark.skipif(
+        importlib.util.find_spec("torch") is None,
+        reason="Von inference dependencies are installed only in the model-serving image",
+    )
+
     def test_router_properties_and_context_window(self):
         """VonDecisionRouter initializes with 8,192 token context window and ModernBERT-large backbone."""
         from app.services.laya_service import VonDecisionRouter

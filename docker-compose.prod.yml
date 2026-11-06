@@ -60,6 +60,8 @@ services:
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
       SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
+      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
     depends_on:
       postgres:
         condition: service_healthy
@@ -96,6 +98,8 @@ services:
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
       SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
+      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
     depends_on:
       postgres:
         condition: service_healthy

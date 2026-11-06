@@ -20,8 +20,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /bin/uv
 RUN uv venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Install production dependencies using uv pip
-# Uses PyTorch CPU wheel index to avoid downloading 5-10GB of unused NVIDIA CUDA runtime packages
+# Install only API, database, task queue, and solver dependencies.
+# Model inference dependencies are isolated in the separate laya_gpu image.
 COPY requirements.txt requirements.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install -r requirements.txt

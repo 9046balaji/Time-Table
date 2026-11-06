@@ -266,6 +266,17 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
 
 @pytest.mark.asyncio
 async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_adapter):
+    # WAHA forwards regular chats to the configured webhook; acknowledge them
+    # without treating the missing reply text as a malformed substitute action.
+    unrelated_waha_event = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload={
+            "event": "message",
+            "payload": {"from": "919999999999@c.us", "body": ""},
+        },
+    )
+    assert unrelated_waha_event["status"] == "IGNORED"
+
     # 1. Unknown token or sender
     nf_res = await SubstituteDispatcher.handle_whatsapp_webhook(
         db=async_db_session,
@@ -310,7 +321,6 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
     import json
 
     from httpx import AsyncClient, ASGITransport
-    from main import app
 
     entry = sample_timetable_data["entry"]
     f1 = sample_timetable_data["f1"]
@@ -330,6 +340,10 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
     webhook_secret = "test-waha-webhook-secret"
     monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "waha")
     monkeypatch.setenv("WAHA_WEBHOOK_HMAC_KEY", webhook_secret)
+
+    # Configure provider settings before importing the app and its gateway
+    # singleton, which captures the provider mode at module import time.
+    from main import app
 
     from app.core.database import get_db
     async def fixture_db():

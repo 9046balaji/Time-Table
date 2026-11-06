@@ -851,7 +851,12 @@ class SubstituteDispatcher:
         mutation on acceptance, or automatically cascades to the next qualified candidate on rejection.
         """
         # Check for WAHA Event Payload (event: message, nested inside payload)
-        if "event" in payload and "payload" in payload and isinstance(payload["payload"], dict):
+        is_waha_event = (
+            "event" in payload
+            and "payload" in payload
+            and isinstance(payload["payload"], dict)
+        )
+        if is_waha_event:
             waha_inner = payload["payload"]
             # 1. Ignore outgoing messages sent by the bot itself
             if waha_inner.get("fromMe") is True:
@@ -923,6 +928,13 @@ class SubstituteDispatcher:
                 action = "ACCEPT"
 
         if action not in ("ACCEPT", "REJECT"):
+            if is_waha_event:
+                # WAHA forwards ordinary chats and media events to this hook too.
+                # Acknowledge irrelevant events so WAHA does not retry them 15 times.
+                return {
+                    "status": "IGNORED",
+                    "reason": "WAHA event does not contain a substitute response",
+                }
             raise ValueError(f"Unrecognized WhatsApp response action. Body: '{raw_body}'")
 
         # 2. Match Target Pending Request

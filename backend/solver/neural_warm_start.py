@@ -14,6 +14,8 @@ Implements Technique 1 of docs/AI_AND_MATHEMATICAL_OPTIMIZATION_MASTER_REPORT.md
   slashing cold-start solve times by up to 85% while preserving 100% zero-clash safety.
 """
 
+from __future__ import annotations
+
 import logging
 import math
 import re

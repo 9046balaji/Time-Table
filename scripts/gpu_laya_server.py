@@ -1,10 +1,14 @@
 import os
 import time
+import threading
 from typing import Dict, Any, Optional
-import torch
+try:
+    import torch
+except ImportError:  # The API/test environment does not install model dependencies.
+    torch = None  # type: ignore[assignment]
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 import uvicorn
 
 from contextlib import asynccontextmanager
@@ -36,11 +40,23 @@ app.add_middleware(
 
 class PredictRequest(BaseModel):
     text: str
-    questions: Dict[str, Any]
+    questions: Dict[str, Dict[str, Any]]
+
+    @field_validator("questions")
+    @classmethod
+    def validate_questions(cls, questions: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        if not questions:
+            raise ValueError("At least one Laya question is required")
+        for question_id, definition in questions.items():
+            instructions = definition.get("instructions")
+            if not isinstance(instructions, str) or not instructions.strip():
+                raise ValueError(f"Question '{question_id}' requires non-empty instructions")
+        return questions
 
 class LayaEngine:
     def __init__(self):
         self.router = None
+        self.inference_lock = threading.Lock()
         self.device = "cpu"
         self.gpu_name = "None"
         self.load_time_s = 0.0
@@ -48,9 +64,10 @@ class LayaEngine:
     def load_model(self):
         import laya
         
-        target_device = "cuda" if torch.cuda.is_available() else "cpu"
+        target_device = "cuda" if torch is not None and torch.cuda.is_available() else "cpu"
         self.device = target_device
         if target_device == "cuda":
+            assert torch is not None
             self.gpu_name = torch.cuda.get_device_name(0)
         
         # Locate local weights
@@ -70,7 +87,7 @@ class LayaEngine:
         print(f"[Laya GPU Server] Loaded successfully in {self.load_time_s:.2f}s!")
         
         # Warmup if CUDA
-        if target_device == "cuda":
+        if target_device == "cuda" and torch is not None:
             warmup_q = {
                 "action": {
                     "type": "choice",
@@ -88,7 +105,7 @@ engine = LayaEngine()
 def health_check():
     vram_alloc = 0.0
     vram_res = 0.0
-    if torch.cuda.is_available():
+    if torch is not None and torch.cuda.is_available():
         vram_alloc = round(torch.cuda.memory_allocated(0) / (1024 * 1024), 1)
         vram_res = round(torch.cuda.memory_reserved(0) / (1024 * 1024), 1)
         
@@ -108,13 +125,16 @@ def predict(req: PredictRequest):
         raise HTTPException(status_code=503, detail="Laya model not loaded")
     
     t0 = time.perf_counter()
-    if engine.device == "cuda":
-        torch.cuda.synchronize()
-        
-    result = engine.router.predict(req.text, req.questions)
-    
-    if engine.device == "cuda":
-        torch.cuda.synchronize()
+    # Laya's shared fast tokenizer mutates truncation settings per request and
+    # is not safe to use concurrently from FastAPI's worker threads.
+    with engine.inference_lock:
+        if engine.device == "cuda" and torch is not None:
+            torch.cuda.synchronize()
+
+        result = engine.router.predict(req.text, req.questions)
+
+        if engine.device == "cuda" and torch is not None:
+            torch.cuda.synchronize()
         
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
     

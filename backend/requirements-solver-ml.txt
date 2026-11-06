@@ -1,0 +1,4 @@
+# Optional neural accelerators for solver experimentation. The API and worker
+# images intentionally install only backend/requirements.txt by default.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.4.1+cpu
