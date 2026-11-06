@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     BOOTSTRAP_COORDINATOR_PASSWORD_HASH: Optional[str] = None
     BOOTSTRAP_HOD_EMAIL: Optional[str] = None
     BOOTSTRAP_HOD_PASSWORD_HASH: Optional[str] = None
+    DEMO_LOGIN_USERNAME: Optional[str] = None
+    DEMO_LOGIN_PASSWORD_HASH: Optional[str] = None
 
     SOLVER_DEFAULT_TIMEOUT: int = 120
     SOLVER_MAX_WORKERS: int = 8

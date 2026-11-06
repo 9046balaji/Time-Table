@@ -77,3 +77,19 @@ async def test_auth_login_and_profile_flow():
         )
         assert wrong_pw_res.status_code == 401
         assert "Incorrect username or password" in wrong_pw_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_local_demo_credentials_use_the_standard_login_flow(monkeypatch):
+    monkeypatch.setattr(settings, "DEMO_LOGIN_USERNAME", "demo@local.test")
+    monkeypatch.setattr(settings, "DEMO_LOGIN_PASSWORD_HASH", hash_password("Demo123!"))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "demo@local.test", "password": "Demo123!"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["username"] == "demo@local.test"
+    assert response.json()["role"] == "ADMIN"

@@ -120,6 +120,8 @@ services:
       args:
         - NEXT_PUBLIC_API_URL=https://timetable.vignan.ac.in
         - NEXT_PUBLIC_WS_URL=wss://timetable.vignan.ac.in
+        - NEXT_PUBLIC_DEMO_USERNAME=
+        - NEXT_PUBLIC_DEMO_PASSWORD=
     container_name: vfstr_frontend_prod
     restart: always
     environment:
