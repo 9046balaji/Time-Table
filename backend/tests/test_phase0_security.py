@@ -1,14 +1,17 @@
 """
-VFSTR ACSE Automated Timetable Scheduler — Phase 0 Security Verification Suite
-=============================================================================
+VFSTR ACSE Automated Timetable Scheduler — Phase 0 & 0.1 Security Verification Suite
+===================================================================================
 Verifies:
-1. Argon2id password hashing and constant-time verification.
-2. Removal of all unauthenticated dev identity bypasses.
-3. Elimination of role spoofing via username substrings.
-4. Correct authentication failure handling (HTTP 400 on empty, HTTP 401 on bad credentials).
-5. Legitimate administrator access via documented bootstrap procedure.
-6. Role-based access control (RBAC) authorization enforcement.
-7. Token tampering and expiration handling.
+1. Strict fail-closed bootstrap security (empty/missing credentials reject all logins).
+2. Malformed or non-Argon2id hashes are rejected.
+3. Argon2id password hashing and constant-time verification.
+4. Legitimate administrator and coordinator access with environment-provided credentials.
+5. Removal of all unauthenticated dev identity bypasses.
+6. Elimination of role spoofing via username substrings.
+7. Correct authentication failure handling (HTTP 400 on empty, HTTP 401 on bad credentials).
+8. Role-based access control (RBAC) authorization enforcement.
+9. Token tampering, signature validation, and expiration handling.
+10. Login abuse protection via sliding-window rate limiting (RFC 6585 HTTP 429).
 """
 
 import pytest
@@ -26,6 +29,7 @@ from app.core.security import (
     verify_password,
     verify_dummy_constant_time,
     get_bootstrap_accounts,
+    has_active_bootstrap_accounts,
     authenticate_user,
 )
 from app.core.auth import (
@@ -33,13 +37,56 @@ from app.core.auth import (
     get_current_user,
     require_roles,
 )
+from app.core.rate_limit import AuthRateLimiterMiddleware
 from app.api.v1.auth import router as auth_router, LoginRequest
+
+TEST_ADMIN_PASSWORD = "Phase01SecureAdminPass2026!"
+TEST_COORD_PASSWORD = "Phase01SecureCoordPass2026!"
+TEST_HOD_PASSWORD = "Phase01SecureHodPass2026!"
+
+_test_admin_hash = None
+_test_coord_hash = None
+_test_hod_hash = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_test_bootstrap_environment():
+    """Configure secure dynamic bootstrap credentials for test execution."""
+    global _test_admin_hash, _test_coord_hash, _test_hod_hash
+    _test_admin_hash = hash_password(TEST_ADMIN_PASSWORD)
+    _test_coord_hash = hash_password(TEST_COORD_PASSWORD)
+    _test_hod_hash = hash_password(TEST_HOD_PASSWORD)
+
+    orig_admin_email = settings.BOOTSTRAP_ADMIN_EMAIL
+    orig_admin_hash = settings.BOOTSTRAP_ADMIN_PASSWORD_HASH
+    orig_coord_email = settings.BOOTSTRAP_COORDINATOR_EMAIL
+    orig_coord_hash = settings.BOOTSTRAP_COORDINATOR_PASSWORD_HASH
+    orig_hod_email = settings.BOOTSTRAP_HOD_EMAIL
+    orig_hod_hash = settings.BOOTSTRAP_HOD_PASSWORD_HASH
+
+    settings.BOOTSTRAP_ADMIN_EMAIL = "admin@vfstr.ac.in"
+    settings.BOOTSTRAP_ADMIN_PASSWORD_HASH = _test_admin_hash
+    settings.BOOTSTRAP_COORDINATOR_EMAIL = "coordinator@vfstr.ac.in"
+    settings.BOOTSTRAP_COORDINATOR_PASSWORD_HASH = _test_coord_hash
+    settings.BOOTSTRAP_HOD_EMAIL = "hod@vfstr.ac.in"
+    settings.BOOTSTRAP_HOD_PASSWORD_HASH = _test_hod_hash
+
+    yield
+
+    settings.BOOTSTRAP_ADMIN_EMAIL = orig_admin_email
+    settings.BOOTSTRAP_ADMIN_PASSWORD_HASH = orig_admin_hash
+    settings.BOOTSTRAP_COORDINATOR_EMAIL = orig_coord_email
+    settings.BOOTSTRAP_COORDINATOR_PASSWORD_HASH = orig_coord_hash
+    settings.BOOTSTRAP_HOD_EMAIL = orig_hod_email
+    settings.BOOTSTRAP_HOD_PASSWORD_HASH = orig_hod_hash
 
 
 @pytest.fixture(scope="module")
 def security_test_app():
     """Lightweight test application mounting auth router and protected test endpoints."""
     app = FastAPI(title="Phase 0 Security Test App")
+    # Mount rate limiter with max 10 requests per 60 seconds
+    app.add_middleware(AuthRateLimiterMiddleware, max_requests=10, window_seconds=60)
     app.include_router(auth_router, prefix="/api/v1/auth")
 
     @app.get("/protected/coordinator")
@@ -63,7 +110,33 @@ def client(security_test_app):
 
 
 # ---------------------------------------------------------------------------
-# 1. Argon2id Cryptographic Primitive Tests
+# 1. Fail-Closed & Credential Integrity Tests
+# ---------------------------------------------------------------------------
+
+def test_fail_closed_when_bootstrap_unconfigured(monkeypatch):
+    """Verify that when no bootstrap hashes are configured in settings, all logins fail closed."""
+    monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD_HASH", None)
+    monkeypatch.setattr(settings, "BOOTSTRAP_COORDINATOR_PASSWORD_HASH", None)
+    monkeypatch.setattr(settings, "BOOTSTRAP_HOD_PASSWORD_HASH", None)
+
+    accounts = get_bootstrap_accounts()
+    assert len(accounts) == 0, "No accounts should be loaded when hashes are None"
+    assert has_active_bootstrap_accounts() is False
+
+    # Login must fail cleanly with None (401 at HTTP layer)
+    auth_result = authenticate_user("admin@vfstr.ac.in", "AnyPassword123!")
+    assert auth_result is None
+
+
+def test_malformed_hash_rejected(monkeypatch):
+    """Verify that insecure or non-Argon2id hashes (plain text, MD5, SHA-256) are rejected."""
+    monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD_HASH", "plaintext_password_not_argon")
+    accounts = get_bootstrap_accounts()
+    assert "admin@vfstr.ac.in" not in accounts, "Plaintext or non-Argon2id hashes must never be loaded"
+
+
+# ---------------------------------------------------------------------------
+# 2. Argon2id Cryptographic Primitive Tests
 # ---------------------------------------------------------------------------
 
 def test_argon2id_hash_and_verification():
@@ -91,11 +164,11 @@ def test_constant_time_dummy_verification():
 
 
 # ---------------------------------------------------------------------------
-# 2. Bootstrap Account & Credential Verification Tests
+# 3. Bootstrap Account & Credential Verification Tests
 # ---------------------------------------------------------------------------
 
 def test_bootstrap_accounts_loaded():
-    """Verify all 3 institutional bootstrap accounts are loaded."""
+    """Verify all 3 institutional bootstrap accounts are loaded from configured environment."""
     accounts = get_bootstrap_accounts()
     assert "admin@vfstr.ac.in" in accounts
     assert "coordinator@vfstr.ac.in" in accounts
@@ -107,18 +180,18 @@ def test_bootstrap_accounts_loaded():
 
 
 def test_authenticate_valid_bootstrap_credentials():
-    """Verify authenticating with valid documented passwords succeeds."""
-    admin_auth = authenticate_user("admin@vfstr.ac.in", "Admin@Vfstr2026!")
+    """Verify authenticating with valid environment passwords succeeds."""
+    admin_auth = authenticate_user("admin@vfstr.ac.in", TEST_ADMIN_PASSWORD)
     assert admin_auth is not None
     assert admin_auth["sub"] == "admin@vfstr.ac.in"
     assert admin_auth["role"] == "ADMIN"
     assert admin_auth["institution_id"] == 1
 
-    coord_auth = authenticate_user("coordinator@vfstr.ac.in", "Coord@Vfstr2026!")
+    coord_auth = authenticate_user("coordinator@vfstr.ac.in", TEST_COORD_PASSWORD)
     assert coord_auth is not None
     assert coord_auth["role"] == "DEPT_COORDINATOR"
 
-    hod_auth = authenticate_user("hod@vfstr.ac.in", "Hod@Vfstr2026!")
+    hod_auth = authenticate_user("hod@vfstr.ac.in", TEST_HOD_PASSWORD)
     assert hod_auth is not None
     assert hod_auth["role"] == "HOD"
 
@@ -146,14 +219,14 @@ def test_no_role_spoofing_by_username():
 
 
 # ---------------------------------------------------------------------------
-# 3. HTTP Authentication Endpoint Tests (/login, /token, /me)
+# 4. HTTP Authentication Endpoint Tests (/login, /token, /me)
 # ---------------------------------------------------------------------------
 
 def test_http_login_success(client):
     """Verify standard JSON login endpoint returns 200 and a valid signed JWT."""
     res = client.post(
         "/api/v1/auth/login",
-        json={"username": "admin@vfstr.ac.in", "password": "Admin@Vfstr2026!"}
+        json={"username": "admin@vfstr.ac.in", "password": TEST_ADMIN_PASSWORD}
     )
     assert res.status_code == 200
     data = res.json()
@@ -192,7 +265,7 @@ def test_http_oauth2_token_endpoint(client):
     """Verify OAuth2 password form /token endpoint works with valid credentials."""
     res = client.post(
         "/api/v1/auth/token",
-        data={"username": "coordinator@vfstr.ac.in", "password": "Coord@Vfstr2026!"}
+        data={"username": "coordinator@vfstr.ac.in", "password": TEST_COORD_PASSWORD}
     )
     assert res.status_code == 200
     data = res.json()
@@ -203,7 +276,7 @@ def test_http_profile_endpoint_with_valid_token(client):
     """Verify GET /api/v1/auth/me returns profile for authenticated token."""
     login_res = client.post(
         "/api/v1/auth/login",
-        json={"username": "coordinator@vfstr.ac.in", "password": "Coord@Vfstr2026!"}
+        json={"username": "coordinator@vfstr.ac.in", "password": TEST_COORD_PASSWORD}
     )
     token = login_res.json()["access_token"]
 
@@ -216,7 +289,7 @@ def test_http_profile_endpoint_with_valid_token(client):
 
 
 # ---------------------------------------------------------------------------
-# 4. Elimination of Authentication Bypass & Authorization (RBAC) Tests
+# 5. Elimination of Authentication Bypass & Authorization (RBAC) Tests
 # ---------------------------------------------------------------------------
 
 def test_unauthenticated_request_rejected(client):
@@ -242,8 +315,7 @@ def test_tampered_token_rejected(client):
 
 def test_rbac_coordinator_access(client):
     """Verify role-based authorization for coordinator endpoint."""
-    # Coordinator can access
-    c_res = client.post("/api/v1/auth/login", json={"username": "coordinator@vfstr.ac.in", "password": "Coord@Vfstr2026!"})
+    c_res = client.post("/api/v1/auth/login", json={"username": "coordinator@vfstr.ac.in", "password": TEST_COORD_PASSWORD})
     c_token = c_res.json()["access_token"]
     res = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {c_token}"})
     assert res.status_code == 200
@@ -257,8 +329,39 @@ def test_rbac_coordinator_access(client):
 
 def test_rbac_admin_access(client):
     """Verify administrator has access to admin-only endpoint."""
-    a_res = client.post("/api/v1/auth/login", json={"username": "admin@vfstr.ac.in", "password": "Admin@Vfstr2026!"})
+    a_res = client.post("/api/v1/auth/login", json={"username": "admin@vfstr.ac.in", "password": TEST_ADMIN_PASSWORD})
     a_token = a_res.json()["access_token"]
     res = client.get("/protected/admin-only", headers={"Authorization": f"Bearer {a_token}"})
     assert res.status_code == 200
     assert res.json()["role"] == "ADMIN"
+
+
+# ---------------------------------------------------------------------------
+# 6. Login Abuse Protection (Rate Limiting) Tests
+# ---------------------------------------------------------------------------
+
+def test_auth_rate_limiting_exceeded():
+    """Verify that exceeding rate limit on auth endpoint returns HTTP 429."""
+    limiter_app = FastAPI()
+    limiter = AuthRateLimiterMiddleware(limiter_app, max_requests=5, window_seconds=60)
+    limiter.reset()
+
+    # Client IP "192.168.1.100" makes 5 requests (all allowed)
+    for _ in range(5):
+        limited, retry_after = limiter.is_rate_limited("192.168.1.100")
+        assert limited is False
+        assert retry_after == 0
+
+    # 6th request must be rate limited
+    limited, retry_after = limiter.is_rate_limited("192.168.1.100")
+    assert limited is True
+    assert retry_after > 0
+
+    # Different IP should not be limited
+    diff_limited, _ = limiter.is_rate_limited("192.168.1.101")
+    assert diff_limited is False
+
+    # After reset, rate limit clears
+    limiter.reset()
+    reset_limited, _ = limiter.is_rate_limited("192.168.1.100")
+    assert reset_limited is False

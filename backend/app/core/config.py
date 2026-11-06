@@ -23,12 +23,15 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
     # Phase 0 Authentication & Bootstrap Credentials (Argon2id)
-    BOOTSTRAP_ADMIN_EMAIL: str = "admin@vfstr.ac.in"
-    BOOTSTRAP_ADMIN_PASSWORD_HASH: str = "$argon2id$v=19$m=65536,t=3,p=4$+J+jJX8BXJ3DMG+Ya8Xotg$fPz9egv9ZGXQPJEvSdtFhRRFcg2iOs2qHM5tYP0mBxA"
-    BOOTSTRAP_COORDINATOR_EMAIL: str = "coordinator@vfstr.ac.in"
-    BOOTSTRAP_COORDINATOR_PASSWORD_HASH: str = "$argon2id$v=19$m=65536,t=3,p=4$uw27o6TN/VZW/6SAztIZgA$+qOSp7GnWkp5wE4DHc0/c0IQi7G9e3J/o/7yKpfUoqA"
-    BOOTSTRAP_HOD_EMAIL: str = "hod@vfstr.ac.in"
-    BOOTSTRAP_HOD_PASSWORD_HASH: str = "$argon2id$v=19$m=65536,t=3,p=4$o2FlsxzVvMNn3SJfuTd6qw$Uo1ggIKqm8vFq6bV5mPUtZYbyZZffLo9MrbtLelXPss"
+    # Strict Fail-Closed Security: No default credentials or usable fallback
+    # hashes are hardcoded in the codebase. Administrators must provide credentials
+    # via environment variables (.env) generated with generate_bootstrap_credentials.py.
+    BOOTSTRAP_ADMIN_EMAIL: Optional[str] = None
+    BOOTSTRAP_ADMIN_PASSWORD_HASH: Optional[str] = None
+    BOOTSTRAP_COORDINATOR_EMAIL: Optional[str] = None
+    BOOTSTRAP_COORDINATOR_PASSWORD_HASH: Optional[str] = None
+    BOOTSTRAP_HOD_EMAIL: Optional[str] = None
+    BOOTSTRAP_HOD_PASSWORD_HASH: Optional[str] = None
 
     SOLVER_DEFAULT_TIMEOUT: int = 120
     SOLVER_MAX_WORKERS: int = 8

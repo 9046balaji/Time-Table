@@ -279,6 +279,7 @@ async def main():
 import pytest
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_comprehensive_latency_benchmark():
     report = await main()
     if "ping_p50_ms" in report["redis"]:

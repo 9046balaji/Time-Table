@@ -61,6 +61,13 @@ def verify_dummy_constant_time() -> None:
         pass
 
 
+def _is_valid_argon2_hash(hash_str: Any) -> bool:
+    """Validate that the hash string possesses the standard RFC 9106 Argon2id prefix."""
+    if not isinstance(hash_str, str) or not hash_str:
+        return False
+    return hash_str.startswith("$argon2id$v=19$")
+
+
 class BootstrapAccount:
     """Defines an institutional bootstrap account record."""
     def __init__(self, email: str, role: str, dept_id: int, password_hash: str):
@@ -73,45 +80,42 @@ class BootstrapAccount:
 def get_bootstrap_accounts() -> Dict[str, BootstrapAccount]:
     """
     Load the authorized bootstrap credential registry from environment settings.
-    Guarantees legitimate administrator and coordinator access in Phase 0 prior
-    to the introduction of the database users table.
+    Enforces strict fail-closed security:
+    - If no environment variables are set, returns empty registry (all logins rejected).
+    - If a hash is malformed (not Argon2id), logs an error and rejects registration.
     """
     accounts: Dict[str, BootstrapAccount] = {}
 
-    # 1. Super / Institution Administrator
-    admin_email = (getattr(settings, "BOOTSTRAP_ADMIN_EMAIL", None) or "admin@vfstr.ac.in").strip().lower()
-    admin_hash = getattr(settings, "BOOTSTRAP_ADMIN_PASSWORD_HASH", None)
-    if admin_email and admin_hash:
-        accounts[admin_email] = BootstrapAccount(
-            email=admin_email,
-            role="ADMIN",
+    def _register(email_val: Optional[str], hash_val: Optional[str], default_email: str, role: str):
+        if not hash_val:
+            return
+        if not _is_valid_argon2_hash(hash_val):
+            logger.error("[Security Auth] Invalid password hash format for %s (role: %s). Must be a valid Argon2id hash.", default_email, role)
+            return
+        email = (email_val or default_email).strip().lower()
+        accounts[email] = BootstrapAccount(
+            email=email,
+            role=role,
             dept_id=1,
-            password_hash=admin_hash,
+            password_hash=hash_val.strip(),
         )
 
-    # 2. Department Timetable Coordinator
-    coord_email = (getattr(settings, "BOOTSTRAP_COORDINATOR_EMAIL", None) or "coordinator@vfstr.ac.in").strip().lower()
-    coord_hash = getattr(settings, "BOOTSTRAP_COORDINATOR_PASSWORD_HASH", None)
-    if coord_email and coord_hash:
-        accounts[coord_email] = BootstrapAccount(
-            email=coord_email,
-            role="DEPT_COORDINATOR",
-            dept_id=1,
-            password_hash=coord_hash,
-        )
+    _register(getattr(settings, "BOOTSTRAP_ADMIN_EMAIL", None), getattr(settings, "BOOTSTRAP_ADMIN_PASSWORD_HASH", None), "admin@vfstr.ac.in", "ADMIN")
+    _register(getattr(settings, "BOOTSTRAP_COORDINATOR_EMAIL", None), getattr(settings, "BOOTSTRAP_COORDINATOR_PASSWORD_HASH", None), "coordinator@vfstr.ac.in", "DEPT_COORDINATOR")
+    _register(getattr(settings, "BOOTSTRAP_HOD_EMAIL", None), getattr(settings, "BOOTSTRAP_HOD_PASSWORD_HASH", None), "hod@vfstr.ac.in", "HOD")
 
-    # 3. Head of Department (HOD)
-    hod_email = (getattr(settings, "BOOTSTRAP_HOD_EMAIL", None) or "hod@vfstr.ac.in").strip().lower()
-    hod_hash = getattr(settings, "BOOTSTRAP_HOD_PASSWORD_HASH", None)
-    if hod_email and hod_hash:
-        accounts[hod_email] = BootstrapAccount(
-            email=hod_email,
-            role="HOD",
-            dept_id=1,
-            password_hash=hod_hash,
+    if not accounts:
+        logger.warning(
+            "[Security Auth] FAIL-CLOSED WARNING: No bootstrap accounts with valid Argon2id hashes are configured. "
+            "Authentication endpoints will reject all credentials until BOOTSTRAP_*_PASSWORD_HASH is set in the environment."
         )
 
     return accounts
+
+
+def has_active_bootstrap_accounts() -> bool:
+    """Check whether at least one bootstrap administrator/coordinator account is active."""
+    return len(get_bootstrap_accounts()) > 0
 
 
 def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
@@ -121,6 +125,7 @@ def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
     Security Guarantees:
     - Rejects empty username or password immediately.
     - Constant-time verification on unknown users to prevent enumeration.
+    - Fails closed when no bootstrap accounts are configured.
     - Role is strictly retrieved from the authorized account record (never inferred from username).
     - Returns authenticated user dictionary on success; None on failure.
     """
@@ -129,6 +134,12 @@ def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
 
     normalized_user = username.strip().lower()
     bootstrap_accounts = get_bootstrap_accounts()
+
+    if not bootstrap_accounts:
+        verify_dummy_constant_time()
+        logger.warning("[Security Auth] Authentication rejected: no active bootstrap accounts configured (fail-closed mode).")
+        return None
+
     account = bootstrap_accounts.get(normalized_user)
 
     if account is None:

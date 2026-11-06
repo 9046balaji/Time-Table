@@ -57,7 +57,7 @@ app = FastAPI(
 
 app.add_exception_handler(DomainException, rfc7807_domain_exception_handler)
 
-from app.core.rate_limit import SolverRateLimiterMiddleware
+from app.core.rate_limit import SolverRateLimiterMiddleware, AuthRateLimiterMiddleware
 
 # Direct request, response, and error logging to log files
 app.add_middleware(RequestAndErrorLoggingMiddleware)
@@ -73,6 +73,9 @@ app.add_middleware(
 
 # Protect solver endpoints from concurrent execution flooding (RFC 6585)
 app.add_middleware(SolverRateLimiterMiddleware, max_requests=10, window_seconds=60)
+
+# Protect authentication endpoints from credential brute-force and stuffing attacks (RFC 6585)
+app.add_middleware(AuthRateLimiterMiddleware, max_requests=10, window_seconds=60)
 
 
 @app.get("/health", tags=["Health"])
