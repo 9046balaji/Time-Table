@@ -122,6 +122,7 @@ async def ensure_database() -> None:
                     await add_col_if_missing("faculty", "phone", "VARCHAR(30) DEFAULT 'N/A'")
                     await add_col_if_missing("faculty", "email", "VARCHAR(100)")
                     await add_col_if_missing("timetable_entries", "version_token", "INTEGER DEFAULT 1 NOT NULL")
+                    await add_col_if_missing("sections", "whatsapp_chat_id", "VARCHAR(64)")
                     await add_col_if_missing("sections", "anchor_room_id", "INTEGER")
                     await add_col_if_missing("sections", "anchor_room_code", "VARCHAR(20)")
                     await add_col_if_missing("rooms", "aliases", "JSON")

@@ -50,14 +50,13 @@ async def async_db_session(async_test_engine) -> AsyncGenerator[AsyncSession, No
     async with async_session() as session:
         yield session
 
-@pytest.fixture(autouse=True)
-def setup_test_db_overrides(request):
+@pytest_asyncio.fixture(autouse=True)
+async def setup_test_db_overrides(request):
     """Automatically patch FastAPI database engine and get_db dependency override to use SQLite in-memory."""
     if request.node.get_closest_marker("no_db"):
         yield
         return
 
-    import asyncio
     import app.models  # Register all SQLAlchemy models on BaseModel.metadata
     import app.core.database as db_mod
     test_engine = create_async_engine(
@@ -75,11 +74,8 @@ def setup_test_db_overrides(request):
     db_mod.engine = test_engine
     db_mod._CURRENT_SESSION_MAKER = session_factory
 
-    async def _init_tables():
-        async with test_engine.begin() as conn:
-            await conn.run_sync(BaseModel.metadata.create_all)
-
-    asyncio.run(_init_tables())
+    async with test_engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
 
     async def _mock_get_db():
         async with session_factory() as session:
@@ -91,6 +87,20 @@ def setup_test_db_overrides(request):
 
     db_mod.ensure_database = _mock_ensure_db
     fastapi_app.dependency_overrides[get_db] = _mock_get_db
+
+    from app.core.auth import get_current_user
+    mock_auth = lambda: {
+        "sub": "admin@vfstr.ac.in",
+        "role": "ADMIN",
+        "dept_id": 1,
+        "institution_id": 1,
+    }
+    fastapi_app.dependency_overrides[get_current_user] = mock_auth
+    try:
+        import backend.main as bm
+        bm.app.dependency_overrides[get_current_user] = mock_auth
+    except Exception:
+        pass
 
     try:
         from app.api.v1.agent import _last_simulation_times
@@ -111,14 +121,16 @@ def setup_test_db_overrides(request):
         _last_simulation_times.clear()
 
     fastapi_app.dependency_overrides.pop(get_db, None)
+    fastapi_app.dependency_overrides.pop(get_current_user, None)
+    try:
+        import backend.main as bm
+        bm.app.dependency_overrides.pop(get_current_user, None)
+    except Exception:
+        pass
     db_mod.engine = orig_engine
     db_mod._CURRENT_SESSION_MAKER = orig_maker
     db_mod.ensure_database = orig_ensure
-    try:
-        asyncio.run(test_engine.dispose())
-    except Exception:
-        pass
-    test_engine.sync_engine.dispose()
+    await test_engine.dispose()
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
