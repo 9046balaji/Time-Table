@@ -114,6 +114,8 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
       - ./backend/app:/app/app:ro
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
       - ./backend/solver:/app/solver:ro
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
@@ -130,7 +132,7 @@ services:
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
       - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
       - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
-      - WAHA_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
+      - WAHA_API_KEY=${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in .env}
       - WAHA_WEBHOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - LOG_DIR=/app/logs
     depends_on:
@@ -181,6 +183,9 @@ services:
       - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
+      - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
+      - WAHA_API_KEY=${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in .env}
       - LOG_DIR=/app/logs
     depends_on:
       redis:
@@ -264,7 +269,7 @@ services:
   # Free Self-Hosted WhatsApp REST API Gateway (WAHA)
   # ---------------------------------------------------------------------------
   whatsapp_gateway:
-    image: devlikeapro/waha:noweb
+    image: devlikeapro/waha:noweb-2026.10.1
     container_name: vfstr_whatsapp_gateway
     restart: unless-stopped
     ports:
@@ -285,7 +290,7 @@ services:
     volumes:
       - ./waha_sessions:/app/.sessions
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -f http://localhost:3000/health || exit 1"]
+      test: ["CMD-SHELL", "curl -s -f http://localhost:3000/ping || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
