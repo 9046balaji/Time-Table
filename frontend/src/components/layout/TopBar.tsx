@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useState, useEffect } from 'react';
 import {
@@ -17,11 +18,13 @@ import {
   Briefcase,
   Crown,
   Layers,
+  LogOut,
 } from 'lucide-react';
 import { useTheme } from '@/hooks/useTheme';
 import { NotificationDrawer } from '@/components/ui/NotificationDrawer';
 import { toast } from '@/hooks/useToast';
 import { getApiBaseUrl } from '@/lib/api';
+import { signOut } from '@/lib/auth';
 import { GLOBAL_VERSION_STORAGE_KEY, GLOBAL_VERSION_LABEL_KEY, GLOBAL_VERSION_TS_KEY, getActiveVersion, getActiveVersionMeta } from '@/lib/persistence';
 
 interface TopBarProps {
@@ -139,7 +142,7 @@ export function TopBar({
     } catch (e) {}
 
     // Fetch initial unread telemetry events from API
-    fetch(`${getApiBaseUrl()}/api/v1/telemetry/events`)
+    authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/events`)
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {
@@ -269,6 +272,15 @@ export function TopBar({
             title="Help & Hotkeys (?)"
           >
             <HelpCircle className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={signOut}
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition-colors cursor-pointer"
+            title="Sign out"
+            aria-label="Sign out"
+          >
+            <LogOut aria-hidden="true" className="w-4 h-4" />
           </button>
 
           {/* Stakeholder Persona / Role Switcher */}

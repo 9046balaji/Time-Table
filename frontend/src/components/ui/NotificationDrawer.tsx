@@ -46,7 +46,7 @@ export function NotificationDrawer({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/v1/telemetry/events`, {
+      const res = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/events`, {
         headers: {
           'Content-Type': 'application/json',
           ...(typeof window !== 'undefined' && localStorage.getItem('token')
@@ -275,3 +275,4 @@ export function NotificationDrawer({
     </div>
   );
 }
+import { authenticatedFetch } from '@/lib/auth';

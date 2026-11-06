@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -88,9 +89,9 @@ export function EmergencyDrillsContainer({
   useEffect(() => {
     const apiBase = getApiBaseUrl();
     Promise.all([
-      fetch(`${apiBase}/api/v1/rooms`).then((r) => r.json()).catch(() => []),
-      fetch(`${apiBase}/api/v1/faculty`).then((r) => r.json()).catch(() => []),
-      fetch(`${apiBase}/api/v1/sections`).then((r) => r.json()).catch(() => []),
+      authenticatedFetch(`${apiBase}/api/v1/rooms`).then((r) => r.json()).catch(() => []),
+      authenticatedFetch(`${apiBase}/api/v1/faculty`).then((r) => r.json()).catch(() => []),
+      authenticatedFetch(`${apiBase}/api/v1/sections`).then((r) => r.json()).catch(() => []),
     ]).then(([roomsData, facData, secData]) => {
       const rooms: any[] = Array.isArray(roomsData) ? roomsData : roomsData?.items || [];
       const facs: any[] = Array.isArray(facData) ? facData : facData?.items || [];
@@ -213,7 +214,7 @@ export function EmergencyDrillsContainer({
       const key = (slot: TimetableSlot) => String(slot.id || `${slot.section}|${slot.day}|${slot.period}`);
       const candidate = new Map(originalEntries.map(slot => [key(slot), slot]));
       repairedEntries.forEach(slot => candidate.set(key(slot), slot));
-      const response = await fetch(`${getApiBaseUrl()}/api/v1/agent/multi-agent/audit`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:Array.from(candidate.values())})});
+      const response = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/agent/multi-agent/audit`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:Array.from(candidate.values())})});
       if (!response.ok) throw new Error('Could not validate the proposed repair. Retry before applying.');
       const result: {unanimous: boolean; votes: AgentVoteRecord[]} = await response.json();
       setValidation({fingerprint:repairFingerprint, ...result});

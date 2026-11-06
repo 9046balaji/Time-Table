@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
@@ -163,7 +164,7 @@ export function MultiAgentSynthesisWorkspace({
   useEffect(() => {
     async function loadVersions() {
       try {
-        const res = await fetch(`${apiBase}/api/v1/timetable/versions`);
+        const res = await authenticatedFetch(`${apiBase}/api/v1/timetable/versions`);
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
@@ -201,7 +202,7 @@ export function MultiAgentSynthesisWorkspace({
   useEffect(() => {
     async function loadSections() {
       try {
-        const res = await fetch(`${apiBase}/api/v1/agent/multi-agent/sections?version_id=${activeVersionId}`);
+        const res = await authenticatedFetch(`${apiBase}/api/v1/agent/multi-agent/sections?version_id=${activeVersionId}`);
         if (res.ok) {
           const data = await res.json();
           setAvailableSections(data);
@@ -223,8 +224,8 @@ export function MultiAgentSynthesisWorkspace({
     setAuditLoading(true); setAuditData(null); setValidatedDraft(null); setSynthesisResult(null);
     setIsDraft(false); setDirty(false); setReviewed(false); setPreviewEntries([]);
     Promise.all([
-      fetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, {signal:controller.signal}),
-      fetch(`${apiBase}/api/v1/agent/multi-agent/audit?version_id=${activeVersionId}`, {signal:controller.signal}),
+      authenticatedFetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, {signal:controller.signal}),
+      authenticatedFetch(`${apiBase}/api/v1/agent/multi-agent/audit?version_id=${activeVersionId}`, {signal:controller.signal}),
     ]).then(async ([timetable, audit]) => {
       if (!timetable.ok || !audit.ok) throw new Error('Could not load this timetable and its validation. Select a version or retry.');
       const [data, report] = await Promise.all([timetable.json(), audit.json()]);
@@ -242,7 +243,7 @@ export function MultiAgentSynthesisWorkspace({
     try {
       const scopeParam = scope ? `&scope=${encodeURIComponent(scope)}` : '';
       const fingerprint = JSON.stringify(previewEntries);
-      const res = await fetch(`${apiBase}/api/v1/agent/multi-agent/audit?version_id=${targetVer}${scopeParam}`, isDraft ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:previewEntries})} : undefined);
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/multi-agent/audit?version_id=${targetVer}${scopeParam}`, isDraft ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:previewEntries})} : undefined);
       if (!res.ok) throw new Error('Multi-Agent audit failed');
       const data = await res.json();
       if (isDraft) { setValidatedDraft({fingerprint, votes:data.votes, unanimous:data.unanimous}); setReviewed(false); }
@@ -261,7 +262,7 @@ export function MultiAgentSynthesisWorkspace({
     setPublishSuccess(null);
     const directiveToSend = overrideDirective ?? userDirective;
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/multi-agent/synthesize`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/multi-agent/synthesize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -304,7 +305,7 @@ export function MultiAgentSynthesisWorkspace({
     setPublishing(true);
     setError(null);
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/multi-agent/publish`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/multi-agent/publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

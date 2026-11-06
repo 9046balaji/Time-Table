@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import { create } from 'zustand';
 import { TelemetrySnapshot } from './types';
@@ -42,7 +43,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => {
     fetchFallbackSnapshot: async () => {
       try {
         const apiBase = getApiBaseUrl();
-        const res = await fetch(`${apiBase}/api/v1/telemetry/live-full`);
+        const res = await authenticatedFetch(`${apiBase}/api/v1/telemetry/live-full`);
         if (res.ok) {
           const data: TelemetrySnapshot = await res.json();
           const nowStr = new Date().toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' });

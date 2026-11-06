@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import { useEffect, useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
@@ -38,7 +39,7 @@ export function ParetoExplorerPanel({versionId, onApplyProfile, onReviewCandidat
   const [reviewed, setReviewed] = useState(false);
   const api = getApiBaseUrl();
   async function request<T>(path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`${api}/api/v1/${path}`, body === undefined ? undefined : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const response = await authenticatedFetch(`${api}/api/v1/${path}`, body === undefined ? undefined : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The request failed. Please retry.');
     return data as T;

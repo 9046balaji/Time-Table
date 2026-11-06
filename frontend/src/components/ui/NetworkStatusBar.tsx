@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Wifi, WifiOff, RefreshCw, CheckCircle2 } from 'lucide-react';
@@ -18,7 +19,7 @@ export function NetworkStatusBar() {
     try {
       setIsReconnecting(true);
       // Fast ping to verify backend responsiveness
-      const res = await fetch('/api/v1/health', {
+      const res = await authenticatedFetch('/api/v1/health', {
         method: 'GET',
         cache: 'no-store',
         signal: AbortSignal.timeout(3000),

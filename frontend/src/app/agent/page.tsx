@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
@@ -72,7 +73,7 @@ export default function AgentConsolePage() {
 
   const loadSession = useCallback(async (sessionId?: number) => {
     if (sessionId) {
-      const res = await fetch(`${apiBase}/api/v1/agent/sessions/${sessionId}`);
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/sessions/${sessionId}`);
       if (!res.ok) {
         throw new Error('Unable to load agent session');
       }
@@ -87,7 +88,7 @@ export default function AgentConsolePage() {
   const createSession = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/sessions`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/sessions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -106,7 +107,7 @@ export default function AgentConsolePage() {
       // Dynamically resolve active version from DB (prefer full institutional schedule with all sections)
       let vId = 0;
       try {
-        const vRes = await fetch(`${apiBase}/api/v1/timetable/versions`);
+        const vRes = await authenticatedFetch(`${apiBase}/api/v1/timetable/versions`);
         if (vRes.ok) {
           const vList = await vRes.json();
           if (Array.isArray(vList) && vList.length > 0) {
@@ -128,7 +129,7 @@ export default function AgentConsolePage() {
 
       // Load initial baseline entries for diff view
       const ttParam = vId ? `version_id=${vId}&` : '';
-      const ttRes = await fetch(`${apiBase}/api/v1/timetable?${ttParam}section_name=ALL`);
+      const ttRes = await authenticatedFetch(`${apiBase}/api/v1/timetable?${ttParam}section_name=ALL`);
       if (ttRes.ok) {
         const ttData = await ttRes.json();
         setOriginalEntries(ttData.entries || []);
@@ -156,7 +157,7 @@ export default function AgentConsolePage() {
       }
 
       setRepairedEntries([]);
-      const res = await fetch(`${apiBase}/api/v1/agent/simulate/${scenarioType}`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/simulate/${scenarioType}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -192,7 +193,7 @@ export default function AgentConsolePage() {
     if (!session?.id) return;
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/sessions/${session.id}/repair-decision`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/sessions/${session.id}/repair-decision`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -235,7 +236,7 @@ export default function AgentConsolePage() {
     if (!session?.id) return;
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/sessions/${session.id}/rollback`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/sessions/${session.id}/rollback`, {
         method: 'POST',
       });
       if (!res.ok) {
@@ -260,7 +261,7 @@ export default function AgentConsolePage() {
     if (!session?.id) return;
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/sessions/${session.id}/discard-repair`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/sessions/${session.id}/discard-repair`, {
         method: 'POST',
       });
       if (!res.ok) {
@@ -285,7 +286,7 @@ export default function AgentConsolePage() {
   useEffect(() => {
     if (!activeVersionId) return;
     const controller = new AbortController();
-    fetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, {signal:controller.signal})
+    authenticatedFetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, {signal:controller.signal})
       .then(response => {if (!response.ok) throw new Error('Could not load the selected timetable.');return response.json();})
       .then(data => {if (!controller.signal.aborted) setOriginalEntries(data.entries || []);})
       .catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load timetable.');});
