@@ -22,6 +22,14 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
+    # Phase 0 Authentication & Bootstrap Credentials (Argon2id)
+    BOOTSTRAP_ADMIN_EMAIL: str = "admin@vfstr.ac.in"
+    BOOTSTRAP_ADMIN_PASSWORD_HASH: str = "$argon2id$v=19$m=65536,t=3,p=4$+J+jJX8BXJ3DMG+Ya8Xotg$fPz9egv9ZGXQPJEvSdtFhRRFcg2iOs2qHM5tYP0mBxA"
+    BOOTSTRAP_COORDINATOR_EMAIL: str = "coordinator@vfstr.ac.in"
+    BOOTSTRAP_COORDINATOR_PASSWORD_HASH: str = "$argon2id$v=19$m=65536,t=3,p=4$uw27o6TN/VZW/6SAztIZgA$+qOSp7GnWkp5wE4DHc0/c0IQi7G9e3J/o/7yKpfUoqA"
+    BOOTSTRAP_HOD_EMAIL: str = "hod@vfstr.ac.in"
+    BOOTSTRAP_HOD_PASSWORD_HASH: str = "$argon2id$v=19$m=65536,t=3,p=4$o2FlsxzVvMNn3SJfuTd6qw$Uo1ggIKqm8vFq6bV5mPUtZYbyZZffLo9MrbtLelXPss"
+
     SOLVER_DEFAULT_TIMEOUT: int = 120
     SOLVER_MAX_WORKERS: int = 8
     MAX_UPLOAD_SIZE_BYTES: int = 15 * 1024 * 1024  # 15 MB Max Payload Capping

@@ -1,15 +1,21 @@
 import pytest
 from httpx import AsyncClient, ASGITransport
-from main import app
+from fastapi import FastAPI
+from app.api.v1.auth import router as auth_router
+
+pytestmark = pytest.mark.no_db
+
+app = FastAPI()
+app.include_router(auth_router, prefix="/api/v1/auth")
 
 
 @pytest.mark.asyncio
 async def test_auth_login_and_profile_flow():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # 1. Login with valid credentials
+        # 1. Login with valid bootstrap coordinator credentials
         login_res = await client.post(
             "/api/v1/auth/login",
-            json={"username": "coordinator@vfstr.ac.in", "password": "SecretPassword123"}
+            json={"username": "coordinator@vfstr.ac.in", "password": "Coord@Vfstr2026!"}
         )
         assert login_res.status_code == 200
         data = login_res.json()
@@ -29,18 +35,26 @@ async def test_auth_login_and_profile_flow():
         assert pdata["role"] == "DEPT_COORDINATOR"
         assert pdata["authenticated"] is True
 
-        # 3. Test OAuth2 password form login endpoint
+        # 3. Test OAuth2 password form login endpoint with valid HOD credentials
         form_res = await client.post(
             "/api/v1/auth/token",
-            data={"username": "hod@vfstr.ac.in", "password": "HodPassword123"}
+            data={"username": "hod@vfstr.ac.in", "password": "Hod@Vfstr2026!"}
         )
         assert form_res.status_code == 200
         fdata = form_res.json()
         assert fdata["role"] == "HOD"
 
-        # 4. Invalid credentials check
+        # 4. Invalid credentials check (empty)
         bad_res = await client.post(
             "/api/v1/auth/login",
             json={"username": "", "password": ""}
         )
         assert bad_res.status_code == 400
+
+        # 5. Invalid password check (wrong password returns 401)
+        wrong_pw_res = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "coordinator@vfstr.ac.in", "password": "WrongPassword123!"}
+        )
+        assert wrong_pw_res.status_code == 401
+        assert "Incorrect username or password" in wrong_pw_res.json()["detail"]
