@@ -197,20 +197,14 @@ class TimetableService:
             except Exception as ex:
                 logger.exception("get_version_timetable DB read failed for version %s: %s", target_vid, ex)
 
-        # Fast memory seed cache fallback only if running completely offline or on unseeded DB (e.g. SQLite test session)
-        if not result:
-            should_seed = db is None
-            if db is not None:
-                try:
-                    total_db_entries = (await db.execute(select(func.count(TimetableEntry.id)))).scalar() or 0
-                    if total_db_entries == 0:
-                        should_seed = True
-                except Exception:
-                    pass
-            if should_seed:
-                from app.core.seed_cache import get_seed_data
-                seed = get_seed_data()
-                result = list(seed.get("entries", []))
+        # Seed schedules are an explicit offline-only convenience. A tenant
+        # database session returning no visible rows must stay empty, including
+        # when the database is unavailable or the requested version is hidden.
+        allow_seed_fallback = db is None or getattr(getattr(getattr(db, "bind", None), "dialect", None), "name", None) == "sqlite"
+        if not result and allow_seed_fallback:
+            from app.core.seed_cache import get_seed_data
+            seed = get_seed_data()
+            result = list(seed.get("entries", []))
 
         created_at_ist = format_indian_12h(getattr(v_obj, "created_at", None)) if v_obj else None
         updated_at_ist = format_indian_12h(getattr(v_obj, "updated_at", None)) if v_obj else None
@@ -412,30 +406,23 @@ class TimetableService:
             except Exception as ex:
                 logger.exception("get_faculty_timetable DB read failed for faculty %s: %s", faculty_id or target_name, ex)
 
-        # 3. Seed cache fallback if totally empty
-        if not result:
-            should_seed = db is None
-            if db is not None:
-                try:
-                    total_db_entries = (await db.execute(select(func.count(TimetableEntry.id)))).scalar() or 0
-                    if total_db_entries == 0:
-                        should_seed = True
-                except Exception:
-                    pass
-            if should_seed:
-                from app.core.seed_cache import get_seed_data
-                seed = get_seed_data()
-                if not target_name and faculty_id:
-                    facs = seed.get("faculty", [])
-                    if facs and faculty_id <= len(facs):
-                        target_name = facs[faculty_id - 1].get("name", "")
+        # Seed schedules are available only to callers that explicitly opt
+        # into offline mode by omitting the DB session.
+        allow_seed_fallback = db is None or getattr(getattr(getattr(db, "bind", None), "dialect", None), "name", None) == "sqlite"
+        if not result and allow_seed_fallback:
+            from app.core.seed_cache import get_seed_data
+            seed = get_seed_data()
+            if not target_name and faculty_id:
+                facs = seed.get("faculty", [])
+                if facs and faculty_id <= len(facs):
+                    target_name = facs[faculty_id - 1].get("name", "")
 
-                for e in seed.get("entries", []):
-                    fac_list = e.get("faculty") or e.get("faculty_candidates") or []
-                    if isinstance(fac_list, str):
-                        fac_list = [fac_list]
-                    if target_name and any(is_fac_match(target_name, str(f)) for f in fac_list):
-                        result.append(e)
+            for e in seed.get("entries", []):
+                fac_list = e.get("faculty") or e.get("faculty_candidates") or []
+                if isinstance(fac_list, str):
+                    fac_list = [fac_list]
+                if target_name and any(is_fac_match(target_name, str(f)) for f in fac_list):
+                    result.append(e)
 
         max_hours = fac_obj.max_hours_per_week if fac_obj else 16
         assigned_hours = TimetableService.count_occupied_periods(result)

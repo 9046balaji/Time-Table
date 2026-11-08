@@ -798,6 +798,25 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Columns safe to select across Phase 1C and Phase 1D schemas
+# ---------------------------------------------------------------------------
+CONSTRAINT_SELECT_COLS = [
+    ConstraintDefinition.id,
+    ConstraintDefinition.code,
+    ConstraintDefinition.name,
+    ConstraintDefinition.type,
+    ConstraintDefinition.category,
+    ConstraintDefinition.default_weight,
+    ConstraintDefinition.weight,
+    ConstraintDefinition.is_active,
+    ConstraintDefinition.is_locked,
+    ConstraintDefinition.is_custom,
+    ConstraintDefinition.description,
+    ConstraintDefinition.parameters,
+]
+
+
 class ConstraintService:
     """Service layer managing constraint definitions, dynamic weights, locks, and custom rules."""
 
@@ -807,45 +826,67 @@ class ConstraintService:
     @classmethod
     async def seed_baseline_constraints(cls, db: AsyncSession) -> int:
         """Seeds baseline 64 rules into DB if not already present, and syncs friendly names/descriptions."""
+        from sqlalchemy import text
         try:
+            from app.core.tenant_context import current_institution_id
+
+            institution_id = db.info.get("institution_id") or current_institution_id()
+            if type(institution_id) is not int or institution_id < 1:
+                raise RuntimeError("Constraint seeding requires an authenticated institution context")
             result = await db.execute(select(func.count(ConstraintDefinition.id)))
             count = result.scalar() or 0
             if count == 0:
                 for item in BASELINE_CONSTRAINTS:
-                    c = ConstraintDefinition(
-                        code=item["code"],
-                        name=item["name"],
-                        type=item["type"],
-                        category=item["category"],
-                        default_weight=item["default_weight"],
-                        weight=item["weight"],
-                        is_active=item["is_active"],
-                        is_locked=item["is_locked"],
-                        is_custom=False,
-                        description=item["description"],
-                        parameters=json.dumps(item.get("parameters", {}))
+                    await db.execute(
+                        text("""
+                            INSERT INTO constraint_definitions (institution_id, code, name, type, category, default_weight, weight, is_active, is_locked, is_custom, description, parameters, created_at, updated_at)
+                            VALUES (:institution_id, :code, :name, :type, :category, :default_weight, :weight, :is_active, :is_locked, false, :description, :parameters, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        """),
+                        {
+                            "institution_id": institution_id,
+                            "code": item["code"],
+                            "name": item["name"],
+                            "type": item["type"],
+                            "category": item["category"],
+                            "default_weight": item["default_weight"],
+                            "weight": item["weight"],
+                            "is_active": item["is_active"],
+                            "is_locked": item["is_locked"],
+                            "description": item["description"],
+                            "parameters": json.dumps(item.get("parameters", {})),
+                        }
                     )
-                    db.add(c)
                 await db.commit()
                 print(f"[ConstraintService] Successfully seeded {len(BASELINE_CONSTRAINTS)} baseline constraint rules into PostgreSQL.")
                 return len(BASELINE_CONSTRAINTS)
             else:
                 # Synchronize friendly names and plain-English descriptions if existing records have older titles
-                res = await db.execute(select(ConstraintDefinition).where(ConstraintDefinition.is_custom == False))
-                existing_rules = {r.code: r for r in res.scalars().all()}
+                res = await db.execute(
+                    select(
+                        ConstraintDefinition.id,
+                        ConstraintDefinition.code,
+                        ConstraintDefinition.name,
+                        ConstraintDefinition.description,
+                    ).where(ConstraintDefinition.is_custom == False)
+                )
+                existing_rules = {r.code: r for r in res.all()}
                 updated = False
                 baseline_map = {b["code"]: b for b in BASELINE_CONSTRAINTS}
                 for code, baseline_item in baseline_map.items():
                     if code in existing_rules:
                         row = existing_rules[code]
                         if row.name != baseline_item["name"] or row.description != baseline_item["description"]:
-                            row.name = baseline_item["name"]
-                            row.description = baseline_item["description"]
+                            await db.execute(
+                                update(ConstraintDefinition)
+                                .where(ConstraintDefinition.id == row.id)
+                                .values(name=baseline_item["name"], description=baseline_item["description"])
+                            )
                             updated = True
                 if updated:
                     await db.commit()
             return count
         except Exception as exc:
+            await db.rollback()
             import logging
             logging.getLogger(__name__).warning("[ConstraintService] Schema unmigrated or baseline sync skipped: %s", exc)
             return 0
@@ -864,7 +905,7 @@ class ConstraintService:
     ) -> List[ConstraintResponse]:
         """Lists all constraints matching optional filter parameters."""
         await self.ensure_baseline_seeded()
-        query = select(ConstraintDefinition).order_by(ConstraintDefinition.code.asc())
+        query = select(*CONSTRAINT_SELECT_COLS).order_by(ConstraintDefinition.code.asc())
 
         if type_filter:
             query = query.where(ConstraintDefinition.type == type_filter.upper())
@@ -883,7 +924,7 @@ class ConstraintService:
             )
 
         res = await self.db.execute(query)
-        records = res.scalars().all()
+        records = res.all()
 
         output = []
         for r in records:
@@ -914,8 +955,16 @@ class ConstraintService:
     async def get_summary_stats(self) -> ConstraintSummaryStats:
         """Returns high-level statistics for constraint rules."""
         await self.ensure_baseline_seeded()
-        res = await self.db.execute(select(ConstraintDefinition))
-        records = res.scalars().all()
+        res = await self.db.execute(
+            select(
+                ConstraintDefinition.id,
+                ConstraintDefinition.type,
+                ConstraintDefinition.is_active,
+                ConstraintDefinition.is_locked,
+                ConstraintDefinition.is_custom,
+            )
+        )
+        records = res.all()
 
         return ConstraintSummaryStats(
             total_count=len(records),
@@ -929,8 +978,10 @@ class ConstraintService:
     async def get_constraint(self, code: str) -> ConstraintResponse:
         """Gets single constraint details by code."""
         await self.ensure_baseline_seeded()
-        res = await self.db.execute(select(ConstraintDefinition).where(ConstraintDefinition.code == code.upper()))
-        r = res.scalar_one_or_none()
+        res = await self.db.execute(
+            select(*CONSTRAINT_SELECT_COLS).where(ConstraintDefinition.code == code.upper())
+        )
+        r = res.first()
         if not r:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Constraint '{code}' not found.")
 
@@ -958,8 +1009,10 @@ class ConstraintService:
 
     async def update_constraint(self, code: str, payload: ConstraintUpdate) -> ConstraintResponse:
         """Updates constraint parameters/status/weight with strict lock check."""
-        res = await self.db.execute(select(ConstraintDefinition).where(ConstraintDefinition.code == code.upper()))
-        r = res.scalar_one_or_none()
+        res = await self.db.execute(
+            select(*CONSTRAINT_SELECT_COLS).where(ConstraintDefinition.code == code.upper())
+        )
+        r = res.first()
         if not r:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Constraint '{code}' not found.")
 
@@ -978,23 +1031,29 @@ class ConstraintService:
                 payload.parameters if payload.parameters is not None else json.loads(r.parameters or "{}"),
             )
 
+        update_vals: Dict[str, Any] = {}
         if payload.name is not None:
-            r.name = payload.name
+            update_vals["name"] = payload.name
         if payload.type is not None:
-            r.type = payload.type.upper()
+            update_vals["type"] = payload.type.upper()
         if payload.category is not None:
-            r.category = payload.category.upper()
+            update_vals["category"] = payload.category.upper()
         if payload.weight is not None:
-            r.weight = payload.weight
+            update_vals["weight"] = payload.weight
         if payload.is_active is not None:
-            r.is_active = payload.is_active
+            update_vals["is_active"] = payload.is_active
         if payload.description is not None:
-            r.description = payload.description
+            update_vals["description"] = payload.description
         if payload.parameters is not None:
-            r.parameters = json.dumps(payload.parameters)
+            update_vals["parameters"] = json.dumps(payload.parameters)
 
-        await self.db.commit()
-        await self.db.refresh(r)
+        if update_vals:
+            await self.db.execute(
+                update(ConstraintDefinition)
+                .where(ConstraintDefinition.id == r.id)
+                .values(**update_vals)
+            )
+            await self.db.commit()
 
         try:
             from app.services.constraint_context_service import ConstraintContextService
@@ -1006,14 +1065,19 @@ class ConstraintService:
 
     async def toggle_lock(self, code: str, payload: ConstraintLockToggle) -> ConstraintResponse:
         """Toggles lock status (is_locked) for a constraint."""
-        res = await self.db.execute(select(ConstraintDefinition).where(ConstraintDefinition.code == code.upper()))
-        r = res.scalar_one_or_none()
+        res = await self.db.execute(
+            select(*CONSTRAINT_SELECT_COLS).where(ConstraintDefinition.code == code.upper())
+        )
+        r = res.first()
         if not r:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Constraint '{code}' not found.")
 
-        r.is_locked = payload.is_locked
+        await self.db.execute(
+            update(ConstraintDefinition)
+            .where(ConstraintDefinition.id == r.id)
+            .values(is_locked=payload.is_locked)
+        )
         await self.db.commit()
-        await self.db.refresh(r)
 
         try:
             from app.services.constraint_context_service import ConstraintContextService
@@ -1030,28 +1094,49 @@ class ConstraintService:
         code_upper = payload.code.strip().upper()
         if not code_upper.startswith("CUSTOM-") and not code_upper.startswith("HC-") and not code_upper.startswith("SC-"):
             code_upper = f"CUSTOM-{code_upper}"
+        if len(code_upper) > 20:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Constraint code must be at most 20 characters after its prefix is applied.",
+            )
 
-        res = await self.db.execute(select(ConstraintDefinition).where(ConstraintDefinition.code == code_upper))
+        res = await self.db.execute(
+            select(ConstraintDefinition.id).where(ConstraintDefinition.code == code_upper)
+        )
         if res.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Constraint with code '{code_upper}' already exists."
             )
 
-        c = ConstraintDefinition(
-            code=code_upper,
-            name=payload.name,
-            type=payload.type.upper(),
-            category=payload.category.upper(),
-            default_weight=payload.default_weight,
-            weight=payload.weight,
-            is_active=payload.is_active,
-            is_locked=payload.is_locked,
-            is_custom=True,
-            description=payload.description,
-            parameters=json.dumps(payload.parameters or {})
+        from sqlalchemy import text
+        from app.core.tenant_context import current_institution_id
+
+        institution_id = self.db.info.get("institution_id") or current_institution_id()
+        if type(institution_id) is not int or institution_id < 1:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="An authenticated institution context is required to create a constraint.",
+            )
+        await self.db.execute(
+            text("""
+                INSERT INTO constraint_definitions (institution_id, code, name, type, category, default_weight, weight, is_active, is_locked, is_custom, description, parameters, created_at, updated_at)
+                VALUES (:institution_id, :code, :name, :type, :category, :default_weight, :weight, :is_active, :is_locked, true, :description, :parameters, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """),
+            {
+                "institution_id": institution_id,
+                "code": code_upper,
+                "name": payload.name,
+                "type": payload.type.upper(),
+                "category": payload.category.upper(),
+                "default_weight": payload.default_weight,
+                "weight": payload.weight,
+                "is_active": payload.is_active,
+                "is_locked": payload.is_locked,
+                "description": payload.description,
+                "parameters": json.dumps(payload.parameters or {}),
+            }
         )
-        self.db.add(c)
         await self.db.commit()
 
         try:
@@ -1071,8 +1156,10 @@ class ConstraintService:
 
     async def delete_custom_constraint(self, code: str) -> None:
         """Deletes a custom user-defined constraint."""
-        res = await self.db.execute(select(ConstraintDefinition).where(ConstraintDefinition.code == code.upper()))
-        r = res.scalar_one_or_none()
+        res = await self.db.execute(
+            select(*CONSTRAINT_SELECT_COLS).where(ConstraintDefinition.code == code.upper())
+        )
+        r = res.first()
         if not r:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Constraint '{code}' not found.")
 
@@ -1087,7 +1174,7 @@ class ConstraintService:
                 detail=f"Baseline system constraint '{r.code}' cannot be deleted. You may deactivate it instead."
             )
 
-        await self.db.delete(r)
+        await self.db.execute(delete(ConstraintDefinition).where(ConstraintDefinition.id == r.id))
         await self.db.commit()
 
         try:

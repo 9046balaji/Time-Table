@@ -77,7 +77,7 @@ postgres_data/
 *.safetensors
 *.bin
 *.onnx
-
+verification_artifacts
 # Benchmarks output
 benchmarks/
 

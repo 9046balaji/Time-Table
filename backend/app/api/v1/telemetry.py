@@ -28,10 +28,12 @@ async def websocket_telemetry_stream(websocket: WebSocket):
     Real-time 1-Hz WebSocket streaming endpoint for live telemetry.
     Streams system health, CP-SAT convergence, and Laya cognitive metrics.
     """
+    from starlette.websockets import WebSocketState
+    if websocket.client_state == WebSocketState.DISCONNECTED:
+        return
     try:
         current_user = authenticated_connection_user(websocket)
     except Exception:
-        await websocket.close(code=4401)
         return
     institution_id = current_user["institution_id"]
     tenant_token = set_current_institution_id(institution_id)

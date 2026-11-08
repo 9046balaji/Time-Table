@@ -10,6 +10,13 @@ from app.core.seed_cache import get_seed_data
 logger = logging.getLogger(__name__)
 
 
+def _seed_fallback_allowed(db: Optional[AsyncSession]) -> bool:
+    if db is None:
+        return True
+    bind = getattr(db, "bind", None)
+    return getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
+
+
 class SectionService:
     @classmethod
     def _get_seed_sections(cls) -> List[Dict[str, Any]]:
@@ -71,7 +78,8 @@ class SectionService:
         year: Optional[int] = None,
         is_active: Optional[bool] = None
     ) -> Dict[str, Any]:
-        cache_key = f"{branch or 'all'}:{year or 'all'}:{is_active}"
+        cache_source = "tenant-db" if db is not None and not _seed_fallback_allowed(db) else "offline-seed"
+        cache_key = f"{cache_source}:{branch or 'all'}:{year or 'all'}:{is_active}"
         from app.core.redis_cache import RedisCacheManager
         try:
             cached_data = await RedisCacheManager.get_entities_cache("sections", cache_key)
@@ -137,14 +145,11 @@ class SectionService:
                             "strength": getattr(s, "strength", 60),
                             "is_active": getattr(s, "is_active", True)
                         })
-                else:
+                elif _seed_fallback_allowed(db):
                     items = cls._get_seed_sections()
             except Exception as ex:
                 logger.error("[SectionService] Error querying sections from DB: %s", ex)
-                if total_db == 0:
-                    items = cls._get_seed_sections()
-                else:
-                    raise
+                raise
         else:
             items = cls._get_seed_sections()
 

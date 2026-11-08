@@ -7,6 +7,13 @@ from app.models.faculty import Faculty
 logger = logging.getLogger(__name__)
 
 
+def _seed_fallback_allowed(db: Optional[AsyncSession]) -> bool:
+    if db is None:
+        return True
+    bind = getattr(db, "bind", None)
+    return getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
+
+
 class FacultyService:
     @staticmethod
     async def get_all_faculty(
@@ -18,7 +25,8 @@ class FacultyService:
         search: Optional[str] = None
     ) -> Dict[str, Any]:
         """Fetch all faculty members with workload stats and academic cadres from DB asynchronously."""
-        cache_key = f"{dept_id or 'all'}:{designation or 'all'}:{cadre or 'all'}:{is_external}:{search or 'all'}"
+        cache_source = "tenant-db" if db is not None and not _seed_fallback_allowed(db) else "offline-seed"
+        cache_key = f"{cache_source}:{dept_id or 'all'}:{designation or 'all'}:{cadre or 'all'}:{is_external}:{search or 'all'}"
         from app.core.redis_cache import RedisCacheManager
         try:
             cached_data = await RedisCacheManager.get_entities_cache("faculty", cache_key)
@@ -71,11 +79,13 @@ class FacultyService:
                     return result
             except Exception as ex:
                 logger.error("[FacultyService] Error querying faculty from DB: %s", ex)
-                if total_db > 0:
-                    raise
+                raise
 
+        # Seed data is only an offline fallback for callers without a DB
+        # session. A tenant session with zero visible rows must remain empty.
+        if not _seed_fallback_allowed(db):
+            return {"total": 0, "count": 0, "items": []}
 
-        # Fallback to seed data if DB table uninitialized
         from app.core.seed_cache import get_seed_data
         seed = get_seed_data()
         raw_facs = seed.get("faculty", [])

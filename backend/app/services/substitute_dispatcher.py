@@ -404,9 +404,11 @@ class SubstituteDispatcher:
             str(e.get("day", "")).upper()[:3] == str(norm_day)[:3] and int(e.get("period", 0)) == target_period
             and any(faculty_identity_key(f) == f_key for f in (e.get("faculty") if isinstance(e.get("faculty"), list) else str(e.get("faculty") or "").split(",")))}
         from app.core.tenant_context import current_institution_id
-        target_inst = current_institution_id() or 1
+        target_inst = current_institution_id()
+        if type(target_inst) is not int or target_inst < 1:
+            raise ValueError("Substitute matching requires an authenticated institution context")
         rejected_ids = {r.get("substitute_faculty_id") for r in SubstituteDispatcher._pending_requests.values()
-                        if (r.get("institution_id") or 1) == target_inst
+                        if r.get("institution_id") == target_inst
                         and r.get("entry_id") in target_entry_ids and r.get("status") == "REJECTED"
                         and time.time() - float(r.get("created_at", 0)) < 86400}
         for candidate in candidates:
@@ -1009,7 +1011,7 @@ class SubstituteDispatcher:
 
         gateway = get_notification_gateway()
         from app.core.tenant_context import set_current_institution_id
-        target_institution_id = req.get("institution_id") or 1
+        target_institution_id = req.get("institution_id")
         if type(target_institution_id) is not int or target_institution_id < 1:
             raise ValueError("Substitute request has no valid institution scope")
         if db is not None:

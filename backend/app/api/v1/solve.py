@@ -44,6 +44,9 @@ async def abort_solver_run(run_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.websocket("/{run_id}/stream")
 async def websocket_solver_stream(websocket: WebSocket, run_id: str):
+    from starlette.websockets import WebSocketState
+    if websocket.client_state == WebSocketState.DISCONNECTED:
+        return
     offered_protocols = [
         value.strip()
         for value in (websocket.headers.get("sec-websocket-protocol") or "").split(",")
@@ -53,7 +56,6 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
     try:
         current_user = decode_access_token(token)
     except HTTPException:
-        await websocket.close(code=4401)
         return
 
     institution_id = current_user["institution_id"]

@@ -13,7 +13,7 @@ class TimetableEntryFaculty(BaseModel):
     role_type = Column(String(20), default="LEAD", nullable=False)  # "LEAD", "CO_INSTRUCTOR", "TA"
 
     __table_args__ = (
-        UniqueConstraint('timetable_entry_id', 'faculty_id', name='uq_entry_faculty'),
+        UniqueConstraint('institution_id', 'timetable_entry_id', 'faculty_id', name='uq_entry_faculty'),
     )
 
     timetable_entry = relationship("TimetableEntry", back_populates="faculty_assignments")

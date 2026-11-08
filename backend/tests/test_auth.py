@@ -119,3 +119,22 @@ async def test_database_membership_rejects_bad_inactive_and_ambiguous_accounts(a
                 json={"username": username, "password": password},
             )
             assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_membership_auth_never_uses_bootstrap_as_tenant_one(monkeypatch):
+    import app.core.security as security
+
+    bootstrap = security.BootstrapAccount(
+        email="bootstrap@vfstr.test",
+        role="ADMIN",
+        dept_id=1,
+        password_hash=hash_password(TEST_PASSWORD),
+    )
+    monkeypatch.setattr(
+        security,
+        "get_bootstrap_accounts",
+        lambda: {bootstrap.email: bootstrap},
+    )
+
+    assert await security.authenticate_membership(None, bootstrap.email, TEST_PASSWORD) is None

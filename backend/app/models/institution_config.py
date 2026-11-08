@@ -81,7 +81,7 @@ class ElectiveBasketSubject(BaseModel):
     subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("basket_id", "subject_id", name="uq_basket_subject"),
+        UniqueConstraint("institution_id", "basket_id", "subject_id", name="uq_basket_subject"),
     )
 
 
@@ -94,5 +94,5 @@ class SectionBatch(BaseModel):
     student_count = Column(Integer, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("section_id", "batch_name", name="uq_section_batch"),
+        UniqueConstraint("institution_id", "section_id", "batch_name", name="uq_section_batch"),
     )

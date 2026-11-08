@@ -6,7 +6,7 @@ class ConstraintDefinition(BaseModel):
     __tablename__ = "constraint_definitions"
 
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
-    code = Column(String(30), nullable=False)  # HC-01..HC-15, SC-01..SC-12, CUSTOM-*
+    code = Column(String(20), nullable=False)  # Matches the existing PostgreSQL column limit.
     name = Column(String(150), nullable=False)
     type = Column(String(10), nullable=False)  # HARD, SOFT
     category = Column(String(50), nullable=False, default="GENERAL")  # ROOM_EXCLUSIVITY, FACULTY_WORKLOAD, TEMPORAL_LOCK, etc.

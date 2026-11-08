@@ -63,6 +63,25 @@ async def test_gemini_system2_response_and_telemetry(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.skipif(
+    os.getenv("RUN_LIVE_PROVIDER_TESTS") != "1",
+    reason="Set RUN_LIVE_PROVIDER_TESTS=1 to run the genuine external Gemini integration check.",
+)
+async def test_gemini_system2_live_connection():
+    """Verify connectivity to Gemini in explicit provider integration runs."""
+    assert gemini_system2.is_available is True
+    result = await gemini_system2.generate_content(
+        prompt="Reply with the single word: CONFIRMED",
+        temperature=0.1,
+    )
+    assert result.get("status") == "SUCCESS", f"Gemini connection failed: {result.get('error')}"
+    assert "CONFIRMED" in result.get("text", "").upper()
+    assert result.get("latency_ms", 0) > 0
+    assert result.get("tokens", 0) > 0
+
+
+@pytest.mark.asyncio
 async def test_gemini_reason_disruption_room_clash():
     """Verify Gemini cognitive parse of a timetable room double-booking incident."""
     command = "Emergency in NB-604: Both II-AIML-A and II-AIML-B are scheduled at Monday Period 3"

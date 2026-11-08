@@ -63,7 +63,7 @@ class TimetableEntry(BaseModel):
     version_token = Column(Integer, default=1, nullable=False)  # Optimistic Concurrency Control (OCC) token
 
     __table_args__ = (
-        UniqueConstraint('timetable_version_id', 'section_id', 'time_slot_id', name='uq_entry_section_slot'),
+        UniqueConstraint('institution_id', 'timetable_version_id', 'section_id', 'time_slot_id', name='uq_entry_section_slot'),
         Index('idx_tt_entries_room_slot', 'timetable_version_id', 'room_id', 'time_slot_id'),
         Index('idx_tt_entries_section_slot', 'timetable_version_id', 'section_id', 'time_slot_id'),
         Index('idx_tt_entries_covering', 'timetable_version_id', 'section_id', 'time_slot_id'),

@@ -22,7 +22,7 @@ class SectionSubject(BaseModel):
     lab_consecutive_override = Column(Integer, nullable=True)
 
     __table_args__ = (
-        UniqueConstraint('section_id', 'subject_id', name='uq_section_subject'),
+        UniqueConstraint('institution_id', 'section_id', 'subject_id', name='uq_section_subject'),
     )
 
     section = relationship("Section", back_populates="section_subjects")

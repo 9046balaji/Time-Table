@@ -413,16 +413,26 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                 before_rows = [before_row] if before_row else []
                 after_rows = [after_row] if after_row else []
                 if TimetableStateDiffEngine.compute_diff(before_rows, after_rows):
-                    from app.models.notification import TimetableChangeSet
-                    change_set = TimetableChangeSet(
-                        version_id=version_id,
-                        trigger_source="manual_slot_update",
-                        before_entries=before_rows,
-                        after_entries=after_rows,
-                    )
-                    db.add(change_set)
-                    await db.flush()
-                    change_set_id = change_set.id
+                    from sqlalchemy import text
+                    import json
+                    try:
+                        res = await db.execute(
+                            text("""
+                                INSERT INTO timetable_change_sets (version_id, trigger_source, before_entries, after_entries, status, created_at, updated_at)
+                                VALUES (:version_id, 'manual_slot_update', :before_entries, :after_entries, 'PENDING', NOW(), NOW())
+                                RETURNING id
+                            """),
+                            {
+                                "version_id": version_id,
+                                "before_entries": json.dumps(before_rows),
+                                "after_entries": json.dumps(after_rows),
+                            }
+                        )
+                        change_set_id = res.scalar()
+                    except Exception as cs_err:
+                        import logging
+                        logging.getLogger(__name__).warning("[ChangeSet Record Warning] %s", cs_err)
+                        change_set_id = None
 
                 await db.commit()
                 await RedisCacheManager.invalidate_version_cache(version_id)
@@ -457,53 +467,92 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
 async def get_pending_timetable_change_notification(
     version_id: Optional[int] = Query(None), db: AsyncSession = Depends(get_db)
 ):
-    from sqlalchemy import select
-    from app.models.notification import TimetableChangeSet
+    from sqlalchemy import text
 
-    stmt = select(TimetableChangeSet).where(TimetableChangeSet.status == "PENDING")
-    if version_id is not None:
-        stmt = stmt.where(TimetableChangeSet.version_id == version_id)
-    change_set = (await db.execute(stmt.order_by(TimetableChangeSet.id.desc()).limit(1))).scalar_one_or_none()
-    if change_set is None:
+    try:
+        if version_id is not None:
+            stmt = text(
+                "SELECT id, version_id FROM timetable_change_sets "
+                "WHERE status = 'PENDING' AND version_id = :version_id "
+                "ORDER BY id DESC LIMIT 1"
+            )
+            result = await db.execute(stmt, {"version_id": version_id})
+        else:
+            stmt = text(
+                "SELECT id, version_id FROM timetable_change_sets "
+                "WHERE status = 'PENDING' "
+                "ORDER BY id DESC LIMIT 1"
+            )
+            result = await db.execute(stmt)
+        row = result.first()
+        if not row:
+            return {"change_set_id": None}
+        return {"change_set_id": row[0], "version_id": row[1]}
+    except Exception as ex:
+        await db.rollback()
+        import logging
+        logging.getLogger(__name__).warning("Error fetching pending timetable change set: %s", ex)
         return {"change_set_id": None}
-    return {"change_set_id": change_set.id, "version_id": change_set.version_id}
 
 
 @router.post("/notifications/change-sets/{change_set_id}/dispatch", response_model=Dict[str, Any])
 async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncSession = Depends(get_db)):
     """Dispatch the saved edit's section and affected-faculty schedules exactly once."""
-    from sqlalchemy import select
-    from app.models.notification import TimetableChangeSet
+    from sqlalchemy import text
+    import json
 
-    result = await db.execute(
-        select(TimetableChangeSet).where(TimetableChangeSet.id == change_set_id).with_for_update()
-    )
-    change_set = result.scalar_one_or_none()
-    if change_set is None:
-        raise HTTPException(status_code=404, detail="Timetable change set not found")
-    if change_set.status != "PENDING":
-        return {
-            "status": change_set.status,
-            "change_set_id": change_set.id,
-            "dispatch_id": change_set.dispatch_id,
-            "message": "This timetable change notification has already been processed.",
-        }
-
-    change_set.status = "PROCESSING"
-    await db.commit()
     try:
+        res = await db.execute(
+            text(
+                "SELECT id, version_id, status, dispatch_id, before_entries, after_entries "
+                "FROM timetable_change_sets WHERE id = :id FOR UPDATE"
+            ),
+            {"id": change_set_id}
+        )
+        row = res.first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Timetable change set not found")
+
+        cs_id, v_id, status_val, dispatch_id, before_e, after_e = row
+        if status_val != "PENDING":
+            return {
+                "status": status_val,
+                "change_set_id": cs_id,
+                "dispatch_id": dispatch_id,
+                "message": "This timetable change notification has already been processed.",
+            }
+
+        await db.execute(
+            text("UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = NOW() WHERE id = :id"),
+            {"id": cs_id}
+        )
+        await db.commit()
+
+        class _ChangeSetProxy:
+            def __init__(self, cid, vid, before, after):
+                self.id = cid
+                self.version_id = vid
+                self.before_entries = before if isinstance(before, list) else json.loads(before or "[]")
+                self.after_entries = after if isinstance(after, list) else json.loads(after or "[]")
+                self.status = "PROCESSING"
+                self.dispatch_id = None
+                self.error_detail = None
+
+        proxy_cs = _ChangeSetProxy(cs_id, v_id, before_e, after_e)
         from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
-        return await TargetedTimetableNotificationAgent.dispatch_change_set(db, change_set)
+        return await TargetedTimetableNotificationAgent.dispatch_change_set(db, proxy_cs)
+    except HTTPException:
+        raise
     except Exception as exc:
         await db.rollback()
-        failed_result = await db.execute(
-            select(TimetableChangeSet).where(TimetableChangeSet.id == change_set_id).with_for_update()
-        )
-        failed_change_set = failed_result.scalar_one_or_none()
-        if failed_change_set:
-            failed_change_set.status = "FAILED"
-            failed_change_set.error_detail = str(exc)[:2000]
+        try:
+            await db.execute(
+                text("UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = NOW() WHERE id = :id"),
+                {"id": change_set_id, "err": str(exc)[:2000]}
+            )
             await db.commit()
+        except Exception:
+            await db.rollback()
         raise HTTPException(status_code=500, detail="Timetable notification dispatch failed") from exc
 
 

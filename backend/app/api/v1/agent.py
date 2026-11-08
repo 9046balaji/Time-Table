@@ -426,10 +426,12 @@ async def get_agent_stream_status(session_id: int, db: AsyncSession = Depends(ge
 
 @router.websocket("/stream/{session_id}")
 async def stream_agent_events(websocket: WebSocket, session_id: int):
+    from starlette.websockets import WebSocketState
+    if websocket.client_state == WebSocketState.DISCONNECTED:
+        return
     try:
         current_user = authenticated_connection_user(websocket)
-    except HTTPException:
-        await websocket.close(code=4401)
+    except Exception:
         return
     from app.models.agent import AgentSession
     async with tenant_session(current_user["institution_id"]) as db:

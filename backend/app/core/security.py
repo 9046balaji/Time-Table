@@ -210,18 +210,9 @@ async def authenticate_membership(db, username: str, password: str) -> Optional[
                     "institution_id": institution_id,
                 }
 
-    elif not candidates:
-        account = get_bootstrap_accounts().get(normalized_user)
-        if account and verify_password(password, account.password_hash):
-            return {
-                "sub": account.email,
-                "role": account.role,
-                "dept_id": account.dept_id,
-                "institution_id": 1,
-            }
-
-    # Authentication identity must always come from an active database
-    # membership or valid bootstrap account.
+    # A bootstrap credential is not an institutional membership. Never infer
+    # tenant 1 when the restricted database resolver returns no membership or
+    # cannot be reached; all tenant JWTs must derive from a database row.
     verify_dummy_constant_time()
     return None
 

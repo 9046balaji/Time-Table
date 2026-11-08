@@ -187,7 +187,7 @@ async def ensure_database() -> None:
                     await add_col_if_missing("constraint_definitions", "parameters", "TEXT")
                     await add_col_if_missing("solver_runs", "celery_job_id", "VARCHAR(36)")
                     await add_col_if_missing("solver_runs", "result_json", "JSON")
-                    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (celery_job_id);"))
+                    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (institution_id, celery_job_id);"))
 
                     # Ensure sections.label is wide enough (VARCHAR(50)) to prevent overflow
                     try:
@@ -269,7 +269,7 @@ async def ensure_database() -> None:
                         await conn.exec_driver_sql("ALTER TABLE solver_runs ADD COLUMN celery_job_id VARCHAR(36)")
                     if "result_json" not in columns:
                         await conn.exec_driver_sql("ALTER TABLE solver_runs ADD COLUMN result_json JSON")
-                    await conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (celery_job_id)")
+                    await conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (institution_id, celery_job_id)")
                 await conn.commit()
     except (RuntimeError, Exception) as ex:
         print(f"[ensure_database Warning] {ex}")
@@ -333,6 +333,24 @@ async def establish_tenant_context(connection: HTTPConnection):
     if path.endswith("/substitute/webhook") or path.endswith("/substitute/confirm-whatsapp"):
         yield
         return
+
+    from starlette.websockets import WebSocket
+
+    if isinstance(connection, WebSocket):
+        try:
+            current_user = authenticated_connection_user(connection)
+            institution_id = current_user["institution_id"]
+            token = set_current_institution_id(institution_id)
+            try:
+                yield
+            finally:
+                reset_current_institution_id(token)
+        except Exception:
+            await connection.accept()
+            await connection.close(code=4401)
+            yield
+        return
+
     current_user = authenticated_connection_user(connection)
     institution_id = current_user["institution_id"]
     token = set_current_institution_id(institution_id)
