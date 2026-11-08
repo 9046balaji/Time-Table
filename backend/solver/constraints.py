@@ -238,8 +238,9 @@ class ConstraintRules:
         """Fetches GPU-capable lab room codes from PostgreSQL context or fallback catalog."""
         try:
             from app.services.constraint_context_service import ConstraintContextService
-            if ConstraintContextService._gpu_lab_rooms:
-                return ConstraintContextService._gpu_lab_rooms
+            db_gpu_labs = ConstraintContextService.get_gpu_lab_rooms()
+            if db_gpu_labs:
+                return db_gpu_labs
         except Exception:
             pass
         return {

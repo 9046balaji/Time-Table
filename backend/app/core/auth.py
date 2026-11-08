@@ -35,7 +35,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
-def get_current_user(token: str = Depends(oauth2_scheme)) -> Dict[str, Any]:
+def decode_access_token(token: str) -> Dict[str, Any]:
     """
     Validate JWT bearer token for protected endpoints.
     
@@ -61,15 +61,25 @@ def get_current_user(token: str = Depends(oauth2_scheme)) -> Dict[str, Any]:
 
     username: Optional[str] = payload.get("sub")
     role: Optional[str] = payload.get("role")
-    if not username or not role:
+    institution_id = payload.get("institution_id")
+    if (
+        not username
+        or role not in VALID_INSTITUTIONAL_ROLES
+        or type(institution_id) is not int
+        or institution_id < 1
+    ):
         raise credentials_exception
 
     return {
         "sub": username,
         "role": role,
         "dept_id": payload.get("dept_id", 1),
-        "institution_id": payload.get("institution_id", 1),
+        "institution_id": institution_id,
     }
+
+
+def get_current_user(token: str = Depends(oauth2_scheme)) -> Dict[str, Any]:
+    return decode_access_token(token)
 
 
 def require_roles(allowed_roles: list[str]):

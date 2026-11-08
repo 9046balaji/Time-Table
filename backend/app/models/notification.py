@@ -124,6 +124,7 @@ class TimetableChangeSet(Base):
     __tablename__ = "timetable_change_sets"
 
     id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     version_id = Column(Integer, nullable=False, index=True)
     trigger_source = Column(String(64), nullable=False, default="manual_slot_update")
     before_entries = Column(JSON, nullable=False, default=list)

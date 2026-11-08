@@ -10,7 +10,13 @@ from app.core.config import settings
 from app.models.base import BaseModel
 import app.models  # register metadata
 
-target_db_url = os.environ.get("DATABASE_URL") or settings.DATABASE_URL
+# Alembic may use a temporary administrative connection for DDL. Runtime
+# services only receive DATABASE_URL for the restricted application role.
+target_db_url = (
+    os.environ.get("MIGRATION_DATABASE_URL")
+    or os.environ.get("DATABASE_URL")
+    or settings.DATABASE_URL
+)
 
 def migrate(connection):
     context.configure(connection=connection, target_metadata=BaseModel.metadata)

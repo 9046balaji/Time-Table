@@ -7,7 +7,7 @@ from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
-from app.core.database import get_db
+from app.core.database import get_db, authenticated_connection_user
 from app.core.redis_cache import RedisCacheManager
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
 
@@ -27,7 +27,13 @@ async def websocket_telemetry_stream(websocket: WebSocket):
     Real-time 1-Hz WebSocket streaming endpoint for live telemetry.
     Streams system health, CP-SAT convergence, and Laya cognitive metrics.
     """
-    await telemetry_ws_manager.connect(websocket)
+    try:
+        current_user = authenticated_connection_user(websocket)
+    except Exception:
+        await websocket.close(code=4401)
+        return
+    institution_id = current_user["institution_id"]
+    await telemetry_ws_manager.connect(websocket, institution_id)
     try:
         first_frame = await TelemetryService.gather_full_telemetry()
         await websocket.send_json(first_frame)

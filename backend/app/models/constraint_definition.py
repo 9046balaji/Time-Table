@@ -1,11 +1,12 @@
-from sqlalchemy import Column, String, Integer, Boolean, Text
+from sqlalchemy import Column, String, Integer, Boolean, Text, ForeignKey, Index
 from app.models.base import BaseModel
 
 
 class ConstraintDefinition(BaseModel):
     __tablename__ = "constraint_definitions"
 
-    code = Column(String(30), unique=True, index=True, nullable=False)  # HC-01..HC-15, SC-01..SC-12, CUSTOM-*
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
+    code = Column(String(30), nullable=False)  # HC-01..HC-15, SC-01..SC-12, CUSTOM-*
     name = Column(String(150), nullable=False)
     type = Column(String(10), nullable=False)  # HARD, SOFT
     category = Column(String(50), nullable=False, default="GENERAL")  # ROOM_EXCLUSIVITY, FACULTY_WORKLOAD, TEMPORAL_LOCK, etc.
@@ -16,4 +17,8 @@ class ConstraintDefinition(BaseModel):
     is_custom = Column(Boolean, default=False, nullable=False)
     description = Column(Text, nullable=True)
     parameters = Column(Text, nullable=True)  # JSON string payload for dynamic thresholds
+
+    __table_args__ = (
+        Index("uq_constraint_definitions_tenant_code", "institution_id", "code", unique=True),
+    )
 

@@ -27,25 +27,38 @@ class TelemetryWebSocketManager:
     """Manages real-time WebSocket client connections for live telemetry streaming."""
 
     def __init__(self):
-        self.active_connections: Set[WebSocket] = set()
-        self._broadcast_task: Optional[asyncio.Task] = None
+        self.active_connections: Dict[int, Set[WebSocket]] = {}
+        self._broadcast_tasks: Dict[int, asyncio.Task] = {}
+        self._connection_tenants: Dict[WebSocket, int] = {}
 
-    async def connect(self, websocket: WebSocket):
-        await websocket.accept()
-        self.active_connections.add(websocket)
-        if self._broadcast_task is None or self._broadcast_task.done():
-            self._broadcast_task = asyncio.create_task(self._broadcast_loop())
+    async def connect(self, websocket: WebSocket, institution_id: int):
+        await websocket.accept(subprotocol="vfstr-auth")
+        self.active_connections.setdefault(institution_id, set()).add(websocket)
+        self._connection_tenants[websocket] = institution_id
+        task = self._broadcast_tasks.get(institution_id)
+        if task is None or task.done():
+            self._broadcast_tasks[institution_id] = asyncio.create_task(
+                self._broadcast_loop(institution_id)
+            )
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections.discard(websocket)
+        institution_id = self._connection_tenants.pop(websocket, None)
+        if institution_id is None:
+            return
+        connections = self.active_connections.get(institution_id)
+        if connections is not None:
+            connections.discard(websocket)
+            if not connections:
+                self.active_connections.pop(institution_id, None)
 
-    async def broadcast(self, message: Dict[str, Any]):
-        if not self.active_connections:
+    async def broadcast(self, institution_id: int, message: Dict[str, Any]):
+        connections = self.active_connections.get(institution_id, set())
+        if not connections:
             return
         # Serialize once with ultra-fast orjson and stream text frames to all subscribers
         serialized_text = _dumps(message)
         dead = set()
-        for ws in list(self.active_connections):
+        for ws in list(connections):
             try:
                 await ws.send_text(serialized_text)
             except Exception:
@@ -53,16 +66,21 @@ class TelemetryWebSocketManager:
         for ws in dead:
             self.disconnect(ws)
 
-    async def _broadcast_loop(self):
+    async def _broadcast_loop(self, institution_id: int):
         """Ticks every 1 second, gathers live telemetry, and broadcasts to all active WebSockets."""
-        while self.active_connections:
-            try:
-                snapshot = await TelemetryService.gather_full_telemetry()
-                await self.broadcast(snapshot)
-            except Exception:
-                pass
-            await asyncio.sleep(1.0)
-        self._broadcast_task = None
+        from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
+        token = set_current_institution_id(institution_id)
+        try:
+            while self.active_connections.get(institution_id):
+                try:
+                    snapshot = await TelemetryService.gather_full_telemetry()
+                    await self.broadcast(institution_id, snapshot)
+                except Exception:
+                    pass
+                await asyncio.sleep(1.0)
+        finally:
+            reset_current_institution_id(token)
+            self._broadcast_tasks.pop(institution_id, None)
 
 
 telemetry_ws_manager = TelemetryWebSocketManager()

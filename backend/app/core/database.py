@@ -1,5 +1,5 @@
 import logging
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base, Session as SyncSession
 from app.core.config import settings
@@ -20,7 +20,14 @@ if "asyncpg" in settings.DATABASE_URL:
 
 from contextlib import asynccontextmanager
 from typing import Any, Dict
-from fastapi import Request
+from fastapi import Depends, HTTPException, status
+from starlette.requests import HTTPConnection
+from app.core.auth import decode_access_token, get_current_user
+from app.core.tenant_context import (
+    current_institution_id,
+    reset_current_institution_id,
+    set_current_institution_id,
+)
 
 engine_kwargs: Dict[str, Any] = {
     "echo": False,
@@ -59,20 +66,32 @@ _CURRENT_SESSION_MAKER = _default_sessionmaker
 def _scope_new_rows_to_institution(session: SyncSession, _flush_context, _instances) -> None:
     """Apply the request's verified tenant to every new tenant-scoped ORM row."""
     institution_id = session.info.get("institution_id")
-    if institution_id is None:
-        return
-
     for instance in session.new:
         if hasattr(type(instance), "institution_id"):
+            if not isinstance(institution_id, int) or institution_id < 1:
+                raise RuntimeError("Tenant-scoped writes require an authenticated institution context")
+            existing_id = getattr(instance, "institution_id", None)
+            if existing_id is not None and existing_id != institution_id:
+                raise ValueError("New row institution_id does not match the authenticated tenant")
             instance.institution_id = institution_id
+
+
+@event.listens_for(SyncSession, "after_begin")
+def _set_transaction_tenant(session: SyncSession, _transaction, connection) -> None:
+    """Reapply the verified tenant on every transaction, including after commits."""
+    institution_id = session.info.get("institution_id")
+    if institution_id is not None and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('app.current_institution_id', :tenant_id, true)"),
+            {"tenant_id": str(institution_id)},
+        )
 
 class _SessionLocalProxy:
     def __call__(self, *args, **kwargs):
         session = _CURRENT_SESSION_MAKER(*args, **kwargs)
-        # Internal/background sessions have no HTTP JWT. Keep existing single-
-        # institution VFSTR jobs on tenant 1; request-scoped get_db replaces this
-        # with the institution ID from the verified access token.
-        session.info.setdefault("institution_id", 1)
+        institution_id = current_institution_id()
+        if institution_id is not None:
+            session.info["institution_id"] = institution_id
         return session
     def __getattr__(self, name):
         return getattr(_CURRENT_SESSION_MAKER, name)
@@ -91,6 +110,12 @@ async def ensure_database() -> None:
     hook.
     """
     import app.models  # noqa: F401  # ensure all metadata is imported before create_all
+
+    # PostgreSQL production schemas are changed only through reviewed Alembic
+    # migrations. Runtime DDL through the application role would both bypass
+    # migration review and require unsafe schema-owner privileges.
+    if engine.dialect.name == "postgresql":
+        return
 
     try:
         async with engine.connect() as conn:
@@ -251,55 +276,73 @@ async def tenant_session(institution_id: int):
     Strictly isolated: uses set_config(..., true) so configuration reverts automatically
     on commit, rollback, or exception, preventing any connection-pool crosstalk.
     """
-    async with AsyncSessionLocal() as session:
-        try:
+    token = set_current_institution_id(institution_id)
+    try:
+        async with AsyncSessionLocal() as session:
             session.info["institution_id"] = institution_id
-            if session.bind and session.bind.dialect.name == "postgresql":
-                from sqlalchemy import text
-                await session.execute(
-                    text("SELECT set_config('app.current_institution_id', :tid, true);"),
-                    {"tid": str(institution_id)}
-                )
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+            try:
+                yield session
+            except Exception:
+                await session.rollback()
+                raise
+    finally:
+        reset_current_institution_id(token)
 
 
-async def get_db(request: Request = None):
+async def get_auth_db():
+    """Create a database session for the narrowly granted login resolver only."""
+    async with AsyncSessionLocal() as session:
+        yield session
+
+
+def authenticated_connection_user(connection: HTTPConnection) -> Dict[str, Any]:
+    """Validate a bearer token on HTTP or a browser WebSocket subprotocol."""
+    authorization = connection.headers.get("authorization", "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if connection.scope.get("type") == "websocket":
+        protocols = [
+            value.strip()
+            for value in (connection.headers.get("sec-websocket-protocol") or "").split(",")
+            if value.strip()
+        ]
+        token = protocols[1] if len(protocols) == 2 and protocols[0] == "vfstr-auth" else ""
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A valid bearer token is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return decode_access_token(token)
+
+
+async def establish_tenant_context(connection: HTTPConnection):
+    """Bind verified HTTP/WebSocket membership to nested database sessions."""
+    current_user = authenticated_connection_user(connection)
+    institution_id = current_user["institution_id"]
+    token = set_current_institution_id(institution_id)
+    try:
+        yield
+    finally:
+        reset_current_institution_id(token)
+
+
+async def get_db(current_user: Dict[str, Any] = Depends(get_current_user)):
     """
     FastAPI dependency yielding a tenant-aware async database session.
-    Extracts authenticated user's institution_id from JWT token or header,
-    defaulting securely to institutional baseline (1) if unauthenticated.
-    Applies transaction-local GUC ensuring complete connection-pool hygiene.
+    Uses only an institution claim issued after successful membership lookup;
+    request headers and unauthenticated defaults never select a tenant.
     """
-    async with AsyncSessionLocal() as session:
-        try:
-            institution_id = 1
-            if request is not None:
-                auth_header = request.headers.get("Authorization")
-                if auth_header and auth_header.startswith("Bearer "):
-                    token = auth_header.split(" ", 1)[1]
-                    try:
-                        import jwt
-                        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-                        institution_id = payload.get("institution_id", 1)
-                    except Exception:
-                        pass
-                elif request.headers.get("X-Institution-Id"):
-                    try:
-                        institution_id = int(request.headers.get("X-Institution-Id"))
-                    except Exception:
-                        pass
-
+    institution_id = current_user["institution_id"]
+    token = set_current_institution_id(institution_id)
+    try:
+        async with AsyncSessionLocal() as session:
             session.info["institution_id"] = institution_id
-            if session.bind and session.bind.dialect.name == "postgresql":
-                from sqlalchemy import text
-                await session.execute(
-                    text("SELECT set_config('app.current_institution_id', :tid, true);"),
-                    {"tid": str(institution_id)}
-                )
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+            try:
+                yield session
+            except Exception:
+                await session.rollback()
+                raise
+    finally:
+        reset_current_institution_id(token)
+
+

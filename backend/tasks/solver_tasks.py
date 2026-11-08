@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import time
+from functools import wraps
 from typing import Any, Dict, List, Optional
 import redis
 from backend.tasks.celery_app import celery_app
@@ -10,13 +11,31 @@ from backend.solver.genetic_algorithm import GeneticAlgorithmOptimizer
 
 logger = logging.getLogger(__name__)
 
+
+def _tenant_scoped_task(fn):
+    """Set and always reset the trusted institution argument for task execution."""
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
+
+        institution_id = kwargs.get("institution_id")
+        if institution_id is None:
+            # Bound Celery task arguments after `self` remain positional.
+            institution_id = args[1] if len(args) > 1 else None
+        token = set_current_institution_id(institution_id)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            reset_current_institution_id(token)
+    return wrapped
+
 REDIS_URL = os.getenv("REDIS_URL", os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0"))
 
 # Reuse Redis connection pool across task invocations
 _redis_pool = redis.ConnectionPool.from_url(REDIS_URL)
 
 
-def _hydrate_constraints() -> None:
+def _hydrate_constraints(institution_id: int) -> None:
     """Ensure worker has the latest active constraints from DB."""
     try:
         import asyncio
@@ -25,16 +44,22 @@ def _hydrate_constraints() -> None:
 
         async def _do_refresh():
             async with AsyncSessionLocal() as db:
+                if not isinstance(institution_id, int) or institution_id < 1:
+                    raise ValueError("Solver task requires an authenticated institution membership")
+                db.info["institution_id"] = institution_id
                 await ConstraintContextService.refresh_if_needed(db, force=True)
 
         asyncio.run(_do_refresh())
     except Exception as exc:  # noqa: BLE001 - worker startup must remain available
-        logger.warning("Constraint refresh failed", exc_info=exc)
+        logger.exception("Constraint refresh failed; refusing to run an unscoped solver", exc_info=exc)
+        raise RuntimeError("Could not load tenant-scoped solver constraints") from exc
 
 
 @celery_app.task(bind=True, name="run_solver_task")
+@_tenant_scoped_task
 def run_solver_task(
     self,
+    institution_id: int,
     config_dict: Dict[str, Any],
     sections: List[Dict[str, Any]],
     section_subjects: List[Dict[str, Any]],
@@ -43,7 +68,9 @@ def run_solver_task(
     faculty_map: Optional[Dict[str, List[str]]] = None
 ) -> Dict[str, Any]:
     """Celery task running the CP-SAT or Genetic Algorithm timetable solver asynchronously."""
-    _hydrate_constraints()
+    if not isinstance(institution_id, int) or institution_id < 1:
+        raise ValueError("Solver task requires an authenticated institution membership")
+    _hydrate_constraints(institution_id)
     algorithm = config_dict.get("algorithm", "CP-SAT")
     timeout = config_dict.get("timeout_seconds", 120)
     task_id = self.request.id or "default_task"
@@ -138,8 +165,10 @@ def run_solver_task(
 
 
 @celery_app.task(bind=True, name="run_async_local_repair")
+@_tenant_scoped_task
 def run_async_local_repair(
     self,
+    institution_id: int,
     session_id: int,
     current_entries: List[Dict[str, Any]],
     available_rooms: List[Dict[str, Any]],
@@ -147,7 +176,9 @@ def run_async_local_repair(
     disrupted_faculty_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Celery task running local repair algorithm off the main event loop."""
-    _hydrate_constraints()
+    if not isinstance(institution_id, int) or institution_id < 1:
+        raise ValueError("Repair task requires an authenticated institution membership")
+    _hydrate_constraints(institution_id)
     solver = CPSATSolver()
     return solver.solve_local_repair(
         current_entries=current_entries,
@@ -158,8 +189,10 @@ def run_async_local_repair(
 
 
 @celery_app.task(bind=True, name="dispatch_substitute_whatsapp_task")
+@_tenant_scoped_task
 def dispatch_substitute_whatsapp_task(
     self,
+    institution_id: int,
     session_id: int,
     entry_id: int,
     substitute_faculty_id: Optional[int] = None,
@@ -172,8 +205,12 @@ def dispatch_substitute_whatsapp_task(
     from app.core.database import AsyncSessionLocal
     from app.services.substitute_dispatcher import SubstituteDispatcher
 
+    if not isinstance(institution_id, int) or institution_id < 1:
+        raise ValueError("Substitute task requires an authenticated institution membership")
+
     async def _run():
         async with AsyncSessionLocal() as db:
+            db.info["institution_id"] = institution_id
             return await SubstituteDispatcher.request_substitute_via_whatsapp(
                 db=db,
                 session_id=session_id,

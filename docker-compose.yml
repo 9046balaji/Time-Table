@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-timetable_db}
       POSTGRES_USER: ${POSTGRES_USER:-vfstr}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
     # No host port binding: only reachable via internal Docker network (zero-trust).
     expose:
@@ -48,7 +48,7 @@ services:
     restart: always
     environment:
       - DB_USER=${POSTGRES_USER:-vfstr}
-      - DB_PASSWORD=${POSTGRES_PASSWORD:-password}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       - DB_HOST=postgres
       - DB_PORT=5432
       - DB_NAME=${POSTGRES_DB:-timetable_db}
@@ -121,11 +121,12 @@ services:
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
       - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_gpu}
@@ -143,6 +144,7 @@ services:
       - BOOTSTRAP_HOD_PASSWORD_HASH=${BOOTSTRAP_HOD_PASSWORD_HASH}
       - DEMO_LOGIN_USERNAME=${DEMO_LOGIN_USERNAME:-demo@local.test}
       - DEMO_LOGIN_PASSWORD_HASH=${DEMO_LOGIN_PASSWORD_HASH}
+      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}
     depends_on:
       postgres:
         condition: service_healthy
@@ -158,6 +160,22 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  # Run explicitly during a maintenance window with an administrator-only URL.
+  # This profile is not part of the normal application startup.
+  migrator:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    profiles: ["migration"]
+    command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
+    environment:
+      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL:?Set MIGRATION_DATABASE_URL for the maintenance migration task}
+      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   celery_worker:
     build:
@@ -184,15 +202,17 @@ services:
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
       - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_gpu}
       - LOG_DIR=/app/logs
+      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}
     depends_on:
       redis:
         condition: service_healthy

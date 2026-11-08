@@ -1,5 +1,5 @@
 'use client';
-import { authenticatedFetch } from '@/lib/auth';
+import { authenticatedFetch, getAuthToken } from '@/lib/auth';
 
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
@@ -296,9 +296,11 @@ export default function AgentConsolePage() {
   useEffect(() => {
     if (!session?.id) return;
     const wsUrl = `${getWsBaseUrl()}/api/v1/agent/stream/${session.id}`;
+    const token = getAuthToken();
+    if (!token) return;
     let socket: WebSocket | null = null;
     try {
-      socket = new WebSocket(wsUrl);
+      socket = new WebSocket(wsUrl, ['vfstr-auth', token]);
       socket.onmessage = (evt) => {
         try {
           const data = JSON.parse(evt.data);

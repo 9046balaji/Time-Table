@@ -1,5 +1,5 @@
 'use client';
-import { authenticatedFetch } from '@/lib/auth';
+import { authenticatedFetch, getAuthToken } from '@/lib/auth';
 
 import { create } from 'zustand';
 import { TelemetrySnapshot } from './types';
@@ -79,9 +79,14 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => {
 
       const wsBase = getWsBaseUrl();
       const wsUrl = `${wsBase}/api/v1/telemetry/ws`;
+      const token = getAuthToken();
+      if (!token) {
+        set({ connectionStatus: 'disconnected' });
+        return;
+      }
 
       try {
-        const ws = new WebSocket(wsUrl);
+        const ws = new WebSocket(wsUrl, ['vfstr-auth', token]);
 
         ws.onopen = () => {
           set({ connectionStatus: 'connected', wsClient: ws });

@@ -6,8 +6,9 @@ import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Response, Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
-from app.core.database import get_db
+from app.core.database import get_db, tenant_session, authenticated_connection_user
 from app.core.auth import require_roles
 from app.services.agent_service import AgentService
 
@@ -425,8 +426,19 @@ async def get_agent_stream_status(session_id: int, db: AsyncSession = Depends(ge
 
 @router.websocket("/stream/{session_id}")
 async def stream_agent_events(websocket: WebSocket, session_id: int):
+    try:
+        current_user = authenticated_connection_user(websocket)
+    except HTTPException:
+        await websocket.close(code=4401)
+        return
+    from app.models.agent import AgentSession
+    async with tenant_session(current_user["institution_id"]) as db:
+        row = await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))
+        if row.scalar_one_or_none() is None:
+            await websocket.close(code=4404)
+            return
     from app.services.agent_websocket_manager import agent_ws_manager
-    await agent_ws_manager.connect(session_id, websocket)
+    await agent_ws_manager.connect(session_id, websocket, subprotocol="vfstr-auth")
     try:
         while True:
             # Keep connection alive & listen for client messages
@@ -858,6 +870,8 @@ async def generate_exam_schedule(
     from app.services.exam_planner import validate_options
     from backend.tasks.exam_tasks import run_exam_task
     p = payload or {}
+    # Tenant identity comes from the verified user membership, never request JSON.
+    p["institution_id"] = coordinator["institution_id"]
     try:
         validate_options(p)
     except (ValueError, TypeError) as exc:

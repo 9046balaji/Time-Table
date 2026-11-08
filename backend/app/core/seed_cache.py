@@ -33,6 +33,12 @@ def _normalize_entry_faculty(entries):
 
 def get_seed_data() -> Dict[str, Any]:
     global _SEED_CACHE
+    # The checked-in bootstrap dataset belongs only to the original VFSTR
+    # institution. Never use it to fill empty results for another tenant.
+    from app.core.tenant_context import current_institution_id
+    institution_id = current_institution_id()
+    if institution_id is not None and institution_id != 1:
+        return {}
     if _SEED_CACHE:
         return _SEED_CACHE
 

@@ -121,43 +121,48 @@ def has_active_bootstrap_accounts() -> bool:
 
 def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
     """
-    Authenticate credentials using Argon2id against the bootstrap account registry.
-    
-    Security Guarantees:
-    - Rejects empty username or password immediately.
-    - Constant-time verification on unknown users to prevent enumeration.
-    - Fails closed when no bootstrap accounts are configured.
-    - Role is strictly retrieved from the authorized account record (never inferred from username).
-    - Returns authenticated user dictionary on success; None on failure.
+    Deprecated bootstrap-only verifier.
+
+    A valid password is not proof of institutional membership. Token issuance
+    must use ``authenticate_membership`` so tenant identity comes from the
+    database record; this legacy helper therefore always fails closed.
     """
-    if not username or not password:
+    verify_dummy_constant_time()
+    logger.warning("[Security Auth] Rejected legacy bootstrap authentication; database membership is required.")
+    return None
+
+
+async def authenticate_membership(db, username: str, password: str) -> Optional[Dict[str, Any]]:
+    """Authenticate against the tenant membership record returned by the restricted DB resolver."""
+    from sqlalchemy import text
+
+    normalized_user = (username or "").strip().lower()
+    if not normalized_user or not password:
         return None
 
-    normalized_user = username.strip().lower()
-    bootstrap_accounts = get_bootstrap_accounts()
-
-    if not bootstrap_accounts:
+    result = await db.execute(
+        text("SELECT id, institution_id, email, password_hash, role, is_active "
+             "FROM public.resolve_login_user(:email)"),
+        {"email": normalized_user},
+    )
+    candidates = result.mappings().all()
+    if len(candidates) != 1:
         verify_dummy_constant_time()
-        logger.warning("[Security Auth] Authentication rejected: no active bootstrap accounts configured (fail-closed mode).")
         return None
 
-    account = bootstrap_accounts.get(normalized_user)
-
-    if account is None:
-        # User not found — perform dummy hash verification for timing uniformity
-        verify_dummy_constant_time()
-        logger.warning("[Security Auth] Authentication failure: user '%s' not found", normalized_user)
+    membership = candidates[0]
+    if not membership["is_active"] or not verify_password(password, membership["password_hash"]):
+        return None
+    if membership["role"] not in {
+        "SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR",
+        "HOD", "FACULTY", "STUDENT",
+    }:
         return None
 
-    if not verify_password(password, account.password_hash):
-        logger.warning("[Security Auth] Authentication failure: invalid password for user '%s'", normalized_user)
-        return None
-
-    logger.info("[Security Auth] Authentication successful for user '%s' (role: %s)", account.email, account.role)
     return {
-        "sub": account.email,
-        "role": account.role,
-        "dept_id": account.dept_id,
-        "institution_id": 1,
+        "sub": membership["email"],
+        "role": membership["role"],
+        "dept_id": 1,
+        "institution_id": membership["institution_id"],
     }
 

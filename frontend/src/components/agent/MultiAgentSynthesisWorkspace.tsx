@@ -1,5 +1,5 @@
 'use client';
-import { authenticatedFetch } from '@/lib/auth';
+import { authenticatedFetch, getAuthToken } from '@/lib/auth';
 
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
@@ -142,8 +142,10 @@ export function MultiAgentSynthesisWorkspace({
   useEffect(() => {
     if (!sessionId) return;
     let socket: WebSocket | null = null;
+    const token = getAuthToken();
+    if (!token) return;
     try {
-      socket = new WebSocket(`${getWsBaseUrl()}/api/v1/agent/stream/${sessionId}`);
+      socket = new WebSocket(`${getWsBaseUrl()}/api/v1/agent/stream/${sessionId}`, ['vfstr-auth', token]);
       socket.onmessage = (event) => {
         try {
           const message = JSON.parse(event.data);

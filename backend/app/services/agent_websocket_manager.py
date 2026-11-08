@@ -13,8 +13,8 @@ class AgentWebSocketManager:
     def __init__(self):
         self.active_connections: Dict[int, Set[WebSocket]] = {}
 
-    async def connect(self, session_id: int, websocket: WebSocket):
-        await websocket.accept()
+    async def connect(self, session_id: int, websocket: WebSocket, subprotocol: str = "vfstr-auth"):
+        await websocket.accept(subprotocol=subprotocol)
         if session_id not in self.active_connections:
             self.active_connections[session_id] = set()
         self.active_connections[session_id].add(websocket)

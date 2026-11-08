@@ -12,7 +12,9 @@ from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 
 from app.core.auth import create_access_token, get_current_user
-from app.core.security import authenticate_user
+from app.core.security import authenticate_membership
+from app.core.database import get_auth_db
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -33,11 +35,14 @@ def _issue_authenticated_token(user_profile: Dict[str, Any]) -> TokenResponse:
     """Issue a signed JWT token for an already-authenticated user profile."""
     username = user_profile["sub"]
     role = user_profile.get("role", "STUDENT")
+    institution_id = user_profile.get("institution_id")
+    if not isinstance(institution_id, int) or institution_id < 1:
+        raise ValueError("Authenticated profile is missing a valid institution membership")
     token_data = {
         "sub": username,
         "role": role,
         "dept_id": user_profile.get("dept_id", 1),
-        "institution_id": user_profile.get("institution_id", 1),
+        "institution_id": institution_id,
     }
     access_token = create_access_token(token_data, expires_delta=timedelta(hours=24))
     return TokenResponse(
@@ -48,7 +53,9 @@ def _issue_authenticated_token(user_profile: Dict[str, Any]) -> TokenResponse:
     )
 
 
-def _verify_and_issue_token(username: str, role: Optional[str] = None) -> TokenResponse:
+def _verify_and_issue_token(
+    username: str, institution_id: int, role: Optional[str] = None
+) -> TokenResponse:
     """
     Internal token issuance helper for automated test harnesses and internal services.
     NOT exposed to unauthenticated public requests without credentials.
@@ -58,12 +65,12 @@ def _verify_and_issue_token(username: str, role: Optional[str] = None) -> TokenR
         "sub": username,
         "role": assigned_role,
         "dept_id": 1,
-        "institution_id": 1,
+        "institution_id": institution_id,
     })
 
 
 @router.post("/token", response_model=TokenResponse)
-async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends()):
+async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_auth_db)):
     """OAuth2 password form endpoint for Swagger UI & automated agents."""
     if not form_data.username or not form_data.password:
         raise HTTPException(
@@ -71,7 +78,7 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
             detail="Username and password are required"
         )
 
-    user = authenticate_user(form_data.username, form_data.password)
+    user = await authenticate_membership(db, form_data.username, form_data.password)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -83,7 +90,7 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(credentials: LoginRequest):
+async def login(credentials: LoginRequest, db: AsyncSession = Depends(get_auth_db)):
     """Standard JSON login endpoint for frontend client applications."""
     if not credentials.username or not credentials.password:
         raise HTTPException(
@@ -91,7 +98,7 @@ async def login(credentials: LoginRequest):
             detail="Username and password are required"
         )
 
-    user = authenticate_user(credentials.username, credentials.password)
+    user = await authenticate_membership(db, credentials.username, credentials.password)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -109,7 +116,7 @@ async def read_current_user_profile(current_user: Dict[str, Any] = Depends(get_c
         "username": current_user.get("sub"),
         "role": current_user.get("role", "STUDENT"),
         "department_id": current_user.get("dept_id", 1),
-        "institution_id": current_user.get("institution_id", 1),
+        "institution_id": current_user["institution_id"],
         "status": "ACTIVE",
         "authenticated": True,
     }

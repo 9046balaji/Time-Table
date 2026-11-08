@@ -16,6 +16,7 @@ from typing import Dict, Set, List, Tuple, Optional, Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_factory
+from app.core.tenant_context import current_institution_id
 from backend.solver.custom_rules import CustomRule, parse_custom_rule
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ class ConstraintContextService:
     Ensures zero hardcoding in solver constraints and multi-agent audits.
     """
 
-    _cache_valid: bool = False
+    _tenant_caches: Dict[int, Dict[str, Any]] = {}
     _classroom_rooms: Set[str] = set()
     _lab_rooms: Set[str] = set()
     _gpu_lab_rooms: Set[str] = set()
@@ -44,23 +45,46 @@ class ConstraintContextService:
     @classmethod
     def invalidate_cache(cls) -> None:
         """Call whenever rooms, sections, faculty, or cohort rules are mutated."""
-        cls._cache_valid = False
+        institution_id = current_institution_id()
+        if institution_id is None:
+            cls._tenant_caches.clear()
+        else:
+            cls._tenant_caches.pop(institution_id, None)
+
+    @classmethod
+    def _state(cls) -> Dict[str, Any]:
+        institution_id = current_institution_id()
+        if institution_id is None:
+            return {}
+        return cls._tenant_caches.get(institution_id, {})
 
     @classmethod
     async def refresh_if_needed(cls, db: Optional[AsyncSession] = None, force: bool = False) -> None:
         """Loads all data from PostgreSQL tables if cache is cold or force is True."""
-        if cls._cache_valid and not force:
-            return
-
         if db is not None:
+            institution_id = db.info.get("institution_id")
+            if not isinstance(institution_id, int) or institution_id < 1:
+                raise ValueError("Constraint context refresh requires a tenant-scoped session")
+            if institution_id in cls._tenant_caches and not force:
+                return
             await cls._load_from_db(db)
         else:
+            institution_id = current_institution_id()
+            if institution_id is None:
+                raise ValueError("Constraint context refresh requires an authenticated institution")
+            if institution_id in cls._tenant_caches and not force:
+                return
             async with async_session_factory() as session:
+                session.info["institution_id"] = institution_id
                 await cls._load_from_db(session)
 
     @classmethod
     async def _load_from_db(cls, session: AsyncSession) -> None:
         try:
+            institution_id = session.info.get("institution_id")
+            if not isinstance(institution_id, int) or institution_id < 1:
+                raise ValueError("Constraint context load requires a tenant-scoped session")
+            state: Dict[str, Any] = {}
             from app.models.room import Room
             from app.models.section import Section
             from app.models.faculty import Faculty
@@ -131,11 +155,11 @@ class ConstraintContextService:
                     if f_int is not None:
                         room_floors[a_norm] = f_int
 
-            cls._classroom_rooms = classrooms
-            cls._lab_rooms = labs
-            cls._gpu_lab_rooms = gpu_labs
-            cls._room_to_block = room_blocks
-            cls._room_to_floor = room_floors
+            state["classroom_rooms"] = classrooms
+            state["lab_rooms"] = labs
+            state["gpu_lab_rooms"] = gpu_labs
+            state["room_to_block"] = room_blocks
+            state["room_to_floor"] = room_floors
 
             # 2. Section Anchor Rooms
             s_stmt = select(Section).where(Section.is_active == True)
@@ -145,13 +169,13 @@ class ConstraintContextService:
             for s in sections:
                 if s.anchor_room_code:
                     anchors[s.name.strip().upper()] = s.anchor_room_code.strip().upper()
-            cls._section_anchor_rooms = anchors
+            state["section_anchor_rooms"] = anchors
 
             # 3. Combined Cohorts
             cc_stmt = select(CombinedCohort).where(CombinedCohort.is_active == True)
             res_cc = await session.execute(cc_stmt)
             cohorts = res_cc.scalars().all()
-            cls._combined_cohorts = [
+            state["combined_cohorts"] = [
                 {
                     "id": c.code,
                     "primary_section": c.primary_section_name,
@@ -171,7 +195,7 @@ class ConstraintContextService:
             t_map = {}
             for t in tcs:
                 t_map[(t.from_block, t.to_block)] = t.penalty_cost
-            cls._transit_costs = t_map
+            state["transit_costs"] = t_map
 
             # 5. Faculty Leadership & Workload Caps
             f_stmt = select(Faculty)
@@ -191,14 +215,14 @@ class ConstraintContextService:
                     or any(k in desig for k in ("DEAN", "HOD", "HEAD"))
                 ):
                     leaders.add(fname)
-            cls._leadership_faculty = leaders
-            cls._faculty_workload_caps = caps
+            state["leadership_faculty"] = leaders
+            state["faculty_workload_caps"] = caps
 
             # 6. Institutional Slot Locks
             sl_stmt = select(InstitutionalSlotLock).where(InstitutionalSlotLock.is_active == True)
             res_sl = await session.execute(sl_stmt)
             locks = res_sl.scalars().all()
-            cls._slot_locks = [
+            state["slot_locks"] = [
                 {
                     "lock_type": l.lock_type,
                     "day": l.day.upper(),
@@ -235,25 +259,28 @@ class ConstraintContextService:
                         "is_custom": d.is_custom,
                         "parameters": params,
                     }
-                cls._constraints_by_code = c_map
+                state["constraints_by_code"] = c_map
             except Exception as ce:
                 logger.warning("Failed to load constraint_definitions: %s", ce)
 
-            cls._cache_valid = True
+            cls._tenant_caches[institution_id] = state
             logger.info(
                 "ConstraintContextService: Loaded %d classrooms, %d labs, %d anchors, %d combined cohorts, %d slot locks, %d constraints from PostgreSQL.",
-                len(cls._classroom_rooms), len(cls._lab_rooms), len(cls._section_anchor_rooms),
-                len(cls._combined_cohorts), len(cls._slot_locks), len(cls._constraints_by_code)
+                len(state["classroom_rooms"]), len(state["lab_rooms"]), len(state["section_anchor_rooms"]),
+                len(state["combined_cohorts"]), len(state["slot_locks"]), len(state.get("constraints_by_code", {}))
             )
         except Exception as ex:
-            logger.warning("ConstraintContextService: Failed to query database, using fallbacks: %s", ex)
+            logger.exception("ConstraintContextService failed to load institution %s", institution_id)
+            raise RuntimeError(
+                f"Could not load solver context for institution {institution_id}"
+            ) from ex
 
     # --- Synchronous Accessors with Graceful Fallback ---
 
     @classmethod
     def get_active_custom_rules(cls) -> list[tuple[CustomRule, int]]:
         rules = []
-        for record in cls._constraints_by_code.values():
+        for record in cls._state().get("constraints_by_code", {}).values():
             if record["is_active"] and record.get("is_custom"):
                 try:
                     rule = parse_custom_rule(record["type"], record["weight"], record["parameters"])
@@ -266,76 +293,105 @@ class ConstraintContextService:
 
     @classmethod
     def get_classroom_rooms(cls) -> Set[str]:
-        if cls._classroom_rooms:
-            return cls._classroom_rooms
+        state = cls._state()
+        if "classroom_rooms" in state:
+            return state["classroom_rooms"]
+        if current_institution_id() is not None:
+            return set()
         # Fallback to defaults if DB not yet queried
         from backend.solver.constraints import ConstraintRules
         return ConstraintRules._DEFAULT_CLASSROOM_ROOMS
 
     @classmethod
     def get_lab_rooms(cls) -> Set[str]:
-        if cls._lab_rooms:
-            return cls._lab_rooms
+        state = cls._state()
+        if "lab_rooms" in state:
+            return state["lab_rooms"]
+        if current_institution_id() is not None:
+            return set()
         from backend.solver.constraints import ConstraintRules
         return ConstraintRules._DEFAULT_LAB_ROOMS
 
     @classmethod
+    def get_gpu_lab_rooms(cls) -> Set[str]:
+        return cls._state().get("gpu_lab_rooms", set())
+
+    @classmethod
     def get_section_anchor_rooms(cls) -> Dict[str, str]:
-        if cls._section_anchor_rooms:
-            return cls._section_anchor_rooms
+        state = cls._state()
+        if "section_anchor_rooms" in state:
+            return state["section_anchor_rooms"]
+        if current_institution_id() is not None:
+            return {}
         from backend.solver.combined_cohorts import _DEFAULT_SECTION_ANCHOR_ROOMS
         return _DEFAULT_SECTION_ANCHOR_ROOMS
 
     @classmethod
     def get_combined_cohorts(cls) -> List[Dict[str, Any]]:
-        if cls._combined_cohorts:
-            return cls._combined_cohorts
+        state = cls._state()
+        if "combined_cohorts" in state:
+            return state["combined_cohorts"]
+        if current_institution_id() is not None:
+            return []
         from backend.solver.combined_cohorts import _DEFAULT_COMBINED_COHORTS
         return _DEFAULT_COMBINED_COHORTS
 
     @classmethod
     def get_transit_costs(cls) -> Dict[Tuple[str, str], int]:
-        if cls._transit_costs:
-            return cls._transit_costs
+        state = cls._state()
+        if "transit_costs" in state:
+            return state["transit_costs"]
+        if current_institution_id() is not None:
+            return {}
         from backend.solver.campus_spatial_matrix import _DEFAULT_TRANSIT_COST
         return _DEFAULT_TRANSIT_COST
 
     @classmethod
     def get_room_to_block(cls) -> Dict[str, str]:
-        if cls._room_to_block:
-            return cls._room_to_block
+        state = cls._state()
+        if "room_to_block" in state:
+            return state["room_to_block"]
+        if current_institution_id() is not None:
+            return {}
         from backend.solver.campus_spatial_matrix import _DEFAULT_ROOM_TO_BLOCK
         return _DEFAULT_ROOM_TO_BLOCK
 
     @classmethod
     def get_room_to_floor(cls) -> Dict[str, int]:
-        if cls._room_to_floor:
-            return cls._room_to_floor
+        state = cls._state()
+        if "room_to_floor" in state:
+            return state["room_to_floor"]
+        if current_institution_id() is not None:
+            return {}
         from backend.solver.campus_spatial_matrix import _DEFAULT_ROOM_TO_FLOOR
         return _DEFAULT_ROOM_TO_FLOOR
 
     @classmethod
     def get_leadership_faculty(cls) -> Set[str]:
-        if cls._leadership_faculty:
-            return cls._leadership_faculty
+        state = cls._state()
+        if "leadership_faculty" in state:
+            return state["leadership_faculty"]
+        if current_institution_id() is not None:
+            return set()
         from backend.solver.constraints import ConstraintRules
         return ConstraintRules._DEFAULT_LEADERSHIP_FACULTY_NAMES
 
     @classmethod
     def get_faculty_max_hours(cls, faculty_name: str, designation: str = "Assistant Professor") -> int:
         fname = faculty_name.strip().upper()
-        if fname in cls._faculty_workload_caps:
-            return cls._faculty_workload_caps[fname]
+        state = cls._state()
+        if fname in state.get("faculty_workload_caps", {}):
+            return state["faculty_workload_caps"][fname]
         from backend.solver.constraints import ConstraintRules
         return ConstraintRules.get_max_faculty_hours(designation)
 
     @classmethod
     def get_slot_locks(cls) -> List[Dict[str, Any]]:
-        return cls._slot_locks
+        return cls._state().get("slot_locks", [])
 
     @classmethod
     def get_all_constraints(cls) -> Dict[str, Dict[str, Any]]:
-        return cls._constraints_by_code
+        return cls._state().get("constraints_by_code", {})
 
     @classmethod
     def get_year_daily_caps(cls) -> Dict[str, int]:
@@ -437,18 +493,18 @@ class ConstraintContextService:
 
     @classmethod
     def get_constraint_rule(cls, code: str) -> Optional[Dict[str, Any]]:
-        return cls._constraints_by_code.get(code.upper())
+        return cls._state().get("constraints_by_code", {}).get(code.upper())
 
     @classmethod
     def is_constraint_active(cls, code: str, default: bool = True) -> bool:
-        rule = cls._constraints_by_code.get(code.upper())
+        rule = cls._state().get("constraints_by_code", {}).get(code.upper())
         if rule is not None:
             return rule.get("is_active", default)
         return default
 
     @classmethod
     def get_constraint_weight(cls, code: str, default: int = 1000) -> int:
-        rule = cls._constraints_by_code.get(code.upper())
+        rule = cls._state().get("constraints_by_code", {}).get(code.upper())
         if rule is not None:
             w = rule.get("weight")
             if w is not None:
@@ -460,7 +516,7 @@ class ConstraintContextService:
 
     @classmethod
     def get_constraint_parameters(cls, code: str) -> Dict[str, Any]:
-        rule = cls._constraints_by_code.get(code.upper())
+        rule = cls._state().get("constraints_by_code", {}).get(code.upper())
         if rule is not None:
             return rule.get("parameters", {})
         return {}

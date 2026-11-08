@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.solver.csat_solver import SolverConfig
 from app.services.solve_service import SolveService
 from app.core.database import get_db
+from app.core.auth import decode_access_token, get_current_user
 
 router = APIRouter()
 
@@ -19,22 +20,22 @@ async def trigger_solver(config: SolverConfig = SolverConfig(), db: AsyncSession
 
 
 @router.post("/benchmark", response_model=Dict[str, Any])
-async def benchmark_solver():
+async def benchmark_solver(current_user: Dict[str, Any] = Depends(get_current_user)):
     """Run full-scale CP-SAT benchmark test generating timetables for 44 sections and 72 faculty."""
     return await SolveService.run_benchmark_suite()
 
 
 @router.get("/{run_id}/status", response_model=Dict[str, Any])
-async def get_solver_status(run_id: str):
-    status = SolveService.get_run_status(run_id)
+async def get_solver_status(run_id: str, db: AsyncSession = Depends(get_db)):
+    status = SolveService.get_run_status(run_id, db.info["institution_id"])
     if not status:
         raise HTTPException(status_code=404, detail="Solver run not found.")
     return status
 
 
 @router.post("/{run_id}/abort", response_model=Dict[str, Any])
-async def abort_solver_run(run_id: str):
-    aborted = SolveService.abort_run(run_id)
+async def abort_solver_run(run_id: str, db: AsyncSession = Depends(get_db)):
+    aborted = SolveService.abort_run(run_id, db.info["institution_id"])
     if not aborted:
         raise HTTPException(status_code=404, detail="Active solver run not found or already finished.")
     return {"status": "ABORTED", "run_id": run_id, "message": f"Solver run {run_id} has been aborted."}
@@ -43,7 +44,23 @@ async def abort_solver_run(run_id: str):
 
 @router.websocket("/{run_id}/stream")
 async def websocket_solver_stream(websocket: WebSocket, run_id: str):
-    await websocket.accept()
+    offered_protocols = [
+        value.strip()
+        for value in (websocket.headers.get("sec-websocket-protocol") or "").split(",")
+        if value.strip()
+    ]
+    token = offered_protocols[1] if len(offered_protocols) == 2 and offered_protocols[0] == "vfstr-auth" else ""
+    try:
+        current_user = decode_access_token(token)
+    except HTTPException:
+        await websocket.close(code=4401)
+        return
+
+    institution_id = current_user["institution_id"]
+    if not SolveService.get_run_status(run_id, institution_id):
+        await websocket.close(code=4404)
+        return
+    await websocket.accept(subprotocol="vfstr-auth")
     
     # Try connecting to Redis Pub/Sub channel
     try:
@@ -72,7 +89,7 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
         try:
             prev_gen = -1
             for _ in range(120):  # Poll up to 60 seconds
-                status = SolveService.get_run_status(run_id)
+                status = SolveService.get_run_status(run_id, institution_id)
                 if status:
                     gen = status.get("generation", 0)
                     st = status.get("status", "RUNNING")
