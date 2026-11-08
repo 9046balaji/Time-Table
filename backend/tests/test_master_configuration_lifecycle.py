@@ -9,6 +9,7 @@ from app.models.academic_year import AcademicYear
 from app.models.department import Department
 from app.models.branch import Branch
 from app.models.section_subject import SectionSubject
+from app.api.v1.auth import _verify_and_issue_token
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -21,7 +22,12 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
 
     app.dependency_overrides[get_db] = override_db
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        token = _verify_and_issue_token("phase12-test-admin@vfstr.test", 1, "INSTITUTION_ADMIN").access_token
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             async def create(resource, body):
                 response = await client.post(f"/api/v1/configure/{resource}", json=body)
                 assert response.status_code in (200, 201), response.text

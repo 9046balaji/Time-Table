@@ -113,11 +113,14 @@ services:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
       - ./models:/app/models:ro
+      - ./backend/main.py:/app/main.py:ro
       - ./backend/app:/app/app:ro
       - ./backend/solver:/app/solver:ro
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
       - ./backend/parser:/app/parser:ro
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
@@ -194,11 +197,14 @@ services:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
       - ./models:/app/models:ro
+      - ./backend/main.py:/app/main.py:ro
       - ./backend/app:/app/app:ro
       - ./backend/solver:/app/solver:ro
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
       - ./backend/parser:/app/parser:ro
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:

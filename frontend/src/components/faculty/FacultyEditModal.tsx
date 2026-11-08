@@ -78,6 +78,7 @@ export function FacultyEditModal({
   isDeleting = false,
   mutationError = null,
 }: FacultyEditModalProps) {
+  const [confirmingDelete, setConfirmingDelete] = React.useState(false);
   const closeWhenIdle = () => {
     if (!isSaving && !isDeleting && confirmDiscardMasterChanges()) onClose();
   };
@@ -470,7 +471,21 @@ export function FacultyEditModal({
 
           {/* MODAL FOOTER ACTIONS BAR */}
           <div className="flex items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
-            {editingFaculty && onDelete ? <button type="button" disabled={isSaving || isDeleting} onClick={() => void onDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300">{isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}{isDeleting ? 'Reviewing deletion…' : 'Delete Instructor'}</button> : <div />}
+            {editingFaculty && onDelete ? (
+              confirmingDelete ? (
+                <div className="flex items-center gap-2" role="group" aria-label="Confirm instructor deletion">
+                  <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(false)} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200">Keep Instructor</button>
+                  <button type="button" disabled={isSaving || isDeleting} onClick={() => void onDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                    {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                    {isDeleting ? 'Deleting…' : 'Confirm delete'}
+                  </button>
+                </div>
+              ) : (
+                <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(true)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300">
+                  <Trash2 className="h-4 w-4" />Delete Instructor
+                </button>
+              )
+            ) : <div />}
 
             <div className="flex items-center gap-2.5">
               <button

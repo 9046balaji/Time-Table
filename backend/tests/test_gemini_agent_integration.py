@@ -21,28 +21,45 @@ from backend.solver.csat_solver import CPSATSolver
 
 
 @pytest.mark.asyncio
-async def test_gemini_system2_live_connection():
-    """Verify live Gemini System 2 API connectivity, model response, and telemetry recording."""
+async def test_gemini_system2_response_and_telemetry(monkeypatch):
+    """Verify Gemini response parsing and telemetry without requiring external network access."""
+    import httpx
+    import app.services.gemini_service as gemini_service_module
+
     assert gemini_system2.is_available is True
-    
-    res = {}
-    for _ in range(3):
-        res = await gemini_system2.generate_content(
-            prompt="Reply with the single word: CONFIRMED",
-            temperature=0.1
-        )
-        if res.get("status") == "SUCCESS":
-            break
-        await asyncio.sleep(1)
+
+    def response_handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert ":generateContent" in request.url.path
+        return httpx.Response(200, json={
+            "candidates": [{"content": {"parts": [{"text": "CONFIRMED"}]}}],
+            "usageMetadata": {
+                "totalTokenCount": 5,
+                "promptTokenCount": 3,
+                "candidatesTokenCount": 2,
+            },
+        })
+
+    original_client = httpx.AsyncClient
+
+    def mock_async_client(*, timeout):
+        return original_client(transport=httpx.MockTransport(response_handler), timeout=timeout)
+
+    monkeypatch.setattr(gemini_service_module.httpx, "AsyncClient", mock_async_client)
+
+    from app.services.telemetry_service import agent_runtime_counters
+    tokens_before = agent_runtime_counters.gemini_tokens_burned_session
+    res = await gemini_system2.generate_content(
+        prompt="Reply with the single word: CONFIRMED",
+        temperature=0.1,
+    )
 
     assert res.get("status") == "SUCCESS", f"Gemini connection failed: {res.get('error')}"
     assert "text" in res
     assert "CONFIRMED" in res["text"].upper()
     assert res["latency_ms"] > 0
     assert res["tokens"] > 0
-
-    from app.services.telemetry_service import agent_runtime_counters
-    assert agent_runtime_counters.gemini_tokens_burned_session > 0
+    assert agent_runtime_counters.gemini_tokens_burned_session > tokens_before
 
 
 @pytest.mark.asyncio

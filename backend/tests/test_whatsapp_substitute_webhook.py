@@ -286,6 +286,7 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
 
     # 2. Already processed request
     SubstituteDispatcher._pending_requests["PROCESSED1"] = {
+        "institution_id": 1,
         "status": "ACCEPTED",
         "token": "PROCESSED1",
         "phone_number": "+919999999999",
@@ -298,6 +299,7 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
 
     # 3. Exhausted queue on rejection
     SubstituteDispatcher._pending_requests["EXHAUST01"] = {
+        "institution_id": 1,
         "status": "PENDING",
         "token": "EXHAUST01",
         "substitute_name": "Dr. Solo",
@@ -345,14 +347,19 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
     # singleton, which captures the provider mode at module import time.
     from main import app
 
-    from app.core.database import get_db
+    from app.core.database import get_db, get_webhook_db
+    from app.core.auth import create_access_token
+    auth_token = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1, "dept_id": 1})
+    auth_headers = {"Authorization": f"Bearer {auth_token}"}
     async def fixture_db():
         yield async_db_session
     app.dependency_overrides[get_db] = fixture_db
+    app.dependency_overrides[get_webhook_db] = fixture_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. Request via REST API
         req_resp = await client.post(
             "/api/v1/agent/substitute/request-whatsapp",
+            headers=auth_headers,
             json={
                 "session_id": sess.id,
                 "entry_id": entry.id,
@@ -368,7 +375,7 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
         token = data["token"]
 
         # 2. Query pending requests
-        list_resp = await client.get("/api/v1/agent/substitute/pending-requests")
+        list_resp = await client.get("/api/v1/agent/substitute/pending-requests", headers=auth_headers)
         assert list_resp.status_code == 200
         list_data = list_resp.json()
         assert list_data["total_pending"] >= 1

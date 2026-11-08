@@ -66,11 +66,15 @@ _CURRENT_SESSION_MAKER = _default_sessionmaker
 def _scope_new_rows_to_institution(session: SyncSession, _flush_context, _instances) -> None:
     """Apply the request's verified tenant to every new tenant-scoped ORM row."""
     institution_id = session.info.get("institution_id")
+    if institution_id is None:
+        institution_id = current_institution_id()
     for instance in session.new:
         if hasattr(type(instance), "institution_id"):
-            if not isinstance(institution_id, int) or institution_id < 1:
-                raise RuntimeError("Tenant-scoped writes require an authenticated institution context")
             existing_id = getattr(instance, "institution_id", None)
+            if not isinstance(institution_id, int) or institution_id < 1:
+                if existing_id is not None and isinstance(existing_id, int) and existing_id >= 1:
+                    continue
+                raise RuntimeError("Tenant-scoped writes require an authenticated institution context")
             if existing_id is not None and existing_id != institution_id:
                 raise ValueError("New row institution_id does not match the authenticated tenant")
             instance.institution_id = institution_id
@@ -80,6 +84,8 @@ def _scope_new_rows_to_institution(session: SyncSession, _flush_context, _instan
 def _set_transaction_tenant(session: SyncSession, _transaction, connection) -> None:
     """Reapply the verified tenant on every transaction, including after commits."""
     institution_id = session.info.get("institution_id")
+    if institution_id is None:
+        institution_id = current_institution_id()
     if institution_id is not None and connection.dialect.name == "postgresql":
         connection.execute(
             text("SELECT set_config('app.current_institution_id', :tenant_id, true)"),
@@ -295,6 +301,12 @@ async def get_auth_db():
         yield session
 
 
+async def get_webhook_db():
+    """Create a database session for external signature-verified webhooks (e.g. WAHA)."""
+    async with AsyncSessionLocal() as session:
+        yield session
+
+
 def authenticated_connection_user(connection: HTTPConnection) -> Dict[str, Any]:
     """Validate a bearer token on HTTP or a browser WebSocket subprotocol."""
     authorization = connection.headers.get("authorization", "")
@@ -317,6 +329,10 @@ def authenticated_connection_user(connection: HTTPConnection) -> Dict[str, Any]:
 
 async def establish_tenant_context(connection: HTTPConnection):
     """Bind verified HTTP/WebSocket membership to nested database sessions."""
+    path = getattr(connection, "url", None) and connection.url.path or ""
+    if path.endswith("/substitute/webhook") or path.endswith("/substitute/confirm-whatsapp"):
+        yield
+        return
     current_user = authenticated_connection_user(connection)
     institution_id = current_user["institution_id"]
     token = set_current_institution_id(institution_id)

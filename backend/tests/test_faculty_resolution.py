@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from pathlib import Path
 from main import AsyncSessionLocal
 from app.models.faculty import Faculty
 from sqlalchemy import select
@@ -64,7 +65,9 @@ def match_faculty(v7_name: str, db_faculty: list):
     return (best_match, best_score, best_reason) if best_match else (None, 0.0, "no-match")
 
 async def test_v7_faculty_resolution():
-    with open('data/v7_all_raw_faculty_names.json', 'r', encoding='utf-8') as f:
+    repo_root = Path(__file__).resolve().parents[2]
+    faculty_names_path = repo_root / "data" / "v7_all_raw_faculty_names.json"
+    with faculty_names_path.open("r", encoding="utf-8") as f:
         v7_names = json.load(f)
         
     db_facs = []

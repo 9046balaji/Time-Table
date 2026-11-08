@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from app.core.database import get_db, authenticated_connection_user
+from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 from app.core.redis_cache import RedisCacheManager
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
 
@@ -16,7 +17,7 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 # Typed cache — starts empty, populated by first real DB query
 # ---------------------------------------------------------------------------
-_DB_COUNTS_CACHE: Dict[str, Any] = {"expires_at": 0.0, "data": {}}
+_DB_COUNTS_CACHE: Dict[int, Dict[str, Any]] = {}
 _PROCESS = psutil.Process(os.getpid())
 _START_TIME = time.time()
 
@@ -33,8 +34,9 @@ async def websocket_telemetry_stream(websocket: WebSocket):
         await websocket.close(code=4401)
         return
     institution_id = current_user["institution_id"]
-    await telemetry_ws_manager.connect(websocket, institution_id)
+    tenant_token = set_current_institution_id(institution_id)
     try:
+        await telemetry_ws_manager.connect(websocket, institution_id)
         first_frame = await TelemetryService.gather_full_telemetry()
         await websocket.send_json(first_frame)
         while True:
@@ -45,6 +47,8 @@ async def websocket_telemetry_stream(websocket: WebSocket):
         telemetry_ws_manager.disconnect(websocket)
     except Exception:
         telemetry_ws_manager.disconnect(websocket)
+    finally:
+        reset_current_institution_id(tenant_token)
 
 
 @router.get("/live-full", response_model=Dict[str, Any])
@@ -199,11 +203,15 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     celery_status = await get_celery_worker_status()
 
     # Query counts from database — cached for 60s to prevent connection pool exhaustion
+    institution_id = db.info.get("institution_id")
+    if type(institution_id) is not int or institution_id < 1:
+        raise RuntimeError("Telemetry metrics require an authenticated institution context")
+    tenant_cache = _DB_COUNTS_CACHE.setdefault(institution_id, {"expires_at": 0.0, "data": {}})
     now = time.time()
-    if now < _DB_COUNTS_CACHE.get("expires_at", 0.0) and _DB_COUNTS_CACHE.get("data"):
-        cached = _DB_COUNTS_CACHE["data"]
+    if now < tenant_cache.get("expires_at", 0.0) and tenant_cache.get("data"):
+        cached = tenant_cache["data"]
     else:
-        cached = _DB_COUNTS_CACHE.get("data", {})
+        cached = tenant_cache.get("data", {})
         try:
             stmt = text("""
                 SELECT
@@ -247,10 +255,10 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
                     "classrooms_count": rooms_by_type.get("classroom", 0),
                     "total_students": row[8] or 0,
                 }
-                _DB_COUNTS_CACHE["expires_at"] = now + 60.0
-                _DB_COUNTS_CACHE["data"] = cached
+                tenant_cache["expires_at"] = now + 60.0
+                tenant_cache["data"] = cached
         except Exception:
-            _DB_COUNTS_CACHE["expires_at"] = now + 15.0
+            tenant_cache["expires_at"] = now + 15.0
 
     return {
         "status": "UP",

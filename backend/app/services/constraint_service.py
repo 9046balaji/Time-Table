@@ -807,43 +807,48 @@ class ConstraintService:
     @classmethod
     async def seed_baseline_constraints(cls, db: AsyncSession) -> int:
         """Seeds baseline 64 rules into DB if not already present, and syncs friendly names/descriptions."""
-        result = await db.execute(select(func.count(ConstraintDefinition.id)))
-        count = result.scalar() or 0
-        if count == 0:
-            for item in BASELINE_CONSTRAINTS:
-                c = ConstraintDefinition(
-                    code=item["code"],
-                    name=item["name"],
-                    type=item["type"],
-                    category=item["category"],
-                    default_weight=item["default_weight"],
-                    weight=item["weight"],
-                    is_active=item["is_active"],
-                    is_locked=item["is_locked"],
-                    is_custom=False,
-                    description=item["description"],
-                    parameters=json.dumps(item.get("parameters", {}))
-                )
-                db.add(c)
-            await db.commit()
-            print(f"[ConstraintService] Successfully seeded {len(BASELINE_CONSTRAINTS)} baseline constraint rules into PostgreSQL.")
-            return len(BASELINE_CONSTRAINTS)
-        else:
-            # Synchronize friendly names and plain-English descriptions if existing records have older titles
-            res = await db.execute(select(ConstraintDefinition).where(ConstraintDefinition.is_custom == False))
-            existing_rules = {r.code: r for r in res.scalars().all()}
-            updated = False
-            baseline_map = {b["code"]: b for b in BASELINE_CONSTRAINTS}
-            for code, baseline_item in baseline_map.items():
-                if code in existing_rules:
-                    row = existing_rules[code]
-                    if row.name != baseline_item["name"] or row.description != baseline_item["description"]:
-                        row.name = baseline_item["name"]
-                        row.description = baseline_item["description"]
-                        updated = True
-            if updated:
+        try:
+            result = await db.execute(select(func.count(ConstraintDefinition.id)))
+            count = result.scalar() or 0
+            if count == 0:
+                for item in BASELINE_CONSTRAINTS:
+                    c = ConstraintDefinition(
+                        code=item["code"],
+                        name=item["name"],
+                        type=item["type"],
+                        category=item["category"],
+                        default_weight=item["default_weight"],
+                        weight=item["weight"],
+                        is_active=item["is_active"],
+                        is_locked=item["is_locked"],
+                        is_custom=False,
+                        description=item["description"],
+                        parameters=json.dumps(item.get("parameters", {}))
+                    )
+                    db.add(c)
                 await db.commit()
-        return count
+                print(f"[ConstraintService] Successfully seeded {len(BASELINE_CONSTRAINTS)} baseline constraint rules into PostgreSQL.")
+                return len(BASELINE_CONSTRAINTS)
+            else:
+                # Synchronize friendly names and plain-English descriptions if existing records have older titles
+                res = await db.execute(select(ConstraintDefinition).where(ConstraintDefinition.is_custom == False))
+                existing_rules = {r.code: r for r in res.scalars().all()}
+                updated = False
+                baseline_map = {b["code"]: b for b in BASELINE_CONSTRAINTS}
+                for code, baseline_item in baseline_map.items():
+                    if code in existing_rules:
+                        row = existing_rules[code]
+                        if row.name != baseline_item["name"] or row.description != baseline_item["description"]:
+                            row.name = baseline_item["name"]
+                            row.description = baseline_item["description"]
+                            updated = True
+                if updated:
+                    await db.commit()
+            return count
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("[ConstraintService] Schema unmigrated or baseline sync skipped: %s", exc)
+            return 0
 
     async def ensure_baseline_seeded(self) -> None:
         """Seeds baseline 64 rules into DB if not already present."""

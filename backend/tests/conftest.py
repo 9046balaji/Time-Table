@@ -20,11 +20,33 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from app.models.base import BaseModel
 from app.models.institution import Institution
 from main import app as fastapi_app
-from app.core.database import get_db
+from app.core.database import establish_tenant_context, get_db
+from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 
 from sqlalchemy.pool import StaticPool
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
+
+def _reset_app_rate_limiters():
+    """Reset process-local rate limiter state between independent API tests."""
+    layer = fastapi_app.middleware_stack
+    while layer is not None:
+        if type(layer).__name__ in {"SolverRateLimiterMiddleware", "AuthRateLimiterMiddleware"}:
+            layer.reset()
+        layer = getattr(layer, "app", None)
+
+
+@pytest.fixture(autouse=True)
+def default_test_tenant_context():
+    """Give legacy unit fixtures an explicit tenant; individual tests may override it."""
+    token = set_current_institution_id(1)
+    try:
+        _reset_app_rate_limiters()
+        yield
+    finally:
+        _reset_app_rate_limiters()
+        reset_current_institution_id(token)
 
 
 async def _seed_test_institution(engine):
@@ -107,6 +129,14 @@ async def setup_test_db_overrides(request):
 
     db_mod.ensure_database = _mock_ensure_db
     fastapi_app.dependency_overrides[get_db] = _mock_get_db
+    async def _mock_establish_tenant_context():
+        token = set_current_institution_id(1)
+        try:
+            yield
+        finally:
+            reset_current_institution_id(token)
+
+    fastapi_app.dependency_overrides[establish_tenant_context] = _mock_establish_tenant_context
 
     from app.core.auth import get_current_user
     def mock_auth():
@@ -120,6 +150,7 @@ async def setup_test_db_overrides(request):
     try:
         import backend.main as bm
         bm.app.dependency_overrides[get_current_user] = mock_auth
+        bm.app.dependency_overrides[establish_tenant_context] = _mock_establish_tenant_context
     except Exception:
         pass
 
@@ -143,9 +174,11 @@ async def setup_test_db_overrides(request):
 
     fastapi_app.dependency_overrides.pop(get_db, None)
     fastapi_app.dependency_overrides.pop(get_current_user, None)
+    fastapi_app.dependency_overrides.pop(establish_tenant_context, None)
     try:
         import backend.main as bm
         bm.app.dependency_overrides.pop(get_current_user, None)
+        bm.app.dependency_overrides.pop(establish_tenant_context, None)
     except Exception:
         pass
     db_mod.engine = orig_engine

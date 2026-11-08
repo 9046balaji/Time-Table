@@ -84,6 +84,29 @@ def setup_test_bootstrap_environment():
 @pytest.fixture(scope="module")
 def security_test_app():
     """Lightweight test application mounting auth router and protected test endpoints."""
+    # This legacy security suite exercises HTTP/JWT/RBAC plumbing. Membership
+    # authentication itself is covered against SQLite in test_auth.py; provide
+    # explicit tenant-bearing membership results here instead of reviving the
+    # retired bootstrap-login path.
+    from app.api.v1 import auth as auth_module
+    original_authenticate_membership = auth_module.authenticate_membership
+
+    memberships = {
+        ("admin@vfstr.ac.in", TEST_ADMIN_PASSWORD): {
+            "sub": "admin@vfstr.ac.in", "role": "ADMIN", "dept_id": 1, "institution_id": 1
+        },
+        ("coordinator@vfstr.ac.in", TEST_COORD_PASSWORD): {
+            "sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "dept_id": 1, "institution_id": 1
+        },
+        ("hod@vfstr.ac.in", TEST_HOD_PASSWORD): {
+            "sub": "hod@vfstr.ac.in", "role": "HOD", "dept_id": 1, "institution_id": 1
+        },
+    }
+
+    async def authenticate_test_membership(_db, username, password):
+        return memberships.get(((username or "").strip().lower(), password))
+
+    auth_module.authenticate_membership = authenticate_test_membership
     app = FastAPI(title="Phase 0 Security Test App")
     # Mount rate limiter with max 10 requests per 60 seconds
     app.add_middleware(AuthRateLimiterMiddleware, max_requests=10, window_seconds=60)
@@ -101,7 +124,10 @@ def security_test_app():
     def any_auth_endpoint(user: dict = Depends(get_current_user)):
         return {"status": "authenticated", "user": user["sub"]}
 
-    return app
+    try:
+        yield app
+    finally:
+        auth_module.authenticate_membership = original_authenticate_membership
 
 
 @pytest.fixture(scope="module")

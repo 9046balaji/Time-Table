@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, Time, ForeignKey, UniqueConstraint, JSON
+from sqlalchemy import Column, String, Integer, Boolean, Time, ForeignKey, ForeignKeyConstraint, UniqueConstraint, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
@@ -27,13 +27,19 @@ class InstitutionConstraintConfig(BaseModel):
     __tablename__ = "institution_constraint_config"
 
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True)
-    constraint_code = Column(String(50), ForeignKey("constraint_definitions.code", ondelete="CASCADE"), nullable=False)
+    constraint_code = Column(String(50), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     weight = Column(Integer, nullable=True)
     parameters = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("institution_id", "constraint_code", name="uq_institution_constraint"),
+        ForeignKeyConstraint(
+            ["institution_id", "constraint_code"],
+            ["constraint_definitions.institution_id", "constraint_definitions.code"],
+            name="fk_institution_constraint_config_tenant_code",
+            ondelete="CASCADE",
+        ),
     )
 
 

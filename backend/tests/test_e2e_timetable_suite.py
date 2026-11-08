@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+import tempfile
 import pytest
 
 from typing import List, Dict, Any
@@ -25,7 +26,10 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle  # type: ig
 from reportlab.lib import colors  # type: ignore
 
 
-OUTPUT_DIR = os.path.join(ROOT_DIR, "data", "test_outputs")
+OUTPUT_DIR = os.environ.get(
+    "TIMETABLE_TEST_OUTPUT_DIR",
+    os.path.join(tempfile.gettempdir(), "timetable-test-outputs"),
+)
 LOGS_DIR = os.path.join(OUTPUT_DIR, "logs")
 
 
@@ -34,9 +38,9 @@ def ensure_output_dir():
     try:
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         os.makedirs(LOGS_DIR, exist_ok=True)
-    except PermissionError:
-        OUTPUT_DIR = "/tmp/test_outputs"
-        LOGS_DIR = "/tmp/test_outputs/logs"
+    except OSError:
+        OUTPUT_DIR = os.path.join(tempfile.gettempdir(), "timetable-test-outputs")
+        LOGS_DIR = os.path.join(OUTPUT_DIR, "logs")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         os.makedirs(LOGS_DIR, exist_ok=True)
 
@@ -50,9 +54,9 @@ def safe_write_bytes(file_path: str, bytes_data: bytes) -> str:
         with open(file_path, "wb") as f:
             f.write(bytes_data)
         return file_path
-    except PermissionError:
+    except OSError:
         base, ext = os.path.splitext(file_path)
-        alt_path = f"{base}_new{ext}"
+        alt_path = os.path.join(tempfile.gettempdir(), f"{os.path.basename(base)}_new{ext}")
         with open(alt_path, "wb") as f:
             f.write(bytes_data)
         return alt_path
@@ -419,23 +423,16 @@ def build_dense_semester_subjects(sec_list: List[Dict[str, Any]], fac_pool: List
     return out_subjects
 
 
-import asyncio
-try:
-    from app.services.wizard_defaults_service import WizardDefaultsService
-    _defaults_init = asyncio.run(WizardDefaultsService.get_wizard_defaults())
-    REAL_VFSTR_ROOMS = _defaults_init["rooms"]
-except Exception as exc:  # noqa: BLE001 - fallback fixture initialization
-    logger.warning("Could not load live wizard defaults; using fixtures", exc_info=exc)
-    REAL_VFSTR_ROOMS = [
-        {
-            "id": r,
-            "capacity": 70 if "LAB" not in r else 40,
-            "is_lab": "LAB" in r or "AFTF" in r or "N-" in r,
-            "type": "LAB" if ("LAB" in r or "AFTF" in r or "N-" in r) else "CLASSROOM",
-            "room_type": "gpu_lab" if "AFTF" in r else ("computer_lab" if ("LAB" in r or "N-" in r) else "classroom")
-        }
-        for r in ["601", "602", "603", "604", "605", "606", "607", "608", "609", "610", "611", "612", "613", "614", "615", "616", "617", "618", "619", "620", "621", "622", "623", "N-LAB 1", "N-LAB 2", "AFTF-12", "AFTF-13", "AFTF-14"]
-    ]
+REAL_VFSTR_ROOMS = [
+    {
+        "id": r,
+        "capacity": 70 if "LAB" not in r else 40,
+        "is_lab": "LAB" in r or "AFTF" in r or "N-" in r,
+        "type": "LAB" if ("LAB" in r or "AFTF" in r or "N-" in r) else "CLASSROOM",
+        "room_type": "gpu_lab" if "AFTF" in r else ("computer_lab" if ("LAB" in r or "N-" in r) else "classroom")
+    }
+    for r in ["601", "602", "603", "604", "605", "606", "607", "608", "609", "610", "611", "612", "613", "614", "615", "616", "617", "618", "619", "620", "621", "622", "623", "N-LAB 1", "N-LAB 2", "AFTF-12", "AFTF-13", "AFTF-14"]
+]
 
 REAL_VFSTR_FACULTY = [
     "Dr. S. Srikantha Reddy", "Dr. B. Sudha Rani", "Ms. P. Seetha Lakshmi", "Dr. P. Kalpana",
@@ -468,8 +465,8 @@ def write_separate_test_log(log_filename: str, test_title: str, sec_names: List[
     global LOGS_DIR
     try:
         os.makedirs(LOGS_DIR, exist_ok=True)
-    except PermissionError:
-        LOGS_DIR = "/tmp/test_outputs/logs"
+    except OSError:
+        LOGS_DIR = os.path.join(tempfile.gettempdir(), "timetable-test-outputs", "logs")
         os.makedirs(LOGS_DIR, exist_ok=True)
     log_file_path = os.path.join(LOGS_DIR, log_filename)
     import datetime
@@ -634,23 +631,14 @@ def run_e2e_test_suite():
     # TEST 5: Focused Department Solve (10 Sections Max)
     # -------------------------------------------------------------------------
     print("\n--- TEST 5: Focused Department Solve (10 Sections Max) ---")
-    import asyncio
-    from app.services.wizard_defaults_service import WizardDefaultsService
-    try:
-        defaults5 = asyncio.run(WizardDefaultsService.get_wizard_defaults())
-        sec_names_5 = defaults5.get("sections", [])[:10] if defaults5.get("sections") else []
-        fac_5 = defaults5.get("faculty", [])
-    except Exception as exc:  # noqa: BLE001 - fallback fixture initialization
-        logger.warning("Could not load live wizard defaults for test 5; using defaults", exc_info=exc)
-        sec_names_5 = []
-        fac_5 = []
-
-    if not sec_names_5:
-        sec_names_5 = [
-            "II AIML-A", "II AIML-B", "II CSE-A", "II CSE-B",
-            "III AIML-A", "III AIML-B", "III CSE-A", "III CSE-B",
-            "IV SECTION-1", "IV SECTION-2"
-        ]
+    # Keep this solver/export regression deterministic and independent of the
+    # application's database state; live defaults belong in API integration tests.
+    sec_names_5 = [
+        "II AIML-A", "II AIML-B", "II CSE-A", "II CSE-B",
+        "III AIML-A", "III AIML-B", "III CSE-A", "III CSE-B",
+        "IV SECTION-1", "IV SECTION-2"
+    ]
+    fac_5 = []
     sec_5 = [{"id": s} for s in sec_names_5]
     room_5 = REAL_VFSTR_ROOMS
     fac_names_5 = [f["name"] for f in fac_5] if fac_5 else REAL_VFSTR_FACULTY

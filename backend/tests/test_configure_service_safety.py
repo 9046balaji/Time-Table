@@ -322,7 +322,13 @@ async def test_assignment_delete_api_uses_the_registered_configuration_route():
     service = SimpleNamespace(delete_section_subject_assignment=AsyncMock())
     app.dependency_overrides[get_configure_service] = lambda: service
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        from app.api.v1.auth import _verify_and_issue_token
+        token = _verify_and_issue_token("phase12-test-admin@vfstr.test", 1, "INSTITUTION_ADMIN").access_token
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             response = await client.delete("/api/v1/configure/assignments/12")
 
         assert response.status_code == 204

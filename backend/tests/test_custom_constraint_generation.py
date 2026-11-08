@@ -10,8 +10,7 @@ from backend.solver.csat_solver import CPSATSolver, SolverConfig
 
 @pytest.mark.asyncio
 async def test_saved_custom_rules_affect_generation(async_db_session, monkeypatch):
-    monkeypatch.setattr(ConstraintContextService, "_constraints_by_code", {})
-    monkeypatch.setattr(ConstraintContextService, "_cache_valid", False)
+    monkeypatch.setattr(ConstraintContextService, "_tenant_caches", {})
     app = FastAPI()
     app.include_router(router, prefix="/constraints")
 

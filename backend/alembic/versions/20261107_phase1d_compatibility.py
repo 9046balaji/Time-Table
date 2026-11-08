@@ -93,6 +93,10 @@ def upgrade() -> None:
         )
         op.execute(f"ALTER TABLE public.{table} ALTER COLUMN institution_id SET NOT NULL")
         op.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_institution_id ON public.{table} (institution_id)")
+        op.execute(
+            f"ALTER TABLE public.{table} ADD CONSTRAINT fk_{table}_institution "
+            "FOREIGN KEY (institution_id) REFERENCES public.institutions (id) ON DELETE RESTRICT"
+        )
         op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY")
         op.execute(f"DROP POLICY IF EXISTS tenant_isolation_policy ON public.{table}")
@@ -104,21 +108,43 @@ def upgrade() -> None:
 
     # Constraint definitions are institution-specific (including custom rules
     # and weights), not a shared writable catalog.
+    op.execute(
+        "ALTER TABLE public.institution_constraint_config "
+        "DROP CONSTRAINT IF EXISTS institution_constraint_config_constraint_code_fkey"
+    )
+    op.execute(
+        "ALTER TABLE public.institution_constraint_config "
+        "DROP CONSTRAINT IF EXISTS fk_institution_constraint_config_tenant_code"
+    )
     op.execute("ALTER TABLE public.constraint_definitions DROP CONSTRAINT IF EXISTS constraint_definitions_code_key")
     op.execute("DROP INDEX IF EXISTS public.ix_constraint_definitions_code")
     op.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_constraint_definitions_tenant_code "
         "ON public.constraint_definitions (institution_id, code)"
     )
+    op.execute(
+        "ALTER TABLE public.institution_constraint_config "
+        "ADD CONSTRAINT fk_institution_constraint_config_tenant_code "
+        "FOREIGN KEY (institution_id, constraint_code) "
+        "REFERENCES public.constraint_definitions (institution_id, code) ON DELETE CASCADE"
+    )
 
     # Repair phase 1B's stale object names: these four indexes remained global,
     # so they would prevent two institutions using the same natural key.
+    # These objects were created as indexes, not constraints, so ALTER TABLE
+    # DROP CONSTRAINT (used in 1B) left most of them active. The time-slot
+    # object is constraint-backed in the restored current schema, so handle
+    # both constraint and standalone-index forms explicitly.
+    op.execute("DROP INDEX IF EXISTS public.uq_academic_period")
+    op.execute("DROP INDEX IF EXISTS public.uq_branch_code_normalized")
     op.execute("ALTER TABLE public.time_slots DROP CONSTRAINT IF EXISTS uq_timeslot_day_period")
+    op.execute("ALTER TABLE public.time_slots DROP CONSTRAINT IF EXISTS uq_time_slots_day_period")
+    op.execute("DROP INDEX IF EXISTS public.uq_time_slots_day_period")
     op.execute("DROP INDEX IF EXISTS public.uq_timeslot_day_period")
     op.execute("DROP INDEX IF EXISTS public.ix_combined_cohorts_code")
     op.execute("DROP INDEX IF EXISTS public.ix_system_settings_key")
     op.execute("DROP INDEX IF EXISTS public.uq_current_academic_period")
-    op.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_timeslots_tenant_scope ON public.time_slots (institution_id, day, period)")
+    op.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_time_slots_tenant_scope ON public.time_slots (institution_id, day, period)")
     op.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_combined_cohorts_tenant_scope ON public.combined_cohorts (institution_id, code)")
     op.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_system_settings_tenant_scope ON public.system_settings (institution_id, key)")
     op.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_current_academic_period_tenant_scope ON public.academic_years (institution_id) WHERE is_current IS TRUE")
@@ -238,6 +264,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Keep the restricted owner role and function in place on downgrade. Removing
-    # the sole login resolver would lock out database-backed authentication.
-    pass
+    raise RuntimeError(
+        "Phase 1D is intentionally irreversible. Restore a verified isolated backup "
+        "to a new database and validate it before any separately approved connection switch."
+    )

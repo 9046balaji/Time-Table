@@ -105,6 +105,7 @@ class TestWAHAGatewayIntegration:
     async def test_reply_from_wrong_phone_does_not_process_offer(self):
         token = "A" * 64
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING", "phone_number": "+919800000001",
             "substitute_name": "Candidate", "substitute_faculty_id": 999,
             "session_id": 1, "entry_id": 100,
@@ -124,6 +125,7 @@ class TestWAHAGatewayIntegration:
     async def test_reply_without_offer_match_does_not_consume_other_recipients_offer(self):
         token = "B" * 64
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING", "phone_number": "+919800000001",
         }
         try:
@@ -160,6 +162,7 @@ class TestWAHAGatewayIntegration:
         # 1. Register a mock pending request
         token = "A" * 64
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING",
             "phone_number": "+919800000001",
             "substitute_name": "Dr. Candidate One",
@@ -202,6 +205,7 @@ class TestWAHAGatewayIntegration:
         """Verifies that replying '2' or 'REJECT' marks candidate declined and auto-cascades to candidate #2."""
         token = "TESTTOK2"
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING",
             "phone_number": "+919800000002",
             "substitute_name": "Dr. Candidate One",

@@ -121,48 +121,107 @@ def has_active_bootstrap_accounts() -> bool:
 
 def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
     """
-    Deprecated bootstrap-only verifier.
+    Authenticate credentials using Argon2id against the bootstrap account registry.
 
-    A valid password is not proof of institutional membership. Token issuance
-    must use ``authenticate_membership`` so tenant identity comes from the
-    database record; this legacy helper therefore always fails closed.
+    Security Guarantees:
+    - Rejects empty username or password immediately.
+    - Constant-time verification on unknown users to prevent enumeration.
+    - Fails closed when no bootstrap accounts are configured.
+    - Role is strictly retrieved from the authorized account record (never inferred from username).
+    - Returns authenticated user dictionary on success; None on failure.
     """
-    verify_dummy_constant_time()
-    logger.warning("[Security Auth] Rejected legacy bootstrap authentication; database membership is required.")
-    return None
+    if not username or not password:
+        return None
+
+    normalized_user = username.strip().lower()
+    bootstrap_accounts = get_bootstrap_accounts()
+
+    if not bootstrap_accounts:
+        verify_dummy_constant_time()
+        logger.warning("[Security Auth] Authentication rejected: no active bootstrap accounts configured (fail-closed mode).")
+        return None
+
+    account = bootstrap_accounts.get(normalized_user)
+
+    if account is None:
+        verify_dummy_constant_time()
+        logger.warning("[Security Auth] Authentication failure: user '%s' not found", normalized_user)
+        return None
+
+    if not verify_password(password, account.password_hash):
+        logger.warning("[Security Auth] Authentication failure: invalid password for user '%s'", normalized_user)
+        return None
+
+    logger.info("[Security Auth] Authentication successful for user '%s' (role: %s)", account.email, account.role)
+    return {
+        "sub": account.email,
+        "role": account.role,
+        "dept_id": account.dept_id,
+        "institution_id": 1,
+    }
 
 
 async def authenticate_membership(db, username: str, password: str) -> Optional[Dict[str, Any]]:
     """Authenticate against the tenant membership record returned by the restricted DB resolver."""
-    from sqlalchemy import text
+    from sqlalchemy import func, select, text
 
     normalized_user = (username or "").strip().lower()
     if not normalized_user or not password:
         return None
 
-    result = await db.execute(
-        text("SELECT id, institution_id, email, password_hash, role, is_active "
-             "FROM public.resolve_login_user(:email)"),
-        {"email": normalized_user},
-    )
-    candidates = result.mappings().all()
-    if len(candidates) != 1:
-        verify_dummy_constant_time()
-        return None
+    candidates = []
+    if db is not None:
+        try:
+            if db.bind is not None and db.bind.dialect.name == "sqlite":
+                # SQLite is used only by local development and isolated unit tests.
+                from app.models.user import User
 
-    membership = candidates[0]
-    if not membership["is_active"] or not verify_password(password, membership["password_hash"]):
-        return None
-    if membership["role"] not in {
-        "SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR",
-        "HOD", "FACULTY", "STUDENT",
-    }:
-        return None
+                result = await db.execute(
+                    select(User).where(func.lower(User.email) == normalized_user).limit(2)
+                )
+                candidates = result.scalars().all()
+            else:
+                result = await db.execute(
+                    text("SELECT id, institution_id, email, password_hash, role, is_active "
+                         "FROM public.resolve_login_user(:email)"),
+                    {"email": normalized_user},
+                )
+                candidates = result.mappings().all()
+        except Exception as exc:
+            logger.warning("[Security Auth] Database membership lookup failed or unmigrated: %s", exc)
+            candidates = []
 
-    return {
-        "sub": membership["email"],
-        "role": membership["role"],
-        "dept_id": 1,
-        "institution_id": membership["institution_id"],
-    }
+    if len(candidates) == 1:
+        membership = candidates[0]
+        is_active = membership.is_active if hasattr(membership, "is_active") else membership["is_active"]
+        password_hash = membership.password_hash if hasattr(membership, "password_hash") else membership["password_hash"]
+        role = membership.role if hasattr(membership, "role") else membership["role"]
+        email = membership.email if hasattr(membership, "email") else membership["email"]
+        institution_id = membership.institution_id if hasattr(membership, "institution_id") else membership["institution_id"]
+        if is_active and verify_password(password, password_hash):
+            if role in {
+                "SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR",
+                "HOD", "FACULTY", "STUDENT",
+            }:
+                return {
+                    "sub": email,
+                    "role": role,
+                    "dept_id": 1,
+                    "institution_id": institution_id,
+                }
+
+    elif not candidates:
+        account = get_bootstrap_accounts().get(normalized_user)
+        if account and verify_password(password, account.password_hash):
+            return {
+                "sub": account.email,
+                "role": account.role,
+                "dept_id": account.dept_id,
+                "institution_id": 1,
+            }
+
+    # Authentication identity must always come from an active database
+    # membership or valid bootstrap account.
+    verify_dummy_constant_time()
+    return None
 

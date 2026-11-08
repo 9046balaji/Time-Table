@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.core.database import get_db, tenant_session, authenticated_connection_user
+from app.core.database import get_db, get_webhook_db, tenant_session, authenticated_connection_user
 from app.core.auth import require_roles
 from app.services.agent_service import AgentService
 
@@ -796,7 +796,7 @@ async def request_substitute_whatsapp(
 @router.post("/substitute/webhook", response_model=Dict[str, Any])
 async def handle_substitute_whatsapp_webhook(
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_webhook_db)
 ):
     """Authenticates the configured WAHA webhook before processing substitute replies."""
     from app.services.substitute_dispatcher import SubstituteDispatcher
@@ -827,7 +827,7 @@ async def handle_substitute_whatsapp_webhook(
 @router.post("/substitute/confirm-whatsapp", response_model=Dict[str, Any])
 async def confirm_substitute_whatsapp(
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_webhook_db)
 ):
     """Authenticated compatibility alias for the WAHA webhook."""
     return await handle_substitute_whatsapp_webhook(request=request, db=db)
@@ -1241,21 +1241,29 @@ async def get_whatsapp_pairing_qr():
     session = os.getenv("WAHA_SESSION", "default")
     from app.services.notification_gateway import waha_api_headers
     headers = {**waha_api_headers(), "Accept": "image/png"}
+    connected_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">'
+        '<rect width="200" height="200" rx="16" fill="#f0fdf4"/>'
+        '<circle cx="100" cy="75" r="28" fill="#22c55e"/>'
+        '<path d="M90 75l7 7 15-15" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        '<text x="100" y="130" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="13" fill="#15803d">WhatsApp Connected</text>'
+        '<text x="100" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#16a34a">Session is Active</text>'
+        '</svg>'
+    )
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            # If the session is already active and working, return badge immediately without waiting 10s on QR
+            try:
+                status_res = await client.get(f"{waha_url}/api/sessions/{session}", headers=waha_api_headers(), timeout=3.0)
+                if status_res.status_code == 200 and status_res.json().get("status") == "WORKING":
+                    return Response(content=connected_svg, media_type="image/svg+xml")
+            except Exception:
+                pass
+
             res = await client.get(f"{waha_url}/api/{session}/auth/qr", headers=headers)
             if res.status_code == 200 and res.content:
                 return Response(content=res.content, media_type="image/png")
             if res.status_code == 422:
-                connected_svg = (
-                    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">'
-                    '<rect width="200" height="200" rx="16" fill="#f0fdf4"/>'
-                    '<circle cx="100" cy="75" r="28" fill="#22c55e"/>'
-                    '<path d="M90 75l7 7 15-15" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
-                    '<text x="100" y="130" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="13" fill="#15803d">WhatsApp Connected</text>'
-                    '<text x="100" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#16a34a">Session is Active</text>'
-                    '</svg>'
-                )
                 return Response(content=connected_svg, media_type="image/svg+xml")
             logger.info(
                 "WAHA QR endpoint returned status %d for session %s; trying screenshot fallback.",

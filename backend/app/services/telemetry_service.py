@@ -7,6 +7,7 @@ from typing import Dict, Any, List, Set, Optional
 from fastapi import WebSocket
 from sqlalchemy import text
 from app.core.database import AsyncSessionLocal, engine
+from app.core.tenant_context import current_institution_id
 from app.core.redis_cache import RedisCacheManager
 
 try:
@@ -155,13 +156,8 @@ class TelemetryService:
     ALL values are derived from real live data. No static/hardcoded fallback metrics.
     """
 
-    _cached_snapshot: Optional[Dict[str, Any]] = None
-    _cached_timestamp: float = 0.0
-    _CACHE_TTL: float = 2.0
-
-    _cached_db_m: Optional[Dict[str, Any]] = None
-    _cached_solver_m: Optional[Dict[str, Any]] = None
-    _cached_db_timestamp: float = 0.0
+    _tenant_db_counts: Dict[int, Dict[str, Any]] = {}
+    _tenant_telemetry_cache: Dict[int, Dict[str, Any]] = {}
     _DB_CACHE_TTL: float = 15.0
 
     @classmethod
@@ -209,6 +205,15 @@ class TelemetryService:
     @classmethod
     async def get_database_metrics(cls, db: Optional[Any] = None) -> Dict[str, Any]:
         """Gathers PostgreSQL pool, transaction, and table metrics from live DB queries."""
+        institution_id = (
+            db.info.get("institution_id") if db is not None else current_institution_id()
+        )
+        if (
+            type(institution_id) is not int
+            or institution_id < 1
+            or institution_id != current_institution_id()
+        ):
+            raise RuntimeError("Database telemetry requires an authenticated institution context")
         pool_size = 0
         checked_out = 0
         checked_in = 0
@@ -223,11 +228,12 @@ class TelemetryService:
         except Exception:
             pass
 
-        sections_cnt = getattr(cls, "_db_counts_cache_sections", 0)
-        faculty_cnt = getattr(cls, "_db_counts_cache_faculty", 0)
-        rooms_cnt = getattr(cls, "_db_counts_cache_rooms", 0)
-        entries_cnt = getattr(cls, "_db_counts_cache_entries", 0)
-        cache_exp = getattr(cls, "_db_counts_expires", 0.0)
+        tenant_counts = cls._tenant_db_counts.get(institution_id, {})
+        sections_cnt = tenant_counts.get("sections", 0)
+        faculty_cnt = tenant_counts.get("faculty", 0)
+        rooms_cnt = tenant_counts.get("rooms", 0)
+        entries_cnt = tenant_counts.get("entries", 0)
+        cache_exp = tenant_counts.get("expires_at", 0.0)
         now = time.time()
 
         cache_hit_ratio: Optional[float] = None
@@ -250,13 +256,15 @@ class TelemetryService:
                     faculty_cnt = row[1] or 0
                     rooms_cnt = row[2] or 0
                     entries_cnt = row[3] or 0
-                    cls._db_counts_cache_sections = sections_cnt
-                    cls._db_counts_cache_faculty = faculty_cnt
-                    cls._db_counts_cache_rooms = rooms_cnt
-                    cls._db_counts_cache_entries = entries_cnt
-                    cls._db_counts_expires = now + 30.0
+                    cls._tenant_db_counts[institution_id] = {
+                        "sections": sections_cnt,
+                        "faculty": faculty_cnt,
+                        "rooms": rooms_cnt,
+                        "entries": entries_cnt,
+                        "expires_at": now + 30.0,
+                    }
             except Exception:
-                cls._db_counts_expires = now + 10.0
+                tenant_counts["expires_at"] = now + 10.0
 
             try:
                 pg_stat_stmt = text("""
@@ -351,6 +359,10 @@ class TelemetryService:
     @classmethod
     async def get_solver_metrics(cls, db: Optional[Any] = None) -> Dict[str, Any]:
         """Queries most recent solver_runs DB record. Returns None for fields with no run yet."""
+        if db is not None:
+            tenant_id = db.info.get("institution_id")
+            if type(tenant_id) is not int or tenant_id < 1 or tenant_id != current_institution_id():
+                raise RuntimeError("Solver telemetry session does not match the authenticated institution")
         last_run: Optional[Dict[str, Any]] = None
         active_runs_count = 0
 
@@ -453,9 +465,10 @@ class TelemetryService:
     @classmethod
     async def gather_full_telemetry(cls) -> Dict[str, Any]:
         """Aggregates all 5 domains into a single real-time snapshot with sub-second caching."""
+        institution_id = current_institution_id()
+        if type(institution_id) is not int or institution_id < 1:
+            raise RuntimeError("Telemetry requires an authenticated institution context")
         now = time.time()
-        if cls._cached_snapshot and (now - cls._cached_timestamp < cls._CACHE_TTL):
-            return cls._cached_snapshot
 
         # Ultra-fast in-memory and non-blocking async metrics (< 0.1ms compute)
         system_m = cls.get_system_metrics()
@@ -473,7 +486,8 @@ class TelemetryService:
         agent_m = cls.get_agent_metrics()
 
         # Database telemetry cached for 3.0s to eliminate connection pool churn on 1-Hz streaming loops
-        if cls._cached_db_m is None or (now - cls._cached_db_timestamp >= cls._DB_CACHE_TTL):
+        tenant_cache = cls._tenant_telemetry_cache.get(institution_id)
+        if tenant_cache is None or (now - tenant_cache["timestamp"] >= cls._DB_CACHE_TTL):
             try:
                 async def _fetch_db_metrics():
                     async with AsyncSessionLocal() as db:
@@ -481,25 +495,28 @@ class TelemetryService:
                             await cls.get_database_metrics(db),
                             await cls.get_solver_metrics(db)
                         )
-                cls._cached_db_m, cls._cached_solver_m = await asyncio.wait_for(_fetch_db_metrics(), timeout=2.5)
-                cls._cached_db_timestamp = now
+                db_metrics, solver_metrics = await asyncio.wait_for(_fetch_db_metrics(), timeout=2.5)
             except Exception:
-                if cls._cached_db_m is None:
-                    cls._cached_db_m = await cls.get_database_metrics(None)
-                if cls._cached_solver_m is None:
-                    cls._cached_solver_m = await cls.get_solver_metrics(None)
+                # Never borrow another tenant's cached metrics on a transient
+                # failure. Emit empty DB-backed values until this tenant reloads.
+                db_metrics = await cls.get_database_metrics(None)
+                solver_metrics = await cls.get_solver_metrics(None)
+            tenant_cache = {
+                "timestamp": now,
+                "database": db_metrics,
+                "solver": solver_metrics,
+            }
+            cls._tenant_telemetry_cache[institution_id] = tenant_cache
 
         snapshot = {
             "timestamp": now,
             "status": "UP",
             "system": system_m,
-            "database": cls._cached_db_m,
+            "database": tenant_cache["database"],
             "redis": redis_m,
             "iot_smartclass": iot_m,
-            "solver": cls._cached_solver_m,
+            "solver": tenant_cache["solver"],
             "agent_society": agent_m
         }
 
-        cls._cached_snapshot = snapshot
-        cls._cached_timestamp = now
         return snapshot

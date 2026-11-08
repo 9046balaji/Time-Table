@@ -21,7 +21,10 @@ class SolveService:
             raise ValueError("Solver start requires an authenticated institution context")
         institution_id = db.info["institution_id"]
         # Concurrency & rate-limiting guard: prevent parallel runaway solver execution
-        running_jobs = [rid for rid, r in cls._solver_runs_memory.items() if r.get("status") == "RUNNING"]
+        running_jobs = [
+            run_id for run_id, run in cls._solver_runs_memory.items()
+            if run.get("institution_id") == institution_id and run.get("status") == "RUNNING"
+        ]
         if len(running_jobs) >= 2:
             return {
                 "run_id": running_jobs[0],
@@ -58,7 +61,7 @@ class SolveService:
         db.add(agent_session)
         db.add(SolverRun(
             institution_id=institution_id,
-            scope=config.scope or "ALL",
+            scope_json=config.scope or "ALL",
             algorithm=config.algorithm,
             config=config.model_dump(),
             status="RUNNING",

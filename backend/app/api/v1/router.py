@@ -45,7 +45,7 @@ api_v1_router.include_router(wizard_defaults_router, prefix="/configure", tags=[
 api_v1_router.include_router(import_excel_router, prefix="/import/excel", tags=["Import"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR"])), Depends(establish_tenant_context)])
 
 # Solver Endpoints
-api_v1_router.include_router(solve_router, prefix="/solve", tags=["Solver"])
+api_v1_router.include_router(solve_router, prefix="/solve", tags=["Solver"], dependencies=tenant_dependencies)
 api_v1_router.include_router(wizard_solve_router, prefix="/solve", tags=["Wizard Solver"], dependencies=tenant_dependencies)
 api_v1_router.include_router(wizard_solve_router, prefix="/wizard", tags=["Wizard Solver Alias"], dependencies=tenant_dependencies)
 
