@@ -1,6 +1,7 @@
 import pytest
 import pytest_asyncio
 from datetime import time
+from fastapi import Depends
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -8,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.v1.auth import router as auth_router
 from app.core.database import get_auth_db
+from app.core.auth import get_current_user, create_access_token
 from app.core.security import hash_password
 from app.models.base import BaseModel
 from app.models.institution import Institution
@@ -18,11 +20,35 @@ pytestmark = pytest.mark.no_db
 app = FastAPI()
 app.include_router(auth_router, prefix="/api/v1/auth")
 
+
+@app.get("/protected")
+async def protected_membership_endpoint(current_user=Depends(get_current_user)):
+    return {"institution_id": current_user["institution_id"], "username": current_user["sub"]}
+
 TEST_PASSWORD = "TestMembershipSecurePass2026!"
 
 
+class SharedRedisBackend:
+    def __init__(self):
+        self.values = {}
+
+
+class SharedRedisClient:
+    """Independent client handles over one shared test Redis keyspace."""
+
+    def __init__(self, backend):
+        self.backend = backend
+
+    async def get(self, key):
+        return self.backend.values.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.backend.values[key] = value
+        return True
+
+
 @pytest_asyncio.fixture
-async def auth_database():
+async def auth_database(monkeypatch):
     import importlib
     importlib.import_module("app.models")  # register the complete metadata
 
@@ -32,6 +58,13 @@ async def auth_database():
         poolclass=StaticPool,
     )
     session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    from app.core.redis_cache import RedisCacheManager
+    redis_backend = SharedRedisBackend()
+    monkeypatch.setattr(
+        RedisCacheManager,
+        "get_client",
+        staticmethod(lambda: SharedRedisClient(redis_backend)),
+    )
     async with engine.begin() as connection:
         await connection.run_sync(BaseModel.metadata.create_all)
     async with session_factory() as session:
@@ -119,9 +152,6 @@ async def test_deactivated_account_invalidates_active_token(auth_database):
     an already-issued active JWT bearer token on protected profile calls.
     """
     from sqlalchemy import select
-    from app.core.auth import clear_revocation_registry
-
-    clear_revocation_registry()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. Login while active
         login_response = await client.post(
@@ -135,6 +165,7 @@ async def test_deactivated_account_invalidates_active_token(auth_database):
         res_active = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
         assert res_active.status_code == 200
         assert res_active.json()["status"] == "ACTIVE"
+        assert (await client.get("/protected", headers={"Authorization": f"Bearer {token}"})).status_code == 200
 
         # 3. Deactivate user in database
         override = app.dependency_overrides[get_auth_db]
@@ -148,7 +179,8 @@ async def test_deactivated_account_invalidates_active_token(auth_database):
         # 4. Same unexpired token MUST now be rejected with HTTP 401
         res_deactivated = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
         assert res_deactivated.status_code == 401
-        assert "deactivated" in res_deactivated.json()["detail"].lower()
+        protected = await client.get("/protected", headers={"Authorization": f"Bearer {token}"})
+        assert protected.status_code == 401
 
         # Teardown: reactivate user
         async for session in override():
@@ -162,9 +194,6 @@ async def test_deactivated_account_invalidates_active_token(auth_database):
 @pytest.mark.asyncio
 async def test_token_revocation_via_logout_endpoint(auth_database):
     """Verify that calling /logout invalidates the specific token with HTTP 401."""
-    from app.core.auth import clear_revocation_registry
-
-    clear_revocation_registry()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Login
         login_res = await client.post(
@@ -182,6 +211,10 @@ async def test_token_revocation_via_logout_endpoint(auth_database):
         assert logout_res.status_code == 200
         assert logout_res.json()["status"] == "success"
 
+        # A separate Redis client sees the shared revocation on protected routes.
+        protected = await client.get("/protected", headers={"Authorization": f"Bearer {token}"})
+        assert protected.status_code == 401
+
         # Subsequent /me with revoked token returns 401
         res_revoked = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
         assert res_revoked.status_code == 401
@@ -191,9 +224,6 @@ async def test_token_revocation_via_logout_endpoint(auth_database):
 @pytest.mark.asyncio
 async def test_admin_revoke_user_sessions(auth_database):
     """Verify admin can invalidate all active sessions for a target user."""
-    from app.core.auth import clear_revocation_registry
-
-    clear_revocation_registry()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Admin logs in on tenant 1 (ADMIN)
         admin_login = await client.post(
@@ -226,6 +256,113 @@ async def test_admin_revoke_user_sessions(auth_database):
         # Admin's own token is still valid
         admin_me = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {admin_token}"})
         assert admin_me.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_admin_user_revocation_is_tenant_scoped(auth_database):
+    """Revoking one institution's member must not revoke the same email in another tenant."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        admin_login = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin@vfstr.test", "password": TEST_PASSWORD},
+        )
+        assert admin_login.status_code == 200
+        admin_token = admin_login.json()["access_token"]
+
+        tenant_one_token = create_access_token({
+            "sub": "shared@multi.test", "role": "ADMIN", "institution_id": 1,
+        })
+        tenant_two_token = create_access_token({
+            "sub": "shared@multi.test", "role": "ADMIN", "institution_id": 2,
+        })
+        assert (await client.get("/protected", headers={"Authorization": f"Bearer {tenant_one_token}"})).status_code == 200
+        assert (await client.get("/protected", headers={"Authorization": f"Bearer {tenant_two_token}"})).status_code == 200
+
+        revoke = await client.post(
+            "/api/v1/auth/revoke-user",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"username": "shared@multi.test"},
+        )
+        assert revoke.status_code == 200
+        assert (await client.get("/protected", headers={"Authorization": f"Bearer {tenant_one_token}"})).status_code == 401
+        assert (await client.get("/protected", headers={"Authorization": f"Bearer {tenant_two_token}"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_missing_membership_and_database_failure_fail_closed(auth_database, monkeypatch):
+    """A missing row is unauthorized and an unavailable membership store is 503, never success."""
+    missing_token = create_access_token({
+        "sub": "missing@vfstr.test", "role": "STUDENT", "institution_id": 1,
+    })
+    wrong_tenant_token = create_access_token({
+        "sub": "shared@multi.test", "role": "ADMIN", "institution_id": 3,
+    })
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        missing = await client.get("/protected", headers={"Authorization": f"Bearer {missing_token}"})
+        assert missing.status_code == 401
+        wrong_tenant = await client.get(
+            "/protected", headers={"Authorization": f"Bearer {wrong_tenant_token}"}
+        )
+        assert wrong_tenant.status_code == 401
+
+        class FailingAuthDB:
+            class Bind:
+                class Dialect:
+                    name = "sqlite"
+                dialect = Dialect()
+            bind = Bind()
+
+            async def execute(self, _statement, _params=None):
+                raise RuntimeError("isolated auth database failure")
+
+        async def failing_auth_db():
+            yield FailingAuthDB()
+
+        original_override = app.dependency_overrides[get_auth_db]
+        app.dependency_overrides[get_auth_db] = failing_auth_db
+        try:
+            unavailable = await client.get("/protected", headers={"Authorization": f"Bearer {missing_token}"})
+            assert unavailable.status_code == 503
+        finally:
+            app.dependency_overrides[get_auth_db] = original_override
+
+
+@pytest.mark.asyncio
+async def test_revocation_store_failure_fails_closed(auth_database, monkeypatch):
+    from app.core.redis_cache import RedisCacheManager
+
+    token = create_access_token({
+        "sub": "shared@multi.test", "role": "ADMIN", "institution_id": 1,
+    })
+
+    class UnavailableRedisRead:
+        async def get(self, _key):
+            raise ConnectionError("isolated Redis unavailable")
+
+    monkeypatch.setattr(
+        RedisCacheManager, "get_client", staticmethod(lambda: UnavailableRedisRead())
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        unavailable_read = await client.get(
+            "/protected", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert unavailable_read.status_code == 503
+
+    class UnavailableRedisWrite:
+        async def get(self, _key):
+            return None
+
+        async def set(self, _key, _value, ex=None):
+            raise ConnectionError("isolated Redis unavailable")
+
+    monkeypatch.setattr(
+        RedisCacheManager, "get_client", staticmethod(lambda: UnavailableRedisWrite())
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/protected", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
+        logout = await client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
+        assert logout.status_code == 503
 
 
 @pytest.mark.asyncio

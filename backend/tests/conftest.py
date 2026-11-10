@@ -22,6 +22,7 @@ from app.models.institution import Institution
 from main import app as fastapi_app
 from app.core.database import establish_tenant_context, get_db
 from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
+from starlette.requests import HTTPConnection
 
 from sqlalchemy.pool import StaticPool
 
@@ -129,8 +130,15 @@ async def setup_test_db_overrides(request):
 
     db_mod.ensure_database = _mock_ensure_db
     fastapi_app.dependency_overrides[get_db] = _mock_get_db
-    async def _mock_establish_tenant_context():
+    async def _mock_establish_tenant_context(connection: HTTPConnection):
         token = set_current_institution_id(1)
+        if connection.scope.get("type") == "websocket":
+            connection.state.authenticated_user = {
+                "sub": "admin@vfstr.test",
+                "role": "ADMIN",
+                "dept_id": 1,
+                "institution_id": 1,
+            }
         try:
             yield
         finally:

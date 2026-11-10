@@ -18,7 +18,8 @@ from fastapi.params import Depends
 from starlette.websockets import WebSocketDisconnect
 
 from main import app
-from app.core.auth import create_access_token
+from app.core.auth import get_current_user
+from app.core.database import establish_tenant_context
 
 pytestmark = pytest.mark.no_db
 
@@ -119,11 +120,19 @@ def test_unauthorized_read_write_solve_requests_return_401():
 def test_role_restricted_endpoints_deny_non_admin_role_with_403():
     """Verify that an authenticated user with a STUDENT role receives 403 Forbidden on admin configuration."""
     client = TestClient(app)
-    student_token = create_access_token({
-        "sub": "student@vfstr.ac.in",
-        "role": "STUDENT",
-        "institution_id": 1,
-    })
+    async def authenticated_student():
+        return {
+            "sub": "student@vfstr.ac.in",
+            "role": "STUDENT",
+            "institution_id": 1,
+            "dept_id": 1,
+        }
+
+    async def authenticated_tenant_context():
+        yield
+
+    app.dependency_overrides[get_current_user] = authenticated_student
+    app.dependency_overrides[establish_tenant_context] = authenticated_tenant_context
 
     admin_probes = [
         ("GET", "/api/v1/configure/settings"),
@@ -134,10 +143,11 @@ def test_role_restricted_endpoints_deny_non_admin_role_with_403():
     ]
 
     for method, path in admin_probes:
-        response = client.request(method, path, headers={"Authorization": f"Bearer {student_token}"})
-        assert response.status_code == 403, (
-            f"Expected 403 for {method} {path} with STUDENT role, got {response.status_code}"
-        )
+        response = client.request(method, path)
+        assert response.status_code == 403, f"Expected 403 for {method} with authenticated STUDENT role, got {response.status_code}"
+
+    app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(establish_tenant_context, None)
 
 
 def test_websockets_deny_unauthenticated_and_tampered_connections_with_code_4401():

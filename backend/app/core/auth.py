@@ -6,12 +6,19 @@ access control (RBAC). All unauthenticated bypasses have been permanently remove
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
+import logging
+import math
 import secrets
+import time
 from typing import Dict, Any, Optional, Set
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from app.core.config import settings
+from app.core.auth_database import get_auth_db
+
+logger = logging.getLogger(__name__)
 
 # Enforce auto_error=True so missing Authorization headers automatically trigger 401
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/token", auto_error=True)
@@ -27,47 +34,217 @@ VALID_INSTITUTIONAL_ROLES: Set[str] = {
 }
 
 
-# In-memory revocation registry for process-local and test environments
-_REVOKED_TOKENS: Set[str] = set()
-_REVOKED_USERS: Dict[str, float] = {}  # key -> epoch timestamp
+def _revocation_keys(token: str, username: str, institution_id: int) -> tuple[str, str]:
+    token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    user_digest = hashlib.sha256(
+        f"{institution_id}:{username.strip().lower()}".encode("utf-8")
+    ).hexdigest()
+    prefix = "auth:session-revocation:v1"
+    return f"{prefix}:token:{token_digest}", f"{prefix}:user:{user_digest}"
 
 
-def revoke_token(token: str) -> None:
-    """Explicitly invalidate a specific JWT bearer token."""
-    if token and isinstance(token, str):
-        _REVOKED_TOKENS.add(token.strip())
+def _redis_client_or_unavailable():
+    from app.core.redis_cache import RedisCacheManager
+
+    redis = RedisCacheManager.get_client()
+    if redis is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication session store is unavailable",
+        )
+    return redis
 
 
-def revoke_user_sessions(username: str, institution_id: int) -> None:
-    """Invalidate all active sessions for a user issued up to the current moment."""
-    if username and institution_id:
-        key = f"{institution_id}:{username.strip().lower()}"
-        _REVOKED_USERS[key] = int(datetime.now(timezone.utc).timestamp())
+def _session_store_unavailable(exc: Exception) -> HTTPException:
+    logger.warning("Shared authentication session store failed: %s", type(exc).__name__)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Authentication session store is unavailable",
+    )
 
 
-def is_token_revoked(token: str, payload: Dict[str, Any]) -> bool:
-    """Verify whether a token or user's active session has been revoked."""
-    if token and token.strip() in _REVOKED_TOKENS:
-        return True
+async def _ensure_not_revoked(token: str, payload: Dict[str, Any]) -> None:
+    try:
+        redis = _redis_client_or_unavailable()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+    token_key, user_key = _revocation_keys(
+        token,
+        str(payload["sub"]),
+        int(payload["institution_id"]),
+    )
+    try:
+        token_revoked = await redis.get(token_key)
+        user_revoked_at = await redis.get(user_key)
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
 
-    username = (payload.get("sub") or "").strip().lower()
+    issued_at_ms = payload.get("iat_ms")
+    try:
+        if not isinstance(issued_at_ms, int):
+            issued_at = payload.get("iat")
+            if issued_at is None:
+                raise ValueError("Token is missing issuance time")
+            issued_at_ms = (
+                int(issued_at.timestamp() * 1000)
+                if isinstance(issued_at, datetime)
+                else int(float(issued_at) * 1000)
+            )
+        user_revoked = user_revoked_at is not None and issued_at_ms <= int(user_revoked_at)
+    except (TypeError, ValueError) as exc:
+        logger.warning("Shared authentication session state is malformed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication session store is unavailable",
+        ) from exc
+
+    if token_revoked or user_revoked:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Security Error: Session token has been revoked.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+async def _ensure_active_membership(db, username: str, institution_id: int) -> None:
+    """Require one active membership matching both token identity and tenant."""
+    if db is None or getattr(db, "bind", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication membership store is unavailable",
+        )
+
+    try:
+        if db.bind.dialect.name == "sqlite":
+            from sqlalchemy import func, select
+            from app.models.user import User
+
+            result = await db.execute(
+                select(User).where(
+                    func.lower(User.email) == username.strip().lower(),
+                    User.institution_id == institution_id,
+                    User.is_active.is_(True),
+                )
+            )
+            memberships = result.scalars().all()
+        else:
+            from sqlalchemy import text
+
+            result = await db.execute(
+                text(
+                    "SELECT id, institution_id, is_active "
+                    "FROM public.resolve_login_user(:email)"
+                ),
+                {"email": username.strip().lower()},
+            )
+            rows = result.mappings().all()
+            memberships = [
+                row for row in rows
+                if int(row["institution_id"]) == institution_id and bool(row["is_active"])
+            ]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Authentication membership lookup failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication membership store is unavailable",
+        ) from exc
+
+    if len(memberships) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account or institution membership is inactive",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def _token_payload(token: str) -> Dict[str, Any]:
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Security Error: Could not validate session credentials.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if not token or not isinstance(token, str):
+        raise credentials_exception
+    try:
+        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    except jwt.PyJWTError:
+        raise credentials_exception
+
+
+def _user_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    username: Optional[str] = payload.get("sub")
+    role: Optional[str] = payload.get("role")
     institution_id = payload.get("institution_id")
-    if username and institution_id:
-        key = f"{institution_id}:{username}"
-        revocation_time = _REVOKED_USERS.get(key)
-        if revocation_time is not None:
-            iat = payload.get("iat")
-            if iat is not None:
-                token_time = int(iat.timestamp()) if isinstance(iat, datetime) else int(iat)
-                if token_time <= revocation_time:
-                    return True
-    return False
+    if (
+        not username
+        or role not in VALID_INSTITUTIONAL_ROLES
+        or type(institution_id) is not int
+        or institution_id < 1
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Security Error: Could not validate session credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return {
+        "sub": username,
+        "role": role,
+        "dept_id": payload.get("dept_id", 1),
+        "institution_id": institution_id,
+    }
 
 
-def clear_revocation_registry() -> None:
-    """Clear revocation registry state (used for test teardown)."""
-    _REVOKED_TOKENS.clear()
-    _REVOKED_USERS.clear()
+async def validate_access_token(token: str, db) -> Dict[str, Any]:
+    """Validate signature, shared revocation state, and current tenant membership."""
+    payload = _token_payload(token)
+    user = _user_from_payload(payload)
+    await _ensure_not_revoked(token, payload)
+    await _ensure_active_membership(db, user["sub"], user["institution_id"])
+    return user
+
+
+async def revoke_token(token: str) -> None:
+    """Revoke one bearer token in the shared session store until its expiry."""
+    payload = _token_payload(token)
+    user = _user_from_payload(payload)
+    try:
+        redis = _redis_client_or_unavailable()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+    token_key, _ = _revocation_keys(token, user["sub"], user["institution_id"])
+    expires_at = payload.get("exp")
+    if isinstance(expires_at, datetime):
+        expires_at = expires_at.timestamp()
+    ttl = max(1, math.ceil(float(expires_at) - time.time())) if expires_at is not None else settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    try:
+        await redis.set(token_key, "1", ex=ttl)
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+
+
+async def revoke_user_sessions(username: str, institution_id: int) -> None:
+    """Revoke a tenant member's sessions issued up to this millisecond."""
+    normalized = (username or "").strip().lower()
+    if not normalized or type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=400, detail="A valid tenant member is required")
+    try:
+        redis = _redis_client_or_unavailable()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+    _, user_key = _revocation_keys("", normalized, institution_id)
+    ttl = max(settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, 24 * 60 * 60) + 60
+    try:
+        await redis.set(user_key, str(time.time_ns() // 1_000_000), ex=ttl)
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
 
 
 def create_access_token(
@@ -82,6 +259,7 @@ def create_access_token(
     to_encode.update({
         "exp": expire,
         "iat": now_utc,
+        "iat_ms": int(now_utc.timestamp() * 1000),
         "jti": secrets.token_hex(16),
     })
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
@@ -89,56 +267,16 @@ def create_access_token(
 
 def decode_access_token(token: str) -> Dict[str, Any]:
     """
-    Validate JWT bearer token for protected endpoints.
-    
-    Security Guarantees:
-    - Rejects unauthenticated requests with HTTP 401 Unauthorized.
-    - Validates token signature, expiration (exp), and issuance (iat).
-    - Ensures mandatory identity claims ('sub' and 'role') are present.
-    - Normalizes user context dictionary with institution_id and dept_id.
+    Validate only JWT cryptography and claims; use validate_access_token for authorization.
     """
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Security Error: Could not validate session credentials.",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-    if not token or not isinstance(token, str):
-        raise credentials_exception
-
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-    except jwt.PyJWTError:
-        raise credentials_exception
-
-    username: Optional[str] = payload.get("sub")
-    role: Optional[str] = payload.get("role")
-    institution_id = payload.get("institution_id")
-    if (
-        not username
-        or role not in VALID_INSTITUTIONAL_ROLES
-        or type(institution_id) is not int
-        or institution_id < 1
-    ):
-        raise credentials_exception
-
-    if is_token_revoked(token, payload):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Security Error: Session token has been revoked.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    return {
-        "sub": username,
-        "role": role,
-        "dept_id": payload.get("dept_id", 1),
-        "institution_id": institution_id,
-    }
+    return _user_from_payload(_token_payload(token))
 
 
-def get_current_user(token: str = Depends(oauth2_scheme)) -> Dict[str, Any]:
-    return decode_access_token(token)
+async def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db=Depends(get_auth_db),
+) -> Dict[str, Any]:
+    return await validate_access_token(token, db)
 
 
 def require_roles(allowed_roles: list[str]):

@@ -7,7 +7,7 @@ from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
-from app.core.database import get_db, authenticated_connection_user
+from app.core.database import get_db
 from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 from app.core.redis_cache import RedisCacheManager
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
@@ -31,9 +31,9 @@ async def websocket_telemetry_stream(websocket: WebSocket):
     from starlette.websockets import WebSocketState
     if websocket.client_state == WebSocketState.DISCONNECTED:
         return
-    try:
-        current_user = authenticated_connection_user(websocket)
-    except Exception:
+    current_user = getattr(websocket.state, "authenticated_user", None)
+    if not isinstance(current_user, dict):
+        await websocket.close(code=4401, reason="Authentication required")
         return
     institution_id = current_user["institution_id"]
     tenant_token = set_current_institution_id(institution_id)

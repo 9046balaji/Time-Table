@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.core.database import get_db, get_webhook_db, tenant_session, authenticated_connection_user
+from app.core.database import get_db, get_webhook_db, tenant_session
 from app.core.auth import require_roles
 from app.services.agent_service import AgentService
 
@@ -429,9 +429,9 @@ async def stream_agent_events(websocket: WebSocket, session_id: int):
     from starlette.websockets import WebSocketState
     if websocket.client_state == WebSocketState.DISCONNECTED:
         return
-    try:
-        current_user = authenticated_connection_user(websocket)
-    except Exception:
+    current_user = getattr(websocket.state, "authenticated_user", None)
+    if not isinstance(current_user, dict):
+        await websocket.close(code=4401, reason="Authentication required")
         return
     from app.models.agent import AgentSession
     async with tenant_session(current_user["institution_id"]) as db:

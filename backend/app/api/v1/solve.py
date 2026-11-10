@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.solver.csat_solver import SolverConfig
 from app.services.solve_service import SolveService
 from app.core.database import get_db
-from app.core.auth import decode_access_token, get_current_user
+from app.core.auth import get_current_user
 
 router = APIRouter()
 
@@ -47,15 +47,9 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
     from starlette.websockets import WebSocketState
     if websocket.client_state == WebSocketState.DISCONNECTED:
         return
-    offered_protocols = [
-        value.strip()
-        for value in (websocket.headers.get("sec-websocket-protocol") or "").split(",")
-        if value.strip()
-    ]
-    token = offered_protocols[1] if len(offered_protocols) == 2 and offered_protocols[0] == "vfstr-auth" else ""
-    try:
-        current_user = decode_access_token(token)
-    except HTTPException:
+    current_user = getattr(websocket.state, "authenticated_user", None)
+    if not isinstance(current_user, dict):
+        await websocket.close(code=4401, reason="Authentication required")
         return
 
     institution_id = current_user["institution_id"]

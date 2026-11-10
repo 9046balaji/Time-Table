@@ -16,6 +16,7 @@ Verifies:
 
 import pytest
 import jwt
+import asyncio
 from datetime import timedelta
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.testclient import TestClient
@@ -107,8 +108,66 @@ def security_test_app():
     async def authenticate_test_membership(_db, username, password):
         return memberships.get(((username or "").strip().lower(), password))
 
+    class TestUser:
+        def __init__(self, email, institution_id, is_active=True):
+            self.email = email
+            self.institution_id = institution_id
+            self.is_active = is_active
+
+    class TestRows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def all(self):
+            return self.rows
+
+    class TestResult:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def scalars(self):
+            return TestRows(self.rows)
+
+    class TestDB:
+        class Bind:
+            class Dialect:
+                name = "sqlite"
+            dialect = Dialect()
+        bind = Bind()
+
+        async def execute(self, statement):
+            email = statement.compile().params.get("lower_1")
+            institution = statement.compile().params.get("institution_id_1")
+            rows = [
+                TestUser(member_email, profile["institution_id"])
+                for (member_email, _password), profile in memberships.items()
+                if member_email == email and profile["institution_id"] == institution
+            ]
+            return TestResult(rows)
+
+    test_db = TestDB()
+
+    async def get_test_auth_db():
+        yield test_db
+
     auth_module.authenticate_membership = authenticate_test_membership
     app = FastAPI(title="Phase 0 Security Test App")
+    from app.core.database import get_auth_db
+    from app.core.redis_cache import RedisCacheManager
+
+    original_redis_get_client = RedisCacheManager.__dict__["get_client"]
+    redis_state = {}
+
+    class TestRedis:
+        async def get(self, key):
+            return redis_state.get(key)
+
+        async def set(self, key, value, ex=None):
+            redis_state[key] = value
+            return True
+
+    RedisCacheManager.get_client = staticmethod(lambda: TestRedis())
+    app.dependency_overrides[get_auth_db] = get_test_auth_db
     # Mount rate limiter with max 10 requests per 60 seconds
     app.add_middleware(AuthRateLimiterMiddleware, max_requests=10, window_seconds=60)
     app.include_router(auth_router, prefix="/api/v1/auth")
@@ -129,6 +188,8 @@ def security_test_app():
         yield app
     finally:
         auth_module.authenticate_membership = original_authenticate_membership
+        RedisCacheManager.get_client = original_redis_get_client
+        app.dependency_overrides.clear()
 
 
 @pytest.fixture(scope="module")
@@ -523,45 +584,40 @@ def test_token_and_user_revocation_enforcement(client):
     3. Other users and fresh post-revocation tokens remain authorized.
     """
     from datetime import datetime, timezone, timedelta
-    from app.core.auth import revoke_token, revoke_user_sessions, clear_revocation_registry
+    from app.core.auth import revoke_token, revoke_user_sessions
 
-    clear_revocation_registry()
-    try:
-        now = datetime.now(timezone.utc)
-        past_t0 = now - timedelta(seconds=10)
+    now = datetime.now(timezone.utc)
+    past_t0 = now - timedelta(seconds=10)
 
-        token_a = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=past_t0)
-        token_b = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=past_t0)
-        admin_token = create_access_token({"sub": "admin@vfstr.ac.in", "role": "ADMIN", "institution_id": 1}, issued_at=past_t0)
+    token_a = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=past_t0)
+    token_b = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=past_t0)
+    admin_token = create_access_token({"sub": "admin@vfstr.ac.in", "role": "ADMIN", "institution_id": 1}, issued_at=past_t0)
 
-        # Both tokens initially authorized
-        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_a}"}).status_code == 200
-        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
+    # Both tokens initially authorized
+    assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_a}"}).status_code == 200
+    assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
 
-        # Revoke token_a individually
-        revoke_token(token_a)
-        res_a = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_a}"})
-        assert res_a.status_code == 401
-        assert "revoked" in res_a.json()["detail"].lower()
+    # Revoke token_a individually
+    asyncio.run(revoke_token(token_a))
+    res_a = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_a}"})
+    assert res_a.status_code == 401
+    assert "revoked" in res_a.json()["detail"].lower()
 
-        # token_b and admin_token remain valid
-        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
-        assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
+    # token_b and admin_token remain valid
+    assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
+    assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
 
-        # Revoke all coordinator sessions as of 5 seconds ago
-        from app.core.auth import _REVOKED_USERS
-        _REVOKED_USERS["1:coordinator@vfstr.ac.in"] = int((now - timedelta(seconds=5)).timestamp())
+    # Revoke all coordinator sessions as of now
+    asyncio.run(revoke_user_sessions("coordinator@vfstr.ac.in", 1))
 
-        # token_b (issued at past_t0, 10s ago) is now also rejected
-        res_b = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"})
-        assert res_b.status_code == 401
-        assert "revoked" in res_b.json()["detail"].lower()
+    # token_b (issued at past_t0, 10s ago) is now also rejected
+    res_b = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"})
+    assert res_b.status_code == 401
+    assert "revoked" in res_b.json()["detail"].lower()
 
-        # Admin token is still valid
-        assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
+    # Admin token is still valid
+    assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
 
-        # Fresh token issued at current time (after revocation point) is authorized
-        fresh_token = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=now)
-        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {fresh_token}"}).status_code == 200
-    finally:
-        clear_revocation_registry()
+    # Fresh token issued after the revocation timestamp remains authorized.
+    fresh_token = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1})
+    assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {fresh_token}"}).status_code == 200

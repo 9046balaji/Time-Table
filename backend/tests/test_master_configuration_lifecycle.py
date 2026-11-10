@@ -16,11 +16,39 @@ from sqlalchemy.exc import IntegrityError
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_session):
+async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_session, monkeypatch):
+    from app.core.database import get_auth_db
+    from app.core.redis_cache import RedisCacheManager
+    from app.core.security import hash_password
+    from app.models.user import User
+
+    async_db_session.add(User(
+        institution_id=1,
+        email="phase12-test-admin@vfstr.test",
+        password_hash=hash_password("RouteFixtureOnly-NotUsedForLogin-2026!"),
+        role="INSTITUTION_ADMIN",
+        is_active=True,
+    ))
+    await async_db_session.flush()
+
     async def override_db():
         yield async_db_session
 
+    class SharedTestRedis:
+        values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, ex=None):
+            self.values[key] = value
+            return True
+
+    monkeypatch.setattr(
+        RedisCacheManager, "get_client", staticmethod(lambda: SharedTestRedis())
+    )
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_auth_db] = override_db
     try:
         token = _verify_and_issue_token("phase12-test-admin@vfstr.test", 1, "INSTITUTION_ADMIN").access_token
         async with AsyncClient(
@@ -157,6 +185,7 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
             assert reduced.status_code == 200, reduced.text
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_auth_db, None)
 
 
 @pytest.mark.asyncio

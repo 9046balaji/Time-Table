@@ -22,7 +22,8 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict
 from fastapi import Depends, HTTPException, WebSocketException, status
 from starlette.requests import HTTPConnection
-from app.core.auth import decode_access_token, get_current_user
+from app.core.auth import get_current_user, validate_access_token
+from app.core.auth_database import get_auth_db
 from app.core.tenant_context import (
     current_institution_id,
     reset_current_institution_id,
@@ -295,20 +296,14 @@ async def tenant_session(institution_id: int):
         reset_current_institution_id(token)
 
 
-async def get_auth_db():
-    """Create a database session for the narrowly granted login resolver only."""
-    async with AsyncSessionLocal() as session:
-        yield session
-
-
 async def get_webhook_db():
     """Create a database session for external signature-verified webhooks (e.g. WAHA)."""
     async with AsyncSessionLocal() as session:
         yield session
 
 
-def authenticated_connection_user(connection: HTTPConnection) -> Dict[str, Any]:
-    """Validate a bearer token on HTTP or a browser WebSocket subprotocol."""
+async def authenticated_connection_user(connection: HTTPConnection, auth_db=None) -> Dict[str, Any]:
+    """Validate a bearer token and current membership on HTTP or WebSocket."""
     authorization = connection.headers.get("authorization", "")
     token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
     if connection.scope.get("type") == "websocket":
@@ -324,10 +319,13 @@ def authenticated_connection_user(connection: HTTPConnection) -> Dict[str, Any]:
             detail="A valid bearer token is required",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return decode_access_token(token)
+    if auth_db is not None:
+        return await validate_access_token(token, auth_db)
+    async with AsyncSessionLocal() as session:
+        return await validate_access_token(token, session)
 
 
-async def establish_tenant_context(connection: HTTPConnection):
+async def establish_tenant_context(connection: HTTPConnection, auth_db=Depends(get_auth_db)):
     """Bind verified HTTP/WebSocket membership to nested database sessions."""
     path = getattr(connection, "url", None) and connection.url.path or ""
     if path.endswith("/substitute/webhook") or path.endswith("/substitute/confirm-whatsapp"):
@@ -338,7 +336,7 @@ async def establish_tenant_context(connection: HTTPConnection):
 
     if isinstance(connection, WebSocket):
         try:
-            current_user = authenticated_connection_user(connection)
+            current_user = await authenticated_connection_user(connection, auth_db)
         except HTTPException as exc:
             # Raising before yielding prevents FastAPI from entering the
             # endpoint after rejecting the unauthenticated WebSocket.
@@ -348,6 +346,8 @@ async def establish_tenant_context(connection: HTTPConnection):
         if type(institution_id) is not int or institution_id < 1:
             raise WebSocketException(code=4401, reason="Institution membership required")
 
+        connection.state.authenticated_user = current_user
+
         token = set_current_institution_id(institution_id)
         try:
             yield
@@ -355,7 +355,7 @@ async def establish_tenant_context(connection: HTTPConnection):
             reset_current_institution_id(token)
         return
 
-    current_user = authenticated_connection_user(connection)
+    current_user = await authenticated_connection_user(connection, auth_db)
     institution_id = current_user["institution_id"]
     token = set_current_institution_id(institution_id)
     try:
