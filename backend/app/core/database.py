@@ -20,7 +20,7 @@ if "asyncpg" in settings.DATABASE_URL:
 
 from contextlib import asynccontextmanager
 from typing import Any, Dict
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, WebSocketException, status
 from starlette.requests import HTTPConnection
 from app.core.auth import decode_access_token, get_current_user
 from app.core.tenant_context import (
@@ -339,16 +339,20 @@ async def establish_tenant_context(connection: HTTPConnection):
     if isinstance(connection, WebSocket):
         try:
             current_user = authenticated_connection_user(connection)
-            institution_id = current_user["institution_id"]
-            token = set_current_institution_id(institution_id)
-            try:
-                yield
-            finally:
-                reset_current_institution_id(token)
-        except Exception:
-            await connection.accept()
-            await connection.close(code=4401)
+        except HTTPException as exc:
+            # Raising before yielding prevents FastAPI from entering the
+            # endpoint after rejecting the unauthenticated WebSocket.
+            raise WebSocketException(code=4401, reason="Authentication required") from exc
+
+        institution_id = current_user.get("institution_id")
+        if type(institution_id) is not int or institution_id < 1:
+            raise WebSocketException(code=4401, reason="Institution membership required")
+
+        token = set_current_institution_id(institution_id)
+        try:
             yield
+        finally:
+            reset_current_institution_id(token)
         return
 
     current_user = authenticated_connection_user(connection)

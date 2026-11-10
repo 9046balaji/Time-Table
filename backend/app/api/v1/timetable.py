@@ -6,6 +6,43 @@ from app.services.timetable_service import TimetableService
 
 router = APIRouter()
 
+
+def _current_tenant_id(db: AsyncSession) -> int:
+    from app.core.tenant_context import current_institution_id
+
+    institution_id = db.info.get("institution_id") or current_institution_id()
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=401, detail="An authenticated institution context is required")
+    return institution_id
+
+
+async def _table_has_tenant_column(db: AsyncSession, table_name: str) -> bool:
+    """Check schema compatibility for the two notification-related tenant tables."""
+    from sqlalchemy import text
+
+    if table_name not in {"timetable_change_sets", "timetable_versions"}:
+        raise ValueError(f"Unsupported tenant-column check: {table_name}")
+    dialect_name = db.get_bind().dialect.name
+    if dialect_name == "sqlite":
+        result = await db.execute(text(f"PRAGMA table_info({table_name})"))
+        return any(row[1] == "institution_id" for row in result.all())
+    if dialect_name == "postgresql":
+        result = await db.execute(
+            text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = :table_name
+                      AND column_name = 'institution_id'
+                )
+            """),
+            {"table_name": table_name},
+        )
+        return bool(result.scalar())
+    raise RuntimeError(f"Unsupported database dialect for timetable notifications: {dialect_name}")
+
+
 @router.get("", response_model=Dict[str, Any])
 @router.get("/", response_model=Dict[str, Any])
 async def get_timetable_root(
@@ -416,18 +453,33 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                     from sqlalchemy import text
                     import json
                     try:
-                        res = await db.execute(
-                            text("""
-                                INSERT INTO timetable_change_sets (version_id, trigger_source, before_entries, after_entries, status, created_at, updated_at)
-                                VALUES (:version_id, 'manual_slot_update', :before_entries, :after_entries, 'PENDING', NOW(), NOW())
+                        institution_id = _current_tenant_id(db)
+                        has_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
+                        if has_tenant_column:
+                            insert_sql = text("""
+                                INSERT INTO timetable_change_sets
+                                    (institution_id, version_id, trigger_source, before_entries, after_entries, status, created_at, updated_at)
+                                VALUES
+                                    (:institution_id, :version_id, 'manual_slot_update', :before_entries, :after_entries, 'PENDING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                                 RETURNING id
-                            """),
-                            {
-                                "version_id": version_id,
-                                "before_entries": json.dumps(before_rows),
-                                "after_entries": json.dumps(after_rows),
-                            }
-                        )
+                            """)
+                        else:
+                            insert_sql = text("""
+                                INSERT INTO timetable_change_sets
+                                    (version_id, trigger_source, before_entries, after_entries, status, created_at, updated_at)
+                                VALUES
+                                    (:version_id, 'manual_slot_update', :before_entries, :after_entries, 'PENDING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                                RETURNING id
+                            """)
+                        parameters = {
+                            "version_id": version_id,
+                            "before_entries": json.dumps(before_rows),
+                            "after_entries": json.dumps(after_rows),
+                        }
+                        if has_tenant_column:
+                            parameters["institution_id"] = institution_id
+                        async with db.begin_nested():
+                            res = await db.execute(insert_sql, parameters)
                         change_set_id = res.scalar()
                     except Exception as cs_err:
                         import logging
@@ -470,20 +522,30 @@ async def get_pending_timetable_change_notification(
     from sqlalchemy import text
 
     try:
+        institution_id = _current_tenant_id(db)
+        change_sets_have_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
+        versions_have_tenant_column = await _table_has_tenant_column(db, "timetable_versions")
+        conditions = [
+            "status = 'PENDING'",
+        ]
+        parameters = {}
+        if change_sets_have_tenant_column:
+            conditions.append("institution_id = :institution_id")
+            parameters["institution_id"] = institution_id
+        if versions_have_tenant_column:
+            conditions.append(
+                "version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)"
+            )
+            parameters["institution_id"] = institution_id
         if version_id is not None:
-            stmt = text(
-                "SELECT id, version_id FROM timetable_change_sets "
-                "WHERE status = 'PENDING' AND version_id = :version_id "
-                "ORDER BY id DESC LIMIT 1"
-            )
-            result = await db.execute(stmt, {"version_id": version_id})
-        else:
-            stmt = text(
-                "SELECT id, version_id FROM timetable_change_sets "
-                "WHERE status = 'PENDING' "
-                "ORDER BY id DESC LIMIT 1"
-            )
-            result = await db.execute(stmt)
+            conditions.append("version_id = :version_id")
+            parameters["version_id"] = version_id
+        stmt = text(
+            "SELECT id, version_id FROM timetable_change_sets WHERE "
+            + " AND ".join(conditions)
+            + " ORDER BY id DESC LIMIT 1"
+        )
+        result = await db.execute(stmt, parameters)
         row = result.first()
         if not row:
             return {"change_set_id": None}
@@ -502,12 +564,30 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
     import json
 
     try:
+        institution_id = _current_tenant_id(db)
+        lock_clause = " FOR UPDATE" if db.get_bind().dialect.name == "postgresql" else ""
+        change_sets_have_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
+        versions_have_tenant_column = await _table_has_tenant_column(db, "timetable_versions")
+        tenant_change_set_filter = (
+            "AND institution_id = :institution_id" if change_sets_have_tenant_column else ""
+        )
+        tenant_version_filter = (
+            "AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)"
+            if versions_have_tenant_column
+            else ""
+        )
+        select_parameters = {"id": change_set_id}
+        if change_sets_have_tenant_column or versions_have_tenant_column:
+            select_parameters["institution_id"] = institution_id
         res = await db.execute(
             text(
                 "SELECT id, version_id, status, dispatch_id, before_entries, after_entries "
-                "FROM timetable_change_sets WHERE id = :id FOR UPDATE"
+                "FROM timetable_change_sets WHERE id = :id "
+                + tenant_change_set_filter
+                + tenant_version_filter
+                + lock_clause
             ),
-            {"id": change_set_id}
+            select_parameters
         )
         row = res.first()
         if not row:
@@ -522,9 +602,20 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
                 "message": "This timetable change notification has already been processed.",
             }
 
+        process_filter = tenant_change_set_filter + " " + (
+            "AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)"
+            if versions_have_tenant_column
+            else ""
+        )
+        process_parameters = {"id": cs_id}
+        if change_sets_have_tenant_column or versions_have_tenant_column:
+            process_parameters["institution_id"] = institution_id
         await db.execute(
-            text("UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = NOW() WHERE id = :id"),
-            {"id": cs_id}
+            text(
+                "UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = :id " + process_filter
+            ),
+            process_parameters
         )
         await db.commit()
 
@@ -546,9 +637,22 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
     except Exception as exc:
         await db.rollback()
         try:
+            change_sets_have_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
+            versions_have_tenant_column = await _table_has_tenant_column(db, "timetable_versions")
+            failure_filter = ("AND institution_id = :institution_id " if change_sets_have_tenant_column else "") + (
+                "AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)"
+                if versions_have_tenant_column
+                else ""
+            )
+            failure_parameters = {"id": change_set_id, "err": str(exc)[:2000]}
+            if change_sets_have_tenant_column or versions_have_tenant_column:
+                failure_parameters["institution_id"] = institution_id
             await db.execute(
-                text("UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = NOW() WHERE id = :id"),
-                {"id": change_set_id, "err": str(exc)[:2000]}
+                text(
+                    "UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id " + failure_filter
+                ),
+                failure_parameters
             )
             await db.commit()
         except Exception:

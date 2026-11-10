@@ -817,6 +817,30 @@ CONSTRAINT_SELECT_COLS = [
 ]
 
 
+async def _constraint_table_has_tenant_column(db: AsyncSession) -> bool:
+    """Detect whether the target database has reached the tenant-schema migration."""
+    from sqlalchemy import text
+
+    dialect_name = db.get_bind().dialect.name
+    if dialect_name == "sqlite":
+        result = await db.execute(text("PRAGMA table_info(constraint_definitions)"))
+        return any(row[1] == "institution_id" for row in result.all())
+    if dialect_name == "postgresql":
+        result = await db.execute(
+            text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'constraint_definitions'
+                      AND column_name = 'institution_id'
+                )
+            """)
+        )
+        return bool(result.scalar())
+    raise RuntimeError(f"Unsupported database dialect for constraints: {dialect_name}")
+
+
 class ConstraintService:
     """Service layer managing constraint definitions, dynamic weights, locks, and custom rules."""
 
@@ -836,26 +860,33 @@ class ConstraintService:
             result = await db.execute(select(func.count(ConstraintDefinition.id)))
             count = result.scalar() or 0
             if count == 0:
+                has_tenant_column = await _constraint_table_has_tenant_column(db)
                 for item in BASELINE_CONSTRAINTS:
-                    await db.execute(
-                        text("""
+                    if has_tenant_column:
+                        insert_sql = text("""
                             INSERT INTO constraint_definitions (institution_id, code, name, type, category, default_weight, weight, is_active, is_locked, is_custom, description, parameters, created_at, updated_at)
                             VALUES (:institution_id, :code, :name, :type, :category, :default_weight, :weight, :is_active, :is_locked, false, :description, :parameters, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                        """),
-                        {
-                            "institution_id": institution_id,
-                            "code": item["code"],
-                            "name": item["name"],
-                            "type": item["type"],
-                            "category": item["category"],
-                            "default_weight": item["default_weight"],
-                            "weight": item["weight"],
-                            "is_active": item["is_active"],
-                            "is_locked": item["is_locked"],
-                            "description": item["description"],
-                            "parameters": json.dumps(item.get("parameters", {})),
-                        }
-                    )
+                        """)
+                    else:
+                        insert_sql = text("""
+                            INSERT INTO constraint_definitions (code, name, type, category, default_weight, weight, is_active, is_locked, is_custom, description, parameters, created_at, updated_at)
+                            VALUES (:code, :name, :type, :category, :default_weight, :weight, :is_active, :is_locked, false, :description, :parameters, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        """)
+                    parameters = {
+                        "code": item["code"],
+                        "name": item["name"],
+                        "type": item["type"],
+                        "category": item["category"],
+                        "default_weight": item["default_weight"],
+                        "weight": item["weight"],
+                        "is_active": item["is_active"],
+                        "is_locked": item["is_locked"],
+                        "description": item["description"],
+                        "parameters": json.dumps(item.get("parameters", {})),
+                    }
+                    if has_tenant_column:
+                        parameters["institution_id"] = institution_id
+                    await db.execute(insert_sql, parameters)
                 await db.commit()
                 print(f"[ConstraintService] Successfully seeded {len(BASELINE_CONSTRAINTS)} baseline constraint rules into PostgreSQL.")
                 return len(BASELINE_CONSTRAINTS)
@@ -1090,6 +1121,8 @@ class ConstraintService:
     async def create_custom_constraint(self, payload: ConstraintCreate) -> ConstraintResponse:
         """Registers a new user-defined custom constraint."""
         self.validate_custom_rule(payload.type, payload.weight, payload.parameters or {})
+        from sqlalchemy import text
+
         await self.ensure_baseline_seeded()
         code_upper = payload.code.strip().upper()
         if not code_upper.startswith("CUSTOM-") and not code_upper.startswith("HC-") and not code_upper.startswith("SC-"):
@@ -1109,7 +1142,6 @@ class ConstraintService:
                 detail=f"Constraint with code '{code_upper}' already exists."
             )
 
-        from sqlalchemy import text
         from app.core.tenant_context import current_institution_id
 
         institution_id = self.db.info.get("institution_id") or current_institution_id()
@@ -1118,25 +1150,32 @@ class ConstraintService:
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="An authenticated institution context is required to create a constraint.",
             )
-        await self.db.execute(
-            text("""
+        has_tenant_column = await _constraint_table_has_tenant_column(self.db)
+        if has_tenant_column:
+            insert_sql = text("""
                 INSERT INTO constraint_definitions (institution_id, code, name, type, category, default_weight, weight, is_active, is_locked, is_custom, description, parameters, created_at, updated_at)
                 VALUES (:institution_id, :code, :name, :type, :category, :default_weight, :weight, :is_active, :is_locked, true, :description, :parameters, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            """),
-            {
-                "institution_id": institution_id,
-                "code": code_upper,
-                "name": payload.name,
-                "type": payload.type.upper(),
-                "category": payload.category.upper(),
-                "default_weight": payload.default_weight,
-                "weight": payload.weight,
-                "is_active": payload.is_active,
-                "is_locked": payload.is_locked,
-                "description": payload.description,
-                "parameters": json.dumps(payload.parameters or {}),
-            }
-        )
+            """)
+        else:
+            insert_sql = text("""
+                INSERT INTO constraint_definitions (code, name, type, category, default_weight, weight, is_active, is_locked, is_custom, description, parameters, created_at, updated_at)
+                VALUES (:code, :name, :type, :category, :default_weight, :weight, :is_active, :is_locked, true, :description, :parameters, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """)
+        parameters = {
+            "code": code_upper,
+            "name": payload.name,
+            "type": payload.type.upper(),
+            "category": payload.category.upper(),
+            "default_weight": payload.default_weight,
+            "weight": payload.weight,
+            "is_active": payload.is_active,
+            "is_locked": payload.is_locked,
+            "description": payload.description,
+            "parameters": json.dumps(payload.parameters or {}),
+        }
+        if has_tenant_column:
+            parameters["institution_id"] = institution_id
+        await self.db.execute(insert_sql, parameters)
         await self.db.commit()
 
         try:

@@ -56,7 +56,15 @@ class Settings(BaseSettings):
         "https://timetable.vignan.ac.in",
     ]
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # A blank environment variable must not override a typed default. In
+    # particular, Pydantic Settings otherwise tries json.loads("") for the
+    # ALLOWED_ORIGINS list and prevents the API from starting.
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        env_ignore_empty=True,
+    )
 
 
 settings = Settings()
