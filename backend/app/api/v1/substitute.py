@@ -1,14 +1,16 @@
+import logging
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Body, Form, Request
+from fastapi import APIRouter, Depends, HTTPException, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel, Field
 from datetime import datetime, timezone
-
 from app.core.database import get_db
 from app.models.faculty import Faculty
 from app.models.section import Section
 from app.models.subject import Subject
+
+logger = logging.getLogger("vfstr.substitute")
 
 
 router = APIRouter()
@@ -97,67 +99,6 @@ async def log_faculty_absence_and_dispatch(
         auto_cascade_timeout_mins=15,
         message=f"Absence logged for {absent_name}. WhatsApp dispatch initiated to candidate {notified[0].faculty_name if notified else 'N/A'}."
     )
-
-
-@router.post("/whatsapp-webhook")
-@router.post("/webhook/whatsapp")
-async def twilio_whatsapp_webhook(request: Request):
-    """Twilio / WhatsApp Webhook Endpoint listening for incoming WhatsApp replies ('YES'/'ACCEPT' or 'NO'/'DECLINE').
-    Hardened with payload guard for Form and JSON data, returning HTTP 422 with structured telemetry on malformed payloads.
-    """
-    import logging
-    logger = logging.getLogger("vfstr.substitute")
-    
-    body_str = ""
-    sender = ""
-
-    try:
-        content_type = request.headers.get("content-type", "").lower()
-        if "application/json" in content_type:
-            try:
-                payload = await request.json()
-            except Exception as e:
-                raise ValueError(f"Invalid JSON body: {e}")
-            if not isinstance(payload, dict):
-                raise ValueError("Expected JSON object payload")
-            body_str = payload.get("Body") or payload.get("body") or payload.get("message") or ""
-            sender = payload.get("From") or payload.get("from") or payload.get("sender") or ""
-        else:
-            form_data = await request.form()
-            body_str = form_data.get("Body") or form_data.get("body") or ""
-            sender = form_data.get("From") or form_data.get("from") or ""
-
-        if not body_str and not sender:
-            raise ValueError("Missing 'Body' or 'From' in webhook payload")
-    except Exception as exc:
-        logger.warning(f"Malformed WhatsApp webhook payload rejected: {exc}")
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": "UNPROCESSABLE_WEBHOOK_PAYLOAD",
-                "message": str(exc),
-                "expected_fields": ["From", "Body"]
-            }
-        )
-
-    clean_body = str(body_str).strip().upper()
-    response_msg = ""
-
-    if "YES" in clean_body or "ACCEPT" in clean_body:
-        response_msg = "Thank you! Your substitution acceptance has been registered in the VFSTR ACSE Master Schedule. Class details sent."
-    elif "NO" in clean_body or "DECLINE" in clean_body:
-        response_msg = "Decline acknowledged. Cascading substitution request to the next backup instructor."
-    else:
-        response_msg = "VFSTR Timetable Dispatcher: Reply YES to accept or NO to decline the assigned substitute teaching period."
-
-    # Return Twilio TwiML XML response format
-    twiml_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-    <Message>{response_msg}</Message>
-</Response>"""
-
-    from fastapi import Response
-    return Response(content=twiml_content, media_type="application/xml")
 
 
 @router.get("/dispatches")

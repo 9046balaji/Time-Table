@@ -6,13 +6,13 @@ services:
     container_name: vfstr_postgres_prod
     restart: always
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-vfstr}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-SecureProductionPassword2026!}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER for PostgreSQL administration}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD through the deployment secret store}
       POSTGRES_DB: ${POSTGRES_DB:-timetable_db}
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vfstr} -d ${POSTGRES_DB:-timetable_db}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:?Set POSTGRES_USER for PostgreSQL administration} -d ${POSTGRES_DB:-timetable_db}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -28,11 +28,11 @@ services:
     image: redis:7.4-alpine
     container_name: vfstr_redis_prod
     restart: always
-    command: redis-server --save 60 1 --loglevel warning --requirepass ${REDIS_PASSWORD:-RedisSecurePass2026!}
+    command: redis-server --save 60 1 --loglevel warning --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}
     volumes:
       - redis_prod_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-RedisSecurePass2026!}", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -54,11 +54,13 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-SecureProductionPassword2026!}@postgres:5432/${POSTGRES_DB:-timetable_db}
-      REDIS_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
-      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
-      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
-      SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
+      # Runtime service identity is fixed to the RLS-restricted role. Keep
+      # administrator/migration credentials out of API and worker containers.
+      DATABASE_URL: postgresql+asyncpg://timetable_app:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD for the restricted runtime role}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/1
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
       LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-http://laya_gpu:8001}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
@@ -92,11 +94,13 @@ services:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-SecureProductionPassword2026!}@postgres:5432/${POSTGRES_DB:-timetable_db}
-      REDIS_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
-      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/0
-      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-RedisSecurePass2026!}@redis:6379/1
-      SECRET_KEY: ${SECRET_KEY:-SecureProductionSecretKey2026ChangeMeNow!}
+      # Runtime service identity is fixed to the RLS-restricted role. Keep
+      # administrator/migration credentials out of API and worker containers.
+      DATABASE_URL: postgresql+asyncpg://timetable_app:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD for the restricted runtime role}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/1
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
       LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-http://laya_gpu:8001}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}

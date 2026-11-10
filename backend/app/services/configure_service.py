@@ -1256,8 +1256,6 @@ class ConfigureService:
         },
         "whatsapp": {
             "enabled": True,
-            "account_sid": "AC_VFSTR_TWILIO_SECRET",
-            "sender_phone": "+14155238886",
             "auto_cascade_timeout_mins": 15,
             "max_substitute_duties_per_week": 2,
         },

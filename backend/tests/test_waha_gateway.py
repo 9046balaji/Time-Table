@@ -3,7 +3,6 @@ from unittest.mock import patch, AsyncMock, MagicMock
 from app.services.notification_gateway import (
     WAHAWhatsAppAdapter,
     ConsoleNotificationAdapter,
-    TwilioWhatsAppAdapter,
     get_notification_gateway,
     set_gateway_mode,
     set_notification_gateway,
@@ -253,7 +252,7 @@ class TestWAHAGatewayIntegration:
         SubstituteDispatcher._pending_requests.pop(token, None)
 
     def test_gateway_mode_switching(self):
-        """Verifies runtime switching between WAHA, Console, and Twilio modes."""
+        """Verifies the supported runtime gateway modes and rejects retired modes."""
         gw_waha = set_gateway_mode("waha")
         assert isinstance(gw_waha, WAHAWhatsAppAdapter)
 
@@ -263,3 +262,12 @@ class TestWAHAGatewayIntegration:
         # Switch back to WAHA
         gw_back = set_gateway_mode("waha")
         assert isinstance(gw_back, WAHAWhatsAppAdapter)
+
+        with pytest.raises(ValueError, match="Only WAHA and console"):
+            set_gateway_mode("twilio")
+
+    def test_removed_environment_mode_falls_back_to_console(self, monkeypatch):
+        monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "twilio")
+        import app.services.notification_gateway as gateway
+        monkeypatch.setattr(gateway, "_global_notification_gateway", None)
+        assert isinstance(get_notification_gateway(), ConsoleNotificationAdapter)

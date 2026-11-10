@@ -47,6 +47,13 @@ async def auth_database():
             role="DEPT_COORDINATOR",
             is_active=True,
         ))
+        session.add(User(
+            institution_id=1,
+            email="admin@vfstr.test",
+            password_hash=hash_password(TEST_PASSWORD),
+            role="ADMIN",
+            is_active=True,
+        ))
         await session.commit()
 
         session.info["institution_id"] = 2
@@ -102,6 +109,123 @@ async def test_database_membership_login_and_profile_flow(auth_database):
             data={"username": "coordinator@vfstr.test", "password": TEST_PASSWORD},
         )
         assert form_response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_deactivated_account_invalidates_active_token(auth_database):
+    """
+    CRITICAL SECURITY TEST:
+    Verify that deactivating a user account in the database immediately invalidates
+    an already-issued active JWT bearer token on protected profile calls.
+    """
+    from sqlalchemy import select
+    from app.core.auth import clear_revocation_registry
+
+    clear_revocation_registry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Login while active
+        login_response = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "coordinator@vfstr.test", "password": TEST_PASSWORD},
+        )
+        assert login_response.status_code == 200
+        token = login_response.json()["access_token"]
+
+        # 2. Verify token is active
+        res_active = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert res_active.status_code == 200
+        assert res_active.json()["status"] == "ACTIVE"
+
+        # 3. Deactivate user in database
+        override = app.dependency_overrides[get_auth_db]
+        async for session in override():
+            stmt = select(User).where(User.email == "coordinator@vfstr.test")
+            user = (await session.execute(stmt)).scalar_one()
+            user.is_active = False
+            await session.commit()
+            break
+
+        # 4. Same unexpired token MUST now be rejected with HTTP 401
+        res_deactivated = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert res_deactivated.status_code == 401
+        assert "deactivated" in res_deactivated.json()["detail"].lower()
+
+        # Teardown: reactivate user
+        async for session in override():
+            stmt = select(User).where(User.email == "coordinator@vfstr.test")
+            user = (await session.execute(stmt)).scalar_one()
+            user.is_active = True
+            await session.commit()
+            break
+
+
+@pytest.mark.asyncio
+async def test_token_revocation_via_logout_endpoint(auth_database):
+    """Verify that calling /logout invalidates the specific token with HTTP 401."""
+    from app.core.auth import clear_revocation_registry
+
+    clear_revocation_registry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Login
+        login_res = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "coordinator@vfstr.test", "password": TEST_PASSWORD},
+        )
+        assert login_res.status_code == 200
+        token = login_res.json()["access_token"]
+
+        # /me works
+        assert (await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})).status_code == 200
+
+        # Logout
+        logout_res = await client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
+        assert logout_res.status_code == 200
+        assert logout_res.json()["status"] == "success"
+
+        # Subsequent /me with revoked token returns 401
+        res_revoked = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert res_revoked.status_code == 401
+        assert "revoked" in res_revoked.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_admin_revoke_user_sessions(auth_database):
+    """Verify admin can invalidate all active sessions for a target user."""
+    from app.core.auth import clear_revocation_registry
+
+    clear_revocation_registry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Admin logs in on tenant 1 (ADMIN)
+        admin_login = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin@vfstr.test", "password": TEST_PASSWORD},
+        )
+        assert admin_login.status_code == 200
+        admin_token = admin_login.json()["access_token"]
+
+        # Coordinator logs in
+        coord_login = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "coordinator@vfstr.test", "password": TEST_PASSWORD},
+        )
+        coord_token = coord_login.json()["access_token"]
+
+        # Admin revokes coordinator's sessions
+        revoke_res = await client.post(
+            "/api/v1/auth/revoke-user",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"username": "coordinator@vfstr.test"},
+        )
+        assert revoke_res.status_code == 200
+
+        # Coordinator's token is now revoked
+        coord_me = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {coord_token}"})
+        assert coord_me.status_code == 401
+        assert "revoked" in coord_me.json()["detail"].lower()
+
+        # Admin's own token is still valid
+        admin_me = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {admin_token}"})
+        assert admin_me.status_code == 200
 
 
 @pytest.mark.asyncio

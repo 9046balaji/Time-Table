@@ -29,6 +29,7 @@ try:
     from app.models.time_slot import TimeSlot
     from app.models.timetable import TimetableVersion, TimetableEntry
     from app.models.timetable_entry_faculty import TimetableEntryFaculty
+    from app.models.multi_faculty_assignment import MultiFacultyAssignment
     from app.models.timetable_backup import TimetableVersionBackup, TimetableEntryBackup
     from app.models.solver_run import SolverRun
     from app.models.clash_report import ClashReport
@@ -46,7 +47,7 @@ except ImportError:
     ElectiveBasket = ElectiveBasketSubject = SectionBatch = None  # type: ignore[assignment,misc]
     Department = AcademicYear = Branch = Section = Faculty = None  # type: ignore[assignment,misc]
     Subject = SectionSubject = Room = TimeSlot = None  # type: ignore[assignment,misc]
-    TimetableVersion = TimetableEntry = TimetableEntryFaculty = None  # type: ignore[assignment,misc]
+    TimetableVersion = TimetableEntry = TimetableEntryFaculty = MultiFacultyAssignment = None  # type: ignore[assignment,misc]
     TimetableVersionBackup = TimetableEntryBackup = None  # type: ignore[assignment,misc]
     SolverRun = ClashReport = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
     AgentSession = AgentEvent = AgentAction = AgentDecision = None  # type: ignore[assignment,misc]
@@ -76,6 +77,7 @@ __all__ = [
     "TimetableVersion",
     "TimetableEntry",
     "TimetableEntryFaculty",
+    "MultiFacultyAssignment",
     "TimetableVersionBackup",
     "TimetableEntryBackup",
     "SolverRun",

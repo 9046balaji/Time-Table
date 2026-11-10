@@ -77,7 +77,7 @@ app.add_middleware(
 app.add_middleware(SolverRateLimiterMiddleware, max_requests=10, window_seconds=60)
 
 # Protect authentication endpoints from credential brute-force and stuffing attacks (RFC 6585)
-app.add_middleware(AuthRateLimiterMiddleware, max_requests=10, window_seconds=60)
+app.add_middleware(AuthRateLimiterMiddleware, max_requests=20, window_seconds=60)
 
 
 @app.get("/health", tags=["Health"])

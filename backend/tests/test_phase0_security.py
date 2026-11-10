@@ -34,10 +34,11 @@ from app.core.security import (
 )
 from app.core.auth import (
     create_access_token,
+    decode_access_token,
     get_current_user,
     require_roles,
 )
-from app.core.rate_limit import AuthRateLimiterMiddleware
+from app.core.rate_limit import AuthRateLimiterMiddleware, get_client_ip
 from app.api.v1.auth import router as auth_router, LoginRequest
 
 TEST_ADMIN_PASSWORD = "Phase01SecureAdminPass2026!"
@@ -393,3 +394,174 @@ def test_auth_rate_limiting_exceeded():
     limiter.reset()
     reset_limited, _ = limiter.is_rate_limited("192.168.1.100")
     assert reset_limited is False
+
+
+def test_expired_token_rejected(client):
+    """Verify that an expired JWT token is rejected with HTTP 401 Unauthorized."""
+    from datetime import datetime, timezone
+    past_time = datetime.now(timezone.utc) - timedelta(hours=2)
+    expired_payload = {
+        "sub": "admin@vfstr.ac.in",
+        "role": "ADMIN",
+        "institution_id": 1,
+        "exp": past_time,
+        "iat": past_time - timedelta(hours=1),
+    }
+    expired_token = jwt.encode(expired_payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    res = client.get("/protected/any-auth", headers={"Authorization": f"Bearer {expired_token}"})
+    assert res.status_code == 401
+    assert "WWW-Authenticate" in res.headers
+
+
+def test_proxy_ip_extraction_and_robustness():
+    """Trust the sanitized Nginx header, never a client-supplied XFF chain."""
+    from starlette.requests import Request
+    from pathlib import Path
+    import re
+
+    # A direct request cannot change its bucket by supplying X-Forwarded-For.
+    req_direct = Request(scope={
+        "type": "http",
+        "client": ("192.168.1.50", 12345),
+        "headers": [(b"x-forwarded-for", b"198.51.100.42")],
+    })
+    assert get_client_ip(req_direct) == "192.168.1.50"
+
+    # Nginx overwrites both forwarding headers with the TCP peer address.
+    req_real_ip = Request(scope={
+        "type": "http",
+        "client": ("172.18.0.2", 80),
+        "headers": [
+            (b"x-real-ip", b"203.0.113.195"),
+            (b"x-forwarded-for", b"198.51.100.42, 172.18.0.2"),
+        ],
+    })
+    assert get_client_ip(req_real_ip) == "203.0.113.195"
+
+    # Malformed X-Real-IP is rejected in favor of the transport peer.
+    req_malformed = Request(scope={
+        "type": "http",
+        "client": ("172.18.0.2", 80),
+        "headers": [(b"x-real-ip", b"198.51.100.42, 172.18.0.2")],
+    })
+    assert get_client_ip(req_malformed) == "172.18.0.2"
+
+    repo = Path(__file__).resolve().parents[2]
+    nginx = (repo / "nginx.conf").read_text(encoding="utf-8")
+    active = "\n".join(line.split("#", 1)[0] for line in nginx.splitlines())
+    assert "proxy_set_header X-Real-IP $remote_addr;" in active
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in active
+    assert "$proxy_add_x_forwarded_for" not in active
+
+    # Compose exposes the backend only to its private network, not on a host port.
+    for name in ("docker-compose.yml", "docker-compose.prod.yml"):
+        compose = (repo / name).read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^  backend:\s*\n(?P<body>.*?)(?=^  [\w-]+:\s*$|\Z)", compose)
+        assert match is not None
+        assert not re.search(r"(?m)^\s+ports:\s*$", match.group("body"))
+
+
+def test_secret_rotation_invalidates_active_sessions():
+    """
+    CRITICAL SECURITY TEST:
+    Verify that rotating settings.SECRET_KEY immediately invalidates all
+    pre-existing active JWT sessions, returning HTTP 401 Unauthorized.
+    """
+    original_secret = settings.SECRET_KEY
+    token = create_access_token({"sub": "admin@vfstr.ac.in", "role": "ADMIN", "institution_id": 1})
+    assert decode_access_token(token)["sub"] == "admin@vfstr.ac.in"
+
+    try:
+        # Simulate operator secret key rotation
+        settings.SECRET_KEY = "NewlyRotatedOperatorSecret2026_Key_32bytes!"
+        with pytest.raises(HTTPException) as exc_info:
+            decode_access_token(token)
+        assert exc_info.value.status_code == 401
+
+        # Newly issued token with rotated key works
+        new_token = create_access_token({"sub": "admin@vfstr.ac.in", "role": "ADMIN", "institution_id": 1})
+        assert decode_access_token(new_token)["sub"] == "admin@vfstr.ac.in"
+    finally:
+        settings.SECRET_KEY = original_secret
+
+
+def test_multi_worker_shared_secret_key_consistency():
+    """
+    Verify multi-worker JWT validation behavior:
+    1. Separate processes sharing the configured SECRET_KEY cross-validate tokens.
+    2. A worker process with a mismatched/drifted key rejects tokens with HTTP 401.
+    """
+    from app.core.config import Settings
+
+    shared_secret = "SharedProductionClusterSecret2026_Key_32bytes!"
+    worker1_settings = Settings(SECRET_KEY=shared_secret)
+    worker2_settings = Settings(SECRET_KEY=shared_secret)
+    drifted_worker_settings = Settings(SECRET_KEY="DifferentWorkerMismatchedSecret2026!")
+
+    # Worker 1 issues token
+    token = jwt.encode(
+        {"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1},
+        worker1_settings.SECRET_KEY,
+        algorithm=worker1_settings.ALGORITHM,
+    )
+
+    # Worker 2 validates token successfully with shared key
+    payload = jwt.decode(token, worker2_settings.SECRET_KEY, algorithms=[worker2_settings.ALGORITHM])
+    assert payload["sub"] == "coordinator@vfstr.ac.in"
+    assert payload["role"] == "DEPT_COORDINATOR"
+
+    # Drifted Worker rejects token with InvalidSignatureError -> HTTP 401
+    with pytest.raises(jwt.InvalidSignatureError):
+        jwt.decode(token, drifted_worker_settings.SECRET_KEY, algorithms=[drifted_worker_settings.ALGORITHM])
+
+
+def test_token_and_user_revocation_enforcement(client):
+    """
+    Verify explicit token and user session revocation at the middleware/dependency layer:
+    1. Revoked token is rejected with HTTP 401.
+    2. User-wide session revocation rejects all pre-existing tokens for that user.
+    3. Other users and fresh post-revocation tokens remain authorized.
+    """
+    from datetime import datetime, timezone, timedelta
+    from app.core.auth import revoke_token, revoke_user_sessions, clear_revocation_registry
+
+    clear_revocation_registry()
+    try:
+        now = datetime.now(timezone.utc)
+        past_t0 = now - timedelta(seconds=10)
+
+        token_a = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=past_t0)
+        token_b = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=past_t0)
+        admin_token = create_access_token({"sub": "admin@vfstr.ac.in", "role": "ADMIN", "institution_id": 1}, issued_at=past_t0)
+
+        # Both tokens initially authorized
+        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_a}"}).status_code == 200
+        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
+
+        # Revoke token_a individually
+        revoke_token(token_a)
+        res_a = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_a}"})
+        assert res_a.status_code == 401
+        assert "revoked" in res_a.json()["detail"].lower()
+
+        # token_b and admin_token remain valid
+        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
+        assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
+
+        # Revoke all coordinator sessions as of 5 seconds ago
+        from app.core.auth import _REVOKED_USERS
+        _REVOKED_USERS["1:coordinator@vfstr.ac.in"] = int((now - timedelta(seconds=5)).timestamp())
+
+        # token_b (issued at past_t0, 10s ago) is now also rejected
+        res_b = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"})
+        assert res_b.status_code == 401
+        assert "revoked" in res_b.json()["detail"].lower()
+
+        # Admin token is still valid
+        assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
+
+        # Fresh token issued at current time (after revocation point) is authorized
+        fresh_token = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1}, issued_at=now)
+        assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {fresh_token}"}).status_code == 200
+    finally:
+        clear_revocation_registry()

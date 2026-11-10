@@ -1210,7 +1210,7 @@ async def commit_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = De
 # Implements the three REST surfaces required by SubstituteDispatcher:
 #   POST /api/v1/agent/substitute/request-whatsapp  → dispatch substitute request
 #   GET  /api/v1/agent/substitute/pending-requests  → list in-flight requests
-#   POST /api/v1/agent/substitute/webhook           → Twilio / manual callback
+#   POST /api/v1/agent/substitute/webhook           → WAHA callback
 # ---------------------------------------------------------------------------
 
 # Compatibility names share the authoritative route handlers above.
@@ -1226,12 +1226,13 @@ async def get_whatsapp_gateway_status():
     if isinstance(gw, WAHAWhatsAppAdapter):
         return await gw.get_session_status()
 
-    # If in Twilio or Console mode
-    mode = os.getenv("WHATSAPP_GATEWAY_MODE", "waha").lower()
+    # The supported non-WAHA adapter is the in-memory console simulator.
+    from app.services.notification_gateway import ConsoleNotificationAdapter
+    mode = "console" if isinstance(gw, ConsoleNotificationAdapter) else "waha"
     return {
         "configured": True,
         "mode": mode,
-        "status": "WORKING" if mode == "console" else ("CONFIGURED" if os.getenv("TWILIO_ACCOUNT_SID") else "NOT_CONFIGURED"),
+        "status": "WORKING" if mode == "console" else "NOT_CONFIGURED",
         "phone": None
     }
 

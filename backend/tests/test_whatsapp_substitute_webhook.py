@@ -14,7 +14,6 @@ from app.models.agent import AgentSession
 from app.services.notification_gateway import (
     NotificationGatewayPort,
     ConsoleNotificationAdapter,
-    TwilioWhatsAppAdapter,
     get_notification_gateway,
     set_notification_gateway
 )
@@ -111,31 +110,6 @@ async def test_notification_gateway_adapters(setup_notification_adapter):
     )
     assert conf_res["type"] == "DISPATCH_CONFIRMATION"
     assert len(adapter.dispatched_messages) == 2
-
-    # Test TwilioWhatsAppAdapter unconfigured fallback to simulation
-    twilio = TwilioWhatsAppAdapter(account_sid=None, auth_token=None)
-    assert not twilio.is_configured
-    t_res = await twilio.send_substitute_request(
-        to_phone="+919876543210",
-        faculty_name="Dr. Test Prof",
-        slot_info=slot_info,
-        callback_token="TWILIO01"
-    )
-    assert t_res["status"] == "DISPATCHED_SIMULATED"
-
-    # Test Twilio configured formatting
-    twilio_configured = TwilioWhatsAppAdapter(account_sid="AC123", auth_token="tok456", from_whatsapp_number="whatsapp:+14155238886")
-    assert twilio_configured.is_configured
-    tc_res = await twilio_configured.send_substitute_request(
-        to_phone="+919876543210",
-        faculty_name="Dr. Test Prof",
-        slot_info=slot_info,
-        callback_token="TOKEN99"
-    )
-    assert tc_res["type"] == "TWILIO_WHATSAPP_REQUEST"
-    assert "TOKEN99" in tc_res["body"]
-    assert tc_res["to"] == "whatsapp:+919876543210"
-
 
 @pytest.mark.asyncio
 async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, setup_notification_adapter, sample_timetable_data):

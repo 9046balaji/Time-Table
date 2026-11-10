@@ -84,7 +84,7 @@ class NotificationRecipient(Base):
     channel = Column(Enum(NotificationChannel), nullable=False, default=NotificationChannel.WHATSAPP)
     status = Column(Enum(NotificationStatus), nullable=False, default=NotificationStatus.PENDING)
     message_body = Column(Text, nullable=True)
-    delivery_proof = Column(JSON, nullable=True)               # WhatsApp msgId, Twilio SID, etc.
+    delivery_proof = Column(JSON, nullable=True)               # WhatsApp message ID or provider receipt
     error_detail = Column(Text, nullable=True)
     sent_at = Column(DateTime(timezone=True), nullable=True)
     acknowledged_at = Column(DateTime(timezone=True), nullable=True)

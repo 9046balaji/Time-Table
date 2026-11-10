@@ -6,6 +6,7 @@ access control (RBAC). All unauthenticated bypasses have been permanently remove
 """
 
 from datetime import datetime, timedelta, timezone
+import secrets
 from typing import Dict, Any, Optional, Set
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -26,12 +27,63 @@ VALID_INSTITUTIONAL_ROLES: Set[str] = {
 }
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+# In-memory revocation registry for process-local and test environments
+_REVOKED_TOKENS: Set[str] = set()
+_REVOKED_USERS: Dict[str, float] = {}  # key -> epoch timestamp
+
+
+def revoke_token(token: str) -> None:
+    """Explicitly invalidate a specific JWT bearer token."""
+    if token and isinstance(token, str):
+        _REVOKED_TOKENS.add(token.strip())
+
+
+def revoke_user_sessions(username: str, institution_id: int) -> None:
+    """Invalidate all active sessions for a user issued up to the current moment."""
+    if username and institution_id:
+        key = f"{institution_id}:{username.strip().lower()}"
+        _REVOKED_USERS[key] = int(datetime.now(timezone.utc).timestamp())
+
+
+def is_token_revoked(token: str, payload: Dict[str, Any]) -> bool:
+    """Verify whether a token or user's active session has been revoked."""
+    if token and token.strip() in _REVOKED_TOKENS:
+        return True
+
+    username = (payload.get("sub") or "").strip().lower()
+    institution_id = payload.get("institution_id")
+    if username and institution_id:
+        key = f"{institution_id}:{username}"
+        revocation_time = _REVOKED_USERS.get(key)
+        if revocation_time is not None:
+            iat = payload.get("iat")
+            if iat is not None:
+                token_time = int(iat.timestamp()) if isinstance(iat, datetime) else int(iat)
+                if token_time <= revocation_time:
+                    return True
+    return False
+
+
+def clear_revocation_registry() -> None:
+    """Clear revocation registry state (used for test teardown)."""
+    _REVOKED_TOKENS.clear()
+    _REVOKED_USERS.clear()
+
+
+def create_access_token(
+    data: dict,
+    expires_delta: Optional[timedelta] = None,
+    issued_at: Optional[datetime] = None,
+) -> str:
     """Generate a cryptographically signed JWT token for authenticated users."""
     to_encode = data.copy()
-    now_utc = datetime.now(timezone.utc)
+    now_utc = issued_at or datetime.now(timezone.utc)
     expire = now_utc + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
-    to_encode.update({"exp": expire, "iat": now_utc})
+    to_encode.update({
+        "exp": expire,
+        "iat": now_utc,
+        "jti": secrets.token_hex(16),
+    })
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -69,6 +121,13 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         or institution_id < 1
     ):
         raise credentials_exception
+
+    if is_token_revoked(token, payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Security Error: Session token has been revoked.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     return {
         "sub": username,

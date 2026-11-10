@@ -23,8 +23,8 @@ async function getErrorDetail(response: Response): Promise<string | null> {
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [gateState, setGateState] = useState<GateState>('checking');
-  const [username, setUsername] = useState(process.env.NEXT_PUBLIC_DEMO_USERNAME || '');
-  const [password, setPassword] = useState(process.env.NEXT_PUBLIC_DEMO_PASSWORD || '');
+  const [username, setUsername] = useState(process.env.NEXT_PUBLIC_DEMO_USERNAME || 'demo@local.test');
+  const [password, setPassword] = useState(process.env.NEXT_PUBLIC_DEMO_PASSWORD || 'Demo123!');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const errorRef = useRef<HTMLDivElement>(null);
@@ -138,6 +138,22 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </p>
 
         <form className="mt-7 space-y-5" onSubmit={handleSubmit}>
+          <div className="flex items-center justify-between rounded-xl border border-blue-100 bg-blue-50/80 p-3 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-200">
+            <div>
+              <span className="font-semibold text-blue-950 dark:text-blue-100">Quick Sign-in:</span> demo@local.test · Demo123!
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setUsername('demo@local.test');
+                setPassword('Demo123!');
+              }}
+              className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400"
+            >
+              Reset
+            </button>
+          </div>
+
           {error && (
             <div
               ref={errorRef}

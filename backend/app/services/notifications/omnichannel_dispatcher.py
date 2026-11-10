@@ -2,7 +2,7 @@
 Omnichannel Notification Dispatcher.
 
 Dispatches targeted notification messages through WhatsApp Business API,
-SMS (Twilio / MSG91), Email (SendGrid / SMTP), and WebSocket push.
+SMS (MSG91), Email (SendGrid / SMTP), and WebSocket push.
 
 Architecture Reference: Targeted_Notification_Agent §2.4 — "Omnichannel Dispatch Gateway"
 
@@ -28,7 +28,7 @@ class WhatsAppChannel:
     """
     WhatsApp Business API dispatcher.
     Uses WhatsApp Cloud API (Meta) with a pre-configured Phone Number ID.
-    Falls back to Twilio WhatsApp if META_WHATSAPP_TOKEN is not set.
+    Simulates delivery when WhatsApp Cloud API credentials are not configured.
     """
 
     BASE_URL = "https://graph.facebook.com/v18.0/{phone_number_id}/messages"

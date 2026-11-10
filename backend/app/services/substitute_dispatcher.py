@@ -876,7 +876,7 @@ class SubstituteDispatcher:
         payload: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        Processes inbound WhatsApp callbacks from Twilio or HTTP client.
+        Processes inbound WhatsApp callbacks from WAHA or an authenticated HTTP client.
         Extracts action ('ACCEPT' vs 'REJECT') and token/phone, executes atomic schedule
         mutation on acceptance, or automatically cascades to the next qualified candidate on rejection.
         """

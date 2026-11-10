@@ -145,8 +145,6 @@ services:
       - BOOTSTRAP_COORDINATOR_PASSWORD_HASH=${BOOTSTRAP_COORDINATOR_PASSWORD_HASH}
       - BOOTSTRAP_HOD_EMAIL=${BOOTSTRAP_HOD_EMAIL}
       - BOOTSTRAP_HOD_PASSWORD_HASH=${BOOTSTRAP_HOD_PASSWORD_HASH}
-      - DEMO_LOGIN_USERNAME=${DEMO_LOGIN_USERNAME:-demo@local.test}
-      - DEMO_LOGIN_PASSWORD_HASH=${DEMO_LOGIN_PASSWORD_HASH}
       - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}
     depends_on:
       postgres:
@@ -173,8 +171,8 @@ services:
     profiles: ["migration"]
     command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
     environment:
-      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL:?Set MIGRATION_DATABASE_URL for the maintenance migration task}
-      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}
+      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-timetable_db}}
+      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:-${POSTGRES_PASSWORD}}
       - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
     depends_on:
       postgres:
@@ -244,8 +242,6 @@ services:
       args:
         - NEXT_PUBLIC_API_URL=/api
         - NEXT_PUBLIC_WS_URL=/api
-        - NEXT_PUBLIC_DEMO_USERNAME=${NEXT_PUBLIC_DEMO_USERNAME:-demo@local.test}
-        - NEXT_PUBLIC_DEMO_PASSWORD=${NEXT_PUBLIC_DEMO_PASSWORD:-Demo123!}
     container_name: vfstr_frontend
     restart: always
     # No host port binding: all traffic ingresses through nginx on port 80.
@@ -278,6 +274,7 @@ services:
     restart: always
     ports:
       - "80:80"
+      - "8080:80"
     security_opt:
       - no-new-privileges:true
     cap_drop:

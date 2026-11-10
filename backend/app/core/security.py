@@ -103,8 +103,6 @@ def get_bootstrap_accounts() -> Dict[str, BootstrapAccount]:
     _register(getattr(settings, "BOOTSTRAP_ADMIN_EMAIL", None), getattr(settings, "BOOTSTRAP_ADMIN_PASSWORD_HASH", None), "admin@vfstr.ac.in", "ADMIN")
     _register(getattr(settings, "BOOTSTRAP_COORDINATOR_EMAIL", None), getattr(settings, "BOOTSTRAP_COORDINATOR_PASSWORD_HASH", None), "coordinator@vfstr.ac.in", "DEPT_COORDINATOR")
     _register(getattr(settings, "BOOTSTRAP_HOD_EMAIL", None), getattr(settings, "BOOTSTRAP_HOD_PASSWORD_HASH", None), "hod@vfstr.ac.in", "HOD")
-    _register(getattr(settings, "DEMO_LOGIN_USERNAME", None), getattr(settings, "DEMO_LOGIN_PASSWORD_HASH", None), "demo@local.test", "ADMIN")
-
     if not accounts:
         logger.warning(
             "[Security Auth] FAIL-CLOSED WARNING: No bootstrap accounts with valid Argon2id hashes are configured. "
