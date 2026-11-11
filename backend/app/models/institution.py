@@ -1,3 +1,4 @@
+from datetime import time
 from sqlalchemy import Column, String, Integer, Boolean, Time, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
@@ -16,7 +17,13 @@ class Institution(BaseModel):
     working_days = Column(JSON().with_variant(JSONB, "postgresql"), default=["MON", "TUE", "WED", "THU", "FRI", "SAT"], nullable=False)
     daily_periods = Column(Integer, default=8, nullable=False)
     period_duration_minutes = Column(Integer, default=50, nullable=False)
-    morning_start = Column(Time, nullable=False)
+    morning_start = Column(Time, default=time(8, 15), nullable=False)
     lunch_start = Column(Time, nullable=True)
     lunch_end = Column(Time, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
+
+    users = relationship("User", back_populates="institution", cascade="all, delete-orphan")
+    period_configs = relationship("InstitutionPeriodConfig", cascade="all, delete-orphan")
+    constraint_configs = relationship("InstitutionConstraintConfig", cascade="all, delete-orphan")
+    mandatory_sessions = relationship("InstitutionalMandatorySession", cascade="all, delete-orphan")
+    elective_baskets = relationship("ElectiveBasket", cascade="all, delete-orphan")

@@ -12,7 +12,7 @@ class User(BaseModel):
     role = Column(String(30), default="DEPT_COORDINATOR", nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
 
-    institution = relationship("Institution")
+    institution = relationship("Institution", back_populates="users")
 
     __table_args__ = (
         UniqueConstraint("institution_id", "email", name="uq_users_institution_email"),
