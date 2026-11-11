@@ -8,7 +8,7 @@ class Subject(BaseModel):
 
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     dept_id = Column(Integer, ForeignKey("departments.id"), nullable=True)
-    code = Column(String(100), nullable=False, index=True)
+    code = Column(String(30), nullable=False, index=True)
     full_name = Column(Text, nullable=False)
     lecture_hours = Column(Integer, default=3, nullable=False)
     tutorial_hours = Column(Integer, default=0, nullable=False)

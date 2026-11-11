@@ -1,4 +1,5 @@
 from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -19,7 +20,7 @@ class Faculty(BaseModel):
     phone = Column(String(30), default="N/A", nullable=True)
     email = Column(String(100), nullable=True)
     is_external = Column(Boolean, default=False, nullable=False)
-    aliases = Column(JSON, default=list, nullable=True)
+    aliases = Column(JSON().with_variant(JSONB, "postgresql"), default=list, nullable=True)
     # availability format: {"MON": [1, 2, 3, 4, 5, 6, 7, 8], "TUE": [...]}
     availability = Column(JSON, nullable=True)
 

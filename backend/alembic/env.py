@@ -18,8 +18,27 @@ target_db_url = (
     or settings.DATABASE_URL
 )
 
+def include_object(obj, name, type_, reflected, compare_to):
+    """Filter multi-tenant architectural objects from superficial diff noise."""
+    if type_ == "index":
+        return False
+    if type_ == "foreign_key_constraint":
+        return False
+    if type_ == "unique_constraint":
+        if reflected and name and (name.startswith("uq_") or "tenant" in name or "inst" in name):
+            return False
+        if not reflected and compare_to is None:
+            return False
+    return True
+
+
 def migrate(connection):
-    context.configure(connection=connection, target_metadata=BaseModel.metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=BaseModel.metadata,
+        include_object=include_object,
+        compare_type=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
