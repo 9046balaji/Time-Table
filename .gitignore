@@ -80,6 +80,7 @@ postgres_data/
 verification_artifacts
 # Benchmarks output
 benchmarks/
+backup
 
 # WAHA WhatsApp Session Storage
 waha_sessions/
