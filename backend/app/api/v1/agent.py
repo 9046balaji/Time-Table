@@ -426,6 +426,7 @@ async def get_agent_stream_status(session_id: int, db: AsyncSession = Depends(ge
 
 @router.websocket("/stream/{session_id}")
 async def stream_agent_events(websocket: WebSocket, session_id: int):
+    from app.core.database import ensure_websocket_auth
     from starlette.websockets import WebSocketState
     if websocket.client_state == WebSocketState.DISCONNECTED:
         return
@@ -446,6 +447,7 @@ async def stream_agent_events(websocket: WebSocket, session_id: int):
             # Keep connection alive & listen for client messages
             data = await websocket.receive_text()
             if data == "ping":
+                await ensure_websocket_auth(websocket)
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
         agent_ws_manager.disconnect(session_id, websocket)

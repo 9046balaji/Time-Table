@@ -108,8 +108,13 @@ async def _ensure_not_revoked(token: str, payload: Dict[str, Any]) -> None:
         )
 
 
-async def _ensure_active_membership(db, username: str, institution_id: int) -> None:
-    """Require one active membership matching both token identity and tenant."""
+async def _ensure_active_membership(
+    db,
+    username: str,
+    institution_id: int,
+    token_role: str,
+) -> None:
+    """Require the current active membership to match the signed identity and role."""
     if db is None or getattr(db, "bind", None) is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -134,7 +139,7 @@ async def _ensure_active_membership(db, username: str, institution_id: int) -> N
 
             result = await db.execute(
                 text(
-                    "SELECT id, institution_id, is_active "
+                    "SELECT id, institution_id, role, is_active "
                     "FROM public.resolve_login_user(:email)"
                 ),
                 {"email": username.strip().lower()},
@@ -153,10 +158,47 @@ async def _ensure_active_membership(db, username: str, institution_id: int) -> N
             detail="Authentication membership store is unavailable",
         ) from exc
 
-    if len(memberships) != 1:
+    current_role = None
+    if len(memberships) == 1:
+        current_role = (
+            memberships[0].role
+            if db.bind.dialect.name == "sqlite"
+            else memberships[0]["role"]
+        )
+    if len(memberships) != 1 or str(current_role) != token_role:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account or institution membership is inactive",
+            detail="User account, role, or institution membership has changed",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    try:
+        if db.bind.dialect.name == "sqlite":
+            from sqlalchemy import select
+            from app.models.institution import Institution
+
+            result = await db.execute(
+                select(Institution.is_active).where(Institution.id == institution_id)
+            )
+        else:
+            from sqlalchemy import text
+
+            result = await db.execute(
+                text("SELECT is_active FROM public.institutions WHERE id = :institution_id"),
+                {"institution_id": institution_id},
+            )
+        institution_is_active = result.scalar_one_or_none()
+    except Exception as exc:
+        logger.warning("Authentication institution lookup failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication membership store is unavailable",
+        ) from exc
+
+    if institution_is_active is not True:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account, role, or institution membership has changed",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -203,7 +245,12 @@ async def validate_access_token(token: str, db) -> Dict[str, Any]:
     payload = _token_payload(token)
     user = _user_from_payload(payload)
     await _ensure_not_revoked(token, payload)
-    await _ensure_active_membership(db, user["sub"], user["institution_id"])
+    await _ensure_active_membership(
+        db,
+        user["sub"],
+        user["institution_id"],
+        user["role"],
+    )
     return user
 
 

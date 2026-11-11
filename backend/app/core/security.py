@@ -197,6 +197,23 @@ async def authenticate_membership(db, username: str, password: str) -> Optional[
         email = membership.email if hasattr(membership, "email") else membership["email"]
         institution_id = membership.institution_id if hasattr(membership, "institution_id") else membership["institution_id"]
         if is_active and verify_password(password, password_hash):
+            # Defense-in-depth: Verify parent institution is active before authentication
+            if db is not None and institution_id:
+                try:
+                    if db.bind is not None and db.bind.dialect.name == "sqlite":
+                        from app.models.institution import Institution
+                        inst_active = (await db.execute(select(Institution.is_active).where(Institution.id == institution_id))).scalar_one_or_none()
+                    else:
+                        inst_active = (await db.execute(text("SELECT is_active FROM public.institutions WHERE id = :id"), {"id": institution_id})).scalar_one_or_none()
+                    if inst_active is not True:
+                        logger.warning("[Security Auth] Inactive institution login rejected: inst_id=%s, email=%s", institution_id, email)
+                        verify_dummy_constant_time()
+                        return None
+                except Exception as exc:
+                    logger.warning("[Security Auth] Institution status lookup failed: %s", exc)
+                    verify_dummy_constant_time()
+                    return None
+
             if role in {
                 "SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR",
                 "HOD", "FACULTY", "STUDENT",

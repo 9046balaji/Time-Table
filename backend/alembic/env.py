@@ -9,6 +9,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import settings
 from app.models.base import BaseModel
 import app.models  # register metadata
+from app.core.alembic_filter import include_object
 
 # Alembic may use a temporary administrative connection for DDL. Runtime
 # services only receive DATABASE_URL for the restricted application role.
@@ -17,19 +18,6 @@ target_db_url = (
     or os.environ.get("DATABASE_URL")
     or settings.DATABASE_URL
 )
-
-def include_object(obj, name, type_, reflected, compare_to):
-    """Filter multi-tenant architectural objects from superficial diff noise."""
-    if type_ == "index":
-        return False
-    if type_ == "foreign_key_constraint":
-        return False
-    if type_ == "unique_constraint":
-        if reflected and name and (name.startswith("uq_") or "tenant" in name or "inst" in name):
-            return False
-        if not reflected and compare_to is None:
-            return False
-    return True
 
 
 def migrate(connection):
@@ -45,6 +33,7 @@ def migrate(connection):
 
 async def online():
     engine = create_async_engine(target_db_url, poolclass=NullPool)
+    print(f"[Alembic] Resolved database target: {engine.url.database}", file=sys.stderr)
     async with engine.connect() as connection:
         await connection.run_sync(migrate)
     await engine.dispose()

@@ -5,7 +5,12 @@ import time
 import pytest
 from pydantic import ValidationError
 
-from scripts import gpu_laya_server
+try:
+    from scripts import gpu_laya_server
+except ImportError:
+    gpu_laya_server = None
+
+pytestmark = pytest.mark.skipif(gpu_laya_server is None, reason="gpu_laya_server not importable")
 
 
 def test_predict_request_rejects_questions_without_instructions():

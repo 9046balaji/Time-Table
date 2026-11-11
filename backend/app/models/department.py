@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, ForeignKey, UniqueConstraint
+from sqlalchemy import Column, String, Text, Integer, ForeignKey, ForeignKeyConstraint, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -9,7 +9,7 @@ class Department(BaseModel):
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     code = Column(String(20), index=True, nullable=False)
     name = Column(Text, nullable=False)
-    head_faculty_id = Column(Integer, ForeignKey("faculty.id", use_alter=True, name="fk_department_head_faculty"), nullable=True)
+    head_faculty_id = Column(Integer, nullable=True)
     program_type = Column(String(50), nullable=True)  # UG, PG, Integrated
 
     branches = relationship("Branch", back_populates="department")
@@ -19,4 +19,10 @@ class Department(BaseModel):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "code", name="uq_departments_tenant_scope"),
+        ForeignKeyConstraint(
+            ["institution_id", "head_faculty_id"],
+            ["faculty.institution_id", "faculty.id"],
+            name="fk_department_head_faculty_composite",
+            use_alter=True,
+        ),
     )

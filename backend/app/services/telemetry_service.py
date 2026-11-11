@@ -61,6 +61,9 @@ class TelemetryWebSocketManager:
         dead = set()
         for ws in list(connections):
             try:
+                from app.core.database import ensure_websocket_auth
+
+                await ensure_websocket_auth(ws)
                 await ws.send_text(serialized_text)
             except Exception:
                 dead.add(ws)

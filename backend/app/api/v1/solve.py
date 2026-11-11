@@ -5,7 +5,7 @@ from typing import Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.solver.csat_solver import SolverConfig
 from app.services.solve_service import SolveService
-from app.core.database import get_db
+from app.core.database import ensure_websocket_auth, get_db
 from app.core.auth import get_current_user
 
 router = APIRouter()
@@ -71,6 +71,7 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
             if message and message.get("type") == "message":
                 data = message.get("data")
                 if data:
+                    await ensure_websocket_auth(websocket)
                     await websocket.send_text(data)
                     # Close socket if task completed or failed
                     data_json = json.loads(data)
@@ -80,6 +81,8 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
         await r_client.close()
     except WebSocketDisconnect:
         pass
+    except HTTPException:
+        return
     except Exception:
         # Real memory status polling fallback when Redis Pub/Sub is unavailable
         try:
@@ -101,6 +104,7 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
                             "runtime_seconds": status.get("runtime_seconds", 0.0),
                             "message": f"Status: {st} (Gen {gen}, Hard Violations: {status.get('hard_violations', 0)})"
                         }
+                        await ensure_websocket_auth(websocket)
                         await websocket.send_text(json.dumps(msg))
                         if st in ("COMPLETED", "FAILED", "ABORTED"):
                             break

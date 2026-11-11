@@ -67,7 +67,7 @@ def _verify_and_issue_token(
     Internal token issuance helper for automated test harnesses and internal services.
     NOT exposed to unauthenticated public requests without credentials.
     """
-    assigned_role = role or "DEPT_COORDINATOR"
+    assigned_role = role or "STUDENT"
     return _issue_authenticated_token({
         "sub": username,
         "role": assigned_role,

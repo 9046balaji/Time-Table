@@ -54,6 +54,7 @@ def upgrade() -> None:
         "UNIQUE (institution_id, timetable_entry_id, faculty_id)"
     )
 
+    op.execute("ALTER TABLE solver_runs ADD COLUMN IF NOT EXISTS celery_job_id VARCHAR(36)")
     op.execute("DROP INDEX IF EXISTS idx_solver_runs_celery_job_id")
     op.execute(
         "CREATE UNIQUE INDEX idx_solver_runs_celery_job_id "

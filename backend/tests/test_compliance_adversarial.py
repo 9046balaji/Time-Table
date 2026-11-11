@@ -25,7 +25,12 @@ import openpyxl
 pytestmark = pytest.mark.no_db
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SCRIPT_PATH = os.path.join(PROJECT_ROOT, "scripts", "verify_timetable_compliance.py")
+_candidates = [
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "verify_timetable_compliance.py"),
+    os.path.join(PROJECT_ROOT, "scripts", "verify_timetable_compliance.py"),
+    "/app/scripts/verify_timetable_compliance.py",
+]
+SCRIPT_PATH = next((p for p in _candidates if os.path.exists(p)), _candidates[0])
 PYTHON_EXE = sys.executable
 
 

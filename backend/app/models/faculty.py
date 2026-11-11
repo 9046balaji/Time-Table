@@ -31,4 +31,5 @@ class Faculty(BaseModel):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "employee_id", name="uq_faculty_tenant_scope"),
+        UniqueConstraint("institution_id", "id", name="uq_faculty_inst_id"),
     )

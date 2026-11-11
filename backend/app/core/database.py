@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
@@ -325,6 +326,51 @@ async def authenticated_connection_user(connection: HTTPConnection, auth_db=None
         return await validate_access_token(token, session)
 
 
+async def revalidate_websocket_auth(connection: HTTPConnection) -> Dict[str, Any]:
+    """Recheck shared revocation state and current membership for an open socket."""
+    current_user = await authenticated_connection_user(connection)
+    connection.state.authenticated_user = current_user
+    return current_user
+
+
+async def ensure_websocket_auth(connection: HTTPConnection) -> Dict[str, Any]:
+    """Fail closed and close an open socket before it sends protected data."""
+    try:
+        callback = getattr(connection.state, "revalidate_auth", None)
+        if not callable(callback):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="WebSocket authentication context is unavailable",
+            )
+        return await callback()
+    except HTTPException as exc:
+        close_code = 4401 if exc.status_code in (401, 403) else 1011
+        try:
+            await connection.close(
+                code=close_code,
+                reason="Authentication expired" if close_code == 4401 else "Authentication unavailable",
+            )
+        except Exception:
+            pass
+        raise
+
+
+async def _watch_websocket_auth(connection: HTTPConnection) -> None:
+    """Close idle sockets after membership or shared revocation state changes."""
+    from starlette.websockets import WebSocketState
+
+    while connection.client_state != WebSocketState.DISCONNECTED:
+        await asyncio.sleep(15)
+        try:
+            await ensure_websocket_auth(connection)
+        except HTTPException:
+            return
+
+
+async def _call_websocket_auth_callback(connection: HTTPConnection) -> Dict[str, Any]:
+    return await revalidate_websocket_auth(connection)
+
+
 async def establish_tenant_context(connection: HTTPConnection, auth_db=Depends(get_auth_db)):
     """Bind verified HTTP/WebSocket membership to nested database sessions."""
     path = getattr(connection, "url", None) and connection.url.path or ""
@@ -347,11 +393,15 @@ async def establish_tenant_context(connection: HTTPConnection, auth_db=Depends(g
             raise WebSocketException(code=4401, reason="Institution membership required")
 
         connection.state.authenticated_user = current_user
+        connection.state.revalidate_auth = lambda: _call_websocket_auth_callback(connection)
 
         token = set_current_institution_id(institution_id)
+        auth_watch = asyncio.create_task(_watch_websocket_auth(connection))
         try:
             yield
         finally:
+            auth_watch.cancel()
+            await asyncio.gather(auth_watch, return_exceptions=True)
             reset_current_institution_id(token)
         return
 

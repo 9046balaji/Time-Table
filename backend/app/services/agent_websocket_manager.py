@@ -33,6 +33,9 @@ class AgentWebSocketManager:
         dead_sockets = set()
         for websocket in list(self.active_connections[session_id]):
             try:
+                from app.core.database import ensure_websocket_auth
+
+                await ensure_websocket_auth(websocket)
                 await websocket.send_json(message)
             except Exception:
                 dead_sockets.add(websocket)

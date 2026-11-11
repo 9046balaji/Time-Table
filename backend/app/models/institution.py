@@ -22,8 +22,8 @@ class Institution(BaseModel):
     lunch_end = Column(Time, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
 
-    users = relationship("User", back_populates="institution", cascade="all, delete-orphan")
-    period_configs = relationship("InstitutionPeriodConfig", cascade="all, delete-orphan")
-    constraint_configs = relationship("InstitutionConstraintConfig", cascade="all, delete-orphan")
-    mandatory_sessions = relationship("InstitutionalMandatorySession", cascade="all, delete-orphan")
-    elective_baskets = relationship("ElectiveBasket", cascade="all, delete-orphan")
+    users = relationship("User", back_populates="institution", cascade="save-update, merge")
+    period_configs = relationship("InstitutionPeriodConfig", cascade="save-update, merge")
+    constraint_configs = relationship("InstitutionConstraintConfig", cascade="save-update, merge")
+    mandatory_sessions = relationship("InstitutionalMandatorySession", cascade="save-update, merge")
+    elective_baskets = relationship("ElectiveBasket", cascade="save-update, merge")

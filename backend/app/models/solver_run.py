@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Float, DateTime, JSON, ForeignKey
+from sqlalchemy import Column, String, Text, Integer, Float, DateTime, JSON, ForeignKey, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -22,5 +22,9 @@ class SolverRun(BaseModel):
     celery_job_id = Column(String(36), nullable=True)
     result_json = Column(JSON, nullable=True)
     error_message = Column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "id", name="uq_solver_runs_inst_id"),
+    )
 
     timetable_versions = relationship("TimetableVersion", back_populates="solver_run")

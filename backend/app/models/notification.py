@@ -16,10 +16,12 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     JSON,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import relationship
@@ -63,7 +65,17 @@ class NotificationDispatch(Base):
     dispatch_completed_at = Column(DateTime(timezone=True), nullable=True)
     metadata_json = Column(JSON, nullable=True)
 
-    recipients = relationship("NotificationRecipient", back_populates="dispatch", lazy="dynamic")
+    __table_args__ = (
+        UniqueConstraint("institution_id", "id", name="uq_notification_dispatches_inst_id"),
+    )
+
+    recipients = relationship(
+        "NotificationRecipient",
+        back_populates="dispatch",
+        lazy="dynamic",
+        foreign_keys="NotificationRecipient.dispatch_id",
+        primaryjoin="and_(NotificationDispatch.institution_id == NotificationRecipient.institution_id, NotificationDispatch.id == NotificationRecipient.dispatch_id)",
+    )
 
     def __repr__(self) -> str:
         return f"<NotificationDispatch id={self.id} version={self.version_id} recipients={self.total_recipients}>"
@@ -77,7 +89,7 @@ class NotificationRecipient(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
-    dispatch_id = Column(Integer, ForeignKey("notification_dispatches.id", ondelete="CASCADE"), nullable=False, index=True)
+    dispatch_id = Column(Integer, nullable=False, index=True)
     stakeholder_type = Column(String(32), nullable=False)      # "FACULTY", "STUDENT", "HOD", "ADMIN"
     stakeholder_id = Column(String(128), nullable=False)       # faculty_id, section_name, email, phone
     stakeholder_name = Column(String(255), nullable=True)
@@ -90,7 +102,21 @@ class NotificationRecipient(Base):
     acknowledged_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    dispatch = relationship("NotificationDispatch", back_populates="recipients")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "dispatch_id"],
+            ["notification_dispatches.institution_id", "notification_dispatches.id"],
+            name="fk_notification_recipients_dispatch_tenant",
+            ondelete="CASCADE",
+        ),
+    )
+
+    dispatch = relationship(
+        "NotificationDispatch",
+        back_populates="recipients",
+        foreign_keys=[dispatch_id],
+        primaryjoin="and_(NotificationRecipient.institution_id == NotificationDispatch.institution_id, NotificationRecipient.dispatch_id == NotificationDispatch.id)",
+    )
 
     def __repr__(self) -> str:
         return f"<NotificationRecipient id={self.id} {self.stakeholder_type}={self.stakeholder_name} {self.channel}:{self.status}>"

@@ -7,7 +7,7 @@ from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
-from app.core.database import get_db
+from app.core.database import ensure_websocket_auth, get_db
 from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 from app.core.redis_cache import RedisCacheManager
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
@@ -40,10 +40,12 @@ async def websocket_telemetry_stream(websocket: WebSocket):
     try:
         await telemetry_ws_manager.connect(websocket, institution_id)
         first_frame = await TelemetryService.gather_full_telemetry()
+        await ensure_websocket_auth(websocket)
         await websocket.send_json(first_frame)
         while True:
             data = await websocket.receive_text()
             if data == "ping":
+                await ensure_websocket_auth(websocket)
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
         telemetry_ws_manager.disconnect(websocket)

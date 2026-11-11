@@ -56,8 +56,13 @@ def test_conflict_explainer_single_worker_invariant():
     """Validates that ConflictExplainer uses num_search_workers = 1 for deterministic minimal conflict cores."""
     from pathlib import Path
 
-    repo_root = Path(__file__).resolve().parents[2]
-    explainer_path = repo_root / "backend" / "solver" / "conflict_explainer.py"
+    candidates = [
+        Path(__file__).resolve().parents[1] / "solver" / "conflict_explainer.py",
+        Path(__file__).resolve().parents[2] / "backend" / "solver" / "conflict_explainer.py",
+        Path("/app/solver/conflict_explainer.py"),
+    ]
+    explainer_path = next((p for p in candidates if p.exists()), None)
+    assert explainer_path and explainer_path.exists(), "conflict_explainer.py not found"
     explainer_code = explainer_path.read_text(encoding="utf-8")
     assert "solver.parameters.num_search_workers = 1" in explainer_code
 

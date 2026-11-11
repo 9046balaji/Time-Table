@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Date, Boolean, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint
+from sqlalchemy import Column, String, Text, Integer, Date, Boolean, ForeignKey, ForeignKeyConstraint, JSON, UniqueConstraint, Index, CheckConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -13,7 +13,7 @@ class TimetableVersion(BaseModel):
     version_label = Column(String(20), nullable=False, index=True)  # "V5", "AUTO-V6"
     valid_from = Column(Date, nullable=True)
     is_current = Column(Boolean, default=False, nullable=False)
-    solver_run_id = Column(Integer, ForeignKey("solver_runs.id"), nullable=True)
+    solver_run_id = Column(Integer, nullable=True)
     source = Column(String(20), default="MANUAL", nullable=False)  # "MANUAL", "SOLVER", "IMPORTED"
     notes = Column(Text, nullable=True)
     period_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
@@ -21,10 +21,21 @@ class TimetableVersion(BaseModel):
 
     __table_args__ = (
         Index('uq_active_version_per_institution_year', 'institution_id', 'academic_year_id', unique=True, postgresql_where=(is_current == True), sqlite_where=(is_current == True)),
+        UniqueConstraint("institution_id", "id", name="uq_timetable_versions_inst_id"),
+        ForeignKeyConstraint(
+            ["institution_id", "solver_run_id"],
+            ["solver_runs.institution_id", "solver_runs.id"],
+            name="fk_timetable_versions_solver_run_tenant",
+        ),
     )
 
     academic_year = relationship("AcademicYear", back_populates="timetable_versions")
-    solver_run = relationship("SolverRun", back_populates="timetable_versions")
+    solver_run = relationship(
+        "SolverRun",
+        back_populates="timetable_versions",
+        foreign_keys=[solver_run_id],
+        primaryjoin="and_(TimetableVersion.institution_id == SolverRun.institution_id, TimetableVersion.solver_run_id == SolverRun.id)",
+    )
     entries = relationship("TimetableEntry", back_populates="timetable_version")
 
     @hybrid_property

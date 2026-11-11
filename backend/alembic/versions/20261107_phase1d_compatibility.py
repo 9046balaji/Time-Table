@@ -50,6 +50,63 @@ def upgrade() -> None:
     )
     op.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO timetable_app")
 
+    # Ensure operational table multi_faculty_assignments exists before backfilling
+    # (safeguards replays on fresh databases initialized from baseline schema.sql).
+    op.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.multi_faculty_assignments (
+            id serial PRIMARY KEY,
+            section_subject_id integer NOT NULL,
+            primary_faculty_id integer NOT NULL,
+            co_faculty_ids json,
+            role varchar(50) NOT NULL DEFAULT 'LAB_CO_INSTRUCTORS',
+            created_at timestamp with time zone NOT NULL DEFAULT now(),
+            updated_at timestamp with time zone NOT NULL DEFAULT now()
+        )
+        """
+    )
+    op.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.timetable_versions_backup (
+            id serial PRIMARY KEY,
+            original_version_id integer NOT NULL,
+            version_label varchar(50) NOT NULL,
+            academic_year_id integer NOT NULL,
+            valid_from date,
+            source varchar(50) NOT NULL DEFAULT 'MANUAL',
+            notes text,
+            slots_count integer NOT NULL DEFAULT 0,
+            deleted_at timestamp with time zone NOT NULL DEFAULT now(),
+            deleted_by varchar(100) NOT NULL DEFAULT 'Coordinator',
+            snapshot_data jsonb,
+            created_at timestamp with time zone NOT NULL DEFAULT now(),
+            updated_at timestamp with time zone NOT NULL DEFAULT now()
+        )
+        """
+    )
+    op.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.timetable_entries_backup (
+            id serial PRIMARY KEY,
+            backup_version_id integer NOT NULL,
+            original_entry_id integer,
+            section_id integer NOT NULL,
+            subject_id integer,
+            room_id integer,
+            time_slot_id integer NOT NULL,
+            faculty_ids jsonb,
+            entry_type varchar(20) NOT NULL DEFAULT 'L',
+            is_global_sync boolean NOT NULL DEFAULT false,
+            span_periods integer NOT NULL DEFAULT 1,
+            raw_subject_text varchar(100),
+            raw_room_text varchar(50),
+            faculty_mappings jsonb,
+            created_at timestamp with time zone NOT NULL DEFAULT now(),
+            updated_at timestamp with time zone NOT NULL DEFAULT now()
+        )
+        """
+    )
+
     # The two operational tables and two historical backup tables were omitted
     # from the earlier tenant table list. Backfill from their owning tenant row
     # and fail the migration if any row cannot be assigned unambiguously.

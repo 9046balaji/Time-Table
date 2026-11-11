@@ -20,6 +20,7 @@ class Section(BaseModel):
 
     __table_args__ = (
         UniqueConstraint('institution_id', 'branch_id', 'year_level', 'label', 'academic_year_id', name='uq_sections_tenant_scope'),
+        UniqueConstraint("institution_id", "id", name="uq_sections_inst_id"),
     )
 
     anchor_room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True)

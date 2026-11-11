@@ -9,7 +9,7 @@ class User(BaseModel):
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True)
     email = Column(String(150), nullable=False)
     password_hash = Column(String(255), nullable=False)
-    role = Column(String(30), default="DEPT_COORDINATOR", nullable=False)
+    role = Column(String(30), default="STUDENT", nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
 
     institution = relationship("Institution", back_populates="users")

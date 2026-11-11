@@ -35,7 +35,8 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
         yield async_db_session
 
     class SharedTestRedis:
-        values = {}
+        def __init__(self):
+            self.values = {}
 
         async def get(self, key):
             return self.values.get(key)
@@ -43,6 +44,14 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
         async def set(self, key, value, ex=None):
             self.values[key] = value
             return True
+
+        async def keys(self, pattern="*"):
+            return []
+
+        async def delete(self, *keys):
+            for k in keys:
+                self.values.pop(k, None)
+            return len(keys)
 
     monkeypatch.setattr(
         RedisCacheManager, "get_client", staticmethod(lambda: SharedTestRedis())

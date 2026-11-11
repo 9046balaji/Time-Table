@@ -31,6 +31,12 @@ TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 def _reset_app_rate_limiters():
     """Reset process-local rate limiter state between independent API tests."""
+    try:
+        from app.api.v1.agent import _last_simulation_times, _in_progress_simulations
+        _last_simulation_times.clear()
+        _in_progress_simulations.clear()
+    except Exception:
+        pass
     layer = fastapi_app.middleware_stack
     while layer is not None:
         if type(layer).__name__ in {"SolverRateLimiterMiddleware", "AuthRateLimiterMiddleware"}:
@@ -139,6 +145,10 @@ async def setup_test_db_overrides(request):
                 "dept_id": 1,
                 "institution_id": 1,
             }
+            async def _mock_revalidate_auth():
+                return connection.state.authenticated_user
+
+            connection.state.revalidate_auth = _mock_revalidate_auth
         try:
             yield
         finally:

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, JSON, Index, func
+from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, JSON, Index, UniqueConstraint, func
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -23,4 +23,5 @@ class Room(BaseModel):
 
     __table_args__ = (
         Index("uq_rooms_tenant_scope", institution_id, func.upper(code), unique=True),
+        UniqueConstraint("institution_id", "id", name="uq_rooms_inst_id"),
     )

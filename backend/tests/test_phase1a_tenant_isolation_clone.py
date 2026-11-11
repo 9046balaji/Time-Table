@@ -21,13 +21,22 @@ import secrets
 from datetime import time
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy import text, select
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ProgrammingError, DBAPIError
 
 from app.core.security import authenticate_membership, hash_password, verify_password
-from app.core.auth import create_access_token, decode_access_token, validate_access_token
+from app.core.auth import (
+    _revocation_keys,
+    create_access_token,
+    decode_access_token,
+    revoke_token,
+    validate_access_token,
+)
+from app.core.database import revalidate_websocket_auth
+import app.core.auth as auth_module
 from app.models.institution import Institution
 from app.models.user import User
 from app.models.institution_config import (
@@ -42,18 +51,30 @@ from app.models.institution_config import (
 # Mandatory marker: Prevents conftest.py from running SQLite create_all/drop_all fixtures
 pytestmark = pytest.mark.no_db
 
-def _parse_clone_database_url(raw_url: str | None) -> URL:
+_APPROVED_CLONE_DATABASES = {
+    "phase1_staging_clone",
+    "phase12_clone",
+    "phase1_auth_baseline_clone",
+}
+
+
+def _parse_clone_database_url(
+    raw_url: str | None,
+    expected_database: str = "phase1_staging_clone",
+) -> URL:
     """Reject absent or non-clone targets before an engine can be created."""
     if not raw_url:
         raise ValueError("PHASE1A_CLONE_DATABASE_URL is required")
+    if expected_database not in _APPROVED_CLONE_DATABASES:
+        raise ValueError("PHASE1A_CLONE_DATABASE_NAME is not an approved isolated clone")
     try:
         url = make_url(raw_url)
     except Exception as exc:
         raise ValueError("PHASE1A_CLONE_DATABASE_URL is malformed") from exc
     if url.drivername != "postgresql+asyncpg":
         raise ValueError("clone tests require the postgresql+asyncpg driver")
-    if url.database != "phase1_staging_clone":
-        raise ValueError("clone tests refuse any database other than phase1_staging_clone")
+    if url.database != expected_database:
+        raise ValueError(f"clone tests require the explicitly selected database {expected_database}")
     if url.username != "timetable_app":
         raise ValueError("clone tests require the restricted timetable_app role")
     if not url.host:
@@ -83,15 +104,36 @@ def test_clone_target_parser_accepts_explicit_clone_identity():
     assert _parse_clone_database_url(url.render_as_string(hide_password=True)).database == "phase1_staging_clone"
 
 
+def test_clone_target_parser_accepts_named_disposable_clone():
+    url = URL.create("postgresql+asyncpg", username="timetable_app", host="phase12_pg16_audit_20261109_000033", database="phase12_clone")
+    parsed = _parse_clone_database_url(
+        url.render_as_string(hide_password=True),
+        expected_database="phase12_clone",
+    )
+    assert parsed.host == "phase12_pg16_audit_20261109_000033"
+
+
+def test_clone_target_parser_rejects_unapproved_clone_name():
+    url = URL.create("postgresql+asyncpg", username="timetable_app", host="example.invalid", database="other_database")
+    with pytest.raises(ValueError, match="not an approved isolated clone"):
+        _parse_clone_database_url(
+            url.render_as_string(hide_password=True),
+            expected_database="other_database",
+        )
+
+
 
 @pytest_asyncio.fixture
 async def clone_engine():
     """Only yield a session engine after server-side clone and role preflight."""
     raw_url = os.getenv("PHASE1A_CLONE_DATABASE_URL")
+    expected_database = os.getenv("PHASE1A_CLONE_DATABASE_NAME", "phase1_staging_clone")
     if not raw_url:
+        if os.getenv("PHASE1A_REQUIRE_CLONE") == "1":
+            pytest.fail("PHASE1A_CLONE_DATABASE_URL is required in mandatory clone mode", pytrace=False)
         pytest.skip("set PHASE1A_CLONE_DATABASE_URL to run the isolated clone suite")
     try:
-        url = _parse_clone_database_url(raw_url)
+        url = _parse_clone_database_url(raw_url, expected_database=expected_database)
     except ValueError as exc:
         pytest.fail(str(exc), pytrace=False)
 
@@ -105,7 +147,7 @@ async def clone_engine():
                   FROM pg_roles AS role
                  WHERE role.rolname = current_user
             """))).one_or_none()
-            expected = ("phase1_staging_clone", "timetable_app", "timetable_app", False, False, False, False)
+            expected = (expected_database, "timetable_app", "timetable_app", False, False, False, False)
             if identity != expected:
                 pytest.fail("database preflight rejected target identity or privileges", pytrace=False)
         yield engine
@@ -138,7 +180,8 @@ async def test_staging_clone_identity_and_least_privilege(clone_session):
     res = await clone_session.execute(text("SELECT current_database(), current_user;"))
     db_name, user_name = res.fetchone()
 
-    assert db_name == "phase1_staging_clone", f"Safety violation: Connected to {db_name} instead of phase1_staging_clone"
+    expected_database = os.getenv("PHASE1A_CLONE_DATABASE_NAME", "phase1_staging_clone")
+    assert db_name == expected_database, f"Safety violation: Connected to {db_name} instead of the configured clone"
     assert user_name == "timetable_app", f"Security violation: Connected as {user_name} instead of timetable_app"
 
     # Verify no schema CREATE privilege
@@ -463,3 +506,137 @@ async def test_adversarial_inactive_and_ambiguous_logins_fail_closed(clone_sessi
 
     # 4. Unknown user rejection
     assert await authenticate_membership(clone_session, "ghost@vfstr.ac.in", admin_password) is None
+
+
+@pytest.mark.asyncio
+async def test_existing_tokens_fail_after_membership_role_or_account_changes(
+    clone_session,
+    monkeypatch,
+):
+    """An issued token must stop working when its tenant membership changes."""
+    await clone_session.execute(text("SET app.current_institution_id = '1';"))
+    clone_session.info["institution_id"] = 1
+    user = (
+        await clone_session.execute(
+            select(User)
+            .where(User.institution_id == 1, User.is_active.is_(True), User.role != "STUDENT")
+            .order_by(User.id)
+            .limit(1)
+        )
+    ).scalar_one()
+    original_role = user.role
+    token = create_access_token({
+        "sub": user.email,
+        "role": original_role,
+        "dept_id": 1,
+        "institution_id": 1,
+    })
+
+    async def no_revocation_marker(_token, _payload):
+        return None
+
+    monkeypatch.setattr(auth_module, "_ensure_not_revoked", no_revocation_marker)
+    assert (await validate_access_token(token, clone_session))["role"] == original_role
+
+    async with clone_session.begin_nested() as savepoint:
+        await clone_session.execute(
+            text("UPDATE users SET role = 'STUDENT' WHERE id = :user_id"),
+            {"user_id": user.id},
+        )
+        with pytest.raises(HTTPException) as downgraded:
+            await validate_access_token(token, clone_session)
+        assert downgraded.value.status_code == 401
+
+        with pytest.raises(HTTPException) as wrong_tenant:
+            await auth_module._ensure_active_membership(
+                clone_session, user.email, 2, original_role
+            )
+        assert wrong_tenant.value.status_code == 401
+
+        downgraded_token = create_access_token({
+            "sub": user.email,
+            "role": "STUDENT",
+            "dept_id": 1,
+            "institution_id": 1,
+        })
+        assert (await validate_access_token(downgraded_token, clone_session))["role"] == "STUDENT"
+
+        await clone_session.execute(
+            text("UPDATE users SET is_active = false WHERE id = :user_id"),
+            {"user_id": user.id},
+        )
+        with pytest.raises(HTTPException) as disabled:
+            await validate_access_token(downgraded_token, clone_session)
+        assert disabled.value.status_code == 401
+        await savepoint.rollback()
+
+
+@pytest.mark.asyncio
+async def test_open_websocket_revalidates_shared_redis_token_revocation(clone_session):
+    """A shared Redis token revocation prevents the next protected WS broadcast."""
+    from types import SimpleNamespace
+
+    from app.core.redis_cache import RedisCacheManager
+    from app.services.agent_websocket_manager import AgentWebSocketManager
+
+    user = (
+        await clone_session.execute(
+            select(User)
+            .where(User.institution_id == 1, User.is_active.is_(True), User.role != "STUDENT")
+            .order_by(User.id)
+            .limit(1)
+        )
+    ).scalar_one()
+    token = create_access_token({
+        "sub": user.email,
+        "role": user.role,
+        "dept_id": 1,
+        "institution_id": 1,
+    })
+
+    class FakeWebSocket:
+        def __init__(self):
+            self.scope = {"type": "websocket"}
+            self.headers = {"sec-websocket-protocol": f"vfstr-auth, {token}"}
+            self.state = SimpleNamespace()
+            self.sent = []
+            self.close_calls = []
+
+        async def close(self, code, reason):
+            self.close_calls.append((code, reason))
+
+        async def send_json(self, message):
+            self.sent.append(message)
+
+    websocket = FakeWebSocket()
+
+    async def revalidate():
+        return await revalidate_websocket_auth(websocket)
+
+    websocket.state.revalidate_auth = revalidate
+    manager = AgentWebSocketManager()
+    manager.active_connections[91] = {websocket}
+    token_key, _ = _revocation_keys(token, user.email, 1)
+    redis = RedisCacheManager.get_client()
+    assert redis is not None, "the clone-only shared Redis service must be available"
+    try:
+        await manager.broadcast_event(91, {"type": "before-revocation"})
+        assert websocket.sent == [{"type": "before-revocation"}]
+
+        await revoke_token(token)
+        await manager.broadcast_event(91, {"type": "after-revocation"})
+        assert websocket.sent == [{"type": "before-revocation"}]
+        assert websocket.close_calls == [(4401, "Authentication expired")]
+        assert 91 not in manager.active_connections
+    finally:
+        await redis.delete(token_key)
+
+
+def test_institution_orm_relationships_do_not_cascade_delete_orphans():
+    """Verify that Institution relationships do NOT use delete-orphan or destructive cascades."""
+    from sqlalchemy import inspect as sa_inspect
+    mapper = sa_inspect(Institution)
+    for rel_name in ("users", "period_configs", "constraint_configs", "mandatory_sessions", "elective_baskets"):
+        rel = mapper.relationships[rel_name]
+        assert not rel.cascade.delete_orphan, f"Relationship {rel_name} must not have delete-orphan enabled"
+        assert not rel.cascade.delete, f"Relationship {rel_name} must not have automatic ORM delete cascade"
