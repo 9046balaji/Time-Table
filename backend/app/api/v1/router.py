@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from app.core.auth import get_current_user, require_roles
+from app.core.database import establish_tenant_context
 from app.api.v1.sections import router as sections_router
 from app.api.v1.faculty import router as faculty_router
 from app.api.v1.rooms import router as rooms_router
@@ -21,26 +23,38 @@ from app.api.v1.constraints import router as constraints_router
 
 api_v1_router = APIRouter()
 
+# Public Auth endpoints (/login, /token) with rate limiting
 api_v1_router.include_router(auth_router, prefix="/auth", tags=["Authentication"])
-api_v1_router.include_router(agent_router, prefix="/agent", tags=["Agent"])
-api_v1_router.include_router(constraints_router, prefix="/constraints", tags=["Rules & Constraints Engine"])
-api_v1_router.include_router(sections_router, prefix="/sections", tags=["Sections"])
-api_v1_router.include_router(faculty_router, prefix="/faculty", tags=["Faculty"])
-api_v1_router.include_router(rooms_router, prefix="/rooms", tags=["Rooms"])
-api_v1_router.include_router(configure_router, prefix="/configure", tags=["Master Configuration"])
-api_v1_router.include_router(configure_router, prefix="", tags=["Master Configuration Direct Aliases"])
-api_v1_router.include_router(wizard_defaults_router, prefix="/configure", tags=["Wizard Configuration"])
-api_v1_router.include_router(timetable_router, prefix="/timetable", tags=["Timetable"])
-api_v1_router.include_router(validate_router, prefix="/validate", tags=["Validation"])
-api_v1_router.include_router(import_excel_router, prefix="/import/excel", tags=["Import"])
-api_v1_router.include_router(solve_router, prefix="/solve", tags=["Solver"])
-api_v1_router.include_router(wizard_solve_router, prefix="/solve", tags=["Wizard Solver"])
-api_v1_router.include_router(wizard_solve_router, prefix="/wizard", tags=["Wizard Solver Alias"])
-api_v1_router.include_router(export_router, prefix="/export", tags=["Export"])
-api_v1_router.include_router(telemetry_router, prefix="/telemetry", tags=["Telemetry & Health"])
-api_v1_router.include_router(analytics_router, prefix="/analytics", tags=["Visual Analytics"])
+
+# Protected Core Institutional Resource Endpoints
+tenant_dependencies = [Depends(establish_tenant_context)]
+api_v1_router.include_router(constraints_router, prefix="/constraints", tags=["Rules & Constraints Engine"], dependencies=tenant_dependencies)
+api_v1_router.include_router(sections_router, prefix="/sections", tags=["Sections"], dependencies=tenant_dependencies)
+api_v1_router.include_router(faculty_router, prefix="/faculty", tags=["Faculty"], dependencies=tenant_dependencies)
+api_v1_router.include_router(rooms_router, prefix="/rooms", tags=["Rooms"], dependencies=tenant_dependencies)
+api_v1_router.include_router(timetable_router, prefix="/timetable", tags=["Timetable"], dependencies=tenant_dependencies)
+api_v1_router.include_router(validate_router, prefix="/validate", tags=["Validation"], dependencies=tenant_dependencies)
+api_v1_router.include_router(export_router, prefix="/export", tags=["Export"], dependencies=tenant_dependencies)
+api_v1_router.include_router(analytics_router, prefix="/analytics", tags=["Visual Analytics"], dependencies=tenant_dependencies)
+api_v1_router.include_router(scenario_router, prefix="/scenario", tags=["What-If Scenario Sandbox"], dependencies=tenant_dependencies)
+
+# Administrative Configuration & Import Endpoints (Role Restricted)
+api_v1_router.include_router(configure_router, prefix="/configure", tags=["Master Configuration"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
+api_v1_router.include_router(configure_router, prefix="", tags=["Master Configuration Direct Aliases"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
+api_v1_router.include_router(wizard_defaults_router, prefix="/configure", tags=["Wizard Configuration"], dependencies=tenant_dependencies)
+api_v1_router.include_router(import_excel_router, prefix="/import/excel", tags=["Import"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR"])), Depends(establish_tenant_context)])
+
+# Solver Endpoints
+api_v1_router.include_router(solve_router, prefix="/solve", tags=["Solver"], dependencies=tenant_dependencies)
+api_v1_router.include_router(wizard_solve_router, prefix="/solve", tags=["Wizard Solver"], dependencies=tenant_dependencies)
+api_v1_router.include_router(wizard_solve_router, prefix="/wizard", tags=["Wizard Solver Alias"], dependencies=tenant_dependencies)
+
+# Specialized Multi-Agent & Telemetry Endpoints
+api_v1_router.include_router(agent_router, prefix="/agent", tags=["Agent"], dependencies=tenant_dependencies)
+api_v1_router.include_router(telemetry_router, prefix="/telemetry", tags=["Telemetry & Health"], dependencies=tenant_dependencies)
+
+# Intentionally Public External Integration Endpoints
 api_v1_router.include_router(calendar_router, prefix="/calendar", tags=["Calendar iCal Feeds"])
-api_v1_router.include_router(scenario_router, prefix="/scenario", tags=["What-If Scenario Sandbox"])
 api_v1_router.include_router(substitute_router, prefix="/substitute", tags=["WhatsApp Substitute Gateway"])
 
 

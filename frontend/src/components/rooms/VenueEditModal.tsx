@@ -2,7 +2,7 @@
 
 import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
 import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import {
   X,
   Cpu,
@@ -43,6 +43,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
   isDeleting = false,
   mutationError = null,
 }) => {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [formData, setFormData, resetForm] = useDirtyForm({
     code: "",
     room_type: "classroom",
@@ -59,6 +60,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
   const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, closeWhenIdle);
 
   useEffect(() => {
+    setConfirmingDelete(false);
     if (editingRoom) {
       resetForm({
         code: editingRoom.code || "",
@@ -567,7 +569,21 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
 
           {/* MODAL FOOTER ACTIONS BAR */}
           <div className="flex items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
-            {editingRoom && onDelete ? <button type="button" disabled={isSaving || isDeleting} onClick={() => void handleDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300">{isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}{isDeleting ? 'Reviewing deletion…' : 'Delete Venue'}</button> : <div />}
+            {editingRoom && onDelete ? (
+              confirmingDelete ? (
+                <div className="flex items-center gap-2" role="group" aria-label="Confirm venue deletion">
+                  <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(false)} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200">Keep Venue</button>
+                  <button type="button" disabled={isSaving || isDeleting} onClick={() => void handleDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                    {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                    {isDeleting ? 'Deleting…' : 'Confirm delete'}
+                  </button>
+                </div>
+              ) : (
+                <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(true)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300">
+                  <Trash2 className="h-4 w-4" />Delete Venue
+                </button>
+              )
+            ) : <div />}
 
             <div className="flex items-center gap-2.5">
               <button

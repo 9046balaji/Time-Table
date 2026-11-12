@@ -11,14 +11,12 @@ depends_on = None
 def upgrade():
     bind = op.get_bind()
     inspector = sa.inspect(bind)
-
-    # Base.metadata.create_all() may have created this table before Alembic ran.
-    # Add the missing model column only when it is actually absent.
     section_columns = {column["name"] for column in inspector.get_columns("sections")}
     if "whatsapp_chat_id" not in section_columns:
         op.add_column("sections", sa.Column("whatsapp_chat_id", sa.String(length=64), nullable=True))
 
-    inspector = sa.inspect(op.get_bind())
+    # Startup metadata.create_all() may have already created this table before
+    # Alembic runs. Make the migration safe for either startup order.
     if not inspector.has_table("timetable_change_sets"):
         op.create_table(
             "timetable_change_sets",
@@ -33,38 +31,17 @@ def upgrade():
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         )
-    else:
-        existing_columns = {column["name"] for column in inspector.get_columns("timetable_change_sets")}
-        required_columns = {
-            "id", "version_id", "trigger_source", "before_entries", "after_entries",
-            "status", "dispatch_id", "error_detail", "created_at", "updated_at",
-        }
-        missing_columns = sorted(required_columns - existing_columns)
-        if missing_columns:
-            raise RuntimeError(
-                "Existing timetable_change_sets table is incomplete; missing columns: "
-                + ", ".join(missing_columns)
-            )
-        # ORM-created tables use client defaults; align database defaults with this revision.
-        op.alter_column(
-            "timetable_change_sets", "trigger_source",
-            existing_type=sa.String(length=64), existing_nullable=False,
-            server_default=sa.text("'manual_slot_update'"),
-        )
-        op.alter_column(
-            "timetable_change_sets", "status",
-            existing_type=sa.String(length=24), existing_nullable=False,
-            server_default=sa.text("'PENDING'"),
-        )
-
-    inspector = sa.inspect(op.get_bind())
-    existing_indexes = {index["name"] for index in inspector.get_indexes("timetable_change_sets")}
-    if "ix_timetable_change_sets_version_id" not in existing_indexes:
         op.create_index("ix_timetable_change_sets_version_id", "timetable_change_sets", ["version_id"])
-    if "ix_timetable_change_sets_status" not in existing_indexes:
         op.create_index("ix_timetable_change_sets_status", "timetable_change_sets", ["status"])
 
 
 def downgrade():
-    op.drop_table("timetable_change_sets")
-    op.drop_column("sections", "whatsapp_chat_id")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if inspector.has_table("timetable_change_sets"):
+        op.drop_table("timetable_change_sets")
+    if inspector.has_table("sections") and "whatsapp_chat_id" in {
+        column["name"] for column in inspector.get_columns("sections")
+    }:
+        op.drop_column("sections", "whatsapp_chat_id")
+

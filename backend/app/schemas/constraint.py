@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 
 class ConstraintBase(BaseModel):
-    code: str = Field(..., description="Unique constraint identifier (e.g. HC-01, SC-01, CUSTOM-01)")
+    code: str = Field(..., max_length=20, description="Unique constraint identifier (up to 20 characters)")
     name: str = Field(..., description="Human-readable constraint title")
     type: str = Field("HARD", description="HARD or SOFT constraint")
     category: str = Field("GENERAL", description="Category grouping (ROOM_EXCLUSIVITY, FACULTY_WORKLOAD, TEMPORAL_LOCK, SECTION_QUOTA, BUILDING_TRANSIT, COMBINED_COHORT, CUSTOM)")

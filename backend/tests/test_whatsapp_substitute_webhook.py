@@ -14,7 +14,6 @@ from app.models.agent import AgentSession
 from app.services.notification_gateway import (
     NotificationGatewayPort,
     ConsoleNotificationAdapter,
-    TwilioWhatsAppAdapter,
     get_notification_gateway,
     set_notification_gateway
 )
@@ -111,31 +110,6 @@ async def test_notification_gateway_adapters(setup_notification_adapter):
     )
     assert conf_res["type"] == "DISPATCH_CONFIRMATION"
     assert len(adapter.dispatched_messages) == 2
-
-    # Test TwilioWhatsAppAdapter unconfigured fallback to simulation
-    twilio = TwilioWhatsAppAdapter(account_sid=None, auth_token=None)
-    assert not twilio.is_configured
-    t_res = await twilio.send_substitute_request(
-        to_phone="+919876543210",
-        faculty_name="Dr. Test Prof",
-        slot_info=slot_info,
-        callback_token="TWILIO01"
-    )
-    assert t_res["status"] == "DISPATCHED_SIMULATED"
-
-    # Test Twilio configured formatting
-    twilio_configured = TwilioWhatsAppAdapter(account_sid="AC123", auth_token="tok456", from_whatsapp_number="whatsapp:+14155238886")
-    assert twilio_configured.is_configured
-    tc_res = await twilio_configured.send_substitute_request(
-        to_phone="+919876543210",
-        faculty_name="Dr. Test Prof",
-        slot_info=slot_info,
-        callback_token="TOKEN99"
-    )
-    assert tc_res["type"] == "TWILIO_WHATSAPP_REQUEST"
-    assert "TOKEN99" in tc_res["body"]
-    assert tc_res["to"] == "whatsapp:+919876543210"
-
 
 @pytest.mark.asyncio
 async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, setup_notification_adapter, sample_timetable_data):
@@ -266,6 +240,17 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
 
 @pytest.mark.asyncio
 async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_adapter):
+    # WAHA forwards regular chats to the configured webhook; acknowledge them
+    # without treating the missing reply text as a malformed substitute action.
+    unrelated_waha_event = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload={
+            "event": "message",
+            "payload": {"from": "919999999999@c.us", "body": ""},
+        },
+    )
+    assert unrelated_waha_event["status"] == "IGNORED"
+
     # 1. Unknown token or sender
     nf_res = await SubstituteDispatcher.handle_whatsapp_webhook(
         db=async_db_session,
@@ -275,6 +260,7 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
 
     # 2. Already processed request
     SubstituteDispatcher._pending_requests["PROCESSED1"] = {
+        "institution_id": 1,
         "status": "ACCEPTED",
         "token": "PROCESSED1",
         "phone_number": "+919999999999",
@@ -287,6 +273,7 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
 
     # 3. Exhausted queue on rejection
     SubstituteDispatcher._pending_requests["EXHAUST01"] = {
+        "institution_id": 1,
         "status": "PENDING",
         "token": "EXHAUST01",
         "substitute_name": "Dr. Solo",
@@ -310,7 +297,6 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
     import json
 
     from httpx import AsyncClient, ASGITransport
-    from main import app
 
     entry = sample_timetable_data["entry"]
     f1 = sample_timetable_data["f1"]
@@ -331,52 +317,94 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
     monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "waha")
     monkeypatch.setenv("WAHA_WEBHOOK_HMAC_KEY", webhook_secret)
 
-    from app.core.database import get_db
+    # Configure provider settings before importing the app and its gateway
+    # singleton, which captures the provider mode at module import time.
+    from main import app
+
+    from app.core.database import get_auth_db, get_db, get_webhook_db
+    from app.core.auth import create_access_token
+    from app.core.redis_cache import RedisCacheManager
+    from app.core.security import hash_password
+    from app.models.user import User
+
+    async_db_session.add(User(
+        institution_id=1,
+        email="coordinator@vfstr.ac.in",
+        password_hash=hash_password("RouteFixtureOnly-NotUsedForLogin-2026!"),
+        role="DEPT_COORDINATOR",
+        is_active=True,
+    ))
+    await async_db_session.flush()
+
+    auth_token = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1, "dept_id": 1})
+    auth_headers = {"Authorization": f"Bearer {auth_token}"}
     async def fixture_db():
         yield async_db_session
+
+    class SharedTestRedis:
+        values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, ex=None):
+            self.values[key] = value
+            return True
+
+    monkeypatch.setattr(
+        RedisCacheManager, "get_client", staticmethod(lambda: SharedTestRedis())
+    )
     app.dependency_overrides[get_db] = fixture_db
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # 1. Request via REST API
-        req_resp = await client.post(
-            "/api/v1/agent/substitute/request-whatsapp",
-            json={
-                "session_id": sess.id,
-                "entry_id": entry.id,
-                "substitute_faculty_id": f2.id,
-                "phone_number": f2.phone,
-                "original_faculty_name": f1.name,
-                "reason": "Conference travel"
-            }
-        )
-        assert req_resp.status_code == 200, req_resp.text
-        data = req_resp.json()
-        assert data["status"] == "REQUEST_SENT"
-        token = data["token"]
+    app.dependency_overrides[get_webhook_db] = fixture_db
+    app.dependency_overrides[get_auth_db] = fixture_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Request via REST API
+            req_resp = await client.post(
+                "/api/v1/agent/substitute/request-whatsapp",
+                headers=auth_headers,
+                json={
+                    "session_id": sess.id,
+                    "entry_id": entry.id,
+                    "substitute_faculty_id": f2.id,
+                    "phone_number": f2.phone,
+                    "original_faculty_name": f1.name,
+                    "reason": "Conference travel"
+                }
+            )
+            assert req_resp.status_code == 200, req_resp.text
+            data = req_resp.json()
+            assert data["status"] == "REQUEST_SENT"
+            token = data["token"]
 
-        # 2. Query pending requests
-        list_resp = await client.get("/api/v1/agent/substitute/pending-requests")
-        assert list_resp.status_code == 200
-        list_data = list_resp.json()
-        assert list_data["total_pending"] >= 1
-        assert any(r["token"] == token for r in list_data["requests"])
+            # 2. Query pending requests
+            list_resp = await client.get("/api/v1/agent/substitute/pending-requests", headers=auth_headers)
+            assert list_resp.status_code == 200
+            list_data = list_resp.json()
+            assert list_data["total_pending"] >= 1
+            assert any(r["token"] == token for r in list_data["requests"])
 
-        # 3. Simulate WhatsApp webhook reply
-        hook_payload = {"From": f"whatsapp:{f2.phone}", "Body": f"YES {token}"}
-        raw_body = json.dumps(hook_payload, separators=(",", ":")).encode("utf-8")
-        signature = hmac.new(webhook_secret.encode("utf-8"), raw_body, hashlib.sha512).hexdigest()
-        hook_resp = await client.post(
-            "/api/v1/agent/substitute/webhook",
-            content=raw_body,
-            headers={
-                "Content-Type": "application/json",
-                "X-Webhook-Hmac": signature,
-                "X-Webhook-Hmac-Algorithm": "sha512",
-            },
-        )
-        assert hook_resp.status_code == 200, hook_resp.text
-        hook_data = hook_resp.json()
-        assert hook_data["status"] == "CONFIRMED"
-        assert hook_data["action"] == "ACCEPT"
+            # 3. Simulate WhatsApp webhook reply
+            hook_payload = {"From": f"whatsapp:{f2.phone}", "Body": f"YES {token}"}
+            raw_body = json.dumps(hook_payload, separators=(",", ":")).encode("utf-8")
+            signature = hmac.new(webhook_secret.encode("utf-8"), raw_body, hashlib.sha512).hexdigest()
+            hook_resp = await client.post(
+                "/api/v1/agent/substitute/webhook",
+                content=raw_body,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Webhook-Hmac": signature,
+                    "X-Webhook-Hmac-Algorithm": "sha512",
+                },
+            )
+            assert hook_resp.status_code == 200, hook_resp.text
+            hook_data = hook_resp.json()
+            assert hook_data["status"] == "CONFIRMED"
+            assert hook_data["action"] == "ACCEPT"
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_webhook_db, None)
+        app.dependency_overrides.pop(get_auth_db, None)
 
 
 @pytest.mark.asyncio

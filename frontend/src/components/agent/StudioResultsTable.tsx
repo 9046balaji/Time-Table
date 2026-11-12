@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
@@ -36,7 +37,7 @@ export function StudioExportActions<T>({
     setExporting(true);
     setExportError('');
     try {
-      const response = await fetch(`${getApiBaseUrl()}/api/v1/agent/reports/export`, {
+      const response = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/agent/reports/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

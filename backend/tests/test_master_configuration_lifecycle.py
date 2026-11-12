@@ -9,19 +9,62 @@ from app.models.academic_year import AcademicYear
 from app.models.department import Department
 from app.models.branch import Branch
 from app.models.section_subject import SectionSubject
+from app.api.v1.auth import _verify_and_issue_token
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_session):
+async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_session, monkeypatch):
+    from app.core.database import get_auth_db
+    from app.core.redis_cache import RedisCacheManager
+    from app.core.security import hash_password
+    from app.models.user import User
+
+    async_db_session.add(User(
+        institution_id=1,
+        email="phase12-test-admin@vfstr.test",
+        password_hash=hash_password("RouteFixtureOnly-NotUsedForLogin-2026!"),
+        role="INSTITUTION_ADMIN",
+        is_active=True,
+    ))
+    await async_db_session.flush()
+
     async def override_db():
         yield async_db_session
 
+    class SharedTestRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, ex=None):
+            self.values[key] = value
+            return True
+
+        async def keys(self, pattern="*"):
+            return []
+
+        async def delete(self, *keys):
+            for k in keys:
+                self.values.pop(k, None)
+            return len(keys)
+
+    monkeypatch.setattr(
+        RedisCacheManager, "get_client", staticmethod(lambda: SharedTestRedis())
+    )
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_auth_db] = override_db
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        token = _verify_and_issue_token("phase12-test-admin@vfstr.test", 1, "INSTITUTION_ADMIN").access_token
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             async def create(resource, body):
                 response = await client.post(f"/api/v1/configure/{resource}", json=body)
                 assert response.status_code in (200, 201), response.text
@@ -151,6 +194,7 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
             assert reduced.status_code == 200, reduced.text
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_auth_db, None)
 
 
 @pytest.mark.asyncio

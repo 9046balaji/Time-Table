@@ -7,6 +7,7 @@ from app.models.base import BaseModel
 class AgentSession(BaseModel):
     __tablename__ = "agent_sessions"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     goal = Column(String(200), nullable=False)
     status = Column(String(30), default="active", nullable=False)
     current_step = Column(String(50), default="observe", nullable=False)
@@ -33,6 +34,7 @@ class AgentSession(BaseModel):
 class AgentEvent(BaseModel):
     __tablename__ = "agent_events"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=False, index=True)
     sequence_number = Column(Integer, default=1, nullable=False)
     event_type = Column(String(50), nullable=False)
@@ -53,6 +55,7 @@ class AgentEvent(BaseModel):
 class AgentAction(BaseModel):
     __tablename__ = "agent_actions"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=False, index=True)
     tool_name = Column(String(100), nullable=False)
     arguments = Column(JSON, nullable=True)
@@ -66,6 +69,7 @@ class AgentAction(BaseModel):
 class AgentDecision(BaseModel):
     __tablename__ = "agent_decisions"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=False, index=True)
     decision_type = Column(String(50), nullable=False)
     reason_code = Column(String(50), nullable=False)
@@ -80,6 +84,7 @@ class AgentDecision(BaseModel):
 class ApprovalRequest(BaseModel):
     __tablename__ = "approval_requests"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=False, index=True)
     risk_level = Column(String(20), default="medium", nullable=False)
     status = Column(String(30), default="pending_approval", nullable=False)  # "pending_approval", "approved", "rejected"
@@ -94,6 +99,7 @@ class ApprovalRequest(BaseModel):
 class AgentRun(BaseModel):
     __tablename__ = "agent_runs"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=False, index=True)
     iteration = Column(Integer, default=1, nullable=False)
     objective_score = Column(Integer, default=0, nullable=False)

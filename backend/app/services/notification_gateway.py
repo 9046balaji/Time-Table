@@ -13,7 +13,9 @@ logger = logging.getLogger(__name__)
 
 
 def waha_api_headers() -> Dict[str, str]:
-    api_key = os.getenv("WAHA_API_KEY", "").strip()
+    # WAHA_API_KEY is configured on the gateway and may be a SHA-512 hash.
+    # API requests must use the corresponding plaintext key only.
+    api_key = os.getenv("WAHA_API_KEY_PLAIN", "").strip()
     return {"X-Api-Key": api_key} if api_key else {}
 
 
@@ -184,130 +186,6 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
         self.dispatched_messages.append(record)
         logger.info("[ConsoleNotificationAdapter] Document dispatched.")
         return record
-
-
-class TwilioWhatsAppAdapter(NotificationGatewayPort):
-    """
-    Twilio / WhatsApp Business API adapter for real-time mobile messaging.
-    Falls back gracefully to simulation mode when API credentials are absent.
-    """
-
-    def __init__(
-        self,
-        account_sid: Optional[str] = None,
-        auth_token: Optional[str] = None,
-        from_whatsapp_number: Optional[str] = None
-    ):
-        self.account_sid = account_sid or os.getenv("TWILIO_ACCOUNT_SID")
-        self.auth_token = auth_token or os.getenv("TWILIO_AUTH_TOKEN")
-        self.from_whatsapp = from_whatsapp_number or os.getenv("TWILIO_WHATSAPP_NUMBER", "whatsapp:+14155238886")
-        self._fallback_adapter = ConsoleNotificationAdapter()
-
-    @property
-    def is_configured(self) -> bool:
-        return bool(self.account_sid and self.auth_token)
-
-    async def send_substitute_request(
-        self,
-        to_phone: str,
-        faculty_name: str,
-        slot_info: Dict[str, Any],
-        callback_token: str
-    ) -> Dict[str, Any]:
-        if not self.is_configured:
-            # Gracefully simulate in environments without paid Twilio keys
-            return await self._fallback_adapter.send_substitute_request(
-                to_phone=to_phone,
-                faculty_name=faculty_name,
-                slot_info=slot_info,
-                callback_token=callback_token
-            )
-
-        # In production, dispatch via twilio client or httpx
-        # We format WhatsApp message payload with interactive buttons
-        day = slot_info.get("day", "N/A")
-        period = slot_info.get("period", "N/A")
-        subject = slot_info.get("subject", "N/A")
-        section = slot_info.get("section", "N/A")
-        room = slot_info.get("room", "N/A")
-
-        body = (
-            f"⚡ *VFSTR ACSE Emergency Timetable Dispatch*\n"
-            f"Dear Prof. {faculty_name},\n"
-            f"You have been identified as the top-ranked qualified substitute for:\n"
-            f"• *Section*: {section}\n"
-            f"• *Course*: {subject}\n"
-            f"• *Schedule*: {day} Period {period}\n"
-            f"• *Venue*: {room}\n\n"
-            f"Please reply *YES* to accept or *NO* to decline.\n"
-            f"(Token: `{callback_token}`)"
-        )
-
-        return {
-            "type": "TWILIO_WHATSAPP_REQUEST",
-            "from": self.from_whatsapp,
-            "to": f"whatsapp:{to_phone}",
-            "body": body,
-            "callback_token": callback_token,
-            "status": "QUEUED"
-        }
-
-    async def send_dispatch_confirmation(
-        self,
-        to_phone: str,
-        faculty_name: str,
-        slot_info: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        if not self.is_configured:
-            return await self._fallback_adapter.send_dispatch_confirmation(
-                to_phone=to_phone,
-                faculty_name=faculty_name,
-                slot_info=slot_info
-            )
-
-        body = (
-            f"✅ *VFSTR ACSE Timetable Update Confirmed*\n"
-            f"Thank you, Prof. {faculty_name}. The schedule has been updated in the master timetable.\n"
-            f"Zero clashes verified by ConflictChecker."
-        )
-        return {
-            "type": "TWILIO_WHATSAPP_CONFIRMATION",
-            "from": self.from_whatsapp,
-            "to": f"whatsapp:{to_phone}",
-            "body": body,
-            "status": "QUEUED"
-        }
-
-    async def send_rejection_notice(
-        self,
-        to_phone: str,
-        faculty_name: str,
-        slot_info: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        if not self.is_configured:
-            return await self._fallback_adapter.send_rejection_notice(
-                to_phone=to_phone,
-                faculty_name=faculty_name,
-                slot_info=slot_info
-            )
-
-        body = f"Decline noted for Prof. {faculty_name}. The system is dispatching to the next ranked substitute."
-        return {
-            "type": "TWILIO_WHATSAPP_REJECTION",
-            "from": self.from_whatsapp,
-            "to": f"whatsapp:{to_phone}",
-            "body": body,
-            "status": "QUEUED"
-        }
-
-    async def send_document(
-        self,
-        to_phone: str,
-        file_bytes: bytes,
-        filename: str,
-        caption: Optional[str] = None
-    ) -> Dict[str, Any]:
-        return await self._fallback_adapter.send_document(to_phone, file_bytes, filename, caption)
 
 
 class WAHAWhatsAppAdapter(NotificationGatewayPort):
@@ -541,9 +419,11 @@ def get_notification_gateway() -> NotificationGatewayPort:
         mode = os.getenv("WHATSAPP_GATEWAY_MODE", _gateway_mode).lower()
         if mode == "waha":
             _global_notification_gateway = WAHAWhatsAppAdapter()
-        elif mode == "twilio" and os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"):
-            _global_notification_gateway = TwilioWhatsAppAdapter()
+        elif mode == "console":
+            _global_notification_gateway = ConsoleNotificationAdapter()
         else:
+            logger.warning("Unsupported WhatsApp gateway mode; using console adapter")
+            _gateway_mode = "console"
             _global_notification_gateway = ConsoleNotificationAdapter()
     return _global_notification_gateway
 
@@ -554,13 +434,14 @@ def set_notification_gateway(gateway: NotificationGatewayPort) -> None:
 
 
 def set_gateway_mode(mode: str) -> NotificationGatewayPort:
-    """Dynamically reconfigures the notification gateway mode ('waha', 'twilio', 'console')."""
+    """Dynamically reconfigures the supported WAHA or console gateway."""
     global _global_notification_gateway, _gateway_mode
-    _gateway_mode = mode.lower()
+    normalized_mode = mode.strip().lower()
+    if normalized_mode not in {"waha", "console"}:
+        raise ValueError("Only WAHA and console gateway modes are supported")
+    _gateway_mode = normalized_mode
     if _gateway_mode == "waha":
         _global_notification_gateway = WAHAWhatsAppAdapter()
-    elif _gateway_mode == "twilio" and os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"):
-        _global_notification_gateway = TwilioWhatsAppAdapter()
     else:
         _global_notification_gateway = ConsoleNotificationAdapter()
     return _global_notification_gateway

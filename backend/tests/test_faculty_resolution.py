@@ -1,6 +1,8 @@
 import asyncio
 import json
 import re
+from pathlib import Path
+import pytest
 from main import AsyncSessionLocal
 from app.models.faculty import Faculty
 from sqlalchemy import select
@@ -64,7 +66,16 @@ def match_faculty(v7_name: str, db_faculty: list):
     return (best_match, best_score, best_reason) if best_match else (None, 0.0, "no-match")
 
 async def test_v7_faculty_resolution():
-    with open('data/v7_all_raw_faculty_names.json', 'r', encoding='utf-8') as f:
+    candidates = [
+        Path(__file__).resolve().parents[1] / "data" / "v7_all_raw_faculty_names.json",
+        Path(__file__).resolve().parents[2] / "data" / "v7_all_raw_faculty_names.json",
+        Path("/app/data/v7_all_raw_faculty_names.json"),
+    ]
+    faculty_names_path = next((p for p in candidates if p.exists()), None)
+    if not faculty_names_path or not faculty_names_path.exists():
+        pytest.skip("v7_all_raw_faculty_names.json data file not found")
+
+    with faculty_names_path.open("r", encoding="utf-8") as f:
         v7_names = json.load(f)
         
     db_facs = []

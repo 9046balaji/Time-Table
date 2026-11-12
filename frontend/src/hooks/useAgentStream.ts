@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { getWsBaseUrl } from '@/lib/api';
+import { getAuthToken } from '@/lib/auth';
 
 export interface StreamEvent {
   type: string;
@@ -17,7 +18,9 @@ export function useAgentStream(sessionId?: number) {
     if (!sessionId) return;
 
     const wsUrl = `${getWsBaseUrl()}/api/v1/agent/stream/${sessionId}`;
-    const ws = new WebSocket(wsUrl);
+    const token = getAuthToken();
+    if (!token) return;
+    const ws = new WebSocket(wsUrl, ['vfstr-auth', token]);
     wsRef.current = ws;
 
     ws.onopen = () => {

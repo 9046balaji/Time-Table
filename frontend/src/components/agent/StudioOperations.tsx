@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import { useEffect, useState } from 'react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
@@ -46,7 +47,7 @@ export function StudioOperations({ versionId }: { versionId?: number }) {
       const params = new URLSearchParams({ kind, version_id: String(versionId) });
       if (kind !== 'faculty' && section.trim()) params.set('scope', section.trim());
       if (kind === 'comparison') params.set('compare_id', compare);
-      const response = await fetch(getApiBaseUrl() + '/api/v1/agent/reports/operations?' + params);
+      const response = await authenticatedFetch(getApiBaseUrl() + '/api/v1/agent/reports/operations?' + params);
       const data = (await response.json()) as { rows?: Row[]; detail?: string };
       if (!response.ok) throw new Error(data.detail || 'Could not load report.');
       setResult({ title: reports.find((r) => r.value === kind)?.label || 'Report', rows: data.rows || [] });

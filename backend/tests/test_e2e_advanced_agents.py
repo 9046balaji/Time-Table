@@ -42,6 +42,7 @@ async def test_e2e_advanced_agents_api(monkeypatch):
                 "start_date": "2026-10-12",
                 "num_days": 3,
                 "target_sections": ["II AIML-A", "II AIML-B"],
+                "institution_id": 1,
             }],
             "task_id": exam_data["job_id"],
         }]

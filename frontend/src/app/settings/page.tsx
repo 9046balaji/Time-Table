@@ -351,14 +351,12 @@ export default function SettingsPage() {
   // WhatsApp Substitute Dispatch Settings
   const [whatsapp, setWhatsapp] = useState({
     enabled: true,
-    account_sid: 'AC_VFSTR_TWILIO_SECRET',
-    sender_phone: '+14155238886',
     auto_cascade_timeout_mins: 15,
     max_substitute_duties_per_week: 2,
   });
 
-  // WhatsApp Gateway State (WAHA / Twilio / Console)
-  const [gatewayMode, setGatewayMode] = useState<'waha' | 'twilio' | 'console'>('waha');
+  // WhatsApp Gateway State (WAHA / Console)
+  const [gatewayMode, setGatewayMode] = useState<'waha' | 'console'>('waha');
   const [gatewayStatus, setGatewayStatus] = useState<any>(null);
   const [loadingGateway, setLoadingGateway] = useState(false);
   const [qrKey, setQrKey] = useState<number>(Date.now());
@@ -399,7 +397,7 @@ export default function SettingsPage() {
     }
   }, [activeTab]);
 
-  const handleModeChange = async (mode: 'waha' | 'twilio' | 'console') => {
+  const handleModeChange = async (mode: 'waha' | 'console') => {
     setGatewayMode(mode);
     try {
       await timetableApi.setWhatsAppMode(mode);
@@ -1539,18 +1537,6 @@ export default function SettingsPage() {
                 >
                   Console Sim
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleModeChange('twilio')}
-                  aria-pressed={gatewayMode === 'twilio'}
-                  className={`flex-1 px-2.5 py-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:flex-none ${
-                    gatewayMode === 'twilio'
-                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  Twilio API
-                </button>
               </div>
             </div>
 
@@ -1712,35 +1698,6 @@ export default function SettingsPage() {
                 <p>
                   All emergency substitute notifications and confirmations execute with sub-millisecond in-memory dispatch. Ideal for unit tests, offline demos, and staging environments without live mobile network connections.
                 </p>
-              </div>
-            )}
-
-            {/* TWILIO CLOUD PANEL */}
-            {gatewayMode === 'twilio' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
-                <div>
-                  <label htmlFor="twilio-account-sid" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Twilio Account SID / Auth</label>
-                  <input
-                    id="twilio-account-sid"
-                    type="password"
-                    autoComplete="new-password"
-                    value={whatsapp.account_sid}
-                    onChange={e => setWhatsapp({ ...whatsapp, account_sid: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="twilio-sender-phone" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Sender Phone Number</label>
-                  <input
-                    id="twilio-sender-phone"
-                    type="tel"
-                    inputMode="tel"
-                    value={whatsapp.sender_phone}
-                    onChange={e => setWhatsapp({ ...whatsapp, sender_phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
               </div>
             )}
 

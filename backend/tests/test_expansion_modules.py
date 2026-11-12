@@ -78,7 +78,7 @@ async def test_what_if_scenario_simulation():
 
 
 @pytest.mark.asyncio
-async def test_substitute_absence_and_webhook():
+async def test_substitute_absence():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         # Absence log
         payload = {
@@ -92,12 +92,3 @@ async def test_substitute_absence_and_webhook():
         data = res.json()
         assert "dispatch_id" in data
         assert len(data["candidates_notified"]) > 0
-
-        # Twilio WhatsApp Webhook
-        wh_res = await ac.post(
-            "/api/v1/substitute/whatsapp-webhook",
-            data={"From": "whatsapp:+919876543210", "Body": "YES"}
-        )
-        assert wh_res.status_code == 200
-        assert "<Response>" in wh_res.text
-        assert "accept" in wh_res.text.lower()

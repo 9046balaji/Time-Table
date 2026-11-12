@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 import { useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
 import { Package, RefreshCw } from 'lucide-react';
@@ -10,7 +11,7 @@ export function StudioReportPackage({reports,filename}:{reports:Report[];filenam
   async function download(){
     setBusy(true);setError('');
     try{
-      const response=await fetch(getApiBaseUrl()+'/api/v1/agent/reports/package',{method:'POST',
+      const response=await authenticatedFetch(getApiBaseUrl()+'/api/v1/agent/reports/package',{method:'POST',
         headers:{'Content-Type':'application/json'},body:JSON.stringify({reports})});
       if(!response.ok){const data=await response.json() as {detail?:string};throw new Error(data.detail||'Could not export package.');}
       const url=URL.createObjectURL(await response.blob());

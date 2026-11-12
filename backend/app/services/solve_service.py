@@ -17,8 +17,14 @@ class SolveService:
     @classmethod
     async def start_solve_job(cls, db: Optional[AsyncSession], config: SolverConfig) -> Dict[str, Any]:
         """Initialize a solver run record and trigger optimization background task."""
+        if db is None or not isinstance(db.info.get("institution_id"), int):
+            raise ValueError("Solver start requires an authenticated institution context")
+        institution_id = db.info["institution_id"]
         # Concurrency & rate-limiting guard: prevent parallel runaway solver execution
-        running_jobs = [rid for rid, r in cls._solver_runs_memory.items() if r.get("status") == "RUNNING"]
+        running_jobs = [
+            run_id for run_id, run in cls._solver_runs_memory.items()
+            if run.get("institution_id") == institution_id and run.get("status") == "RUNNING"
+        ]
         if len(running_jobs) >= 2:
             return {
                 "run_id": running_jobs[0],
@@ -31,6 +37,7 @@ class SolveService:
 
         run_state = {
             "run_id": run_id,
+            "institution_id": institution_id,
             "status": "RUNNING",
             "algorithm": config.algorithm,
             "hard_violations": 51,
@@ -41,20 +48,31 @@ class SolveService:
         }
         cls._solver_runs_memory[run_id] = run_state
 
-        if db is not None:
-            try:
-                db_run = SolverRun(
-                    scope=config.scope or "ALL",
-                    algorithm=config.algorithm,
-                    config=config.model_dump(),
-                    status="RUNNING"
-                )
-                db.add(db_run)
-                await db.commit()
-            except Exception:
-                pass
+        from app.models.agent import AgentSession
+        agent_session = AgentSession(
+            institution_id=institution_id,
+            goal=f"Generate timetable ({config.algorithm})",
+            status="active",
+            current_step="solve",
+            priority=[],
+            summary="Timetable solve started",
+            context={"scope": config.scope or "ALL"},
+        )
+        db.add(agent_session)
+        db.add(SolverRun(
+            institution_id=institution_id,
+            scope_json=config.scope or "ALL",
+            algorithm=config.algorithm,
+            config=config.model_dump(),
+            status="RUNNING",
+        ))
+        await db.flush()
+        agent_session_id = int(agent_session.id)
+        await db.commit()
 
-        asyncio.create_task(cls._execute_solver_async(run_id, config, db))
+        asyncio.create_task(
+            cls._execute_solver_async(run_id, config, institution_id, agent_session_id)
+        )
 
         return {
             "run_id": run_id,
@@ -63,12 +81,15 @@ class SolveService:
         }
 
     @classmethod
-    async def _execute_solver_async(cls, run_id: str, config: SolverConfig, db: Optional[AsyncSession]):
+    async def _execute_solver_async(
+        cls, run_id: str, config: SolverConfig, institution_id: int, agent_session_id: int
+    ):
         try:
             sections_raw = []
             rooms_to_solve = []
             section_subjects = []
             faculty_map: Dict[str, List[str]] = {}
+            allow_seed_fallback = False
 
             try:
                 from app.core.database import AsyncSessionLocal
@@ -79,6 +100,9 @@ class SolveService:
                 from sqlalchemy import text
 
                 async with AsyncSessionLocal() as session:
+                    session.info["institution_id"] = institution_id
+                    bind = session.get_bind()
+                    allow_seed_fallback = getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
                     from app.services.constraint_context_service import ConstraintContextService
 
                     await ConstraintContextService.refresh_if_needed(session, force=True)
@@ -193,9 +217,13 @@ class SolveService:
             except Exception as ex:
                 import logging
                 logging.getLogger(__name__).warning("[SolveService DB Load Warning] %s", ex)
+                if not allow_seed_fallback:
+                    raise
 
-            # Fall back to seed cache if DB had no rows
-            if not sections_raw or not rooms_to_solve:
+            # Seed and synthetic data exist only for the isolated SQLite
+            # development/test database. A PostgreSQL tenant must never solve
+            # another institution's global seed data when its RLS view is empty.
+            if allow_seed_fallback and (not sections_raw or not rooms_to_solve):
                 from app.core.seed_cache import get_seed_data
                 seed = get_seed_data()
                 if not sections_raw:
@@ -205,7 +233,7 @@ class SolveService:
                 if not section_subjects:
                     section_subjects = seed.get("section_subjects", [])
 
-            if not sections_raw:
+            if allow_seed_fallback and not sections_raw:
                 sections_raw = [
                     {"id": "II AIML-A", "student_count": 60},
                     {"id": "II AIML-B", "student_count": 60},
@@ -228,7 +256,7 @@ class SolveService:
             else:
                 sections_to_solve = sections_raw
 
-            if not rooms_to_solve:
+            if allow_seed_fallback and not rooms_to_solve:
                 rooms_to_solve = [{"id": f"60{i}", "capacity": 60, "room_type": "classroom"} for i in range(1, 10)]
 
             time_slots = []
@@ -241,7 +269,7 @@ class SolveService:
                         "is_blocked": False
                     })
 
-            if not section_subjects:
+            if allow_seed_fallback and not section_subjects:
                 section_subjects = []
                 for sec in sections_to_solve:
                     sec_id = str(sec.get("name") or sec.get("id"))
@@ -253,6 +281,11 @@ class SolveService:
                             "subject_type": stype,
                             "total_slots_needed": slots
                         })
+
+            if not allow_seed_fallback and (not sections_raw or not rooms_to_solve or not section_subjects):
+                raise ValueError(
+                    "Solver requires tenant-visible sections, rooms, and curriculum assignments; no cross-tenant seed fallback is allowed."
+                )
 
             def progress_cb(update: dict):
                 if run_id in cls._solver_runs_memory:
@@ -373,9 +406,10 @@ class SolveService:
                         from app.core.database import AsyncSessionLocal
                         from app.services.write_tools import publish_schedule
                         async with AsyncSessionLocal() as session:
+                            session.info["institution_id"] = institution_id
                             await publish_schedule(
                                 db=session,
-                                session_id=1,
+                                session_id=agent_session_id,
                                 entries=entries_list,
                                 version_label=f"SOLVER-{run_id.upper()}",
                                 notes=f"Auto-generated via {config.algorithm} engine"
@@ -400,14 +434,18 @@ class SolveService:
                 })
 
     @classmethod
-    def get_run_status(cls, run_id: str) -> Optional[Dict[str, Any]]:
-        return cls._solver_runs_memory.get(run_id)
+    def get_run_status(cls, run_id: str, institution_id: int) -> Optional[Dict[str, Any]]:
+        status = cls._solver_runs_memory.get(run_id)
+        if not status or status.get("institution_id") != institution_id:
+            return None
+        return status
 
     @classmethod
-    def abort_run(cls, run_id: str) -> bool:
-        if run_id in cls._solver_runs_memory:
-            cls._solver_runs_memory[run_id]["status"] = "ABORTED"
-            cls._solver_runs_memory[run_id]["message"] = "Solver run aborted by user."
+    def abort_run(cls, run_id: str, institution_id: int) -> bool:
+        status = cls._solver_runs_memory.get(run_id)
+        if status and status.get("institution_id") == institution_id:
+            status["status"] = "ABORTED"
+            status["message"] = "Solver run aborted by user."
             return True
         return False
 

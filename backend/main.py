@@ -22,17 +22,19 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing VFSTR ACSE Timetable Backend Service (v%s)...", settings.VERSION)
     await ensure_database()
 
-    # Seed baseline database if empty
-    async with AsyncSessionLocal() as db:
-        try:
-            await SeedService.auto_seed_if_empty(db)
-            from app.services.constraint_service import ConstraintService
-            await ConstraintService.seed_baseline_constraints(db)
-            from app.services.constraint_context_service import ConstraintContextService
-            await ConstraintContextService.refresh_if_needed(db, force=True)
-            logger.info("Database baseline seed and constraint context verification completed.")
-        except Exception as e:
-            logger.exception("[Lifespan Seed Error] Database verification encountered error: %s", e)
+    # PostgreSQL production data is populated through reviewed migrations and
+    # explicit import/bootstrap workflows, never by a tenantless startup seed.
+    # Keep SQLite development/test bootstrap behavior for local workflows.
+    if engine.dialect.name == "sqlite":
+        async with AsyncSessionLocal() as db:
+            try:
+                db.info["institution_id"] = 1
+                await SeedService.auto_seed_if_empty(db)
+                from app.services.constraint_service import ConstraintService
+                await ConstraintService.seed_baseline_constraints(db)
+                logger.info("Development database seed and constraint context verification completed.")
+            except Exception as e:
+                logger.exception("[Lifespan Seed Error] Development database verification encountered error: %s", e)
 
     yield
     logger.info("Gracefully shutting down VFSTR ACSE Timetable Backend Service.")
@@ -57,7 +59,7 @@ app = FastAPI(
 
 app.add_exception_handler(DomainException, rfc7807_domain_exception_handler)
 
-from app.core.rate_limit import SolverRateLimiterMiddleware
+from app.core.rate_limit import SolverRateLimiterMiddleware, AuthRateLimiterMiddleware
 
 # Direct request, response, and error logging to log files
 app.add_middleware(RequestAndErrorLoggingMiddleware)
@@ -73,6 +75,9 @@ app.add_middleware(
 
 # Protect solver endpoints from concurrent execution flooding (RFC 6585)
 app.add_middleware(SolverRateLimiterMiddleware, max_requests=10, window_seconds=60)
+
+# Protect authentication endpoints from credential brute-force and stuffing attacks (RFC 6585)
+app.add_middleware(AuthRateLimiterMiddleware, max_requests=20, window_seconds=60)
 
 
 @app.get("/health", tags=["Health"])

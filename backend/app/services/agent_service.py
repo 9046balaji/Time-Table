@@ -183,8 +183,12 @@ class AgentService:
     @staticmethod
     async def create_session(db: AsyncSession, goal: str, priority: Optional[List[str]] = None) -> Dict[str, Any]:
         await ensure_database()
+        institution_id = db.info.get("institution_id")
+        if not isinstance(institution_id, int) or institution_id < 1:
+            raise ValueError("Agent sessions require an authenticated institution context")
         priorities = list(priority or [])
         session = AgentSession(
+            institution_id=institution_id,
             goal=goal,
             status="active",
             current_step="observe",
@@ -196,6 +200,7 @@ class AgentService:
         await db.flush()
 
         session_event = AgentEvent(
+            institution_id=institution_id,
             session_id=session.id,
             event_type="MISSION_STARTED",
             source="user",

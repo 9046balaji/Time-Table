@@ -32,6 +32,7 @@ except ImportError:
     aioredis = None
 
 from app.core.config import settings
+from app.core.tenant_context import current_institution_id
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,18 @@ class RedisCacheManager:
     _redis_available: Optional[bool] = True
     _last_error_time: float = 0.0
     _in_memory_cache: Dict[str, str] = {}
+
+    @staticmethod
+    def _tenant_id() -> Optional[int]:
+        institution_id = current_institution_id()
+        return institution_id if type(institution_id) is int and institution_id > 0 else None
+
+    @classmethod
+    def _generic_tenant_key(cls, key: str) -> Optional[str]:
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return None
+        return f"cache:institution:{institution_id}:{key}"
 
     @classmethod
     def get_client(cls) -> Optional[Any]:
@@ -72,7 +85,10 @@ class RedisCacheManager:
 
     @classmethod
     async def get_json(cls, key: str) -> Optional[Any]:
-        """Generic JSON fetch from Redis with in-memory fallback."""
+        """Fetch tenant-partitioned JSON from Redis with in-memory fallback."""
+        key = cls._generic_tenant_key(key)
+        if key is None:
+            return None
         client = cls.get_client()
         if client is not None:
             try:
@@ -92,7 +108,10 @@ class RedisCacheManager:
 
     @classmethod
     async def set_json(cls, key: str, payload: Any, ttl_seconds: int = 60) -> None:
-        """Generic JSON store in Redis with in-memory fallback."""
+        """Store tenant-partitioned JSON in Redis with in-memory fallback."""
+        key = cls._generic_tenant_key(key)
+        if key is None:
+            return
         serialized = _dumps(payload)
         client = cls.get_client()
         if client is not None:
@@ -108,14 +127,14 @@ class RedisCacheManager:
     @classmethod
     async def get_version_timetable(cls, version_id: int) -> Optional[Dict[str, Any]]:
         """Fetch cached full timetable for a version using Redis cluster hash-tags."""
-        hash_tag_key = f"cache:tt:{{v{version_id}}}:full"
-        legacy_key = f"cache:tt:v{version_id}:full"
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return None
+        hash_tag_key = f"cache:tt:{{i{institution_id}_v{version_id}}}:full"
         client = cls.get_client()
         if client is not None:
             try:
                 cached = await client.get(hash_tag_key)
-                if not cached:
-                    cached = await client.get(legacy_key)
                 if cached:
                     return _loads(cached)
             except Exception as e:
@@ -123,18 +142,20 @@ class RedisCacheManager:
                 cls._last_error_time = time.time()
         
         # In-memory fallback
-        for k in (hash_tag_key, legacy_key):
-            if k in cls._in_memory_cache:
-                try:
-                    return _loads(cls._in_memory_cache[k])
-                except Exception:
-                    pass
+        if hash_tag_key in cls._in_memory_cache:
+            try:
+                return _loads(cls._in_memory_cache[hash_tag_key])
+            except Exception:
+                pass
         return None
 
     @classmethod
     async def set_version_timetable(cls, version_id: int, payload: Dict[str, Any], ttl_seconds: int = 3600):
         """Store full timetable for a version in cache using Redis cluster hash-tags."""
-        hash_tag_key = f"cache:tt:{{v{version_id}}}:full"
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return
+        hash_tag_key = f"cache:tt:{{i{institution_id}_v{version_id}}}:full"
         serialized = _dumps(payload)
         client = cls.get_client()
         if client is not None:
@@ -147,13 +168,15 @@ class RedisCacheManager:
         
         # In-memory fallback
         cls._in_memory_cache[hash_tag_key] = serialized
-        cls._in_memory_cache[f"cache:tt:v{version_id}:full"] = serialized
 
     @classmethod
     async def get_section_timetable(cls, version_id: int, section_name: str) -> Optional[Dict[str, Any]]:
         """Fetch cached section-sliced timetable."""
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return None
         norm_sec = section_name.strip().replace(" ", "").upper()
-        hash_tag_key = f"cache:tt:{{v{version_id}}}:sec:{norm_sec}"
+        hash_tag_key = f"cache:tt:{{i{institution_id}_v{version_id}}}:sec:{norm_sec}"
         client = cls.get_client()
         if client is not None and cls._redis_available is not False:
             try:
@@ -173,8 +196,11 @@ class RedisCacheManager:
     @classmethod
     async def set_section_timetable(cls, version_id: int, section_name: str, payload: Dict[str, Any], ttl_seconds: int = 3600):
         """Store section-sliced timetable in cache."""
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return
         norm_sec = section_name.strip().replace(" ", "").upper()
-        hash_tag_key = f"cache:tt:{{v{version_id}}}:sec:{norm_sec}"
+        hash_tag_key = f"cache:tt:{{i{institution_id}_v{version_id}}}:sec:{norm_sec}"
         serialized = _dumps(payload)
         client = cls.get_client()
         if client is not None and cls._redis_available is not False:
@@ -200,8 +226,11 @@ class RedisCacheManager:
     @classmethod
     async def invalidate_entities_cache(cls, entity_type: Optional[str] = None) -> None:
         """Invalidate master entity cache for a given entity type or all entities."""
-        pattern = f"cache:entities:{entity_type or '*'}:*"
-        prefix = f"cache:entities:{entity_type or ''}"
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return
+        prefix = f"cache:institution:{institution_id}:cache:entities:{entity_type or ''}"
+        pattern = f"cache:institution:{institution_id}:cache:entities:{entity_type or '*'}:*"
         # Clear in-memory
         keys_to_del = [k for k in cls._in_memory_cache if k.startswith(prefix)]
         for k in keys_to_del:
@@ -218,12 +247,14 @@ class RedisCacheManager:
 
     @classmethod
     async def invalidate_version_cache(cls, version_id: int):
-        """Invalidates all cached slices for the modified timetable version across hash-tag and legacy prefixes."""
-        prefix_tag = f"cache:tt:{{v{version_id}}}:"
-        prefix_legacy = f"cache:tt:v{version_id}:"
+        """Invalidate only this institution's cached timetable version."""
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return
+        prefix_tag = f"cache:tt:{{i{institution_id}_v{version_id}}}:"
         
         # Clear in-memory
-        keys_to_del = [k for k in cls._in_memory_cache if k.startswith(prefix_tag) or k.startswith(prefix_legacy)]
+        keys_to_del = [k for k in cls._in_memory_cache if k.startswith(prefix_tag)]
         for k in keys_to_del:
             cls._in_memory_cache.pop(k, None)
 
@@ -231,12 +262,17 @@ class RedisCacheManager:
         if client is not None and cls._redis_available is not False:
             try:
                 keys_tag = await asyncio.wait_for(client.keys(f"{prefix_tag}*"), timeout=1.0)
-                keys_legacy = await asyncio.wait_for(client.keys(f"{prefix_legacy}*"), timeout=1.0)
-                all_keys = list(set((keys_tag or []) + (keys_legacy or [])))
+                all_keys = list(keys_tag or [])
                 if all_keys:
                     await asyncio.wait_for(client.delete(*all_keys), timeout=1.0)
                 # Broadcast real-time invalidation event to WebSockets
-                await asyncio.wait_for(client.publish("timetable_mutations", _dumps({"version_id": version_id})), timeout=1.0)
+                await asyncio.wait_for(
+                    client.publish(
+                        f"timetable_mutations:institution:{institution_id}",
+                        _dumps({"institution_id": institution_id, "version_id": version_id}),
+                    ),
+                    timeout=1.0,
+                )
             except Exception as e:
                 logger.debug(f"Redis invalidate failed: {e}")
                 cls._redis_available = False
@@ -245,6 +281,15 @@ class RedisCacheManager:
     @classmethod
     async def clear_pattern(cls, pattern: str) -> None:
         """Invalidates all keys matching the glob pattern from Redis and in-memory cache."""
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return
+        if pattern.startswith("cache:timetable:"):
+            # Preserve the existing public invalidation contract while mapping
+            # it to institution-tagged timetable keys.
+            pattern = f"cache:tt:{{i{institution_id}_v*}}*"
+        else:
+            pattern = f"cache:institution:{institution_id}:{pattern}"
         import fnmatch
         keys_to_del = [k for k in cls._in_memory_cache if fnmatch.fnmatch(k, pattern)]
         for k in keys_to_del:
@@ -263,12 +308,26 @@ class RedisCacheManager:
 
     @classmethod
     async def clear_all(cls) -> None:
-        """Flushes in-memory cache and Redis db."""
-        cls._in_memory_cache.clear()
+        """Clear only the active tenant's application cache namespace."""
+        institution_id = cls._tenant_id()
+        if institution_id is None:
+            return
+        generic_prefix = f"cache:institution:{institution_id}:"
+        timetable_prefix = f"cache:tt:{{i{institution_id}_v"
+        keys_to_del = [
+            key for key in cls._in_memory_cache
+            if key.startswith(generic_prefix) or key.startswith(timetable_prefix)
+        ]
+        for key in keys_to_del:
+            cls._in_memory_cache.pop(key, None)
         client = cls.get_client()
         if client is not None:
             try:
-                await client.flushdb()
+                generic_keys = await client.keys(f"{generic_prefix}*")
+                timetable_keys = await client.keys(f"cache:tt:{{i{institution_id}_v*}}")
+                keys = list(generic_keys or []) + list(timetable_keys or [])
+                if keys:
+                    await client.delete(*keys)
             except Exception as e:
                 logger.debug(f"Redis clear_all failed: {e}")
 

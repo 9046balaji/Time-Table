@@ -8,6 +8,13 @@ from app.core.seed_cache import get_seed_data
 logger = logging.getLogger(__name__)
 
 
+def _seed_fallback_allowed(db: Optional[AsyncSession]) -> bool:
+    if db is None:
+        return True
+    bind = getattr(db, "bind", None)
+    return getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
+
+
 class RoomService:
     @classmethod
     def _get_seed_rooms(cls) -> List[Dict[str, Any]]:
@@ -40,7 +47,8 @@ class RoomService:
         gpu_capable: Optional[bool] = None,
         is_available: Optional[bool] = None
     ) -> Dict[str, Any]:
-        cache_key = f"{type_filter or 'all'}:{block or 'all'}:{gpu_capable}:{is_available}"
+        cache_source = "tenant-db" if db is not None and not _seed_fallback_allowed(db) else "offline-seed"
+        cache_key = f"{cache_source}:{type_filter or 'all'}:{block or 'all'}:{gpu_capable}:{is_available}"
         from app.core.redis_cache import RedisCacheManager
         try:
             cached_data = await RedisCacheManager.get_entities_cache("rooms", cache_key)
@@ -82,18 +90,15 @@ class RoomService:
                         }
                         for r in db_rooms
                     ]
-                else:
+                elif _seed_fallback_allowed(db):
                     items = cls._get_seed_rooms()
             except Exception as ex:
                 logger.error("[RoomService] Error querying rooms from DB: %s", ex)
-                if total_db == 0:
-                    items = cls._get_seed_rooms()
-                else:
-                    raise
+                raise
         else:
             items = cls._get_seed_rooms()
 
-        if db is None or total_db == 0:
+        if _seed_fallback_allowed(db):
             if type_filter:
                 items = [r for r in items if r.get("type") == type_filter or r.get("room_type") == type_filter]
             if block:

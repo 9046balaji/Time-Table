@@ -16,10 +16,12 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     JSON,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import relationship
@@ -50,6 +52,7 @@ class NotificationDispatch(Base):
     __tablename__ = "notification_dispatches"
 
     id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     version_id = Column(Integer, nullable=False, index=True)
     trigger_source = Column(String(64), nullable=False)        # e.g. "apply_timetable_change"
     change_summary = Column(Text, nullable=True)
@@ -62,7 +65,17 @@ class NotificationDispatch(Base):
     dispatch_completed_at = Column(DateTime(timezone=True), nullable=True)
     metadata_json = Column(JSON, nullable=True)
 
-    recipients = relationship("NotificationRecipient", back_populates="dispatch", lazy="dynamic")
+    __table_args__ = (
+        UniqueConstraint("institution_id", "id", name="uq_notification_dispatches_inst_id"),
+    )
+
+    recipients = relationship(
+        "NotificationRecipient",
+        back_populates="dispatch",
+        lazy="dynamic",
+        foreign_keys="NotificationRecipient.dispatch_id",
+        primaryjoin="and_(NotificationDispatch.institution_id == NotificationRecipient.institution_id, NotificationDispatch.id == NotificationRecipient.dispatch_id)",
+    )
 
     def __repr__(self) -> str:
         return f"<NotificationDispatch id={self.id} version={self.version_id} recipients={self.total_recipients}>"
@@ -75,20 +88,35 @@ class NotificationRecipient(Base):
     __tablename__ = "notification_recipients"
 
     id = Column(Integer, primary_key=True, index=True)
-    dispatch_id = Column(Integer, ForeignKey("notification_dispatches.id", ondelete="CASCADE"), nullable=False, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
+    dispatch_id = Column(Integer, nullable=False, index=True)
     stakeholder_type = Column(String(32), nullable=False)      # "FACULTY", "STUDENT", "HOD", "ADMIN"
     stakeholder_id = Column(String(128), nullable=False)       # faculty_id, section_name, email, phone
     stakeholder_name = Column(String(255), nullable=True)
     channel = Column(Enum(NotificationChannel), nullable=False, default=NotificationChannel.WHATSAPP)
     status = Column(Enum(NotificationStatus), nullable=False, default=NotificationStatus.PENDING)
     message_body = Column(Text, nullable=True)
-    delivery_proof = Column(JSON, nullable=True)               # WhatsApp msgId, Twilio SID, etc.
+    delivery_proof = Column(JSON, nullable=True)               # WhatsApp message ID or provider receipt
     error_detail = Column(Text, nullable=True)
     sent_at = Column(DateTime(timezone=True), nullable=True)
     acknowledged_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    dispatch = relationship("NotificationDispatch", back_populates="recipients")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "dispatch_id"],
+            ["notification_dispatches.institution_id", "notification_dispatches.id"],
+            name="fk_notification_recipients_dispatch_tenant",
+            ondelete="CASCADE",
+        ),
+    )
+
+    dispatch = relationship(
+        "NotificationDispatch",
+        back_populates="recipients",
+        foreign_keys=[dispatch_id],
+        primaryjoin="and_(NotificationRecipient.institution_id == NotificationDispatch.institution_id, NotificationRecipient.dispatch_id == NotificationDispatch.id)",
+    )
 
     def __repr__(self) -> str:
         return f"<NotificationRecipient id={self.id} {self.stakeholder_type}={self.stakeholder_name} {self.channel}:{self.status}>"
@@ -102,6 +130,7 @@ class VenueStaffAssignment(Base):
     __tablename__ = "venue_staff_assignments"
 
     id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     room_code = Column(String(32), nullable=False, index=True)
     staff_name = Column(String(255), nullable=False)
     role = Column(String(64), nullable=False)          # "TECHNICIAN", "SECURITY_GUARD", "LAB_ASSISTANT"
@@ -121,6 +150,7 @@ class TimetableChangeSet(Base):
     __tablename__ = "timetable_change_sets"
 
     id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     version_id = Column(Integer, nullable=False, index=True)
     trigger_source = Column(String(64), nullable=False, default="manual_slot_update")
     before_entries = Column(JSON, nullable=False, default=list)

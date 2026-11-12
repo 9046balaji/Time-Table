@@ -5,6 +5,7 @@ uvicorn[standard]==0.30.0
 pydantic==2.9.0
 pydantic-settings==2.5.2
 PyJWT>=2.8.0,<3.0.0
+argon2-cffi>=23.1.0
 python-multipart==0.0.12
 orjson>=3.10.0
 httpx==0.27.2
@@ -37,15 +38,8 @@ psutil>=6.0.0
 # Multi-Agent Coordination & Durable State Graphs
 langgraph>=0.2.0
 
-# System 1 Decision Model Engine (Laya / Von — ModernBERT-large 421M / 395M)
-# Local weights stored in models/laya-typed-decisions/ and models/von/
-# In production/Docker, install via: pip install torch --index-url https://download.pytorch.org/whl/cpu
---extra-index-url https://download.pytorch.org/whl/cpu
-laya>=0.2.1
-von-sdk>=1.3.0; python_version >= '3.12'
-transformers>=4.45.0
-torch==2.4.1+cpu
-huggingface_hub>=0.24.0
+# Inference dependencies live in the separate laya_gpu image. Optional solver
+# accelerators can be installed from requirements-solver-ml.txt.
 
 # Testing, Verification & Code Quality
 pytest==8.3.3

@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-timetable_db}
       POSTGRES_USER: ${POSTGRES_USER:-vfstr}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
     # No host port binding: only reachable via internal Docker network (zero-trust).
     expose:
@@ -48,7 +48,7 @@ services:
     restart: always
     environment:
       - DB_USER=${POSTGRES_USER:-vfstr}
-      - DB_PASSWORD=${POSTGRES_PASSWORD:-password}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       - DB_HOST=postgres
       - DB_PORT=5432
       - DB_NAME=${POSTGRES_DB:-timetable_db}
@@ -113,6 +113,7 @@ services:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
       - ./models:/app/models:ro
+      - ./backend/main.py:/app/main.py:ro
       - ./backend/app:/app/app:ro
       - ./backend/alembic:/app/alembic:ro
       - ./backend/alembic.ini:/app/alembic.ini:ro
@@ -123,18 +124,28 @@ services:
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_gpu}
       - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
       - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
-      - WAHA_API_KEY=${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in .env}
+      - WAHA_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
+      - WAHA_API_KEY_PLAIN=${WAHA_API_KEY_PLAIN:?Set the plaintext WAHA_API_KEY_PLAIN in .env}
       - WAHA_WEBHOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - LOG_DIR=/app/logs
+      - BOOTSTRAP_ADMIN_EMAIL=${BOOTSTRAP_ADMIN_EMAIL}
+      - BOOTSTRAP_ADMIN_PASSWORD_HASH=${BOOTSTRAP_ADMIN_PASSWORD_HASH}
+      - BOOTSTRAP_COORDINATOR_EMAIL=${BOOTSTRAP_COORDINATOR_EMAIL}
+      - BOOTSTRAP_COORDINATOR_PASSWORD_HASH=${BOOTSTRAP_COORDINATOR_PASSWORD_HASH}
+      - BOOTSTRAP_HOD_EMAIL=${BOOTSTRAP_HOD_EMAIL}
+      - BOOTSTRAP_HOD_PASSWORD_HASH=${BOOTSTRAP_HOD_PASSWORD_HASH}
+      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}
     depends_on:
       postgres:
         condition: service_healthy
@@ -144,12 +155,30 @@ services:
         condition: service_healthy
       laya_gpu:
         condition: service_healthy
+      whatsapp_gateway:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready')\" || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  # Run explicitly during a maintenance window with an administrator-only URL.
+  # This profile is not part of the normal application startup.
+  migrator:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    profiles: ["migration"]
+    command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
+    environment:
+      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-timetable_db}}
+      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:-${POSTGRES_PASSWORD}}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   celery_worker:
     build:
@@ -168,25 +197,31 @@ services:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
       - ./models:/app/models:ro
+      - ./backend/main.py:/app/main.py:ro
       - ./backend/app:/app/app:ro
       - ./backend/solver:/app/solver:ro
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
       - ./backend/parser:/app/parser:ro
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-vfstr}:${POSTGRES_PASSWORD:-password}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - SECRET_KEY=${SECRET_KEY:-09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_gpu}
       - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
       - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
       - WAHA_API_KEY=${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in .env}
       - LOG_DIR=/app/logs
+      - TIMETABLE_APP_PASSWORD=${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}
     depends_on:
       redis:
         condition: service_healthy
@@ -244,6 +279,7 @@ services:
     restart: always
     ports:
       - "80:80"
+      - "8080:80"
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -271,7 +307,7 @@ services:
   whatsapp_gateway:
     image: devlikeapro/waha:noweb-2026.10.1
     container_name: vfstr_whatsapp_gateway
-    restart: unless-stopped
+    restart: always
     ports:
       - "127.0.0.1:3000:3000"
     environment:
@@ -287,6 +323,12 @@ services:
       - WHATSAPP_DEFAULT_ENGINE=NOWEB
       - WAHA_NOWEB_WA_VERSION=auto-web
       - WAHA_BASE_URL=http://localhost:3000
+      - WAHA_SESSION_CONFIG_IGNORE_GROUPS=true
+      - WAHA_SESSION_CONFIG_IGNORE_CHANNELS=true
+      - WAHA_SESSION_CONFIG_IGNORE_STATUS=true
+      - WAHA_SESSION_CONFIG_IGNORE_BROADCAST=true
+      - WHATSAPP_START_SESSION=default
+      - WHATSAPP_RESTART_ALL_SESSIONS=true
     volumes:
       - ./waha_sessions:/app/.sessions
     healthcheck:

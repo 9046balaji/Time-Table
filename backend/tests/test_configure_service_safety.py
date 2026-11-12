@@ -318,17 +318,55 @@ async def test_delete_unreferenced_section_curriculum_mapping_commits_and_invali
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_assignment_delete_api_uses_the_registered_configuration_route():
+async def test_assignment_delete_api_uses_the_registered_configuration_route(async_db_session, monkeypatch):
     service = SimpleNamespace(delete_section_subject_assignment=AsyncMock())
     app.dependency_overrides[get_configure_service] = lambda: service
+    from app.core.database import get_auth_db
+    from app.core.redis_cache import RedisCacheManager
+    from app.core.security import hash_password
+    from app.models.user import User
+
+    async_db_session.add(User(
+        institution_id=1,
+        email="phase12-test-admin@vfstr.test",
+        password_hash=hash_password("RouteFixtureOnly-NotUsedForLogin-2026!"),
+        role="INSTITUTION_ADMIN",
+        is_active=True,
+    ))
+    await async_db_session.flush()
+
+    async def fixture_auth_db():
+        yield async_db_session
+
+    class SharedTestRedis:
+        values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, ex=None):
+            self.values[key] = value
+            return True
+
+    monkeypatch.setattr(
+        RedisCacheManager, "get_client", staticmethod(lambda: SharedTestRedis())
+    )
+    app.dependency_overrides[get_auth_db] = fixture_auth_db
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        from app.api.v1.auth import _verify_and_issue_token
+        token = _verify_and_issue_token("phase12-test-admin@vfstr.test", 1, "INSTITUTION_ADMIN").access_token
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             response = await client.delete("/api/v1/configure/assignments/12")
 
         assert response.status_code == 204
         service.delete_section_subject_assignment.assert_awaited_once_with(12)
     finally:
         app.dependency_overrides.pop(get_configure_service, None)
+        app.dependency_overrides.pop(get_auth_db, None)
 
 
 @pytest.mark.no_db

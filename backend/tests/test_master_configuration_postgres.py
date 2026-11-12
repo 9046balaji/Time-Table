@@ -65,7 +65,9 @@ async def test_postgres_migration_and_concurrent_editor_preconditions(monkeypatc
             async with engine.connect() as connection:
                 names = set((await connection.execute(text("SELECT indexname FROM pg_indexes WHERE indexname IN ('uq_academic_period','uq_current_academic_period','uq_branch_code_normalized')"))).scalars().all())
                 assert len(names) == 3
-                assert (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar() == "20261105_master_uniqueness"
+                assert (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar() == "20261106_change_notifications"
+                assert (await connection.execute(text("SELECT 1 FROM information_schema.columns WHERE table_name='sections' AND column_name='whatsapp_chat_id'")).first())
+                assert (await connection.execute(text("SELECT to_regclass('public.timetable_change_sets')"))).scalar() == "timetable_change_sets"
     finally:
         app.dependency_overrides.pop(get_db, None)
         await engine.dispose()

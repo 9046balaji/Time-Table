@@ -10,8 +10,7 @@ from backend.solver.csat_solver import CPSATSolver, SolverConfig
 
 @pytest.mark.asyncio
 async def test_saved_custom_rules_affect_generation(async_db_session, monkeypatch):
-    monkeypatch.setattr(ConstraintContextService, "_constraints_by_code", {})
-    monkeypatch.setattr(ConstraintContextService, "_cache_valid", False)
+    monkeypatch.setattr(ConstraintContextService, "_tenant_caches", {})
     app = FastAPI()
     app.include_router(router, prefix="/constraints")
 
@@ -52,6 +51,7 @@ async def test_saved_custom_rules_affect_generation(async_db_session, monkeypatc
             )
 
         assert (await create("INVALID", "HARD", kind="ban_slot", day="MON", period=9)).status_code == 422
+        assert (await create("CUSTOM-CODE-THAT-IS-TOO-LONG", "SOFT", kind="prefer_slot", day="TUE", period=3)).status_code == 422
         assert (await create("BAN", "HARD", kind="ban_slot", day="MON", period=3)).status_code == 201
         assert (await solve("MON"))["status"] == "INFEASIBLE"
         assert (await solve("MON", "TUE"))["entries"][0]["day"] == "TUE"

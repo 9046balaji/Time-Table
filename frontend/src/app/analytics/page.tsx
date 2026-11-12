@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -133,7 +134,7 @@ export default function AnalyticsPage() {
       // Fetch clash distribution for solver tab
       if (selectedVersionId) {
         const apiBase = getApiBaseUrl();
-        fetch(`${apiBase}/api/v1/validate/report/${selectedVersionId}`)
+        authenticatedFetch(`${apiBase}/api/v1/validate/report/${selectedVersionId}`)
           .then(r => r.json())
           .then(rep => {
             if (rep?.clash_distribution) {

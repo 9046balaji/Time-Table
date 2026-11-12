@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearAuthToken, getAuthToken } from './auth';
 import {
   Section,
   Faculty,
@@ -82,13 +83,23 @@ api.interceptors.request.use((config) => {
     config.baseURL = getApiBaseUrl();
   }
   if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('token');
+    const token = getAuthToken();
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
     }
   }
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (axios.isAxiosError(error) && error.response?.status === 401 && getAuthToken()) {
+      clearAuthToken();
+    }
+    return Promise.reject(error);
+  },
+);
 
 
 

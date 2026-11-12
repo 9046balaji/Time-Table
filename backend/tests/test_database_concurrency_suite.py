@@ -14,40 +14,46 @@ from app.services.advisory_lock_manager import AdvisoryLockManager
 from app.services.fast_bulk_ingester import FastBulkIngester
 from app.services.concurrent_write_engine import ConcurrentWriteEngine, OptimisticLockError
 from app.models.timetable import TimetableEntry, TimetableVersion
+from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 
 
 @pytest.mark.asyncio
 async def test_redis_cache_manager_lifecycle():
     """Verify set, get, and invalidation lifecycle of RedisCacheManager."""
     RedisCacheManager.reset_in_memory()
-    
-    test_version = 999
-    payload = {
-        "version_id": test_version,
-        "count": 2,
-        "entries": [
-            {"id": 1, "section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA"},
-            {"id": 2, "section": "II AIML-A", "day": "MON", "period": 2, "room": "601", "subject": "DSA"}
-        ]
-    }
-    
-    # Initially None
-    cached = await RedisCacheManager.get_version_timetable(test_version)
-    assert cached is None
-    
-    # Store in cache
-    await RedisCacheManager.set_version_timetable(test_version, payload)
-    
-    # Retrieve
-    cached = await RedisCacheManager.get_version_timetable(test_version)
-    assert cached is not None
-    assert cached["version_id"] == test_version
-    assert len(cached["entries"]) == 2
-    
-    # Invalidate
-    await RedisCacheManager.invalidate_version_cache(test_version)
-    cached_after = await RedisCacheManager.get_version_timetable(test_version)
-    assert cached_after is None
+    tenant_one_token = set_current_institution_id(1)
+    try:
+        test_version = 999
+        payload = {
+            "version_id": test_version,
+            "count": 2,
+            "entries": [
+                {"id": 1, "section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA"},
+                {"id": 2, "section": "II AIML-A", "day": "MON", "period": 2, "room": "601", "subject": "DSA"}
+            ]
+        }
+
+        assert await RedisCacheManager.get_version_timetable(test_version) is None
+        await RedisCacheManager.set_version_timetable(test_version, payload)
+        assert await RedisCacheManager.get_version_timetable(test_version) == payload
+        await RedisCacheManager.set_json("cache:tenant-scope-probe", {"tenant": 1})
+
+        tenant_two_token = set_current_institution_id(2)
+        try:
+            assert await RedisCacheManager.get_version_timetable(test_version) is None
+            assert await RedisCacheManager.get_json("cache:tenant-scope-probe") is None
+            await RedisCacheManager.set_json("cache:tenant-scope-probe", {"tenant": 2})
+            await RedisCacheManager.clear_all()
+            assert await RedisCacheManager.get_json("cache:tenant-scope-probe") is None
+        finally:
+            reset_current_institution_id(tenant_two_token)
+
+        assert await RedisCacheManager.get_version_timetable(test_version) == payload
+        assert await RedisCacheManager.get_json("cache:tenant-scope-probe") == {"tenant": 1}
+        await RedisCacheManager.invalidate_version_cache(test_version)
+        assert await RedisCacheManager.get_version_timetable(test_version) is None
+    finally:
+        reset_current_institution_id(tenant_one_token)
 
 
 def test_advisory_lock_manager_key_computation():
@@ -95,6 +101,7 @@ async def test_advisory_lock_manager_postgresql_dialect():
 async def test_fast_bulk_ingester_fallback():
     """Verify FastBulkIngester successfully falls back to session batch insert."""
     mock_db = AsyncMock()
+    mock_db.info = {"institution_id": 1}
     mock_db.add_all = MagicMock()
     mock_db.flush = AsyncMock()
     

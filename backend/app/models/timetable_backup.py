@@ -7,6 +7,7 @@ from app.models.base import BaseModel
 class TimetableVersionBackup(BaseModel):
     __tablename__ = "timetable_versions_backup"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     original_version_id = Column(Integer, nullable=False, index=True)
     version_label = Column(String(50), nullable=False)
     academic_year_id = Column(Integer, nullable=False)
@@ -22,6 +23,7 @@ class TimetableVersionBackup(BaseModel):
 class TimetableEntryBackup(BaseModel):
     __tablename__ = "timetable_entries_backup"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     backup_version_id = Column(Integer, ForeignKey("timetable_versions_backup.id", ondelete="CASCADE"), nullable=False, index=True)
     original_entry_id = Column(Integer, nullable=True)
     section_id = Column(Integer, nullable=False)

@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Play, RefreshCw, SearchCheck, CheckCircle2, AlertTriangle, Layers, Clock, Users } from 'lucide-react';
@@ -29,7 +30,7 @@ const examColumns:ResultColumn<Exam>[] = [
   {key:'teachers',label:'Course faculty',value:e=>(e.course_teachers || []).join('; ')},{key:'examiner',label:'Practical examiner',value:e=>e.examiner||''}
 ];
 async function fetchJson<T>(url:string, init?:RequestInit):Promise<T> {
-  const res = await fetch(url,init);
+  const res = await authenticatedFetch(url,init);
   const data = await res.json();
   if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed. Check your selections and retry.');
   return data as T;

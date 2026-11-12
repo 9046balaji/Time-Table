@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -261,7 +262,7 @@ export default function DashboardPage() {
     let cancelled = false;
     const apiBase = getApiBaseUrl();
 
-    fetch(`${apiBase}/api/v1/telemetry/metrics`)
+    authenticatedFetch(`${apiBase}/api/v1/telemetry/metrics`)
       .then(async (response) => {
         if (!response.ok) throw new Error('Unable to load dashboard metrics');
         return response.json() as Promise<unknown>;
@@ -322,7 +323,7 @@ export default function DashboardPage() {
 
     setValidation(null);
     setValidationState('loading');
-    fetch(`${apiBase}/api/v1/validate/report/${selectedVersion}`)
+    authenticatedFetch(`${apiBase}/api/v1/validate/report/${selectedVersion}`)
       .then(async (response) => {
         if (!response.ok) throw new Error('Validation report could not be loaded');
         return response.json() as Promise<unknown>;
@@ -394,7 +395,7 @@ export default function DashboardPage() {
     let cancelled = false;
     const apiBase = getApiBaseUrl();
 
-    fetch(`${apiBase}/api/v1/agent/substitute/pending-requests`)
+    authenticatedFetch(`${apiBase}/api/v1/agent/substitute/pending-requests`)
       .then(async (response) => {
         if (!response.ok) throw new Error('Substitution queue could not be loaded');
         return response.json() as Promise<unknown>;
@@ -412,7 +413,7 @@ export default function DashboardPage() {
         if (!cancelled) setPendingSubstitutionsState('error');
       });
 
-    fetch(`${apiBase}/api/v1/telemetry/events`)
+    authenticatedFetch(`${apiBase}/api/v1/telemetry/events`)
       .then(async (response) => {
         if (!response.ok) throw new Error('Activity feed could not be loaded');
         return response.json() as Promise<unknown>;

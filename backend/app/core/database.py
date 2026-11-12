@@ -1,6 +1,8 @@
+import asyncio
 import logging
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import declarative_base, Session as SyncSession
 from app.core.config import settings
 
 connect_args = {}
@@ -17,7 +19,17 @@ if "asyncpg" in settings.DATABASE_URL:
     }
 
 
+from contextlib import asynccontextmanager
 from typing import Any, Dict
+from fastapi import Depends, HTTPException, WebSocketException, status
+from starlette.requests import HTTPConnection
+from app.core.auth import get_current_user, validate_access_token
+from app.core.auth_database import get_auth_db
+from app.core.tenant_context import (
+    current_institution_id,
+    reset_current_institution_id,
+    set_current_institution_id,
+)
 
 engine_kwargs: Dict[str, Any] = {
     "echo": False,
@@ -51,9 +63,44 @@ _default_sessionmaker = async_sessionmaker(
 )
 _CURRENT_SESSION_MAKER = _default_sessionmaker
 
+
+@event.listens_for(SyncSession, "before_flush")
+def _scope_new_rows_to_institution(session: SyncSession, _flush_context, _instances) -> None:
+    """Apply the request's verified tenant to every new tenant-scoped ORM row."""
+    institution_id = session.info.get("institution_id")
+    if institution_id is None:
+        institution_id = current_institution_id()
+    for instance in session.new:
+        if hasattr(type(instance), "institution_id"):
+            existing_id = getattr(instance, "institution_id", None)
+            if not isinstance(institution_id, int) or institution_id < 1:
+                if existing_id is not None and isinstance(existing_id, int) and existing_id >= 1:
+                    continue
+                raise RuntimeError("Tenant-scoped writes require an authenticated institution context")
+            if existing_id is not None and existing_id != institution_id:
+                raise ValueError("New row institution_id does not match the authenticated tenant")
+            instance.institution_id = institution_id
+
+
+@event.listens_for(SyncSession, "after_begin")
+def _set_transaction_tenant(session: SyncSession, _transaction, connection) -> None:
+    """Reapply the verified tenant on every transaction, including after commits."""
+    institution_id = session.info.get("institution_id")
+    if institution_id is None:
+        institution_id = current_institution_id()
+    if institution_id is not None and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('app.current_institution_id', :tenant_id, true)"),
+            {"tenant_id": str(institution_id)},
+        )
+
 class _SessionLocalProxy:
     def __call__(self, *args, **kwargs):
-        return _CURRENT_SESSION_MAKER(*args, **kwargs)
+        session = _CURRENT_SESSION_MAKER(*args, **kwargs)
+        institution_id = current_institution_id()
+        if institution_id is not None:
+            session.info["institution_id"] = institution_id
+        return session
     def __getattr__(self, name):
         return getattr(_CURRENT_SESSION_MAKER, name)
 
@@ -71,6 +118,12 @@ async def ensure_database() -> None:
     hook.
     """
     import app.models  # noqa: F401  # ensure all metadata is imported before create_all
+
+    # PostgreSQL production schemas are changed only through reviewed Alembic
+    # migrations. Runtime DDL through the application role would both bypass
+    # migration review and require unsafe schema-owner privileges.
+    if engine.dialect.name == "postgresql":
+        return
 
     try:
         async with engine.connect() as conn:
@@ -122,6 +175,7 @@ async def ensure_database() -> None:
                     await add_col_if_missing("faculty", "phone", "VARCHAR(30) DEFAULT 'N/A'")
                     await add_col_if_missing("faculty", "email", "VARCHAR(100)")
                     await add_col_if_missing("timetable_entries", "version_token", "INTEGER DEFAULT 1 NOT NULL")
+                    await add_col_if_missing("sections", "whatsapp_chat_id", "VARCHAR(64)")
                     await add_col_if_missing("sections", "anchor_room_id", "INTEGER")
                     await add_col_if_missing("sections", "anchor_room_code", "VARCHAR(20)")
                     await add_col_if_missing("rooms", "aliases", "JSON")
@@ -135,7 +189,7 @@ async def ensure_database() -> None:
                     await add_col_if_missing("constraint_definitions", "parameters", "TEXT")
                     await add_col_if_missing("solver_runs", "celery_job_id", "VARCHAR(36)")
                     await add_col_if_missing("solver_runs", "result_json", "JSON")
-                    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (celery_job_id);"))
+                    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (institution_id, celery_job_id);"))
 
                     # Ensure sections.label is wide enough (VARCHAR(50)) to prevent overflow
                     try:
@@ -217,16 +271,166 @@ async def ensure_database() -> None:
                         await conn.exec_driver_sql("ALTER TABLE solver_runs ADD COLUMN celery_job_id VARCHAR(36)")
                     if "result_json" not in columns:
                         await conn.exec_driver_sql("ALTER TABLE solver_runs ADD COLUMN result_json JSON")
-                    await conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (celery_job_id)")
+                    await conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (institution_id, celery_job_id)")
                 await conn.commit()
     except (RuntimeError, Exception) as ex:
         print(f"[ensure_database Warning] {ex}")
 
 
-async def get_db():
+@asynccontextmanager
+async def tenant_session(institution_id: int):
+    """
+    Async database session context manager with transaction-local tenant context.
+    Strictly isolated: uses set_config(..., true) so configuration reverts automatically
+    on commit, rollback, or exception, preventing any connection-pool crosstalk.
+    """
+    token = set_current_institution_id(institution_id)
+    try:
+        async with AsyncSessionLocal() as session:
+            session.info["institution_id"] = institution_id
+            try:
+                yield session
+            except Exception:
+                await session.rollback()
+                raise
+    finally:
+        reset_current_institution_id(token)
+
+
+async def get_webhook_db():
+    """Create a database session for external signature-verified webhooks (e.g. WAHA)."""
     async with AsyncSessionLocal() as session:
+        yield session
+
+
+async def authenticated_connection_user(connection: HTTPConnection, auth_db=None) -> Dict[str, Any]:
+    """Validate a bearer token and current membership on HTTP or WebSocket."""
+    authorization = connection.headers.get("authorization", "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if connection.scope.get("type") == "websocket":
+        protocols = [
+            value.strip()
+            for value in (connection.headers.get("sec-websocket-protocol") or "").split(",")
+            if value.strip()
+        ]
+        token = protocols[1] if len(protocols) == 2 and protocols[0] == "vfstr-auth" else ""
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A valid bearer token is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if auth_db is not None:
+        return await validate_access_token(token, auth_db)
+    async with AsyncSessionLocal() as session:
+        return await validate_access_token(token, session)
+
+
+async def revalidate_websocket_auth(connection: HTTPConnection) -> Dict[str, Any]:
+    """Recheck shared revocation state and current membership for an open socket."""
+    current_user = await authenticated_connection_user(connection)
+    connection.state.authenticated_user = current_user
+    return current_user
+
+
+async def ensure_websocket_auth(connection: HTTPConnection) -> Dict[str, Any]:
+    """Fail closed and close an open socket before it sends protected data."""
+    try:
+        callback = getattr(connection.state, "revalidate_auth", None)
+        if not callable(callback):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="WebSocket authentication context is unavailable",
+            )
+        return await callback()
+    except HTTPException as exc:
+        close_code = 4401 if exc.status_code in (401, 403) else 1011
         try:
-            yield session
+            await connection.close(
+                code=close_code,
+                reason="Authentication expired" if close_code == 4401 else "Authentication unavailable",
+            )
         except Exception:
-            await session.rollback()
-            raise
+            pass
+        raise
+
+
+async def _watch_websocket_auth(connection: HTTPConnection) -> None:
+    """Close idle sockets after membership or shared revocation state changes."""
+    from starlette.websockets import WebSocketState
+
+    while connection.client_state != WebSocketState.DISCONNECTED:
+        await asyncio.sleep(15)
+        try:
+            await ensure_websocket_auth(connection)
+        except HTTPException:
+            return
+
+
+async def _call_websocket_auth_callback(connection: HTTPConnection) -> Dict[str, Any]:
+    return await revalidate_websocket_auth(connection)
+
+
+async def establish_tenant_context(connection: HTTPConnection, auth_db=Depends(get_auth_db)):
+    """Bind verified HTTP/WebSocket membership to nested database sessions."""
+    path = getattr(connection, "url", None) and connection.url.path or ""
+    if path.endswith("/substitute/webhook") or path.endswith("/substitute/confirm-whatsapp"):
+        yield
+        return
+
+    from starlette.websockets import WebSocket
+
+    if isinstance(connection, WebSocket):
+        try:
+            current_user = await authenticated_connection_user(connection, auth_db)
+        except HTTPException as exc:
+            # Raising before yielding prevents FastAPI from entering the
+            # endpoint after rejecting the unauthenticated WebSocket.
+            raise WebSocketException(code=4401, reason="Authentication required") from exc
+
+        institution_id = current_user.get("institution_id")
+        if type(institution_id) is not int or institution_id < 1:
+            raise WebSocketException(code=4401, reason="Institution membership required")
+
+        connection.state.authenticated_user = current_user
+        connection.state.revalidate_auth = lambda: _call_websocket_auth_callback(connection)
+
+        token = set_current_institution_id(institution_id)
+        auth_watch = asyncio.create_task(_watch_websocket_auth(connection))
+        try:
+            yield
+        finally:
+            auth_watch.cancel()
+            await asyncio.gather(auth_watch, return_exceptions=True)
+            reset_current_institution_id(token)
+        return
+
+    current_user = await authenticated_connection_user(connection, auth_db)
+    institution_id = current_user["institution_id"]
+    token = set_current_institution_id(institution_id)
+    try:
+        yield
+    finally:
+        reset_current_institution_id(token)
+
+
+async def get_db(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """
+    FastAPI dependency yielding a tenant-aware async database session.
+    Uses only an institution claim issued after successful membership lookup;
+    request headers and unauthenticated defaults never select a tenant.
+    """
+    institution_id = current_user["institution_id"]
+    token = set_current_institution_id(institution_id)
+    try:
+        async with AsyncSessionLocal() as session:
+            session.info["institution_id"] = institution_id
+            try:
+                yield session
+            except Exception:
+                await session.rollback()
+                raise
+    finally:
+        reset_current_institution_id(token)
+
+

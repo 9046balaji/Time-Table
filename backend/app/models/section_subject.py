@@ -6,6 +6,7 @@ from app.models.base import BaseModel
 class SectionSubject(BaseModel):
     __tablename__ = "section_subjects"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     section_id = Column(Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
     subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False)
     
@@ -21,7 +22,7 @@ class SectionSubject(BaseModel):
     lab_consecutive_override = Column(Integer, nullable=True)
 
     __table_args__ = (
-        UniqueConstraint('section_id', 'subject_id', name='uq_section_subject'),
+        UniqueConstraint('institution_id', 'section_id', 'subject_id', name='uq_section_subject'),
     )
 
     section = relationship("Section", back_populates="section_subjects")

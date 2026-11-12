@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
+import { getAuthToken } from '@/lib/auth';
 
 export interface SolverProgressState {
   isSolving: boolean;
@@ -58,7 +59,9 @@ export function useSolver() {
 
       const wsBase = getWsBaseUrl();
       const wsUrl = `${wsBase}/api/v1/solve/${runId}/stream`;
-      const ws = new WebSocket(wsUrl);
+      const token = getAuthToken();
+      if (!token) throw new Error('Sign in before opening the solver progress stream.');
+      const ws = new WebSocket(wsUrl, ['vfstr-auth', token]);
 
       wsRef.current = ws;
 

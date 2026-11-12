@@ -7,6 +7,7 @@ from app.models.base import BaseModel
 class Section(BaseModel):
     __tablename__ = "sections"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
     year_level = Column(Integer, nullable=False, default=2)  # 1, 2, 3, 4
     label = Column(String(50), nullable=False)  # "A", "B", "C", "II MSC (DS)", etc.
@@ -18,7 +19,8 @@ class Section(BaseModel):
     is_active = Column(Boolean, default=True, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint('branch_id', 'year_level', 'label', 'academic_year_id', name='uq_section_branch_year_label'),
+        UniqueConstraint('institution_id', 'branch_id', 'year_level', 'label', 'academic_year_id', name='uq_sections_tenant_scope'),
+        UniqueConstraint("institution_id", "id", name="uq_sections_inst_id"),
     )
 
     anchor_room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True)

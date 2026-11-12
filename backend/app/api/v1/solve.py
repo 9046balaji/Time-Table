@@ -5,7 +5,8 @@ from typing import Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.solver.csat_solver import SolverConfig
 from app.services.solve_service import SolveService
-from app.core.database import get_db
+from app.core.database import ensure_websocket_auth, get_db
+from app.core.auth import get_current_user
 
 router = APIRouter()
 
@@ -19,22 +20,22 @@ async def trigger_solver(config: SolverConfig = SolverConfig(), db: AsyncSession
 
 
 @router.post("/benchmark", response_model=Dict[str, Any])
-async def benchmark_solver():
+async def benchmark_solver(current_user: Dict[str, Any] = Depends(get_current_user)):
     """Run full-scale CP-SAT benchmark test generating timetables for 44 sections and 72 faculty."""
     return await SolveService.run_benchmark_suite()
 
 
 @router.get("/{run_id}/status", response_model=Dict[str, Any])
-async def get_solver_status(run_id: str):
-    status = SolveService.get_run_status(run_id)
+async def get_solver_status(run_id: str, db: AsyncSession = Depends(get_db)):
+    status = SolveService.get_run_status(run_id, db.info["institution_id"])
     if not status:
         raise HTTPException(status_code=404, detail="Solver run not found.")
     return status
 
 
 @router.post("/{run_id}/abort", response_model=Dict[str, Any])
-async def abort_solver_run(run_id: str):
-    aborted = SolveService.abort_run(run_id)
+async def abort_solver_run(run_id: str, db: AsyncSession = Depends(get_db)):
+    aborted = SolveService.abort_run(run_id, db.info["institution_id"])
     if not aborted:
         raise HTTPException(status_code=404, detail="Active solver run not found or already finished.")
     return {"status": "ABORTED", "run_id": run_id, "message": f"Solver run {run_id} has been aborted."}
@@ -43,7 +44,19 @@ async def abort_solver_run(run_id: str):
 
 @router.websocket("/{run_id}/stream")
 async def websocket_solver_stream(websocket: WebSocket, run_id: str):
-    await websocket.accept()
+    from starlette.websockets import WebSocketState
+    if websocket.client_state == WebSocketState.DISCONNECTED:
+        return
+    current_user = getattr(websocket.state, "authenticated_user", None)
+    if not isinstance(current_user, dict):
+        await websocket.close(code=4401, reason="Authentication required")
+        return
+
+    institution_id = current_user["institution_id"]
+    if not SolveService.get_run_status(run_id, institution_id):
+        await websocket.close(code=4404)
+        return
+    await websocket.accept(subprotocol="vfstr-auth")
     
     # Try connecting to Redis Pub/Sub channel
     try:
@@ -58,6 +71,7 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
             if message and message.get("type") == "message":
                 data = message.get("data")
                 if data:
+                    await ensure_websocket_auth(websocket)
                     await websocket.send_text(data)
                     # Close socket if task completed or failed
                     data_json = json.loads(data)
@@ -67,12 +81,14 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
         await r_client.close()
     except WebSocketDisconnect:
         pass
+    except HTTPException:
+        return
     except Exception:
         # Real memory status polling fallback when Redis Pub/Sub is unavailable
         try:
             prev_gen = -1
             for _ in range(120):  # Poll up to 60 seconds
-                status = SolveService.get_run_status(run_id)
+                status = SolveService.get_run_status(run_id, institution_id)
                 if status:
                     gen = status.get("generation", 0)
                     st = status.get("status", "RUNNING")
@@ -88,6 +104,7 @@ async def websocket_solver_stream(websocket: WebSocket, run_id: str):
                             "runtime_seconds": status.get("runtime_seconds", 0.0),
                             "message": f"Status: {st} (Gen {gen}, Hard Violations: {status.get('hard_violations', 0)})"
                         }
+                        await ensure_websocket_auth(websocket)
                         await websocket.send_text(json.dumps(msg))
                         if st in ("COMPLETED", "FAILED", "ABORTED"):
                             break

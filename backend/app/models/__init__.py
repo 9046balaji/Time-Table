@@ -11,6 +11,13 @@ except ImportError:
     BaseModel = None  # type: ignore[assignment,misc]
 
 try:
+    from app.models.institution import Institution
+    from app.models.user import User
+    from app.models.institution_config import (
+        InstitutionPeriodConfig, InstitutionConstraintConfig,
+        InstitutionalMandatorySession, ElectiveBasket,
+        ElectiveBasketSubject, SectionBatch
+    )
     from app.models.department import Department
     from app.models.academic_year import AcademicYear
     from app.models.branch import Branch
@@ -22,6 +29,7 @@ try:
     from app.models.time_slot import TimeSlot
     from app.models.timetable import TimetableVersion, TimetableEntry
     from app.models.timetable_entry_faculty import TimetableEntryFaculty
+    from app.models.multi_faculty_assignment import MultiFacultyAssignment
     from app.models.timetable_backup import TimetableVersionBackup, TimetableEntryBackup
     from app.models.solver_run import SolverRun
     from app.models.clash_report import ClashReport
@@ -34,9 +42,12 @@ try:
     from app.models.institutional_slot_lock import InstitutionalSlotLock
     from app.models.system_setting import SystemSetting
 except ImportError:
+    Institution = User = None  # type: ignore[assignment,misc]
+    InstitutionPeriodConfig = InstitutionConstraintConfig = InstitutionalMandatorySession = None  # type: ignore[assignment,misc]
+    ElectiveBasket = ElectiveBasketSubject = SectionBatch = None  # type: ignore[assignment,misc]
     Department = AcademicYear = Branch = Section = Faculty = None  # type: ignore[assignment,misc]
     Subject = SectionSubject = Room = TimeSlot = None  # type: ignore[assignment,misc]
-    TimetableVersion = TimetableEntry = TimetableEntryFaculty = None  # type: ignore[assignment,misc]
+    TimetableVersion = TimetableEntry = TimetableEntryFaculty = MultiFacultyAssignment = None  # type: ignore[assignment,misc]
     TimetableVersionBackup = TimetableEntryBackup = None  # type: ignore[assignment,misc]
     SolverRun = ClashReport = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
     AgentSession = AgentEvent = AgentAction = AgentDecision = None  # type: ignore[assignment,misc]
@@ -46,6 +57,14 @@ except ImportError:
 
 __all__ = [
     "BaseModel",
+    "Institution",
+    "User",
+    "InstitutionPeriodConfig",
+    "InstitutionConstraintConfig",
+    "InstitutionalMandatorySession",
+    "ElectiveBasket",
+    "ElectiveBasketSubject",
+    "SectionBatch",
     "Department",
     "AcademicYear",
     "Branch",
@@ -58,6 +77,7 @@ __all__ = [
     "TimetableVersion",
     "TimetableEntry",
     "TimetableEntryFaculty",
+    "MultiFacultyAssignment",
     "TimetableVersionBackup",
     "TimetableEntryBackup",
     "SolverRun",

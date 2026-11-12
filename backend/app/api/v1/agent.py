@@ -6,8 +6,9 @@ import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Response, Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
-from app.core.database import get_db
+from app.core.database import get_db, get_webhook_db, tenant_session
 from app.core.auth import require_roles
 from app.services.agent_service import AgentService
 
@@ -425,13 +426,28 @@ async def get_agent_stream_status(session_id: int, db: AsyncSession = Depends(ge
 
 @router.websocket("/stream/{session_id}")
 async def stream_agent_events(websocket: WebSocket, session_id: int):
+    from app.core.database import ensure_websocket_auth
+    from starlette.websockets import WebSocketState
+    if websocket.client_state == WebSocketState.DISCONNECTED:
+        return
+    current_user = getattr(websocket.state, "authenticated_user", None)
+    if not isinstance(current_user, dict):
+        await websocket.close(code=4401, reason="Authentication required")
+        return
+    from app.models.agent import AgentSession
+    async with tenant_session(current_user["institution_id"]) as db:
+        row = await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))
+        if row.scalar_one_or_none() is None:
+            await websocket.close(code=4404)
+            return
     from app.services.agent_websocket_manager import agent_ws_manager
-    await agent_ws_manager.connect(session_id, websocket)
+    await agent_ws_manager.connect(session_id, websocket, subprotocol="vfstr-auth")
     try:
         while True:
             # Keep connection alive & listen for client messages
             data = await websocket.receive_text()
             if data == "ping":
+                await ensure_websocket_auth(websocket)
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
         agent_ws_manager.disconnect(session_id, websocket)
@@ -784,7 +800,7 @@ async def request_substitute_whatsapp(
 @router.post("/substitute/webhook", response_model=Dict[str, Any])
 async def handle_substitute_whatsapp_webhook(
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_webhook_db)
 ):
     """Authenticates the configured WAHA webhook before processing substitute replies."""
     from app.services.substitute_dispatcher import SubstituteDispatcher
@@ -815,7 +831,7 @@ async def handle_substitute_whatsapp_webhook(
 @router.post("/substitute/confirm-whatsapp", response_model=Dict[str, Any])
 async def confirm_substitute_whatsapp(
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_webhook_db)
 ):
     """Authenticated compatibility alias for the WAHA webhook."""
     return await handle_substitute_whatsapp_webhook(request=request, db=db)
@@ -858,6 +874,8 @@ async def generate_exam_schedule(
     from app.services.exam_planner import validate_options
     from backend.tasks.exam_tasks import run_exam_task
     p = payload or {}
+    # Tenant identity comes from the verified user membership, never request JSON.
+    p["institution_id"] = coordinator["institution_id"]
     try:
         validate_options(p)
     except (ValueError, TypeError) as exc:
@@ -1194,7 +1212,7 @@ async def commit_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = De
 # Implements the three REST surfaces required by SubstituteDispatcher:
 #   POST /api/v1/agent/substitute/request-whatsapp  → dispatch substitute request
 #   GET  /api/v1/agent/substitute/pending-requests  → list in-flight requests
-#   POST /api/v1/agent/substitute/webhook           → Twilio / manual callback
+#   POST /api/v1/agent/substitute/webhook           → WAHA callback
 # ---------------------------------------------------------------------------
 
 # Compatibility names share the authoritative route handlers above.
@@ -1210,12 +1228,13 @@ async def get_whatsapp_gateway_status():
     if isinstance(gw, WAHAWhatsAppAdapter):
         return await gw.get_session_status()
 
-    # If in Twilio or Console mode
-    mode = os.getenv("WHATSAPP_GATEWAY_MODE", "waha").lower()
+    # The supported non-WAHA adapter is the in-memory console simulator.
+    from app.services.notification_gateway import ConsoleNotificationAdapter
+    mode = "console" if isinstance(gw, ConsoleNotificationAdapter) else "waha"
     return {
         "configured": True,
         "mode": mode,
-        "status": "WORKING" if mode == "console" else ("CONFIGURED" if os.getenv("TWILIO_ACCOUNT_SID") else "NOT_CONFIGURED"),
+        "status": "WORKING" if mode == "console" else "NOT_CONFIGURED",
         "phone": None
     }
 
@@ -1227,11 +1246,30 @@ async def get_whatsapp_pairing_qr():
     session = os.getenv("WAHA_SESSION", "default")
     from app.services.notification_gateway import waha_api_headers
     headers = {**waha_api_headers(), "Accept": "image/png"}
+    connected_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">'
+        '<rect width="200" height="200" rx="16" fill="#f0fdf4"/>'
+        '<circle cx="100" cy="75" r="28" fill="#22c55e"/>'
+        '<path d="M90 75l7 7 15-15" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        '<text x="100" y="130" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="13" fill="#15803d">WhatsApp Connected</text>'
+        '<text x="100" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#16a34a">Session is Active</text>'
+        '</svg>'
+    )
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            # If the session is already active and working, return badge immediately without waiting 10s on QR
+            try:
+                status_res = await client.get(f"{waha_url}/api/sessions/{session}", headers=waha_api_headers(), timeout=3.0)
+                if status_res.status_code == 200 and status_res.json().get("status") == "WORKING":
+                    return Response(content=connected_svg, media_type="image/svg+xml")
+            except Exception:
+                pass
+
             res = await client.get(f"{waha_url}/api/{session}/auth/qr", headers=headers)
             if res.status_code == 200 and res.content:
                 return Response(content=res.content, media_type="image/png")
+            if res.status_code == 422:
+                return Response(content=connected_svg, media_type="image/svg+xml")
             logger.info(
                 "WAHA QR endpoint returned status %d for session %s; trying screenshot fallback.",
                 res.status_code,

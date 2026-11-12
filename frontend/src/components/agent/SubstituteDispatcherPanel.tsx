@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
@@ -137,7 +138,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
         }
       }
     }).catch(() => {
-      fetch(`${apiBase}/api/v1/configure/faculty`)
+      authenticatedFetch(`${apiBase}/api/v1/configure/faculty`)
         .then(r => r.json())
         .then(data => {
           const facs = Array.isArray(data) ? data : data?.items || [];
@@ -156,7 +157,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
         if (!subject) setSubject(subs[0].code || subs[0].name || '');
       }
     }).catch(() => {
-      fetch(`${apiBase}/api/v1/configure/subjects`)
+      authenticatedFetch(`${apiBase}/api/v1/configure/subjects`)
         .then(r => r.json())
         .then(data => {
           const subs = Array.isArray(data) ? data : data?.items || [];
@@ -188,7 +189,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
     const controller = new AbortController();
     async function refreshRequests() {
       try {
-        const response = await fetch(`${apiBase}/api/v1/agent/substitute/pending-requests`,{signal:controller.signal});
+        const response = await authenticatedFetch(`${apiBase}/api/v1/agent/substitute/pending-requests`,{signal:controller.signal});
         if (!response.ok) return;
         const data: {requests?: {token: string; created_at?: number; substitute_name?: string; phone_number?: string; status: string; entry_id: number; dispatch_record?: {status?: string}}[]} = await response.json();
         if (!data.requests || controller.signal.aborted) return;
@@ -209,7 +210,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
     setFacultySchedule(null);
 
     const vParam = activeVersionId ? `&version_id=${activeVersionId}` : '';
-    fetch(`${apiBase}/api/v1/agent/substitute/faculty-slots?faculty_name=${encodeURIComponent(facultyName)}${vParam}`, {signal:controller.signal})
+    authenticatedFetch(`${apiBase}/api/v1/agent/substitute/faculty-slots?faculty_name=${encodeURIComponent(facultyName)}${vParam}`, {signal:controller.signal})
       .then((r) => {
         if (!r.ok) throw new Error('Schedule not found');
         return r.json();
@@ -269,7 +270,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
     setError(null);
     setDispatchSuccess(null);
     try {
-      const res = await fetch(`${apiBase}/api/v1/agent/substitute/find-candidates`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/substitute/find-candidates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -304,7 +305,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       if (!targetEntryId) {
         throw new Error(`Cannot dispatch substitution: ${facultyName} has no scheduled class on ${day} Period ${period}. Please select one of their scheduled classes above.`);
       }
-      const res = await fetch(`${apiBase}/api/v1/agent/substitute/request-whatsapp`, {
+      const res = await authenticatedFetch(`${apiBase}/api/v1/agent/substitute/request-whatsapp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

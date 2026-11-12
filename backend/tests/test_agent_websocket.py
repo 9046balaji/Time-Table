@@ -11,10 +11,22 @@ from app.services.agent_websocket_manager import agent_ws_manager
 
 
 def test_agent_websocket_manager_broadcast():
-    client = TestClient(app)
-    session_id = 999
+    from app.api.v1.auth import _verify_and_issue_token
 
-    with client.websocket_connect(f"/api/v1/agent/stream/{session_id}") as websocket:
+    token = _verify_and_issue_token("phase12-test-coordinator@vfstr.test", 1, "DEPT_COORDINATOR").access_token
+    client = TestClient(app)
+    session_response = client.post(
+        "/api/v1/agent/sessions",
+        json={"goal": "websocket broadcast test"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert session_response.status_code == 200, session_response.text
+    session_id = session_response.json()["id"]
+
+    with client.websocket_connect(
+        f"/api/v1/agent/stream/{session_id}",
+        subprotocols=["vfstr-auth", token],
+    ) as websocket:
         # Test ping-pong
         websocket.send_text("ping")
         data = websocket.receive_text()

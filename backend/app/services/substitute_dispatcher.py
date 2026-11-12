@@ -274,7 +274,14 @@ class SubstituteDispatcher:
             })
 
         # Rank candidates: eligible candidates first by suitability_score descending, then ineligible
-        candidates.sort(key=lambda c: (not c["is_eligible"], c["match_tier"] != "EXACT", -c["suitability_score"], c["name"]))
+        candidates.sort(
+            key=lambda c: (
+                not bool(c.get("is_eligible")),
+                c.get("match_tier") != "EXACT",
+                -float(c.get("suitability_score", 0.0) or 0.0),
+                str(c.get("name") or ""),
+            )
+        )
         return candidates
 
     @staticmethod
@@ -346,18 +353,24 @@ class SubstituteDispatcher:
 
         # Canonical titles and aliases reconcile code/title requests and mixed lab labels.
         subjects = (await db.execute(select(Subject))).scalars().all()
-        aliases = {}
+        aliases: Dict[str, str] = {}
         for sub in subjects:
-            for alias in [sub.code, sub.full_name, *(sub.title_aliases or [])]:
-                aliases[normalize_subject(alias)] = sub.full_name
+            title_aliases = getattr(sub, "title_aliases", None)
+            alias_list = [str(sub.code), str(sub.full_name)]
+            if isinstance(title_aliases, (list, tuple, set)):
+                alias_list.extend(str(a) for a in title_aliases if a)
+            for alias in alias_list:
+                aliases[normalize_subject(alias)] = str(sub.full_name)
         norm_subj = aliases.get(normalize_subject(norm_subj), norm_subj)
         for key, taught in faculty_taught_subjects.items():
             faculty_taught_subjects[key] = {aliases.get(normalize_subject(t), t) for t in taught}
         faculty_by_id = {int(f["id"]): f for f in all_faculty}
         curriculum = (await db.execute(select(SectionSubject))).scalars().all()
-        titles = {s.id: s.full_name for s in subjects}
+        titles = {s.id: str(s.full_name) for s in subjects}
         for row in curriculum:
-            ids = [row.lecture_faculty_id, row.tutorial_faculty_id, row.lab_lead_faculty_id, *(row.lab_co_faculty_ids or [])]
+            co_ids = getattr(row, "lab_co_faculty_ids", None)
+            co_ids_list = [c for c in co_ids if c is not None] if isinstance(co_ids, (list, tuple, set)) else []
+            ids = [row.lecture_faculty_id, row.tutorial_faculty_id, row.lab_lead_faculty_id] + co_ids_list
             for fid in ids:
                 member = faculty_by_id.get(int(fid)) if fid else None
                 if member and row.subject_id in titles:
@@ -390,8 +403,13 @@ class SubstituteDispatcher:
         target_entry_ids = {e.get("id") for e in all_entries if
             str(e.get("day", "")).upper()[:3] == str(norm_day)[:3] and int(e.get("period", 0)) == target_period
             and any(faculty_identity_key(f) == f_key for f in (e.get("faculty") if isinstance(e.get("faculty"), list) else str(e.get("faculty") or "").split(",")))}
+        from app.core.tenant_context import current_institution_id
+        target_inst = current_institution_id()
+        if type(target_inst) is not int or target_inst < 1:
+            raise ValueError("Substitute matching requires an authenticated institution context")
         rejected_ids = {r.get("substitute_faculty_id") for r in SubstituteDispatcher._pending_requests.values()
-                        if r.get("entry_id") in target_entry_ids and r.get("status") == "REJECTED"
+                        if r.get("institution_id") == target_inst
+                        and r.get("entry_id") in target_entry_ids and r.get("status") == "REJECTED"
                         and time.time() - float(r.get("created_at", 0)) < 86400}
         for candidate in candidates:
             if candidate["id"] in rejected_ids:
@@ -410,8 +428,15 @@ class SubstituteDispatcher:
             candidate["knows_class"] = faculty_identity_key(candidate["name"]) in familiar
             if candidate["id"] in approved_ids:
                 candidate["competency_evidence"] = "Coordinator-approved for this course"
-        candidates.sort(key=lambda c: (not c["is_eligible"], c["match_tier"] != "EXACT",
-                                       not c["knows_class"], -c["suitability_score"], c["name"]))
+        candidates.sort(
+            key=lambda c: (
+                not bool(c.get("is_eligible")),
+                c.get("match_tier") != "EXACT",
+                not bool(c.get("knows_class")),
+                -float(c.get("suitability_score", 0.0) or 0.0),
+                str(c.get("name") or ""),
+            )
+        )
 
         blocked_candidates = [c for c in candidates if not c["is_eligible"]]
         eligible = [c for c in candidates if c["is_eligible"]]
@@ -510,6 +535,10 @@ class SubstituteDispatcher:
         entry = res.scalar_one_or_none()
         if not entry:
             raise ValueError(f"Timetable entry ID {entry_id} not found")
+        from app.core.tenant_context import current_institution_id
+        institution_id = current_institution_id()
+        if type(institution_id) is not int or entry.institution_id != institution_id:
+            raise ValueError("Substitute dispatch requires the authenticated institution's timetable entry")
         if expected_version_id is not None and entry.timetable_version_id != expected_version_id:
             raise ValueError("The timetable version changed after this offer was sent. Request a new substitution offer.")
         if expected_version_token is not None and entry.version_token != expected_version_token:
@@ -788,6 +817,7 @@ class SubstituteDispatcher:
             "token": token,
             "session_id": session_id,
             "entry_id": entry_id,
+            "institution_id": getattr(entry, "institution_id", None),
             "version_id": entry.timetable_version_id,
             "entry_version_token": entry.version_token,
             "substitute_faculty_id": substitute.id,
@@ -846,12 +876,16 @@ class SubstituteDispatcher:
         payload: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        Processes inbound WhatsApp callbacks from Twilio or HTTP client.
+        Processes inbound WhatsApp callbacks from WAHA or an authenticated HTTP client.
         Extracts action ('ACCEPT' vs 'REJECT') and token/phone, executes atomic schedule
         mutation on acceptance, or automatically cascades to the next qualified candidate on rejection.
         """
         # Check for WAHA Event Payload (event: message, nested inside payload)
-        is_waha_event = "event" in payload and isinstance(payload.get("payload"), dict)
+        is_waha_event = (
+            "event" in payload
+            and "payload" in payload
+            and isinstance(payload["payload"], dict)
+        )
         if is_waha_event:
             waha_inner = payload["payload"]
             # 1. Ignore outgoing messages sent by the bot itself
@@ -925,7 +959,12 @@ class SubstituteDispatcher:
 
         if action not in ("ACCEPT", "REJECT"):
             if is_waha_event:
-                return {"status": "IGNORED", "reason": "Not a substitute response"}
+                # WAHA forwards ordinary chats and media events to this hook too.
+                # Acknowledge irrelevant events so WAHA does not retry them 15 times.
+                return {
+                    "status": "IGNORED",
+                    "reason": "WAHA event does not contain a substitute response",
+                }
             raise ValueError("Unrecognized WhatsApp response action")
 
         # 2. Match Target Pending Request
@@ -971,6 +1010,13 @@ class SubstituteDispatcher:
             }
 
         gateway = get_notification_gateway()
+        from app.core.tenant_context import set_current_institution_id
+        target_institution_id = req.get("institution_id")
+        if type(target_institution_id) is not int or target_institution_id < 1:
+            raise ValueError("Substitute request has no valid institution scope")
+        if db is not None:
+            db.info["institution_id"] = target_institution_id
+        set_current_institution_id(target_institution_id)
 
         # 3. Handle ACCEPT
         if action == "ACCEPT":
@@ -1056,6 +1102,7 @@ class SubstituteDispatcher:
                 "token": next_token,
                 "session_id": req["session_id"],
                 "entry_id": req["entry_id"],
+                "institution_id": target_institution_id,
                 "version_id": req.get("version_id"),
                 "entry_version_token": req.get("entry_version_token"),
                 "substitute_faculty_id": int(next_cand["id"]),
@@ -1092,8 +1139,16 @@ class SubstituteDispatcher:
 
     @classmethod
     def get_pending_requests(cls) -> List[Dict[str, Any]]:
-        """Returns all in-flight or historical substitute requests in the current process."""
-        return list(cls._pending_requests.values())
+        """Returns requests visible to the authenticated institution only."""
+        from app.core.tenant_context import current_institution_id
+
+        institution_id = current_institution_id()
+        if type(institution_id) is not int or institution_id < 1:
+            return []
+        return [
+            request for request in cls._pending_requests.values()
+            if request.get("institution_id") == institution_id
+        ]
 
     @classmethod
     def clear_pending_requests(cls) -> None:

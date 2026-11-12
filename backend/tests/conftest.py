@@ -14,15 +14,58 @@ if repo_root not in sys.path:
 
 import pytest
 import pytest_asyncio
+from datetime import time
 from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from app.models.base import BaseModel
+from app.models.institution import Institution
 from main import app as fastapi_app
-from app.core.database import get_db
+from app.core.database import establish_tenant_context, get_db
+from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
+from starlette.requests import HTTPConnection
 
 from sqlalchemy.pool import StaticPool
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
+
+def _reset_app_rate_limiters():
+    """Reset process-local rate limiter state between independent API tests."""
+    try:
+        from app.api.v1.agent import _last_simulation_times, _in_progress_simulations
+        _last_simulation_times.clear()
+        _in_progress_simulations.clear()
+    except Exception:
+        pass
+    layer = fastapi_app.middleware_stack
+    while layer is not None:
+        if type(layer).__name__ in {"SolverRateLimiterMiddleware", "AuthRateLimiterMiddleware"}:
+            layer.reset()
+        layer = getattr(layer, "app", None)
+
+
+@pytest.fixture(autouse=True)
+def default_test_tenant_context():
+    """Give legacy unit fixtures an explicit tenant; individual tests may override it."""
+    token = set_current_institution_id(1)
+    try:
+        _reset_app_rate_limiters()
+        yield
+    finally:
+        _reset_app_rate_limiters()
+        reset_current_institution_id(token)
+
+
+async def _seed_test_institution(engine):
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        session.add(Institution(
+            id=1,
+            name="VFSTR Test Institution",
+            short_name="VFSTR",
+            domain="vfstr.test",
+            morning_start=time(8, 15),
+        ))
+        await session.commit()
 
 @pytest_asyncio.fixture(scope="function")
 async def shared_test_engine():
@@ -32,6 +75,9 @@ async def shared_test_engine():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    async with engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
+    await _seed_test_institution(engine)
     yield engine
     await engine.dispose()
 
@@ -48,16 +94,16 @@ async def async_test_engine(shared_test_engine):
 async def async_db_session(async_test_engine) -> AsyncGenerator[AsyncSession, None]:
     async_session = async_sessionmaker(async_test_engine, expire_on_commit=False, class_=AsyncSession)
     async with async_session() as session:
+        session.info["institution_id"] = 1
         yield session
 
-@pytest.fixture(autouse=True)
-def setup_test_db_overrides(request):
+@pytest_asyncio.fixture(autouse=True)
+async def setup_test_db_overrides(request):
     """Automatically patch FastAPI database engine and get_db dependency override to use SQLite in-memory."""
     if request.node.get_closest_marker("no_db"):
         yield
         return
 
-    import asyncio
     import app.models  # Register all SQLAlchemy models on BaseModel.metadata
     import app.core.database as db_mod
     test_engine = create_async_engine(
@@ -75,14 +121,13 @@ def setup_test_db_overrides(request):
     db_mod.engine = test_engine
     db_mod._CURRENT_SESSION_MAKER = session_factory
 
-    async def _init_tables():
-        async with test_engine.begin() as conn:
-            await conn.run_sync(BaseModel.metadata.create_all)
-
-    asyncio.run(_init_tables())
+    async with test_engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
+    await _seed_test_institution(test_engine)
 
     async def _mock_get_db():
         async with session_factory() as session:
+            session.info["institution_id"] = 1
             yield session
 
     async def _mock_ensure_db():
@@ -91,6 +136,41 @@ def setup_test_db_overrides(request):
 
     db_mod.ensure_database = _mock_ensure_db
     fastapi_app.dependency_overrides[get_db] = _mock_get_db
+    async def _mock_establish_tenant_context(connection: HTTPConnection):
+        token = set_current_institution_id(1)
+        if connection.scope.get("type") == "websocket":
+            connection.state.authenticated_user = {
+                "sub": "admin@vfstr.test",
+                "role": "ADMIN",
+                "dept_id": 1,
+                "institution_id": 1,
+            }
+            async def _mock_revalidate_auth():
+                return connection.state.authenticated_user
+
+            connection.state.revalidate_auth = _mock_revalidate_auth
+        try:
+            yield
+        finally:
+            reset_current_institution_id(token)
+
+    fastapi_app.dependency_overrides[establish_tenant_context] = _mock_establish_tenant_context
+
+    from app.core.auth import get_current_user
+    def mock_auth():
+        return {
+            "sub": "admin@vfstr.ac.in",
+            "role": "ADMIN",
+            "dept_id": 1,
+            "institution_id": 1,
+        }
+    fastapi_app.dependency_overrides[get_current_user] = mock_auth
+    try:
+        import backend.main as bm
+        bm.app.dependency_overrides[get_current_user] = mock_auth
+        bm.app.dependency_overrides[establish_tenant_context] = _mock_establish_tenant_context
+    except Exception:
+        pass
 
     try:
         from app.api.v1.agent import _last_simulation_times
@@ -111,14 +191,18 @@ def setup_test_db_overrides(request):
         _last_simulation_times.clear()
 
     fastapi_app.dependency_overrides.pop(get_db, None)
+    fastapi_app.dependency_overrides.pop(get_current_user, None)
+    fastapi_app.dependency_overrides.pop(establish_tenant_context, None)
+    try:
+        import backend.main as bm
+        bm.app.dependency_overrides.pop(get_current_user, None)
+        bm.app.dependency_overrides.pop(establish_tenant_context, None)
+    except Exception:
+        pass
     db_mod.engine = orig_engine
     db_mod._CURRENT_SESSION_MAKER = orig_maker
     db_mod.ensure_database = orig_ensure
-    try:
-        asyncio.run(test_engine.dispose())
-    except Exception:
-        pass
-    test_engine.sync_engine.dispose()
+    await test_engine.dispose()
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):

@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useState, useMemo } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
@@ -61,7 +62,7 @@ export function PedagogicalIncidentPanel({
     setAuditing(true);setAudit(null);setAuditError('');
     try {
       const query=new URLSearchParams({version_id:String(versionId),counselling:String(lockWednesdayCounselling),minors:String(lockMinorsHonors),self_learning:String(lockFourthYearSL)});
-      const response=await fetch(getApiBaseUrl()+'/api/v1/agent/reports/policy-audit?'+query);
+      const response=await authenticatedFetch(getApiBaseUrl()+'/api/v1/agent/reports/policy-audit?'+query);
       if(!response.ok)throw new Error('Could not audit the selected timetable.');
       const data=await response.json();
       setAudit(data.findings);

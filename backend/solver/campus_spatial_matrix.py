@@ -164,6 +164,10 @@ class CampusSpatialMatrix:
             return "NB"
         if code_upper.startswith("AFTF") or code_upper.startswith("AF"):
             return "AF"
+        # The original room registry includes New Block classrooms as numeric
+        # codes (e.g. 604/607), while the newer inventory prefixes them with NB.
+        if code_upper.isdigit():
+            return "NB"
         if code_upper in ("VIRTUAL_LIBRARY", "ONLINE", "VIRTUAL"):
             return "VIRTUAL"
         return "UNKNOWN"

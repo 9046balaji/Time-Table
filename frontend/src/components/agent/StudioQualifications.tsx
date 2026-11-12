@@ -1,4 +1,5 @@
 'use client';
+import { authenticatedFetch } from '@/lib/auth';
 import { useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
 import { AdvancedDiagnostics } from './StudioUI';
@@ -17,7 +18,7 @@ export function StudioQualifications() {
     setError(false);
     try {
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-      const response = await fetch(getApiBaseUrl() + '/api/v1/agent/substitute/qualifications', {
+      const response = await authenticatedFetch(getApiBaseUrl() + '/api/v1/agent/substitute/qualifications', {
         method: save ? 'PUT' : 'GET',
         headers: {
           'Content-Type': 'application/json',

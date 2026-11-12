@@ -1,3 +1,4 @@
+import { authenticatedFetch } from '@/lib/auth';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   DoorClosed,
@@ -35,9 +36,9 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
   useEffect(() => {
     const apiBase = getApiBaseUrl();
     Promise.all([
-      fetch(`${apiBase}/api/v1/rooms`).then((r) => r.json()).catch(() => []),
-      fetch(`${apiBase}/api/v1/faculty`).then((r) => r.json()).catch(() => []),
-      fetch(`${apiBase}/api/v1/sections`).then((r) => r.json()).catch(() => []),
+      authenticatedFetch(`${apiBase}/api/v1/rooms`).then((r) => r.json()).catch(() => []),
+      authenticatedFetch(`${apiBase}/api/v1/faculty`).then((r) => r.json()).catch(() => []),
+      authenticatedFetch(`${apiBase}/api/v1/sections`).then((r) => r.json()).catch(() => []),
     ]).then(([roomsData, facData, secData]) => {
       const rooms: any[] = Array.isArray(roomsData) ? roomsData : roomsData?.items || [];
       const facs: any[] = Array.isArray(facData) ? facData : facData?.items || [];

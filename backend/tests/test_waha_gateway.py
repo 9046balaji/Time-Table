@@ -3,7 +3,6 @@ from unittest.mock import patch, AsyncMock, MagicMock
 from app.services.notification_gateway import (
     WAHAWhatsAppAdapter,
     ConsoleNotificationAdapter,
-    TwilioWhatsAppAdapter,
     get_notification_gateway,
     set_gateway_mode,
     set_notification_gateway,
@@ -105,6 +104,7 @@ class TestWAHAGatewayIntegration:
     async def test_reply_from_wrong_phone_does_not_process_offer(self):
         token = "A" * 64
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING", "phone_number": "+919800000001",
             "substitute_name": "Candidate", "substitute_faculty_id": 999,
             "session_id": 1, "entry_id": 100,
@@ -124,6 +124,7 @@ class TestWAHAGatewayIntegration:
     async def test_reply_without_offer_match_does_not_consume_other_recipients_offer(self):
         token = "B" * 64
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING", "phone_number": "+919800000001",
         }
         try:
@@ -160,6 +161,7 @@ class TestWAHAGatewayIntegration:
         # 1. Register a mock pending request
         token = "A" * 64
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING",
             "phone_number": "+919800000001",
             "substitute_name": "Dr. Candidate One",
@@ -202,6 +204,7 @@ class TestWAHAGatewayIntegration:
         """Verifies that replying '2' or 'REJECT' marks candidate declined and auto-cascades to candidate #2."""
         token = "TESTTOK2"
         SubstituteDispatcher._pending_requests[token] = {
+            "institution_id": 1,
             "status": "PENDING",
             "phone_number": "+919800000002",
             "substitute_name": "Dr. Candidate One",
@@ -249,7 +252,7 @@ class TestWAHAGatewayIntegration:
         SubstituteDispatcher._pending_requests.pop(token, None)
 
     def test_gateway_mode_switching(self):
-        """Verifies runtime switching between WAHA, Console, and Twilio modes."""
+        """Verifies the supported runtime gateway modes and rejects retired modes."""
         gw_waha = set_gateway_mode("waha")
         assert isinstance(gw_waha, WAHAWhatsAppAdapter)
 
@@ -259,3 +262,12 @@ class TestWAHAGatewayIntegration:
         # Switch back to WAHA
         gw_back = set_gateway_mode("waha")
         assert isinstance(gw_back, WAHAWhatsAppAdapter)
+
+        with pytest.raises(ValueError, match="Only WAHA and console"):
+            set_gateway_mode("twilio")
+
+    def test_removed_environment_mode_falls_back_to_console(self, monkeypatch):
+        monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "twilio")
+        import app.services.notification_gateway as gateway
+        monkeypatch.setattr(gateway, "_global_notification_gateway", None)
+        assert isinstance(get_notification_gateway(), ConsoleNotificationAdapter)

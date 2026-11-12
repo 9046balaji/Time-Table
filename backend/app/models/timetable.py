@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Date, Boolean, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint
+from sqlalchemy import Column, String, Text, Integer, Date, Boolean, ForeignKey, ForeignKeyConstraint, JSON, UniqueConstraint, Index, CheckConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -8,20 +8,34 @@ from app.models.base import BaseModel
 class TimetableVersion(BaseModel):
     __tablename__ = "timetable_versions"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     academic_year_id = Column(Integer, ForeignKey("academic_years.id"), nullable=False)
     version_label = Column(String(20), nullable=False, index=True)  # "V5", "AUTO-V6"
     valid_from = Column(Date, nullable=True)
     is_current = Column(Boolean, default=False, nullable=False)
-    solver_run_id = Column(Integer, ForeignKey("solver_runs.id"), nullable=True)
+    solver_run_id = Column(Integer, nullable=True)
     source = Column(String(20), default="MANUAL", nullable=False)  # "MANUAL", "SOLVER", "IMPORTED"
     notes = Column(Text, nullable=True)
+    period_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
+    constraint_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
 
     __table_args__ = (
-        Index('uq_active_version_per_year', 'academic_year_id', unique=True, postgresql_where=(is_current == True), sqlite_where=(is_current == True)),
+        Index('uq_active_version_per_institution_year', 'institution_id', 'academic_year_id', unique=True, postgresql_where=(is_current == True), sqlite_where=(is_current == True)),
+        UniqueConstraint("institution_id", "id", name="uq_timetable_versions_inst_id"),
+        ForeignKeyConstraint(
+            ["institution_id", "solver_run_id"],
+            ["solver_runs.institution_id", "solver_runs.id"],
+            name="fk_timetable_versions_solver_run_tenant",
+        ),
     )
 
     academic_year = relationship("AcademicYear", back_populates="timetable_versions")
-    solver_run = relationship("SolverRun", back_populates="timetable_versions")
+    solver_run = relationship(
+        "SolverRun",
+        back_populates="timetable_versions",
+        foreign_keys=[solver_run_id],
+        primaryjoin="and_(TimetableVersion.institution_id == SolverRun.institution_id, TimetableVersion.solver_run_id == SolverRun.id)",
+    )
     entries = relationship("TimetableEntry", back_populates="timetable_version")
 
     @hybrid_property
@@ -44,6 +58,7 @@ class TimetableVersion(BaseModel):
 class TimetableEntry(BaseModel):
     __tablename__ = "timetable_entries"
 
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     timetable_version_id = Column(Integer, ForeignKey("timetable_versions.id", ondelete="CASCADE"), nullable=False)
     section_id = Column(Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
     subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=True, index=True)
@@ -59,7 +74,7 @@ class TimetableEntry(BaseModel):
     version_token = Column(Integer, default=1, nullable=False)  # Optimistic Concurrency Control (OCC) token
 
     __table_args__ = (
-        UniqueConstraint('timetable_version_id', 'section_id', 'time_slot_id', name='uq_entry_section_slot'),
+        UniqueConstraint('institution_id', 'timetable_version_id', 'section_id', 'time_slot_id', name='uq_entry_section_slot'),
         Index('idx_tt_entries_room_slot', 'timetable_version_id', 'room_id', 'time_slot_id'),
         Index('idx_tt_entries_section_slot', 'timetable_version_id', 'section_id', 'time_slot_id'),
         Index('idx_tt_entries_covering', 'timetable_version_id', 'section_id', 'time_slot_id'),

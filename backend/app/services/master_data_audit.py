@@ -36,7 +36,11 @@ def record_master_changes(session, flush_context, instances):
                 history = state.attrs[column.name].history
                 if history.deleted:
                     previous[column.name] = jsonable_encoder(history.deleted[0])
+        institution_id = session.info.get("institution_id")
+        if not isinstance(institution_id, int) or institution_id < 1:
+            raise RuntimeError("Master-data audit requires a tenant-scoped database session")
         log = AuditLog(
+            institution_id=institution_id,
             user_id=str(actor)[:50],
             action="MASTER_CREATE" if created else "MASTER_DELETE" if deleted else "MASTER_UPDATE",
             entity_type=table,
