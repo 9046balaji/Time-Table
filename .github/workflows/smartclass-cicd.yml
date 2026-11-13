@@ -3,8 +3,30 @@ name: SmartClass Docker CI/CD & Push
 on:
   push:
     branches: [main, master]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'models/**'
+      - 'scripts/**'
+      - 'time_table/**'
+      - 'Dockerfile*'
+      - 'docker-compose.yml'
+      - '.github/workflows/smartclass-cicd.yml'
   pull_request:
     branches: [main, master]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'models/**'
+      - 'scripts/**'
+      - 'time_table/**'
+      - 'Dockerfile*'
+      - 'docker-compose.yml'
+      - '.github/workflows/smartclass-cicd.yml'
+
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -31,13 +53,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Free Disk Space on CI Runner
+      - name: Fast Parallel Disk Space Cleanup
         run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/share/powershell
+          echo "Starting parallel runner disk cleanup..."
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /opt/ghc &
+          sudo rm -rf /usr/local/share/powershell &
+          wait
           docker system prune -af || true
+          echo "Runner disk space optimized."
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -145,7 +170,7 @@ jobs:
       # 4. Security Scan Images (Trivy Container Scanner)
       # ----------------------------------------------------
       - name: Scan Backend Container Image with Trivy
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.29.0
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
@@ -158,7 +183,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       - name: Scan Frontend Container Image with Trivy
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.29.0
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}

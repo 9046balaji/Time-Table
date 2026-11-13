@@ -20,6 +20,7 @@ scripts/
 !/scripts/
 /scripts/*
 !/scripts/verify_timetable_compliance.py
+!/scripts/fetch_ci_failures.py
 var/
 *.egg-info/
 .installed.cfg
