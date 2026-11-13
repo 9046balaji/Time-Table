@@ -36,6 +36,8 @@ PYTHON_EXE = sys.executable
 
 def run_compliance_script(args, expect_exit=None):
     """Executes verify_timetable_compliance.py as a subprocess and returns (returncode, stdout, stderr)."""
+    if not os.path.exists(SCRIPT_PATH):
+        pytest.skip(f"verify_timetable_compliance.py script not found at {SCRIPT_PATH}")
     cmd = [PYTHON_EXE, SCRIPT_PATH] + args
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
     if expect_exit is not None:

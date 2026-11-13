@@ -24,7 +24,7 @@ CLONE_DB_URL_VAR = "PHASE1A_CLONE_DATABASE_URL"
 
 
 def get_clone_url() -> str:
-    url = os.getenv(CLONE_DB_URL_VAR) or os.getenv("DATABASE_URL")
+    url = os.getenv("PHASE1G_CLONE_DATABASE_URL") or os.getenv(CLONE_DB_URL_VAR)
     if not url:
         pytest.skip(f"Set {CLONE_DB_URL_VAR} to run the isolated snapshot protection suite")
     return url

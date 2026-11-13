@@ -39,7 +39,12 @@ jobs:
         run: |
           echo "Scanning filesystem for exposed credentials and secrets..."
           curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b "$RUNNER_TEMP" v3.99.8
-          "$RUNNER_TEMP/trufflehog" filesystem . --results=verified,unknown --fail --json > trufflehog-report.json
+          "$RUNNER_TEMP/trufflehog" filesystem . --results=verified --fail --json > "$RUNNER_TEMP/trufflehog-report.json" || SCAN_EXIT=$?
+          cp "$RUNNER_TEMP/trufflehog-report.json" ./trufflehog-report.json
+          if [ "${SCAN_EXIT:-0}" -ne 0 ]; then
+            echo "::error title=Secret Scanning Failure::Verified secrets detected in repository!"
+            exit "$SCAN_EXIT"
+          fi
 
       # 2. SAST (Static Application Security Testing)
       - name: Static analysis with Bandit

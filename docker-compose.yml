@@ -121,6 +121,7 @@ services:
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
       - ./backend/parser:/app/parser:ro
+      - ./backend/scripts:/app/scripts:ro
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
@@ -203,6 +204,7 @@ services:
       - ./backend/tasks:/app/tasks:ro
       - ./backend/tests:/app/tests:ro
       - ./backend/parser:/app/parser:ro
+      - ./backend/scripts:/app/scripts:ro
       - ./backend/alembic:/app/alembic:ro
       - ./backend/alembic.ini:/app/alembic.ini:ro
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro

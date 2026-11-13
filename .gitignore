@@ -81,7 +81,7 @@ verification_artifacts
 # Benchmarks output
 benchmarks/
 backup
-
+phase 0 to 1
 # WAHA WhatsApp Session Storage
 waha_sessions/
 
