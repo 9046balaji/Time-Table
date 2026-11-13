@@ -220,7 +220,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
             sev_lower = (sev or "").lower()
             ev_type = "critical" if sev_lower in ("high", "critical") else "warning"
             clean_etype = (etype or "Operation").replace("_", " ").title()
-            link = "/substitute" if etype == "FACULTY_UNAVAILABLE" else "/agent"
+            link = "/agent?tab=substitute" if etype == "FACULTY_UNAVAILABLE" else "/agent"
             events.append({
                 "id": f"agent-{eid}",
                 "category": "Alerts",
@@ -331,7 +331,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
                 "_ts_raw": ts_raw,
                 "type": ev_type,
                 "read": True,
-                "link": "/substitute",
+                "link": "/agent?tab=substitute",
             })
     except Exception:
         pass

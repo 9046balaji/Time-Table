@@ -8,6 +8,15 @@ const nextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
   },
+  async redirects() {
+    return [
+      {
+        source: '/substitute',
+        destination: '/agent?tab=substitute',
+        permanent: false,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {
