@@ -68,7 +68,7 @@ jobs:
 
       - name: Install Frontend Dependencies
         working-directory: ./frontend
-        run: npm ci --legacy-peer-deps
+        run: npm install --prefer-offline --no-audit --legacy-peer-deps
 
       - name: TypeScript Typecheck
         working-directory: ./frontend
