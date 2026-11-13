@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import asyncio
+from datetime import datetime, timezone
 import psutil  # type: ignore
 from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
@@ -67,34 +68,187 @@ async def get_live_full_telemetry():
     return await TelemetryService.gather_full_telemetry()
 
 
+def _format_event_time(cat: Any, now: float) -> tuple[str, float]:
+    """Helper to safely format timestamps across PostgreSQL and SQLite test dialects."""
+    if cat is None:
+        return "Recent", now
+    if isinstance(cat, (int, float)):
+        try:
+            dt = datetime.fromtimestamp(cat, tz=timezone.utc)
+            return dt.strftime("%d %b %H:%M"), float(cat)
+        except Exception:
+            return "Recent", now
+    if hasattr(cat, "strftime"):
+        try:
+            return cat.strftime("%d %b %H:%M"), cat.timestamp()
+        except Exception:
+            return "Recent", now
+    if isinstance(cat, str):
+        try:
+            dt = datetime.fromisoformat(cat.replace("Z", "+00:00"))
+            return dt.strftime("%d %b %H:%M"), dt.timestamp()
+        except Exception:
+            pass
+        return cat[:16], now
+    return "Recent", now
+
+
 @router.get("/events", response_model=List[Dict[str, Any]])
 async def get_system_events(db: AsyncSession = Depends(get_db)):
     """
-    Returns the 20 most recent system events derived from real operational data:
+    Returns the most recent system events derived from real operational data:
+    - Physical room clashes and faculty clashes (from clash_reports table)
+    - Autonomous repair approval requests (from approval_requests table)
+    - IoT edge room & capacity surges (from agent_events table)
+    - Operational & emergency events (from agent_events table)
     - Solver run completions / failures (from solver_runs table)
     - Timetable version publications (from timetable_versions table)
-        - Substitute dispatch events (from notification_dispatches table)
+    - Substitute dispatch events (from notification_dispatches table)
 
     Each event has: id, category, title, description, timestamp, type, read, link.
-    This endpoint drives the live notification drawer — no hardcoded events.
+    This endpoint drives the live notification drawer and dashboard activity feed.
     """
     events: List[Dict[str, Any]] = []
     now = time.time()
 
+    # --- 1. Physical room and faculty clashes (Category: Alerts) ---
     try:
-        # --- Solver run events ---
+        clash_stmt = text("""
+            SELECT id, clash_type, severity, message, day, period_id, created_at
+            FROM clash_reports
+            ORDER BY id DESC
+            LIMIT 6
+        """)
+        clash_res = await asyncio.wait_for(db.execute(clash_stmt), timeout=2.5)
+        for row in clash_res.fetchall():
+            cid, ctype, sev, msg, day, pid, cat = row
+            ts_str, ts_raw = _format_event_time(cat, now)
+            is_hard = (sev or "").upper() == "HARD"
+            ev_type = "critical" if is_hard else "warning"
+            day_str = f" {day}" if day else ""
+            p_str = f" Period {pid}" if pid else ""
+            title = f"[{ctype or 'Schedule'} Clash]{day_str}{p_str}".strip()
+            events.append({
+                "id": f"clash-{cid}",
+                "category": "Alerts",
+                "title": title,
+                "description": msg or "Room or Faculty conflict detected in timetable.",
+                "timestamp": ts_str,
+                "_ts_raw": ts_raw,
+                "type": ev_type,
+                "read": False,
+                "link": "/schedule",
+            })
+    except Exception:
+        pass
+
+    # --- 2. Autonomous repair approvals (Category: Alerts) ---
+    try:
+        approval_stmt = text("""
+            SELECT id, risk_level, status, rationale, created_at
+            FROM approval_requests
+            ORDER BY id DESC
+            LIMIT 6
+        """)
+        approval_res = await asyncio.wait_for(db.execute(approval_stmt), timeout=2.5)
+        for row in approval_res.fetchall():
+            aid, risk, st, rat, cat = row
+            ts_str, ts_raw = _format_event_time(cat, now)
+            is_pending = (st or "").lower() == "pending_approval"
+            is_high = (risk or "").lower() == "high"
+            ev_type = "critical" if (is_high and is_pending) else ("warning" if is_pending else "info")
+            title = f"Approval Required ({(risk or 'High').upper()})" if is_pending else f"Action {(st or 'Handled').title()}"
+            events.append({
+                "id": f"approval-{aid}",
+                "category": "Alerts",
+                "title": title,
+                "description": rat or "Autonomous schedule adjustment proposed.",
+                "timestamp": ts_str,
+                "_ts_raw": ts_raw,
+                "type": ev_type,
+                "read": not is_pending,
+                "link": "/agent",
+            })
+    except Exception:
+        pass
+
+    # --- 3. SmartClass IoT venue telemetry & capacity surges (Category: IoT) ---
+    try:
+        iot_stmt = text("""
+            SELECT id, event_type, source, severity, room_code, summary, created_at
+            FROM agent_events
+            WHERE event_type IN ('CAPACITY_SURGE', 'ROOM_UNAVAILABLE', 'GPU_LAB_UNAVAILABLE')
+               OR source = 'RoomTelemetryAgent'
+            ORDER BY id DESC
+            LIMIT 8
+        """)
+        iot_res = await asyncio.wait_for(db.execute(iot_stmt), timeout=2.5)
+        for row in iot_res.fetchall():
+            eid, etype, src, sev, room, summ, cat = row
+            ts_str, ts_raw = _format_event_time(cat, now)
+            sev_lower = (sev or "").lower()
+            ev_type = "critical" if sev_lower in ("high", "critical") else ("warning" if sev_lower in ("medium", "warn") else "info")
+            clean_etype = (etype or "Sensor Event").replace("_", " ").title()
+            title = f"SmartClass IoT: Room {room} {clean_etype}" if (room and room != "--") else f"SmartClass IoT: {clean_etype}"
+            events.append({
+                "id": f"iot-{eid}",
+                "category": "IoT",
+                "title": title,
+                "description": summ or f"IoT edge sensor triggered {clean_etype}.",
+                "timestamp": ts_str,
+                "_ts_raw": ts_raw,
+                "type": ev_type,
+                "read": False,
+                "link": "/telemetry",
+            })
+    except Exception:
+        pass
+
+    # --- 4. Agent operational alerts & emergency leave (Category: Alerts) ---
+    try:
+        alert_stmt = text("""
+            SELECT id, event_type, source, severity, room_code, summary, created_at
+            FROM agent_events
+            WHERE event_type IN ('FACULTY_UNAVAILABLE', 'REPAIR_SUGGESTED', 'SCHEDULE_ROLLED_BACK')
+            ORDER BY id DESC
+            LIMIT 6
+        """)
+        alert_res = await asyncio.wait_for(db.execute(alert_stmt), timeout=2.5)
+        for row in alert_res.fetchall():
+            eid, etype, src, sev, room, summ, cat = row
+            ts_str, ts_raw = _format_event_time(cat, now)
+            sev_lower = (sev or "").lower()
+            ev_type = "critical" if sev_lower in ("high", "critical") else "warning"
+            clean_etype = (etype or "Operation").replace("_", " ").title()
+            link = "/substitute" if etype == "FACULTY_UNAVAILABLE" else "/agent"
+            events.append({
+                "id": f"agent-{eid}",
+                "category": "Alerts",
+                "title": f"Operations: {clean_etype}",
+                "description": summ or f"Operational event: {clean_etype}.",
+                "timestamp": ts_str,
+                "_ts_raw": ts_raw,
+                "type": ev_type,
+                "read": False,
+                "link": link,
+            })
+    except Exception:
+        pass
+
+    # --- 5. Solver run events (Category: Solver) ---
+    try:
         solver_stmt = text("""
             SELECT id, status, fitness_score, hard_violations, soft_violations,
                    runtime_seconds, started_at, completed_at
             FROM solver_runs
             ORDER BY id DESC
-            LIMIT 10
+            LIMIT 6
         """)
         res = await asyncio.wait_for(db.execute(solver_stmt), timeout=2.5)
         for row in res.fetchall():
             run_id, status, fitness, hv, sv, rt, started_at, completed_at = row
             ts = completed_at or started_at
-            ts_str = ts.strftime("%d %b %H:%M") if ts else "Unknown"
+            ts_str, ts_raw = _format_event_time(ts, now)
             if status == "completed":
                 ev_type = "success" if (hv or 0) == 0 else "warning"
                 title = "Timetable Generated Successfully" if (hv or 0) == 0 else f"Timetable: {hv} Hard Violation(s)"
@@ -121,15 +275,16 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
                 "title": title,
                 "description": desc,
                 "timestamp": ts_str,
+                "_ts_raw": ts_raw,
                 "type": ev_type,
-                "read": False,
-                "link": "/ai-scheduler"
+                "read": status == "completed" and (hv or 0) == 0,
+                "link": "/ai-scheduler",
             })
     except Exception:
         pass
 
+    # --- 6. Timetable version events (Category: General) ---
     try:
-        # --- Timetable version events ---
         ver_stmt = text("""
             SELECT id, version_label as name, is_current as is_working, created_at
             FROM timetable_versions
@@ -139,22 +294,23 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
         ver_res = await asyncio.wait_for(db.execute(ver_stmt), timeout=2.5)
         for row in ver_res.fetchall():
             ver_id, name, is_working, created_at = row
-            ts_str = created_at.strftime("%d %b %H:%M") if created_at else "Unknown"
+            ts_str, ts_raw = _format_event_time(created_at, now)
             events.append({
                 "id": f"version-{ver_id}",
                 "category": "General",
                 "title": f"{'[LIVE] ' if is_working else ''}Version {name or ver_id} Published",
                 "description": f"Timetable version {ver_id} is {'the active working version' if is_working else 'archived'}.",
                 "timestamp": ts_str,
+                "_ts_raw": ts_raw,
                 "type": "success" if is_working else "info",
                 "read": not is_working,
-                "link": f"/schedule?version_id={ver_id}"
+                "link": f"/schedule?version_id={ver_id}",
             })
     except Exception:
         pass
 
+    # --- 7. Substitute dispatch events (Category: Alerts) ---
     try:
-        # --- Substitute dispatch events ---
         subst_stmt = text("""
             SELECT id, change_summary, trigger_source, delivered_count, dispatch_started_at
             FROM notification_dispatches
@@ -164,7 +320,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
         subst_res = await asyncio.wait_for(db.execute(subst_stmt), timeout=2.5)
         for row in subst_res.fetchall():
             d_id, change_summary, trigger_source, delivered_count, created_at = row
-            ts_str = created_at.strftime("%d %b %H:%M") if created_at else "Unknown"
+            ts_str, ts_raw = _format_event_time(created_at, now)
             ev_type = "success" if (delivered_count or 0) > 0 else "info"
             events.append({
                 "id": f"dispatch-{d_id}",
@@ -172,18 +328,27 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
                 "title": f"Dispatch ({trigger_source})",
                 "description": f"{change_summary or 'Timetable update dispatched'}. Delivered: {delivered_count or 0}",
                 "timestamp": ts_str,
+                "_ts_raw": ts_raw,
                 "type": ev_type,
                 "read": True,
-                "link": "/substitute"
+                "link": "/substitute",
             })
     except Exception:
         pass
 
-    # Sort by most-critical + most-recent (unread first)
-    priority = {"critical": 0, "warning": 1, "success": 2, "info": 3}
-    events.sort(key=lambda e: (priority.get(e["type"], 4), e.get("read", True)))
+    # Sort: unread first, then priority (critical > warning > info > success), then newest first
+    priority_rank = {"critical": 0, "warning": 1, "info": 2, "success": 3}
+    events.sort(
+        key=lambda e: (
+            1 if e.get("read") else 0,
+            priority_rank.get(e.get("type", "info"), 4),
+            -e.get("_ts_raw", 0.0),
+        )
+    )
+    for e in events:
+        e.pop("_ts_raw", None)
 
-    return events[:20]
+    return events[:30]
 
 
 @router.get("/metrics", response_model=Dict[str, Any])

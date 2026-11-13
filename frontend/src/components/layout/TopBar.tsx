@@ -26,6 +26,7 @@ import { toast } from '@/hooks/useToast';
 import { getApiBaseUrl } from '@/lib/api';
 import { signOut } from '@/lib/auth';
 import { GLOBAL_VERSION_STORAGE_KEY, GLOBAL_VERSION_LABEL_KEY, GLOBAL_VERSION_TS_KEY, getActiveVersion, getActiveVersionMeta } from '@/lib/persistence';
+import { getReadNotificationIds, NOTIFICATIONS_READ_EVENT } from '@/lib/notifications';
 
 interface TopBarProps {
   isSidebarCollapsed?: boolean;
@@ -141,15 +142,28 @@ export function TopBar({
       }
     } catch (e) {}
 
-    // Fetch initial unread telemetry events from API
+    // Fetch initial unread telemetry events from API taking into account persisted read IDs
     authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/events`)
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {
-          setUnreadCount(data.filter((n: any) => !n.read).length);
+          const readIds = getReadNotificationIds();
+          setUnreadCount(data.filter((n: any) => !n.read && !readIds.has(n.id)).length);
         }
       })
       .catch(() => {});
+
+    // Listen for notification read state updates across components
+    const onNotificationsRead = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (typeof detail?.unreadCount === 'number') {
+        setUnreadCount(detail.unreadCount);
+      }
+    };
+    window.addEventListener(NOTIFICATIONS_READ_EVENT, onNotificationsRead);
+    return () => {
+      window.removeEventListener(NOTIFICATIONS_READ_EVENT, onNotificationsRead);
+    };
   }, []);
 
   const handleRoleSelect = (role: StakeholderRole) => {

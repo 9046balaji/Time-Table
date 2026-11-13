@@ -13,7 +13,14 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { getApiBaseUrl } from '@/lib/api';
+import { authenticatedFetch } from '@/lib/auth';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
+import {
+  getReadNotificationIds,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
+  NOTIFICATIONS_READ_EVENT,
+} from '@/lib/notifications';
 
 export interface NotificationItem {
   id: string;
@@ -46,19 +53,18 @@ export function NotificationDrawer({
     setLoading(true);
     setError(null);
     try {
-      const res = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/events`, {
-        headers: {
-          'Content-Type': 'application/json',
-          ...(typeof window !== 'undefined' && localStorage.getItem('token')
-            ? { Authorization: `Bearer ${localStorage.getItem('token')}` }
-            : {}),
-        },
-      });
+      const res = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/events`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: NotificationItem[] = await res.json();
-      setNotifications(data);
-      onUnreadCountChange?.(data.filter((n) => !n.read).length);
-    } catch (e) {
+      const readIds = getReadNotificationIds();
+      const merged = data.map((item) => ({
+        ...item,
+        read: Boolean(item.read || readIds.has(item.id)),
+      }));
+      setNotifications(merged);
+      const unread = merged.filter((n) => !n.read).length;
+      onUnreadCountChange?.(unread);
+    } catch {
       setError('Could not load notifications. Check backend connectivity.');
     } finally {
       setLoading(false);
@@ -73,9 +79,22 @@ export function NotificationDrawer({
     return () => clearInterval(interval);
   }, [isOpen, fetchEvents]);
 
+  // Synchronize when read status changes in another component or tab
+  useEffect(() => {
+    const onReadSync = () => {
+      const readIds = getReadNotificationIds();
+      setNotifications((prev) =>
+        prev.map((n) => (readIds.has(n.id) ? { ...n, read: true } : n))
+      );
+    };
+    window.addEventListener(NOTIFICATIONS_READ_EVENT, onReadSync);
+    return () => window.removeEventListener(NOTIFICATIONS_READ_EVENT, onReadSync);
+  }, []);
+
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const markAllAsRead = () => {
+    markAllNotificationsAsRead(notifications.map((n) => n.id));
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     onUnreadCountChange?.(0);
   };
@@ -83,7 +102,9 @@ export function NotificationDrawer({
   const markAsRead = (id: string) => {
     setNotifications((prev) => {
       const updated = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
-      onUnreadCountChange?.(updated.filter((item) => !item.read).length);
+      const unread = updated.filter((item) => !item.read).length;
+      markNotificationAsRead(id, unread);
+      onUnreadCountChange?.(unread);
       return updated;
     });
   };
@@ -174,21 +195,37 @@ export function NotificationDrawer({
             </div>
           </div>
 
-          {/* Category Filter Pills */}
+          {/* Category Filter Pills with counts */}
           <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1.5 text-[11px] bg-slate-50/60 dark:bg-slate-950/50">
-            {(['All', 'Alerts', 'Solver', 'IoT'] as const).map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setFilter(cat)}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                  filter === cat
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+            {(['All', 'Alerts', 'Solver', 'IoT'] as const).map((cat) => {
+              const catUnread = notifications.filter(
+                (n) => (cat === 'All' ? !n.read : n.category === cat && !n.read)
+              ).length;
+              return (
+                <button
+                  key={cat}
+                  onClick={() => setFilter(cat)}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                    filter === cat
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{cat}</span>
+                  {catUnread > 0 && (
+                    <span
+                      className={`text-[9px] px-1 py-0.2 rounded-full font-extrabold ${
+                        filter === cat
+                          ? 'bg-white/25 text-white'
+                          : 'bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400'
+                      }`}
+                    >
+                      {catUnread}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {/* Notifications List */}
@@ -205,7 +242,7 @@ export function NotificationDrawer({
             ) : filtered.length === 0 ? (
               <div className="py-16 text-center text-xs text-slate-600 dark:text-slate-400">
                 {notifications.length === 0
-                  ? 'No system events recorded yet. Run the solver to see activity here.'
+                  ? 'No system events recorded yet. Run the solver or simulate events to see activity here.'
                   : 'No notifications in this category.'}
               </div>
             ) : (
@@ -267,7 +304,7 @@ export function NotificationDrawer({
           {/* Footer */}
           <div className="p-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 text-center">
             <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-              Live events synced from solver runs, IoT sensors &amp; dispatch logs
+              Live events synced from solver runs, IoT sensors &amp; operational alerts
             </span>
           </div>
         </div>
@@ -275,4 +312,3 @@ export function NotificationDrawer({
     </div>
   );
 }
-import { authenticatedFetch } from '@/lib/auth';
