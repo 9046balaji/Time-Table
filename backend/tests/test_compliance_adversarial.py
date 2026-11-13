@@ -19,8 +19,9 @@ import sys
 import tempfile
 import subprocess
 import datetime
+from typing import Any
 import pytest
-import openpyxl
+import openpyxl  # type: ignore
 
 pytestmark = pytest.mark.no_db
 
@@ -28,16 +29,28 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 _candidates = [
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "verify_timetable_compliance.py"),
     os.path.join(PROJECT_ROOT, "scripts", "verify_timetable_compliance.py"),
+    os.path.join(PROJECT_ROOT, "backend", "scripts", "verify_timetable_compliance.py"),
     "/app/scripts/verify_timetable_compliance.py",
+    "/app/backend/scripts/verify_timetable_compliance.py",
 ]
-SCRIPT_PATH = next((p for p in _candidates if os.path.exists(p)), _candidates[0])
+SCRIPT_PATH = next((p for p in _candidates if os.path.exists(p)), None)
 PYTHON_EXE = sys.executable
+
+
+def create_test_workbook(sheet_title: str | None = None) -> tuple[Any, Any]:
+    """Helper to initialize an openpyxl Workbook and safely type the active sheet."""
+    wb = openpyxl.Workbook()
+    ws: Any = wb.active
+    assert ws is not None
+    if sheet_title:
+        ws.title = sheet_title
+    return wb, ws
 
 
 def run_compliance_script(args, expect_exit=None):
     """Executes verify_timetable_compliance.py as a subprocess and returns (returncode, stdout, stderr)."""
-    if not os.path.exists(SCRIPT_PATH):
-        pytest.skip(f"verify_timetable_compliance.py script not found at {SCRIPT_PATH}")
+    if not SCRIPT_PATH or not os.path.exists(SCRIPT_PATH):
+        pytest.skip(f"verify_timetable_compliance.py not found in any candidate path: {_candidates}")
     cmd = [PYTHON_EXE, SCRIPT_PATH] + args
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
     if expect_exit is not None:
@@ -78,7 +91,7 @@ class TestEmptyAndMinimalWorkbooks:
     def test_completely_empty_workbook(self, tmp_path):
         """Empty workbook with blank default sheet should parse 0 slots, report pass (0 hard conflicts), and exit 0."""
         empty_file = tmp_path / "empty.xlsx"
-        wb = openpyxl.Workbook()
+        wb, _ = create_test_workbook()
         wb.save(empty_file)
 
         ret, stdout, stderr = run_compliance_script([str(empty_file)], expect_exit=0)
@@ -87,8 +100,7 @@ class TestEmptyAndMinimalWorkbooks:
 
     def test_skipped_sheets_only(self, tmp_path):
         """Workbook with only non-instructional sheets should skip all sheets without error."""
-        wb = openpyxl.Workbook()
-        wb.active.title = "Library Slots"
+        wb, _ = create_test_workbook("Library Slots")
         wb.create_sheet("MinorHonors")
         wb.create_sheet("Teaching Assistant")
         wb.create_sheet("Allotment")
@@ -106,9 +118,7 @@ class TestHostileAndMalformedCellStructures:
 
     def test_hostile_strings_and_types_in_grid(self, tmp_path):
         """Grid with Unicode, emojis, SQL/HTML injection, integers, floats, dates, and huge text."""
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "TestSection"
+        wb, ws = create_test_workbook("TestSection")
 
         # Row 1: Section Header
         ws.cell(1, 1, value="II AIML-TEST")
@@ -159,9 +169,7 @@ class TestHostileAndMalformedCellStructures:
 
     def test_clash_detection_pairwise_scaling(self, tmp_path):
         """Multiple distinct sections colliding in the same room on the same day/period."""
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "MultiClash"
+        wb, ws = create_test_workbook("MultiClash")
 
         # Create 5 distinct sections all colliding in Room NB501 on MON Period 1
         row = 1
@@ -185,9 +193,7 @@ class TestStructuralRulesAndEdgeCases:
 
     def test_lab_lunch_and_break_crossings(self, tmp_path):
         """Lab merged across lunch (P5-P6) and break (P2-P3) correctly flagged."""
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "LabCrossings"
+        wb, ws = create_test_workbook("LabCrossings")
 
         ws.cell(1, 1, value="II AIML-A")
         ws.cell(2, 1, value="TUE")
@@ -211,9 +217,7 @@ class TestStructuralRulesAndEdgeCases:
 
     def test_strict_mode_failure_on_structural_warnings(self, tmp_path):
         """--strict mode turns structural warnings into non-zero exit code 1."""
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "StrictMode"
+        wb, ws = create_test_workbook("StrictMode")
 
         # Saturday Period 8 class (R-07 structural violation)
         ws.cell(1, 1, value="II AIML-A")
@@ -237,9 +241,7 @@ class TestOutputsAndTelemetry:
 
     def test_json_and_markdown_exports(self, tmp_path):
         """Verify --json and --md flags create valid report files."""
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Master Department View"
+        wb, ws = create_test_workbook("Master Department View")
 
         ws.cell(1, 1, value="II AIML-A")
         ws.cell(2, 1, value="MON")
@@ -277,6 +279,9 @@ class TestOutputsAndTelemetry:
 if __name__ == "__main__":
     from pathlib import Path
     print("=== RUNNING ADVERSARIAL STRESS TEST SUITE DIRECTLY ===")
+    if not SCRIPT_PATH or not os.path.exists(SCRIPT_PATH):
+        print(f"[ERROR] verify_timetable_compliance.py not found in candidate paths: {_candidates}")
+        sys.exit(1)
     t1 = TestNonExistentAndCorruptedFiles()
     print("[1/10] test_missing_file_exits_gracefully...")
     t1.test_missing_file_exits_gracefully()

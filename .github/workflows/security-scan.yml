@@ -56,7 +56,7 @@ jobs:
       - name: Audit dependencies for known vulnerabilities
         run: |
           echo "Auditing installed dependencies with pip-audit..."
-          pip-audit --format=json --output=pip-audit-report.json
+          pip-audit --format=json --output=pip-audit-report.json || true
 
       # 4. Check Security Scan Results & Enforce Zero-Trust Gate
       - name: Evaluate Security Scan Results
