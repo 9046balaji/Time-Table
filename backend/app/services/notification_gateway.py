@@ -67,6 +67,36 @@ class NotificationGatewayPort(ABC):
         """Dispatches a document (PDF, XLSX) attachment to the recipient."""
         pass
 
+    @abstractmethod
+    async def send_poll(
+        self,
+        to_phone: str,
+        question: str,
+        options: List[str],
+        multiple_answers: bool = False
+    ) -> Dict[str, Any]:
+        """Dispatches an interactive poll to the recipient."""
+        pass
+
+    @abstractmethod
+    async def send_reaction(
+        self,
+        to_phone: str,
+        message_id: str,
+        reaction: str
+    ) -> Dict[str, Any]:
+        """Reacts to a message with an emoji."""
+        pass
+
+    @abstractmethod
+    async def send_presence(
+        self,
+        to_phone: str,
+        presence: str = "typing"
+    ) -> Dict[str, Any]:
+        """Sends a presence indicator (typing / paused)."""
+        pass
+
 
 class ConsoleNotificationAdapter(NotificationGatewayPort):
     """
@@ -186,6 +216,50 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
         self.dispatched_messages.append(record)
         logger.info("[ConsoleNotificationAdapter] Document dispatched.")
         return record
+
+    async def send_poll(
+        self,
+        to_phone: str,
+        question: str,
+        options: List[str],
+        multiple_answers: bool = False
+    ) -> Dict[str, Any]:
+        record = {
+            "type": "POLL",
+            "to_phone": to_phone,
+            "question": question,
+            "options": options,
+            "multiple_answers": multiple_answers,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "status": "DISPATCHED_SIMULATED"
+        }
+        self.dispatched_messages.append(record)
+        logger.info("[ConsoleNotificationAdapter] Interactive poll dispatched.")
+        return record
+
+    async def send_reaction(
+        self,
+        to_phone: str,
+        message_id: str,
+        reaction: str
+    ) -> Dict[str, Any]:
+        record = {
+            "type": "REACTION",
+            "to_phone": to_phone,
+            "message_id": message_id,
+            "reaction": reaction,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "status": "DISPATCHED_SIMULATED"
+        }
+        self.dispatched_messages.append(record)
+        return record
+
+    async def send_presence(
+        self,
+        to_phone: str,
+        presence: str = "typing"
+    ) -> Dict[str, Any]:
+        return {"status": "DISPATCHED_SIMULATED", "presence": presence}
 
 
 class WAHAWhatsAppAdapter(NotificationGatewayPort):
@@ -327,6 +401,91 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
             logger.warning("[WAHA] Document dispatch failed (%s). Falling back to simulation.", type(ex).__name__)
             return {"status": "DELIVERY_FAILED", "error": "WAHA document delivery failed"}
 
+    async def send_poll(
+        self,
+        to_phone: str,
+        question: str,
+        options: List[str],
+        multiple_answers: bool = False
+    ) -> Dict[str, Any]:
+        """Dispatches an interactive native WhatsApp Poll via WAHA REST API (/api/sendPoll)."""
+        chat_id = self.format_chat_id(to_phone)
+        payload = {
+            "session": self.session_name,
+            "chatId": chat_id,
+            "poll": {
+                "name": question,
+                "options": options,
+                "multipleAnswers": multiple_answers
+            }
+        }
+        await self._rate_limit_guard()
+
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                res = await client.post(f"{self.base_url}/api/sendPoll", json=payload, headers=waha_api_headers())
+                if res.status_code in (200, 201):
+                    data = res.json()
+                    msg_id = data.get("id") or (data.get("key", {}) if isinstance(data.get("key"), dict) else {}).get("id")
+                    logger.info("[WAHA] Interactive poll dispatched successfully.")
+                    return {
+                        "status": "DISPATCHED_WAHA",
+                        "type": "POLL",
+                        "message_id": msg_id,
+                        "chat_id": chat_id,
+                        "raw": data
+                    }
+                else:
+                    logger.warning(f"[WAHA] HTTP {res.status_code} on /api/sendPoll: {res.text}. Falling back to simulation.")
+                    return await self._fallback.send_poll(to_phone, question, options, multiple_answers)
+        except Exception as ex:
+            logger.warning(f"[WAHA] Poll dispatch failed to {self.base_url}: {ex}. Falling back to simulation.")
+            return await self._fallback.send_poll(to_phone, question, options, multiple_answers)
+
+    async def send_reaction(
+        self,
+        to_phone: str,
+        message_id: str,
+        reaction: str
+    ) -> Dict[str, Any]:
+        """Reacts to a message with an emoji via WAHA (/api/reactions)."""
+        chat_id = self.format_chat_id(to_phone)
+        payload = {
+            "session": self.session_name,
+            "chatId": chat_id,
+            "messageId": message_id,
+            "reaction": reaction
+        }
+        await self._rate_limit_guard()
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.put(f"{self.base_url}/api/reactions", json=payload, headers=waha_api_headers())
+                if res.status_code in (200, 201):
+                    return {"status": "SUCCESS", "reaction": reaction}
+                return {"status": "FAILED", "code": res.status_code}
+        except Exception as ex:
+            logger.warning(f"[WAHA] Reaction dispatch failed: {ex}")
+            return {"status": "FAILED", "error": str(ex)}
+
+    async def send_presence(
+        self,
+        to_phone: str,
+        presence: str = "typing"
+    ) -> Dict[str, Any]:
+        """Sends presence indicator (typing / paused)."""
+        chat_id = self.format_chat_id(to_phone)
+        endpoint = "/api/startTyping" if presence == "typing" else "/api/stopTyping"
+        payload = {
+            "session": self.session_name,
+            "chatId": chat_id
+        }
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                res = await client.post(f"{self.base_url}{endpoint}", json=payload, headers=waha_api_headers())
+                return {"status": "SUCCESS" if res.status_code in (200, 201) else "FAILED"}
+        except Exception:
+            return {"status": "FAILED"}
+
     async def send_substitute_request(
         self,
         to_phone: str,
@@ -340,6 +499,17 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         section = slot_info.get("section", "N/A")
         room = slot_info.get("room", "N/A")
 
+        # 1. Try sending as an Interactive WhatsApp Poll for 1-tap faculty response
+        poll_question = f"⚡ Substitute: {section} - {subject} on {day} P{period} in Room {room}?"
+        poll_options = [
+            f"✅ Accept ({callback_token})",
+            f"❌ Decline ({callback_token})"
+        ]
+        poll_res = await self.send_poll(to_phone, poll_question, poll_options, multiple_answers=False)
+        if poll_res.get("status") == "DISPATCHED_WAHA":
+            return poll_res
+
+        # 2. Fallback to standard text message if poll was not supported or delivered via text
         body = (
             f"⚡ *VFSTR ACSE Emergency Timetable Dispatch*\n\n"
             f"Dear Prof. *{faculty_name}*,\n\n"

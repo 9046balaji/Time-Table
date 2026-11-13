@@ -111,6 +111,31 @@ async def test_notification_gateway_adapters(setup_notification_adapter):
     assert conf_res["type"] == "DISPATCH_CONFIRMATION"
     assert len(adapter.dispatched_messages) == 2
 
+    # Test send_poll
+    poll_res = await adapter.send_poll(
+        to_phone="+919876543210",
+        question="Can you take class?",
+        options=["Yes", "No"],
+        multiple_answers=False
+    )
+    assert poll_res["type"] == "POLL"
+    assert poll_res["question"] == "Can you take class?"
+
+    # Test send_reaction
+    react_res = await adapter.send_reaction(
+        to_phone="+919876543210",
+        message_id="msg_12345",
+        reaction="👍"
+    )
+    assert react_res["reaction"] == "👍"
+
+    # Test send_presence
+    pres_res = await adapter.send_presence(
+        to_phone="+919876543210",
+        presence="typing"
+    )
+    assert pres_res["presence"] == "typing"
+
 @pytest.mark.asyncio
 async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, setup_notification_adapter, sample_timetable_data):
     adapter = setup_notification_adapter
@@ -417,6 +442,62 @@ async def test_unqualified_manual_recipient_is_rejected_without_sending(async_db
             sample_timetable_data["session"].id, sample_timetable_data["entry"].id,
             unrelated.id, original_faculty_name=sample_timetable_data["f1"].name)
     assert setup_notification_adapter.dispatched_messages == []
+
+
+@pytest.mark.asyncio
+async def test_waha_poll_vote_flow(async_db_session, setup_notification_adapter, sample_timetable_data):
+    adapter = setup_notification_adapter
+    entry = sample_timetable_data["entry"]
+    f1 = sample_timetable_data["f1"]
+    substitute = sample_timetable_data["f2"]
+    sess = sample_timetable_data["session"]
+    original_send = adapter.send_substitute_request
+
+    async def send_confirmed(*args, **kwargs):
+        result = await original_send(*args, **kwargs)
+        result["status"] = "DISPATCHED_WAHA"
+        return result
+    adapter.send_substitute_request = send_confirmed
+
+    # 1. Dispatch WhatsApp Request
+    request_res = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        db=async_db_session,
+        session_id=sess.id,
+        entry_id=entry.id,
+        substitute_faculty_id=substitute.id,
+        phone_number=substitute.phone,
+        original_faculty_name=f1.name,
+        reason="Testing WAHA 1-tap poll vote"
+    )
+    assert request_res["status"] == "REQUEST_SENT"
+    token = request_res["token"]
+
+    # 2. Simulate WAHA poll.vote webhook payload
+    poll_webhook_payload = {
+        "event": "poll.vote",
+        "session": "default",
+        "payload": {
+            "from": substitute.phone.replace("+", "") + "@c.us",
+            "vote": {
+                "selectedOptions": [f"✅ Accept ({token})"]
+            }
+        }
+    }
+
+    # 3. Process inbound poll vote
+    process_res = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload=poll_webhook_payload
+    )
+
+    assert process_res["status"] == "CONFIRMED"
+    assert process_res["action"] == "ACCEPT"
+    assert process_res["entry_id"] == entry.id
+    assert process_res["substitute_faculty_id"] == substitute.id
+
+    # 4. Verify DB was updated
+    await async_db_session.refresh(entry)
+    assert substitute.id in entry.faculty_ids
 
 
 @pytest.mark.asyncio

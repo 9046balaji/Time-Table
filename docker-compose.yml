@@ -322,7 +322,7 @@ services:
       - WAHA_DASHBOARD_ENABLED=true
       - WHATSAPP_SWAGGER_ENABLED=false
       - WHATSAPP_HOOK_URL=http://backend:8000/api/v1/agent/substitute/webhook
-      - WHATSAPP_HOOK_EVENTS=message
+      - WHATSAPP_HOOK_EVENTS=message,poll.vote,message.ack
       - WHATSAPP_HOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - WHATSAPP_DEFAULT_ENGINE=NOWEB
       - WAHA_NOWEB_WA_VERSION=auto-web

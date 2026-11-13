@@ -151,10 +151,52 @@ jobs:
       - name: Publish Test Summary
         if: always()
         run: |
-          echo "### 🧪 Pytest Execution Summary" >> $GITHUB_STEP_SUMMARY
-          if [ -f backend/reports/pytest-results.xml ]; then
-            echo "Pytest XML report generated at \`backend/reports/pytest-results.xml\`." >> $GITHUB_STEP_SUMMARY
-          else
-            echo "⚠️ No pytest XML report generated (run was aborted or encountered fatal error)." >> $GITHUB_STEP_SUMMARY
-          fi
+          python -c "
+          import xml.etree.ElementTree as ET
+          import os
+
+          summary_file = os.environ.get('GITHUB_STEP_SUMMARY')
+          xml_file = 'backend/reports/pytest-results.xml'
+
+          if not summary_file or not os.path.exists(xml_file):
+              exit(0)
+
+          try:
+              tree = ET.parse(xml_file)
+              root = tree.getroot()
+              suite = root if root.tag == 'testsuite' else root.find('testsuite')
+              if suite is None:
+                  suite = root
+
+              tests = int(suite.attrib.get('tests', 0))
+              failures = int(suite.attrib.get('failures', 0))
+              errors = int(suite.attrib.get('errors', 0))
+              skipped = int(suite.attrib.get('skipped', 0))
+              time_sec = float(suite.attrib.get('time', 0.0))
+              passed = max(0, tests - failures - errors - skipped)
+
+              with open(summary_file, 'a', encoding='utf-8') as f:
+                  f.write('\n### 🧪 Automated Pytest Execution Dashboard\n\n')
+                  f.write('```mermaid\n')
+                  f.write('pie title Pytest Test Distribution\n')
+                  f.write(f'    \"Passed\" : {passed}\n')
+                  if skipped > 0:
+                      f.write(f'    \"Skipped\" : {skipped}\n')
+                  if failures > 0:
+                      f.write(f'    \"Failures\" : {failures}\n')
+                  if errors > 0:
+                      f.write(f'    \"Errors\" : {errors}\n')
+                  f.write('```\n\n')
+                  f.write('| Metric | Result | Status |\n')
+                  f.write('| :--- | :---: | :---: |\n')
+                  f.write(f'| **Total Tests** | {tests} | 🎯 |\n')
+                  f.write(f'| **Passed** | {passed} | 🟢 |\n')
+                  f.write(f'| **Failures** | {failures} | {\"🔴\" if failures > 0 else \"🟢\"} |\n')
+                  f.write(f'| **Errors** | {errors} | {\"🔴\" if errors > 0 else \"🟢\"} |\n')
+                  f.write(f'| **Skipped** | {skipped} | 🟡 |\n')
+                  f.write(f'| **Total Runtime** | {time_sec:.2f}s | ⚡ |\n\n')
+          except Exception as e:
+              with open(summary_file, 'a', encoding='utf-8') as f:
+                  f.write(f'\n*Note: Could not parse XML test summary: {e}*\n')
+          "
 

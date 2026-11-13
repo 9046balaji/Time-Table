@@ -109,8 +109,8 @@ jobs:
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.meta-backend.outputs.tags }}
           labels: ${{ steps.meta-backend.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
       # ----------------------------------------------------
       # 2. Frontend Container Build & Push
@@ -136,8 +136,8 @@ jobs:
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.meta-frontend.outputs.tags }}
           labels: ${{ steps.meta-frontend.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
 
       # ----------------------------------------------------
       # 3. Laya Neuro-Symbolic Model Server Build & Push
@@ -163,8 +163,8 @@ jobs:
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.meta-laya.outputs.tags }}
           labels: ${{ steps.meta-laya.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=laya
+          cache-to: type=gha,mode=max,scope=laya
 
       # ----------------------------------------------------
       # 4. Security Scan Images (Trivy Container Scanner)

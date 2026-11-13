@@ -902,6 +902,34 @@ class SubstituteDispatcher:
             direct_token = str(payload.get("token") or payload.get("callback_token") or "").strip().upper()
             direct_action = str(payload.get("action") or "").strip().upper()
 
+        # Extract WAHA Interactive Poll Vote selections
+        poll_vote_options = []
+        if is_waha_event:
+            event_type = str(payload.get("event") or "").lower()
+            if "poll" in event_type or "vote" in event_type:
+                opts = (
+                    waha_inner.get("selectedOptions")
+                    or waha_inner.get("vote", {}).get("selectedOptions")
+                    or []
+                )
+                if isinstance(opts, list):
+                    poll_vote_options = [str(o).strip() for o in opts]
+        elif "selectedOptions" in payload and isinstance(payload["selectedOptions"], list):
+            poll_vote_options = [str(o).strip() for o in payload["selectedOptions"]]
+
+        if poll_vote_options:
+            poll_body_str = " ".join(poll_vote_options).upper()
+            if not raw_body:
+                raw_body = poll_body_str
+            if any("ACCEPT" in opt.upper() or "CONFIRM" in opt.upper() or "YES" in opt.upper() for opt in poll_vote_options):
+                direct_action = "ACCEPT"
+            elif any("REJECT" in opt.upper() or "DECLINE" in opt.upper() or "BUSY" in opt.upper() or "NO" in opt.upper() for opt in poll_vote_options):
+                direct_action = "REJECT"
+
+            token_match = re.search(r'\b([A-F0-9]{8,16})\b', poll_body_str)
+            if token_match and not direct_token:
+                direct_token = token_match.group(1)
+
         # Extract Meta WhatsApp Business API Quick Reply button clicks
         button_id = None
         if "button_reply" in payload and isinstance(payload["button_reply"], dict):
