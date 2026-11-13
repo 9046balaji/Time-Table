@@ -28,6 +28,7 @@ from app.models.time_slot import TimeSlot
 from app.models.solver_run import SolverRun
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from sqlalchemy import select, delete, update, func
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.services.advisory_lock_manager import AdvisoryLockManager
 from app.core.datetime_utils import format_indian_12h, now_ist
@@ -56,6 +57,37 @@ async def _determine_next_version_label(db_session) -> str:
             if val > max_v:
                 max_v = val
     return f"V{max_v + 1}"
+
+
+async def _determine_version_publication_status(
+    db_session: AsyncSession,
+    scheduled_section_count: int,
+    publish_if_complete: bool = False
+) -> Tuple[bool, bool]:
+    """
+    Determines whether a generated timetable version qualifies to be published as 'is_current = True'.
+    
+    Invariants:
+    1. A partial solve (< total active sections) must NEVER be marked current (is_current = False)
+       and must NEVER demote existing timetables.
+    2. A complete solve (scheduled_section_count >= total active sections) can only become current
+       if publish_if_complete is explicitly True.
+    
+    Returns:
+        (is_current: bool, should_demote_existing: bool)
+    """
+    total_active_secs_q = await db_session.execute(
+        select(func.count(Section.id)).where(Section.is_active == True)
+    )
+    total_active = total_active_secs_q.scalar() or 0
+
+    if scheduled_section_count < total_active or total_active == 0:
+        return False, False
+
+    if publish_if_complete:
+        return True, True
+
+    return False, False
 
 
 @router.get("/working-version-summary", response_model=WorkingVersionSummary)
@@ -1266,6 +1298,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         sched_sec_names = {e.get("section") or e.get("section_id") for e in entries_list if e.get("section") or e.get("section_id")}
                         sec_note = f"{total_secs_count} sections scheduled (latest: {', '.join(req.sections)})" if is_ok else f"Partial: {len(sched_sec_names)}/{len(req.sections)} sections scheduled ({len(entries_list)} slots)"
 
+                        # Determine publication status based on section completeness & explicit flag
+                        is_current_val, should_demote = await _determine_version_publication_status(
+                            db_session=db_session,
+                            scheduled_section_count=total_secs_count,
+                            publish_if_complete=getattr(req, "publish_if_complete", False)
+                        )
+
                         if is_incremental and target_version_obj and not branch_new:
                             db_version_id = target_version_obj.id
                             target_sec_ids = [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
@@ -1278,20 +1317,21 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 )
                             t_ver = await db_session.get(TimetableVersion, db_version_id)
                             if t_ver:
-                                t_ver.notes = f"AI Generated: {sec_note}"
+                                t_ver.notes = f"AI Generated: {sec_note}" if is_current_val else f"Draft Scoped Solve: {sec_note}"
                                 t_ver.solver_run_id = run_rec.id
-                                t_ver.is_current = True
+                                t_ver.is_current = is_current_val
                         else:
-                            await db_session.execute(update(TimetableVersion).values(is_current=False))
+                            if should_demote:
+                                await db_session.execute(update(TimetableVersion).values(is_current=False))
                             next_v_label = await _determine_next_version_label(db_session)
                             new_ver = TimetableVersion(
                                 academic_year_id=1,
                                 version_label=next_v_label,
                                 source="WIZARD",
                                 valid_from=date.today(),
-                                is_current=True,
+                                is_current=is_current_val,
                                 solver_run_id=run_rec.id,
-                                notes=f"AI Generated: {sec_note}"
+                                notes=f"AI Generated: {sec_note}" if is_current_val else f"Draft Scoped Solve: {sec_note}"
                             )
                             db_session.add(new_ver)
                             await db_session.flush()

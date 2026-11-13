@@ -1,7 +1,7 @@
 import logging
 from typing import List, Dict, Any, Optional
 from datetime import datetime
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException
 
@@ -418,3 +418,89 @@ class VersionLifecycleService:
             pass
 
         return created
+
+    @staticmethod
+    async def publish_version(
+        db: AsyncSession,
+        version_id: int,
+        period_config_snapshot: Optional[Dict[str, Any]] = None,
+        constraint_config_snapshot: Optional[Dict[str, Any]] = None,
+        enforce_section_coverage: bool = True,
+        enforce_snapshots: bool = True
+    ) -> Dict[str, Any]:
+        """
+        Formally publishes a timetable version to make it active (is_current = True).
+        
+        Guarantees:
+        1. Version must exist.
+        2. If enforce_section_coverage=True: checks that every active section in the institution
+           has at least one scheduled entry in this version.
+        3. If enforce_snapshots=True: mandates that both period_config_snapshot and
+           constraint_config_snapshot are populated.
+        4. Atomically resets previous active versions to is_current=False and sets target version to is_current=True.
+        5. Flushes and clears Redis cache.
+        """
+        # 1. Fetch version
+        ver_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
+        ver_res = await db.execute(ver_stmt)
+        version = ver_res.scalar_one_or_none()
+        if not version:
+            raise HTTPException(status_code=404, detail=f"Timetable version #{version_id} not found.")
+
+        # 2. Check snapshot requirement
+        p_snap = period_config_snapshot or version.period_config_snapshot
+        c_snap = constraint_config_snapshot or version.constraint_config_snapshot
+        if enforce_snapshots and (not p_snap or not c_snap):
+            raise HTTPException(
+                status_code=400,
+                detail="SNAPSHOT_REQUIRED: Published timetable versions must possess immutable period and constraint configuration snapshots."
+            )
+
+        # 3. Check section coverage
+        if enforce_section_coverage:
+            from app.models.section import Section
+            total_active_secs = (await db.execute(
+                select(func.count(Section.id)).where(Section.is_active == True)
+            )).scalar() or 0
+
+            sched_secs_count = (await db.execute(
+                select(func.count(func.distinct(TimetableEntry.section_id)))
+                .where(TimetableEntry.timetable_version_id == version_id)
+            )).scalar() or 0
+
+            if sched_secs_count < total_active_secs:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"INSUFFICIENT_COVERAGE: Cannot publish timetable version covering only {sched_secs_count}/{total_active_secs} active sections."
+                )
+
+        # 4. Atomically demote existing current versions
+        await db.execute(
+            update(TimetableVersion)
+            .where(TimetableVersion.id != version_id)
+            .values(is_current=False)
+        )
+
+        # 5. Promote target version
+        version.is_current = True
+        if p_snap:
+            version.period_config_snapshot = p_snap
+        if c_snap:
+            version.constraint_config_snapshot = c_snap
+
+        await db.flush()
+        await db.commit()
+
+        try:
+            await RedisCacheManager.clear_pattern("cache:timetable:*")
+        except Exception:
+            pass
+
+        return {
+            "version_id": version.id,
+            "version_label": version.version_label,
+            "is_current": version.is_current,
+            "period_config_snapshot": version.period_config_snapshot,
+            "constraint_config_snapshot": version.constraint_config_snapshot,
+            "status": "PUBLISHED"
+        }

@@ -34,6 +34,7 @@ class TimetableGenerationRequest(BaseModel):
     is_incremental: bool = Field(True, description="Check and lock already generated sections in target version to prevent clashes")
     target_version_id: Optional[int] = Field(None, description="Existing timetable version ID to build incrementally upon (defaults to latest active)")
     branch_new_version: bool = Field(False, description="If True, branches to a new revision version; if False, updates target version in-place")
+    publish_if_complete: bool = Field(False, description="If True and all active sections are scheduled, marks the version current")
 
     model_config = ConfigDict(from_attributes=True)
 
