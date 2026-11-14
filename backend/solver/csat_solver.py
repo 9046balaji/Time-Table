@@ -156,9 +156,12 @@ class CPSATSolver:
         """Reliably identifies whether a subject assignment is self-directed or virtual-venue-managed."""
         st = str(sub_type or "").strip().upper()
         sc = str(sub_code or "").strip().upper()
-        # CRT, CRT-FSD, COUNSELLING, MENTORING, and IDP are taught courses in physical classrooms/labs
-        if any(k in sc for k in ("CRT", "COUNSELL", "MENTOR", "IDP")) or any(k in st for k in ("CRT", "COUNSELL", "MENTOR", "IDP")):
+        # CRT, CRT-FSD, and IDP are taught courses in physical classrooms/labs
+        if any(k in sc for k in ("CRT", "IDP")) or any(k in st for k in ("CRT", "IDP")):
             return False
+        # Student Mentoring & Counselling (HC-15) is managed in student base/virtual rooms to avoid classroom exhaustion
+        if any(k in sc for k in ("COUNSELL", "MENTOR", "22CN001")) or any(k in st for k in ("COUNSELL", "MENTOR")):
+            return True
         if st in cls.SELF_DIRECTED_TYPES or sc in cls.SELF_DIRECTED_TYPES:
             return True
         if sc.startswith("22SL") or sc.startswith("22LB") or sc.startswith("22MH") or sc.startswith("22OE"):
@@ -662,10 +665,11 @@ class CPSATSolver:
                 sub_type = str(ss.get("subject_type", "L")).strip().upper()
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
+                is_counselling = self.is_counselling_subject(sub_code, sub_type, ss.get("name", ""))
                 is_idp = self.is_idp_subject(sub_code, sub_type)
-                is_lab = (sub_type in ("P", "LAB")) and not is_self_directed
+                is_lab = (sub_type in ("P", "LAB") or "(P)" in sub_code or "LAB" in sub_code) and not is_self_directed and not is_counselling
 
-                if is_self_directed:
+                if is_self_directed or is_counselling:
                     room_pool = [self.VIRTUAL_LIB_ROOM]
                 elif is_idp:
                     # IDP (Inter-Departmental Project) can use project labs or standard academic rooms
@@ -675,7 +679,11 @@ class CPSATSolver:
                         r for r in rooms
                         if r.get("room_type") in ("lab", "computer_lab", "gpu_lab", "project_lab", "project_room")
                         or ConstraintRules.is_practical_eligible_room(r.get("code") or str(r.get("id")))
-                    ] or rooms
+                    ] or [
+                        r for r in rooms
+                        if "lab" in str(r.get("room_type", "")).lower()
+                        or ConstraintRules.is_practical_eligible_room(r.get("code") or str(r.get("id")))
+                    ]
                 elif sub_type == "L":
                     room_pool = [
                         r for r in rooms
@@ -705,7 +713,7 @@ class CPSATSolver:
                     room_pool = rooms
 
                 # Upfront capacity & type pruning (HC-05 & HC-06)
-                if not is_self_directed:
+                if not is_self_directed and not is_counselling:
                     sec_capacity = sec.get("student_count") or sec.get("strength") or 60
                     compat_pool = [
                         r for r in room_pool
@@ -1363,8 +1371,10 @@ class CPSATSolver:
                 if len(all_sub_vars) < needed:
                     logger.warning("[CP-SAT Solver Alert] Insufficient candidate variables for subject %s (%s): has %d, needs %d!", sub_id, sub_code, len(all_sub_vars), needed)
                 if all_sub_vars:
+                    # Enforce strict upper bound to eliminate surplus/excess assignments (e.g. 79 excess periods)
+                    model.add(sum(all_sub_vars) <= needed)
                     if (s_id, sub_id) in locked_by_sec_sub:
-                        model.add(sum(all_sub_vars) == len(all_sub_vars))
+                        model.add(sum(all_sub_vars) == min(len(all_sub_vars), needed))
                     elif len(all_sub_vars) >= needed and not allow_soft_quota_slack:
                         model.add(sum(all_sub_vars) == needed)
                     else:
@@ -1375,34 +1385,48 @@ class CPSATSolver:
                         missing_slots = model.new_int_var(0, needed, f"miss_{s_id}_{sub_id}")
                         model.add(missing_slots == needed - actual_count)
                         obj_terms.append(missing_slots * 500)
-                # 6.2 Lab and IDP start period frequency and consecutiveness (strictly 2 continuous periods)
+                # 6.2 Lab and IDP start period frequency and consecutiveness (strictly 2 or 3 continuous periods)
                 if is_lab or is_idp:
                     c_slots = 2 if is_idp else (getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2)
-                    effective_c_slots = 2 if is_idp else min(int(c_slots), needed, 2)
+                    effective_c_slots = 2 if is_idp else min(int(c_slots), needed, 3)
                     if effective_c_slots >= 2:
                         num_sessions = max(1, needed // effective_c_slots)
                         sec_lab_count[s_id] += num_sessions
 
-                        valid_start_periods = [1, 3, 4, 6, 7]
+                        # HC-08: 3-hour practical sessions can ONLY start at Period 3 or Period 6
+                        # 2-hour practical sessions can start at Periods [1, 3, 4, 6, 7]
+                        if effective_c_slots == 3:
+                            valid_start_periods = [3, 6]
+                        else:
+                            valid_start_periods = [1, 3, 4, 6, 7]
 
                         session_start_vars = []
-                        # IDP can be scheduled on any day MON-SAT; standard practicals run MON-FRI
-                        days_pool = ["MON", "TUE", "WED", "THU", "FRI", "SAT"] if is_idp else ["MON", "TUE", "WED", "THU", "FRI"]
+                        # IDP and practicals can run MON-SAT (Saturday periods 1-5)
+                        days_pool = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                         for lab_day in days_pool:
-                            # On WED, P4 cannot start a 2h session because P5 is locked for Counselling (HC-15)
-                            day_valid_starts = [p for p in valid_start_periods if not (lab_day == "WED" and p == 4)]
+                            day_valid_starts = []
+                            for p in valid_start_periods:
+                                # On SAT, period 6+ is not standard teaching (R-07)
+                                if lab_day == "SAT" and (p + effective_c_slots - 1) > 5:
+                                    continue
+                                # On WED, any lab spanning across Period 5 hits Counselling (HC-15)
+                                if lab_day == "WED" and p <= 5 and (p + effective_c_slots - 1) >= 5:
+                                    continue
+                                # On WED & THU, Year 3 afternoon lab spanning Period 7 or 8 hits Minors/Honors (HC-09)
+                                if is_third_year and lab_day in ("WED", "THU") and (p + effective_c_slots - 1) >= 7:
+                                    continue
+                                day_valid_starts.append(p)
+
                             for p1 in day_valid_starts:
-                                p2 = p1 + 1
-                                t1_id = slot_by_day_p.get((lab_day, p1), f"{lab_day}_{p1}")
-                                t2_id = slot_by_day_p.get((lab_day, p2), f"{lab_day}_{p2}")
+                                p_slots = [p1 + offset for offset in range(effective_c_slots)]
+                                t_slot_ids = [slot_by_day_p.get((lab_day, p_s), f"{lab_day}_{p_s}") for p_s in p_slots]
                                 for r in rooms:
                                     r_id = r["id"]
-                                    v1 = x.get((s_id, sub_id, r_id, t1_id))
-                                    v2 = x.get((s_id, sub_id, r_id, t2_id))
-                                    if v1 is not None and v2 is not None:
+                                    v_vars = [x.get((s_id, sub_id, r_id, ts_i)) for ts_i in t_slot_ids]
+                                    if all(v is not None for v in v_vars):
                                         start_var = model.new_bool_var(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
-                                        model.add(v1 == 1).only_enforce_if(start_var)
-                                        model.add(v2 == 1).only_enforce_if(start_var)
+                                        for v in v_vars:
+                                            model.add(v == 1).only_enforce_if(start_var)
                                         b_code = self.get_base_subject_code(sub_code)
                                         session_start_vars.append(start_var)
                                         lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
@@ -1410,10 +1434,29 @@ class CPSATSolver:
                                         lab_starts_by_sec_period[(s_id, p1)].append(start_var)
 
                         if session_start_vars:
-                            if len(session_start_vars) >= num_sessions and not allow_soft_quota_slack:
-                                model.add(sum(session_start_vars) == num_sessions)
+                            if len(session_start_vars) >= num_sessions:
+                                if not allow_soft_quota_slack:
+                                    # Sufficient candidates and strict mode: enforce exact session count.
+                                    model.add(sum(session_start_vars) == num_sessions)
+                                else:
+                                    # Sufficient candidates but soft-quota mode active: cap at needed,
+                                    # add bounded slack so solver can still hit the target from below.
+                                    logger.debug(
+                                        "[CP-SAT Solver] Soft-quota mode for %s (%s): %d start vars available, "
+                                        "need %d sessions. Adding bounded slack (soft_quota_slack=True).",
+                                        sub_id, sub_code, len(session_start_vars), num_sessions
+                                    )
+                                    slack_sess = model.new_int_var(0, num_sessions, f"slack_sess_{sub_id}")
+                                    model.add(sum(session_start_vars) + slack_sess == num_sessions)
+                                    obj_terms.append(slack_sess * 1000)
                             else:
-                                logger.warning("[CP-SAT Solver Alert] Insufficient session start vars for %s (%s): has %d, needs %d! Adding soft slack.", sub_id, sub_code, len(session_start_vars), num_sessions)
+                                # Genuinely insufficient candidates — a true supply shortage.
+                                logger.warning(
+                                    "[CP-SAT Solver Alert] Insufficient session start vars for %s (%s): "
+                                    "only %d candidate slots available, need %d sessions! "
+                                    "Adding mandatory soft slack (schedule may be incomplete).",
+                                    sub_id, sub_code, len(session_start_vars), num_sessions
+                                )
                                 slack_sess = model.new_int_var(0, num_sessions, f"slack_sess_{sub_id}")
                                 model.add(sum(session_start_vars) + slack_sess == num_sessions)
                                 obj_terms.append(slack_sess * 1000)
@@ -2093,7 +2136,13 @@ class CPSATSolver:
                     all_facs = [fac_name] + [str(c).strip() for c in co_facs if c] if fac_name else []
                     sub_type = str(ss.get("subject_type", "L")).upper()
                     is_idp = self.is_idp_subject(sub_code, sub_type)
-                    span = 2 if (is_idp or sub_type in ("P", "LAB")) else min(2, ss.get("continuous_slots") or 1)
+                    c_slots_def = getattr(ss, "continuous_slots", 1) or ss.get("continuous_slots", 1) or 1
+                    if is_idp:
+                        span = 2
+                    elif sub_type in ("P", "LAB") or "(P)" in sub_code_u:
+                        span = 3 if int(c_slots_def) == 3 else 2
+                    else:
+                        span = min(2, int(c_slots_def))
                     if is_idp and sub_type == "L":
                         sub_type = "IDP"
 

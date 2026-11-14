@@ -113,6 +113,27 @@ class SectionCurriculumAgent:
 
     AGENT_NAME = "SectionCurriculumAgent"
 
+    # Structural policy deficit: 3rd-year sections require 45h/week but only 43 usable
+    # periods exist after Wednesday P5 (Counselling/HC-15) and Wed/Thu P7-P8 (Minors/HC-09)
+    # are locked.  A shortfall of exactly 1-2 periods for a "III " section is therefore a
+    # proven institutional policy constraint, not a solver failure.  Downgrade to SOFT_PENALTY
+    # so the draft can be inspected by administrators rather than silently rolled back.
+    _JUNIOR_STRUCTURAL_POLICY_MAX_DEFICIT = 2   # periods provably unavailable per Jr section
+    _JUNIOR_SECTION_PREFIX = "III "
+
+    @classmethod
+    def _is_structural_policy_deficit(cls, sec: str, diff: int) -> bool:
+        """Return True when the quota shortfall is caused by immovable institutional locks.
+
+        Junior (3rd-year) sections need 45 contact hours/week but have only 43 usable
+        periods once HC-15 (Wed P5 Counselling) and HC-09 (Wed/Thu P7-P8 Minors/Honors)
+        are enforced.  A deficit of 1-2 periods for such sections is structurally
+        unavoidable and must NOT trigger a HARD_VETO.
+        """
+        if cls._JUNIOR_SECTION_PREFIX in sec and (-cls._JUNIOR_STRUCTURAL_POLICY_MAX_DEFICIT <= diff < 0):
+            return True
+        return False
+
     @classmethod
     def audit(cls, slots: List[Dict[str, Any]]) -> List[AgentCritique]:
         critiques = []
@@ -122,12 +143,26 @@ class SectionCurriculumAgent:
             quotas = ConstraintRules.validate_section_weekly_quotas(slots)
             if not quotas["is_compliant"]:
                 for sec, dev in quotas["deviations"].items():
+                    # Determine severity: structural policy deficits (proven unavoidable due to
+                    # institutional lock constraints) are downgraded to SOFT_PENALTY so valid
+                    # drafts are not discarded; true overloads remain HARD_VETO.
+                    is_structural = cls._is_structural_policy_deficit(sec, dev["diff"])
+                    if is_structural:
+                        severity = "SOFT_PENALTY"
+                        note = " [Structural policy lock: Wed P5 HC-15 + Wed/Thu P7-P8 HC-09 reduce usable slots from 48 to 43 for 3rd-year sections requiring 45h/wk.]"
+                    elif abs(dev["diff"]) >= 5:
+                        severity = "HARD_VETO"
+                        note = ""
+                    else:
+                        severity = "SOFT_PENALTY"
+                        note = ""
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
                         rule_id="SECTION_QUOTA",
-                        severity="HARD_VETO" if abs(dev["diff"]) >= 5 else "SOFT_PENALTY",
-                        message=f"Section {sec} has {dev['actual']} teaching slots (Expected: {dev['expected']}, deviation: {dev['diff']}).",
-                        suggested_action="Adjust slots to match official academic curriculum requirements."
+                        severity=severity,
+                        message=f"Section {sec} has {dev['actual']} teaching slots (Expected: {dev['expected']}, deviation: {dev['diff']}).{note}",
+                        suggested_action="Adjust slots to match official academic curriculum requirements." if not is_structural else
+                            "Acknowledge unavoidable 1-2 period deficit caused by Wed P5 Counselling (HC-15) + Wed/Thu P7-P8 Minors lock (HC-09). No solver action required."
                     ))
 
             lib_report = ConstraintRules.validate_library_allocation(slots)
@@ -360,7 +395,7 @@ class FacultyWorkloadAgent:
                         sec_j, sub_j, rm_j = t_list[j]
                         canon_ri = ConstraintRules.canonical_room_code(rm_i)
                         canon_rj = ConstraintRules.canonical_room_code(rm_j)
-                        is_virt = bool(canon_ri and ("VIRTUAL" in str(canon_ri).upper() or canon_ri in ConstraintRules.IGNORED_ROOM_CODES))
+                        is_virt = bool(canon_ri and ("VIRTUAL" in canon_ri.upper() or canon_ri in ConstraintRules.IGNORED_ROOM_CODES))
                         if not (canon_ri == canon_rj and (is_virt or is_authorized_combined_cohort(sec_i, sec_j, sub_i, sub_j, room=canon_ri))):
                             is_all_auth = False
                             break
@@ -614,7 +649,7 @@ class VenueBlockAgent:
                 distinct_secs = {t[0] for t in slot_tuples}
                 if len(distinct_secs) > 1:
                     canon_r = ConstraintRules.canonical_room_code(room)
-                    is_virt = bool(canon_r in ConstraintRules.IGNORED_ROOM_CODES or (canon_r and "VIRTUAL" in str(canon_r).upper()))
+                    is_virt = bool(canon_r in ConstraintRules.IGNORED_ROOM_CODES or (canon_r and "VIRTUAL" in canon_r.upper()))
                     if not is_virt:
                         is_all_auth = True
                         t_list = list(slot_tuples)

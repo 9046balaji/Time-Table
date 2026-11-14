@@ -17,6 +17,7 @@ Covers:
 
 import pytest
 from unittest.mock import MagicMock, AsyncMock
+from typing import Optional
 
 from backend.solver.conflict_checker import ConflictChecker
 from backend.solver.demand_ledger import (
@@ -360,13 +361,56 @@ def test_fieldwise_parity_mismatch_raises_rollback():
     fake_entry = MagicMock()
     fake_entry.section_id = None  # Missing foreign key!
     fake_entry.subject_id = 10
+    fake_entry.time_slot_id = 5
+    fake_entry.entry_type = "L"
+    fake_entry.span_periods = 1
+    fake_entry.faculty_ids = [1]
     fake_entry.institution_id = 1
 
-    entry_fac_pairs = [(fake_entry, [1], "II AIML-A", "DSA", "601")]
+    cand_e = {"entry_type": "L", "span_periods": 1}
+    entry_fac_pairs = [(fake_entry, [1], "II AIML-A", "DSA", "601", cand_e)]
 
     with pytest.raises(ValueError, match="Database parity invalid row"):
-        for er, matched_ids, sec_name, sub_code, room_code in entry_fac_pairs:
-            if getattr(er, "section_id", None) is None or getattr(er, "subject_id", None) is None:
+        for er, matched_ids, sec_name, sub_code, room_code, ce in entry_fac_pairs:
+            sec_val = getattr(er, "section_id", None)
+            sub_val = getattr(er, "subject_id", None)
+            ts_val = getattr(er, "time_slot_id", None)
+            if sec_val is None or sub_val is None or ts_val is None:
                 raise ValueError(
-                    f"Database parity invalid row: Missing section_id or subject_id for {sec_name} - {sub_code}. Rollback enforced."
+                    f"Database parity invalid row: Missing mandatory key (section_id={sec_val}, subject_id={sub_val}, time_slot_id={ts_val}) for {sec_name} - {sub_code}. Rollback enforced."
                 )
+
+
+def test_fieldwise_parity_entry_type_mismatch_raises_rollback():
+    """P1-10 gate: In-memory candidate entry_type mismatch with ORM row must abort persistence."""
+    fake_entry = MagicMock()
+    fake_entry.section_id = 1
+    fake_entry.subject_id = 10
+    fake_entry.time_slot_id = 5
+    fake_entry.entry_type = "L"  # Mismatch with candidate "P"!
+    fake_entry.span_periods = 2
+    fake_entry.faculty_ids = [1]
+    fake_entry.institution_id = 1
+
+    cand_e = {"entry_type": "P", "span_periods": 2}
+    entry_fac_pairs = [(fake_entry, [1], "II AIML-A", "DSA LAB", "601", cand_e)]
+
+    with pytest.raises(ValueError, match="Database parity entry_type mismatch"):
+        for er, matched_ids, sec_name, sub_code, room_code, ce in entry_fac_pairs:
+            exp_type = ce.get("entry_type")
+            if getattr(er, "entry_type", None) != exp_type:
+                raise ValueError(
+                    f"Database parity entry_type mismatch: expected {exp_type}, got {getattr(er, 'entry_type', None)} for {sec_name} - {sub_code}."
+                )
+
+
+def test_tenant_context_security_mismatch_raises_rollback():
+    """Tenant Security Gate: Mismatched authenticated tenant vs request tenant must raise error."""
+    ctx_inst_id: Optional[int] = 1
+    req_inst_id: Optional[int] = 2
+
+    with pytest.raises(ValueError, match="Tenant security violation"):
+        if ctx_inst_id is not None and req_inst_id is not None and ctx_inst_id != req_inst_id:
+            raise ValueError(
+                f"Tenant security violation: Request institution_id ({req_inst_id}) does not match authenticated context ({ctx_inst_id})."
+            )

@@ -352,7 +352,7 @@ class ConflictChecker:
                         # Never excuse coincident classes merely because two sections have matching subject text.
                         is_virtual_room = (
                             ConstraintRules.canonical_room_code(room) in ConstraintRules.IGNORED_ROOM_CODES
-                            or (room and "VIRTUAL" in str(room).upper())
+                            or (room and "VIRTUAL" in room.upper())
                         )
                         is_authorized_joint = is_authorized_combined_cohort(
                             section_a=sec_a,

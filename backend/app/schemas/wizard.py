@@ -35,6 +35,7 @@ class TimetableGenerationRequest(BaseModel):
     target_version_id: Optional[int] = Field(None, description="Existing timetable version ID to build incrementally upon (defaults to latest active)")
     branch_new_version: bool = Field(False, description="If True, branches to a new revision version; if False, updates target version in-place")
     publish_if_complete: bool = Field(False, description="If True and all active sections are scheduled, marks the version current")
+    institution_id: Optional[int] = Field(1, description="Target institution ID")
 
     model_config = ConfigDict(from_attributes=True)
 

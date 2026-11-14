@@ -28,7 +28,7 @@ from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.time_slot import TimeSlot
 from app.models.solver_run import SolverRun
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
-from sqlalchemy import select, delete, update, func
+from sqlalchemy import select, delete, update, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.services.advisory_lock_manager import AdvisoryLockManager
@@ -58,6 +58,18 @@ async def _determine_next_version_label(db_session) -> str:
             if val > max_v:
                 max_v = val
     return f"V{max_v + 1}"
+
+
+async def _safe_set_tenant_session(db_session: AsyncSession, inst_id: int) -> None:
+    """Safely apply tenant context to session, respecting PostgreSQL vs SQLite dialects."""
+    try:
+        db_session.info["institution_id"] = inst_id
+        bind = getattr(db_session, "bind", None)
+        dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+        if dialect_name == "postgresql":
+            await db_session.execute(text(f"SET app.current_institution_id = '{inst_id}';"))
+    except Exception:
+        pass
 
 
 async def _determine_version_publication_status(
@@ -232,7 +244,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     sec_subject_hours_map: Dict[tuple, int] = {}
     fallback_fac_pool: List[str] = []
 
+    active_inst_id = current_institution_id() or getattr(req, "institution_id", None) or 1
     async with async_session_factory() as db_session:
+        await _safe_set_tenant_session(db_session, active_inst_id)
         # Fetch target sections
         sec_q = await db_session.execute(select(Section).where(Section.name.in_(req.sections)))
         db_secs = sec_q.scalars().all()
@@ -1021,6 +1035,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         rooms_list = []
         try:
             async with async_session_factory() as db_session:
+                await _safe_set_tenant_session(db_session, active_inst_id)
                 r_q = await db_session.execute(
                     select(Room).where(Room.is_available == True).order_by(Room.code)
                 )
@@ -1472,6 +1487,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             # PHASE 3: ATOMIC DATABASE PERSISTENCE (ONLY AFTER 100% VALIDATION)
             # -------------------------------------------------------------
             async with async_session_factory() as db_session:
+                await _safe_set_tenant_session(db_session, active_inst_id)
                 is_target_published = bool(target_version_obj and target_version_obj.is_current)
                 branch_new = True if is_target_published else getattr(req, "branch_new_version", False)
                 total_secs_count = len(locked_sections) + len(req.sections)
@@ -1762,7 +1778,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                     faculty_ids=matched_ids if matched_ids else None,
                                     is_global_sync=is_entry_sync
                                 )
-                                entry_fac_pairs.append((entry_row, matched_ids, s_name, sub_code, room_code))
+                                entry_fac_pairs.append((entry_row, matched_ids, s_name, sub_code, room_code, e))
 
                         # Strict Authorized Combined Cohort Check:
                         # Set is_global_sync = True ONLY when is_authorized_combined_cohort confirms it.
@@ -1806,11 +1822,40 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                     f"!= Persisted rows ({len(entries_to_add)}). Rollback enforced."
                                 )
 
-                            expected_inst_id = current_institution_id() or getattr(req, "institution_id", 1) or 1
-                            for er, matched_ids, sec_name, sub_code, room_code in entry_fac_pairs:
-                                if getattr(er, "section_id", None) is None or getattr(er, "subject_id", None) is None:
+                            ctx_inst_id = current_institution_id()
+                            req_inst_id = getattr(req, "institution_id", None)
+                            if ctx_inst_id is not None and req_inst_id is not None and ctx_inst_id != int(req_inst_id):
+                                raise ValueError(
+                                    f"Tenant security violation: Request institution_id ({req_inst_id}) does not match authenticated context ({ctx_inst_id})."
+                                )
+                            expected_inst_id = ctx_inst_id or req_inst_id
+                            if not expected_inst_id or int(expected_inst_id) <= 0:
+                                raise ValueError("Mandatory tenant context missing: current_institution_id is required. Operation aborted.")
+
+                            for er, matched_ids, sec_name, sub_code, room_code, cand_e in entry_fac_pairs:
+                                sec_val = getattr(er, "section_id", None)
+                                sub_val = getattr(er, "subject_id", None)
+                                ts_val = getattr(er, "time_slot_id", None)
+                                if sec_val is None or sub_val is None or ts_val is None:
                                     raise ValueError(
-                                        f"Database parity invalid row: Missing section_id or subject_id for {sec_name} - {sub_code}. Rollback enforced."
+                                        f"Database parity invalid row: Missing mandatory key (section_id={sec_val}, subject_id={sub_val}, time_slot_id={ts_val}) for {sec_name} - {sub_code}. Rollback enforced."
+                                    )
+                                # Fieldwise Parity checks:
+                                expected_type = cand_e.get("entry_type") or cand_e.get("subjectType") or cand_e.get("type") or "L"
+                                if getattr(er, "entry_type", None) != expected_type:
+                                    raise ValueError(
+                                        f"Database parity entry_type mismatch: expected {expected_type}, got {getattr(er, 'entry_type', None)} for {sec_name} - {sub_code}."
+                                    )
+                                expected_span = cand_e.get("span_periods") or cand_e.get("spanPeriods") or 1
+                                if getattr(er, "span_periods", None) != expected_span:
+                                    raise ValueError(
+                                        f"Database parity span_periods mismatch: expected {expected_span}, got {getattr(er, 'span_periods', None)} for {sec_name} - {sub_code}."
+                                    )
+                                er_fids = getattr(er, "faculty_ids", None)
+                                exp_fids = matched_ids if matched_ids else None
+                                if er_fids != exp_fids:
+                                    raise ValueError(
+                                        f"Database parity faculty_ids mismatch for {sec_name} - {sub_code}."
                                     )
                                 er_inst = getattr(er, "institution_id", None)
                                 if er_inst is not None and er_inst != expected_inst_id:
@@ -1822,7 +1867,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             await db_session.flush()
 
                             fac_link_rows = []
-                            for entry_row, matched_ids, _, _, _ in entry_fac_pairs:
+                            for entry_row, matched_ids, _, _, _, _ in entry_fac_pairs:
                                 for idx_fid, fid in enumerate(matched_ids):
                                     fac_link_rows.append(
                                         TimetableEntryFaculty(

@@ -22,6 +22,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import async_session_factory, engine
 from app.models.section import Section
+from app.models.faculty import Faculty
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.schemas.wizard import TimetableGenerationRequest
@@ -124,20 +125,22 @@ async def run_phase_b_solve():
         if response.version_id:
             async with async_session_factory() as session:
                 await session.execute(text("SET app.current_institution_id = '1';"))
+                fac_q = await session.execute(select(Faculty))
+                fac_map = {f.id: f.name for f in fac_q.scalars().all()}
+
                 ent_q = await session.execute(
                     select(TimetableEntry)
                     .options(
                         selectinload(TimetableEntry.section),
                         selectinload(TimetableEntry.room),
                         selectinload(TimetableEntry.time_slot),
-                        selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
                     )
                     .where(TimetableEntry.timetable_version_id == response.version_id)
                     .order_by(TimetableEntry.section_id, TimetableEntry.time_slot_id)
                 )
                 raw_entries = ent_q.scalars().all()
                 for ve in raw_entries:
-                    fac_name_str = ", ".join([fa.faculty.name for fa in ve.faculty_assignments if fa.faculty and fa.faculty.name])
+                    fac_name_str = ", ".join([fac_map.get(fid, str(fid)) for fid in (ve.faculty_ids or [])])
                     persisted_slots.append({
                         "entry_id": ve.id,
                         "section": ve.section.name if ve.section else "",

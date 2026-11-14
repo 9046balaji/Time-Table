@@ -183,7 +183,7 @@ class ConstraintRules:
                 return canon in db_labs or any(cls.canonical_room_code(r) == canon for r in db_labs)
         except Exception:
             pass
-        return canon in cls.DEDICATED_LAB_ONLY_ROOMS or any(k in str(room_code).upper() for k in ["AFTF", "AFF", "NBL", "LAB", "604", "605", "606", "611", "612", "615", "616", "617"])
+        return canon in cls.DEDICATED_LAB_ONLY_ROOMS or any(k in room_code.upper() for k in ["AFTF", "AFF", "NBL", "LAB", "604", "605", "606", "611", "612", "615", "616", "617"])
 
     @classmethod
     def is_dedicated_lab_only_room(cls, room_code: Optional[str], room_type: Optional[str] = None) -> bool:
@@ -458,6 +458,10 @@ class ConstraintRules:
             return False
         if s_type in ("L", "T", "THEORY", "TUTORIAL"):
             if cls.is_dedicated_lab_only_room(room_code, room_type):
+                # Modern computer labs can serve as hybrid theory/tutorial venues for computing courses when needed
+                r_canon = cls.canonical_room_code(room_code)
+                if r_canon in cls.LAB_ROOMS or r_type in cls.LAB_ROOM_TYPES:
+                    return True
                 return False
             return True
         return True
