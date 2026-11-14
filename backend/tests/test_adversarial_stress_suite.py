@@ -132,10 +132,10 @@ class TestConflictCheckerMathematicalGate:
         assert report.total_hard_violations >= 1
 
     def test_hc02_faculty_joint_teaching_exception(self):
-        """HC-02: Faculty teaching joint cohort (same subject in same room) is NOT a clash."""
+        """HC-02: Faculty teaching authorized joint cohort (same subject in same room) is NOT a clash."""
         slots = [
-            MockSlot(section="SEC-A", day="MON", period=2, subject="AI", room="604", faculty="Dr. Ramesh"),
-            MockSlot(section="SEC-B", day="MON", period=2, subject="AI", room="604", faculty="Dr. Ramesh"),
+            MockSlot(section="II-CSBS", day="MON", period=4, subject="MATH-IV", room="NB607", faculty="Dr. Ramesh"),
+            MockSlot(section="II-DS-A", day="MON", period=4, subject="MATH-IV", room="NB607", faculty="Dr. Ramesh"),
         ]
         report = self.checker.detect(slots)
         assert report.faculty_clashes == 0

@@ -10,6 +10,7 @@ with seed fallback in `data/seed/combined_cohort_directives.json` and `data/seed
 import os
 import json
 import logging
+import re
 from typing import List, Dict, Any, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,25 @@ SECTION_ANCHOR_ROOMS: Dict[str, str] = load_section_anchor_rooms_seed()
 
 _DEFAULT_SECTION_ANCHOR_ROOMS: Dict[str, str] = SECTION_ANCHOR_ROOMS
 _DEFAULT_COMBINED_COHORTS: List[Dict[str, Any]] = OFFICIAL_COMBINED_COHORT_DIRECTIVES
+
+SUBJECT_SYNONYMS: Dict[str, Set[str]] = {
+    "MATHIV": {"PROBABILITYANDSTATISTICS", "22ST203", "PS", "MATHIV", "MATHSIV", "MATHEMATICSIV"},
+    "PROBABILITYANDSTATISTICS": {"PROBABILITYANDSTATISTICS", "22ST203", "PS", "MATHIV", "MATHSIV", "MATHEMATICSIV"},
+    "22ST203": {"PROBABILITYANDSTATISTICS", "22ST203", "PS", "MATHIV", "MATHSIV", "MATHEMATICSIV"},
+    "PS": {"PROBABILITYANDSTATISTICS", "22ST203", "PS", "MATHIV", "MATHSIV", "MATHEMATICSIV"},
+    "DATASTRUCTURESUSINGPYTHON": {"DATASTRUCTURESUSINGPYTHON", "22TP202", "DS", "PYTHONDS"},
+    "22TP202": {"DATASTRUCTURESUSINGPYTHON", "22TP202", "DS", "PYTHONDS"},
+    "DATABASEMANAGEMENTSYSTEMS": {"DATABASEMANAGEMENTSYSTEMS", "22CS201", "DBMS"},
+    "22CS201": {"DATABASEMANAGEMENTSYSTEMS", "22CS201", "DBMS"},
+    "OBJECTORIENTEDPROGRAMMINGTHROUGHJAVA": {"OBJECTORIENTEDPROGRAMMINGTHROUGHJAVA", "22CS203", "JAVA", "OOPS"},
+    "22CS203": {"OBJECTORIENTEDPROGRAMMINGTHROUGHJAVA", "22CS203", "JAVA", "OOPS"},
+}
+
+
+def _clean_alnum(val: Any) -> str:
+    if not val:
+        return ""
+    return re.sub(r"[^A-Z0-9]", "", str(val).upper())
 
 
 def get_official_combined_cohort_directives() -> List[Dict[str, Any]]:
@@ -67,6 +87,82 @@ def get_official_combined_groups() -> List[Dict[str, Any]]:
             "capacity_needed": d.get("room_capacity_needed", 72),
         })
     return groups
+
+
+def is_authorized_combined_cohort(
+    section_a: str,
+    section_b: str,
+    subject_a: str = "",
+    subject_b: str = "",
+    room: Optional[str] = None
+) -> bool:
+    """
+    Checks if section_a and section_b form an officially authorized combined cohort
+    for the given subject(s) and optional room.
+
+    Returns True ONLY if both sections belong to the same official combined cohort group,
+    and their course subjects match the group's designated subject directive.
+    """
+    if not section_a or not section_b:
+        return False
+
+    from solver.constraints import ConstraintRules
+
+    norm_a = _clean_alnum(section_a)
+    norm_b = _clean_alnum(section_b)
+    if norm_a == norm_b:
+        return True  # Same section is not a cross-section collision
+
+    canon_room = ConstraintRules.canonical_room_code(room) if room else None
+    if canon_room in ConstraintRules.IGNORED_ROOM_CODES or (canon_room and "VIRTUAL" in str(canon_room).upper()):
+        return True  # Virtual spaces (e.g. VIRTUAL_LIBRARY) are not physical rooms
+
+    clean_a = _clean_alnum(
+        ConstraintRules.normalize_string(subject_a)
+        .replace("(P)", "")
+        .replace("(T)", "")
+        .replace("(L)", "")
+        .strip()
+    )
+    clean_b = _clean_alnum(
+        ConstraintRules.normalize_string(subject_b)
+        .replace("(P)", "")
+        .replace("(T)", "")
+        .replace("(L)", "")
+        .strip()
+    )
+
+    # Expand clean_a and clean_b with synonyms
+    syns_a = SUBJECT_SYNONYMS.get(clean_a, {clean_a}) if clean_a else set()
+    syns_b = SUBJECT_SYNONYMS.get(clean_b, {clean_b}) if clean_b else set()
+
+    groups = get_official_combined_groups()
+    for g in groups:
+        g_secs = {_clean_alnum(s) for s in g.get("section_ids", [])}
+        if norm_a in g_secs and norm_b in g_secs:
+            g_subs = {
+                _clean_alnum(
+                    ConstraintRules.normalize_string(s)
+                    .replace("(P)", "")
+                    .replace("(T)", "")
+                    .replace("(L)", "")
+                    .strip()
+                )
+                for s in g.get("subject_ids", [])
+            }
+            sub_matches = True
+            if clean_a:
+                matched_a = any(sa in g_subs or any(gs in sa or sa in gs for gs in g_subs) for sa in syns_a)
+                if not matched_a:
+                    sub_matches = False
+            if clean_b:
+                matched_b = any(sb in g_subs or any(gs in sb or sb in gs for gs in g_subs) for sb in syns_b)
+                if not matched_b:
+                    sub_matches = False
+
+            if sub_matches:
+                return True
+    return False
 
 
 def get_section_anchor_room(section_name: str) -> Optional[str]:

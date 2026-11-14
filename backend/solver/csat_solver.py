@@ -2904,6 +2904,7 @@ class CPSATSolver:
                                     occupied_faculty_slots.add((f_canon, t_val))
 
         # Phase 5: Post-Hierarchical Mathematical Conflict Gate & Targeted Local Repair
+        clash_rep = None
         if all_entries:
             try:
                 from backend.solver.conflict_checker import ConflictChecker
@@ -2920,32 +2921,78 @@ class CPSATSolver:
                         time_slots=time_slots,
                         clash_report=clash_rep
                     )
-                    post_repair_rep = checker.detect(all_entries)
+                    clash_rep = checker.detect(all_entries)
                     logger.info(
                         "[Hierarchical Solver] Post-Repair Verification: %d faculty clashes, %d physical room clashes.",
-                        post_repair_rep.faculty_clashes, post_repair_rep.physical_room_clashes
+                        clash_rep.faculty_clashes, clash_rep.physical_room_clashes
                     )
             except Exception as ex_gate:
                 logger.warning("[Hierarchical Solver] Clash gate exception: %s", ex_gate)
 
-        if failed_stages_count == 0 and all_entries:
-            final_status = "FEASIBLE"
-            hard_viol = 0
-        elif all_entries:
-            final_status = "PARTIAL"
-            # FIX #2 (P1): hard_viol now reflects the actual count of unscheduled stages,
-            # not an arbitrary *10 multiplier. This count goes into 'hard_violations' in the
-            # API response as 'unscheduled_section_stages' — not actual constraint clashes.
-            # The ConflictChecker.detect() result is the real clash gate (always run after persistence).
-            hard_viol = failed_stages_count  # = number of unscheduled section stages
-        else:
+        # Phase 6: Canonical Curriculum-Demand Ledger Reconciliation & Completeness Gate
+        demand_report = None
+        unscheduled_demand = 0
+        completion_rate = 100.0
+        try:
+            from backend.solver.demand_ledger import CurriculumDemandLedger
+            inst_id = getattr(cfg, "institution_id", 1) or 1
+            inject_inst = bool(getattr(cfg, "inject_institutional_slots", len(sections) >= 30))
+            ledger = CurriculumDemandLedger.build_from_section_subjects(
+                sections=sections,
+                section_subjects=section_subjects,
+                institution_id=inst_id,
+                inject_institutional_slots=inject_inst,
+            )
+            demand_report = ledger.reconcile_solution(all_entries)
+            unscheduled_demand = demand_report.total_unscheduled_periods
+            completion_rate = demand_report.overall_completion_rate
+            logger.info(
+                "[Hierarchical Solver Demand Ledger] Reconciled: %d/%d periods assigned (%.1f%% completion, %d unscheduled)",
+                demand_report.total_assigned_periods,
+                demand_report.total_normalized_demand,
+                completion_rate,
+                unscheduled_demand,
+            )
+        except Exception as ex_ledger:
+            logger.warning("[Hierarchical Solver] Demand Ledger reconciliation warning: %s", ex_ledger)
+
+        actual_hard_clashes = clash_rep.total_hard_violations if clash_rep else 0
+        total_hard_violations = actual_hard_clashes + unscheduled_demand + failed_stages_count
+
+        if not all_entries:
             final_status = "INFEASIBLE"
-            hard_viol = len(cohort_stages)  # all stages failed
+            total_hard_violations = len(cohort_stages) * 10
+        elif unscheduled_demand > 0 or failed_stages_count > 0:
+            # FIX: A solution with missing curriculum contact periods is PARTIAL, never complete/feasible.
+            final_status = "PARTIAL"
+        elif actual_hard_clashes > 0:
+            final_status = "PARTIAL"
+        else:
+            final_status = "OPTIMAL" if all(item.get("status") == "OPTIMAL" for item in stage_audit_manifest) else "FEASIBLE"
+
+        # Compute real global soft penalties
+        soft_penalties = 0
+        try:
+            dict_slots = all_entries
+            sc02 = ConstraintRules.audit_faculty_daily_hours_cap(dict_slots) if hasattr(ConstraintRules, "audit_faculty_daily_hours_cap") else {}
+            sc04 = ConstraintRules.audit_subject_daily_limit_989(dict_slots) if hasattr(ConstraintRules, "audit_subject_daily_limit_989") else {}
+            sc07 = ConstraintRules.audit_block_transit(dict_slots) if hasattr(ConstraintRules, "audit_block_transit") else {}
+            sc11 = ConstraintRules.audit_schedule_compactness(dict_slots) if hasattr(ConstraintRules, "audit_schedule_compactness") else {}
+            soft_penalties = (
+                sc02.get("violations_count", 0) * 10
+                + sc04.get("multi_lecture_violations_count", 0) * 5
+                + sc07.get("student_midday_crossings", 0) * 5
+                + sc11.get("idle_gaps_count", 0) * 5
+            )
+        except Exception as ex_soft:
+            logger.warning("[Hierarchical Solver] Soft penalty calculation warning: %s", ex_soft)
+
+        fitness_score = max(0, 1000 - (total_hard_violations * 100) - min(300, soft_penalties))
 
         successful_stages = len(cohort_stages) - failed_stages_count
         logger.info(
-            "[Hierarchical Solver] Finished: status=%s, stages=%d/%d succeeded, unscheduled_stages=%d, entries=%d, runtime=%.2fs",
-            final_status, successful_stages, len(cohort_stages), failed_stages_count, len(all_entries), round(total_runtime, 2)
+            "[Hierarchical Solver] Finished: status=%s, stages=%d/%d succeeded, unscheduled_stages=%d, unscheduled_demand=%d, entries=%d, runtime=%.2fs",
+            final_status, successful_stages, len(cohort_stages), failed_stages_count, unscheduled_demand, len(all_entries), round(total_runtime, 2)
         )
 
         manifest_lines = [
@@ -2962,7 +3009,8 @@ class CPSATSolver:
             )
         manifest_lines.append("=" * 80)
         manifest_lines.append(
-            f"TOTAL: {len(stage_audit_manifest)} stages, {len(all_entries)} entries, {failed_stages_count} failed stages, {total_runtime:.2f}s solver runtime"
+            f"TOTAL: {len(stage_audit_manifest)} stages, {len(all_entries)} entries, {failed_stages_count} failed stages, "
+            f"{unscheduled_demand} unscheduled periods, {total_runtime:.2f}s solver runtime"
         )
         manifest_lines.append("=" * 80 + "\n")
         logger.info("\n".join(manifest_lines))
@@ -2974,13 +3022,17 @@ class CPSATSolver:
             "entries_count": len(all_entries),
             "runtime_seconds": round(total_runtime, 2),
             "generation": 1000,
-            "hard_violations": hard_viol,
-            "soft_violations": 0,
-            "fitness_score": 0,
+            "hard_violations": total_hard_violations,
+            "soft_violations": soft_penalties,
+            "fitness_score": fitness_score,
             "decomposition_stages": len(cohort_stages),
             "failed_stages": failed_stages_count,
+            "unscheduled_demand": unscheduled_demand,
+            "completion_rate": completion_rate,
+            "is_complete": (unscheduled_demand == 0 and total_hard_violations == 0 and failed_stages_count == 0),
+            "demand_report": demand_report.to_dict() if demand_report else None,
             "manifest": stage_audit_manifest,
-            "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)"
+            "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)",
         }
 
     @classmethod

@@ -179,11 +179,11 @@ class ConstraintRules:
         try:
             from app.services.constraint_context_service import ConstraintContextService
             db_labs = ConstraintContextService.get_lab_rooms()
-            if db_labs and canon in db_labs:
-                return True
+            if db_labs:
+                return canon in db_labs or any(cls.canonical_room_code(r) == canon for r in db_labs)
         except Exception:
             pass
-        return canon in cls.PRACTICAL_ELIGIBLE_ROOMS
+        return canon in cls.DEDICATED_LAB_ONLY_ROOMS or any(k in str(room_code).upper() for k in ["AFTF", "AFF", "NBL", "LAB", "604", "605", "606", "611", "612", "615", "616", "617"])
 
     @classmethod
     def is_dedicated_lab_only_room(cls, room_code: Optional[str], room_type: Optional[str] = None) -> bool:
@@ -451,6 +451,8 @@ class ConstraintRules:
         if s_type in ("P", "LAB", "PRACTICAL"):
             if r_type in cls.LAB_ROOM_TYPES:
                 return True
+            if r_type in cls.CLASSROOM_TYPES:
+                return False
             if room_code and cls.is_practical_eligible_room(room_code):
                 return True
             return False
@@ -595,8 +597,15 @@ class ConstraintRules:
             return True
         if section_name:
             sec_norm = cls.normalize_string(section_name)
-            # 1st and 2nd Year cohorts do not participate in Minors/Honors
-            if any(sec_norm.startswith(p) for p in ("I ", "II ", "I-", "II-")) or " II" in sec_norm or " I" in sec_norm:
+            # 1st and 2nd Year cohorts, and non-B.Tech cohorts (BS, MSC, MTECH) do not participate in Minors/Honors
+            if (
+                any(sec_norm.startswith(p) for p in ("I ", "II ", "I-", "II-"))
+                or " II" in sec_norm
+                or " I" in sec_norm
+                or ("BS" in sec_norm and "CSBS" not in sec_norm)
+                or "MSC" in sec_norm
+                or "MTECH" in sec_norm
+            ):
                 return True
 
         cfg = cls.get_minors_honors_config()
@@ -920,6 +929,8 @@ class ConstraintRules:
         upper = sec.upper().strip()
         if "MSC" in upper or "MTECH" in upper:
             return "PG"
+        if "BS(DS)" in upper or " BS" in upper or upper.startswith("BS"):
+            return "BS"
         # Normalize separators so token split is clean
         normalized = re.sub(r'[\-_]+', ' ', upper)
         tokens = normalized.split()
@@ -965,13 +976,14 @@ class ConstraintRules:
                 counts_by_sec[sec] = counts_by_sec.get(sec, 0) + 1
 
         # Fix F5 / Conflict R3: 36, 45, 39 are AICTE contact hour credits, NOT raw timetable slot counts.
-        # Empirical slot counts: II=32-50, III=35-80 (single-stream or multi-batch), IV=28-50, I=25-45, PG=10-35
+        # Empirical slot counts: II=32-50, III=25-80 (single-stream or multi-batch), IV=28-50, I=25-45, PG=6-35, BS=6-35
         YEAR_SLOT_RANGES = {
             "I": (25, 45),    # 1st year: 25-45 slots/week
             "II": (32, 50),   # 2nd year: 32-50 slots/week (empirical: 38-48)
-            "III": (35, 80),  # 3rd year: 35-80 slots/week (empirical: 36-45 single-stream, 65-76 multi-batch)
+            "III": (25, 80),  # 3rd year: 25-80 slots/week (empirical: 25-45 single-stream, 65-76 multi-batch)
             "IV": (28, 50),   # 4th year: 28-50 slots/week (empirical: 34-48)
-            "PG": (10, 35),   # Postgraduate: 10-35 slots/week (M.Tech, M.Sc.)
+            "PG": (6, 35),    # Postgraduate: 6-35 slots/week (M.Tech, M.Sc.)
+            "BS": (6, 35),    # B.Sc. Data Science: 6-35 slots/week
         }
         deviations = {}
         for sec, count in counts_by_sec.items():
@@ -1284,9 +1296,10 @@ class ConstraintRules:
         - 3h Labs can ONLY start at Periods 3 or 6.
         - Labs NEVER start at Period 2 (hits Morning Break), Period 5 (hits Lunch), or Period 8 (day end).
         - Zero labs cross the morning break (09:55-10:10) or lunch break (12:40-13:40).
+        - Multi-period labs must be consecutive in the same physical venue without room switching.
         """
-        # Group lab slots by (section, day, room, subject)
-        lab_slots_by_session: Dict[Tuple[str, str, str, str], List[int]] = {}
+        # Group lab slots by (section, day, subject) to audit session continuity and room consistency
+        lab_slots_by_session: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
         for s in slots:
             sub = str(s.get("subject_code") or s.get("subject") or "")
             stype = str(s.get("subject_type") or s.get("type") or "L")
@@ -1294,16 +1307,37 @@ class ConstraintRules:
                 continue
             sec = str(s.get("section") or s.get("sectionName") or "")
             day = str(s.get("day") or "")
-            room = str(s.get("room") or s.get("roomCode") or "")
-            period = int(s.get("period") or 1)
-            lab_slots_by_session.setdefault((sec, day, room, sub), []).append(period)
+            lab_slots_by_session.setdefault((sec, day, sub), []).append(s)
 
         total_sessions = 0
         violations = []
         break_lunch_crossings = 0
 
-        for (sec, day, room, sub), periods in lab_slots_by_session.items():
-            sorted_p = sorted(set(periods))
+        for (sec, day, sub), session_slots in lab_slots_by_session.items():
+            # Check room consistency across the practical session
+            room_list = [str(s.get("room") or s.get("roomCode") or "") for s in session_slots]
+            distinct_rooms = set(r for r in room_list if r and r not in cls.IGNORED_ROOM_CODES and "VIRTUAL" not in r.upper())
+            if len(distinct_rooms) > 1:
+                violations.append({
+                    "section": sec,
+                    "day": day,
+                    "room": ", ".join(sorted(distinct_rooms)),
+                    "subject": sub,
+                    "start_period": int(session_slots[0].get("period") or 1),
+                    "duration": len(session_slots),
+                    "reason": f"Lab session switches rooms during session ({', '.join(sorted(distinct_rooms))})",
+                })
+
+            # Check period continuity
+            period_to_slot: Dict[int, Dict[str, Any]] = {}
+            for s in session_slots:
+                p = int(s.get("period") or 1)
+                period_to_slot[p] = s
+
+            sorted_p = sorted(period_to_slot.keys())
+            if not sorted_p:
+                continue
+
             # Find contiguous blocks of lab periods
             current_block = [sorted_p[0]]
             blocks = []
@@ -1315,10 +1349,23 @@ class ConstraintRules:
                     current_block = [sorted_p[i]]
             blocks.append(current_block)
 
+            # If a practical session for a section on a day is split across non-consecutive periods
+            if len(blocks) > 1:
+                violations.append({
+                    "section": sec,
+                    "day": day,
+                    "room": room_list[0] if room_list else "",
+                    "subject": sub,
+                    "start_period": sorted_p[0],
+                    "duration": len(sorted_p),
+                    "reason": f"Lab session of subject {sub} is split across non-consecutive periods {sorted_p}",
+                })
+
             for blk in blocks:
                 total_sessions += 1
                 start_p = blk[0]
                 duration = len(blk)
+                block_room = str(period_to_slot[start_p].get("room") or period_to_slot[start_p].get("roomCode") or "")
 
                 # Check starting period rules
                 is_valid_start = cls.check_lab_start_period_invariant(start_p, duration)
@@ -1326,7 +1373,7 @@ class ConstraintRules:
                     violations.append({
                         "section": sec,
                         "day": day,
-                        "room": room,
+                        "room": block_room,
                         "subject": sub,
                         "start_period": start_p,
                         "duration": duration,
@@ -1339,7 +1386,7 @@ class ConstraintRules:
                     violations.append({
                         "section": sec,
                         "day": day,
-                        "room": room,
+                        "room": block_room,
                         "subject": sub,
                         "start_period": start_p,
                         "duration": duration,
@@ -1352,7 +1399,7 @@ class ConstraintRules:
                     violations.append({
                         "section": sec,
                         "day": day,
-                        "room": room,
+                        "room": block_room,
                         "subject": sub,
                         "start_period": start_p,
                         "duration": duration,

@@ -148,8 +148,8 @@ class SectionCurriculumAgent:
             sec = str(s.get("section") or "")
             is_4th = "IV " in sec
 
-            # Minors/Honors check
-            if not ConstraintRules.check_minors_honors_slot_protection(day, period, code):
+            # Minors/Honors check (Fix F02: pass section_name to prevent false-positives on 1st/2nd yr & non-BTech)
+            if not ConstraintRules.check_minors_honors_slot_protection(day, period, code, section_name=sec):
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="HC-09_MINORS_HONORS",
@@ -294,11 +294,12 @@ class FacultyWorkloadAgent:
         # 1. Weekly teaching hours & Daily hours per faculty
         faculty_weekly_hours: Dict[str, int] = {}
         faculty_daily_hours: Dict[Tuple[str, str], int] = {}
-        faculty_time_slots: Dict[Tuple[str, int, str], List[str]] = {}
+        faculty_time_slots: Dict[Tuple[str, int, str], List[Tuple[str, str, str]]] = {}
         faculty_sections: Dict[str, Set[str]] = {}
         faculty_subjects: Dict[str, Set[str]] = {}
         faculty_practical_hours: Dict[str, int] = {}
         faculty_daily_periods: Dict[Tuple[str, str], List[int]] = {}
+        faculty_taught_slots: Dict[str, Set[Tuple[str, int]]] = {}
 
         for s in slots:
             day = str(s.get("day", "")).upper()
@@ -306,6 +307,7 @@ class FacultyWorkloadAgent:
             sec = str(s.get("section", ""))
             subj = str(s.get("subject") or s.get("subjectCode") or "").strip()
             stype = str(s.get("subject_type", ""))
+            room = str(s.get("room") or s.get("roomCode") or "").strip().upper()
             facs = s.get("faculty") or s.get("facultyNames") or []
             if isinstance(facs, str):
                 fac_list = [f.strip() for f in facs.split(",") if f.strip()]
@@ -319,9 +321,8 @@ class FacultyWorkloadAgent:
                 if not f_key:
                     continue
 
-                faculty_weekly_hours[f_key] = faculty_weekly_hours.get(f_key, 0) + 1
+                faculty_taught_slots.setdefault(f_key, set()).add((day, period))
                 day_key = (f_key, day)
-                faculty_daily_hours[day_key] = faculty_daily_hours.get(day_key, 0) + 1
                 faculty_daily_periods.setdefault(day_key, []).append(period)
 
                 if is_lab:
@@ -336,18 +337,44 @@ class FacultyWorkloadAgent:
                         faculty_subjects.setdefault(f_key, set()).add(clean_subj)
 
                 time_key = (day, period, f_key)
-                faculty_time_slots.setdefault(time_key, []).append(sec)
+                faculty_time_slots.setdefault(time_key, []).append((sec, subj, room))
+
+        # Reconcile true contact teaching hours (joint teaching in 1 period is 1 contact hour, not doubled)
+        for f_key, p_set in faculty_taught_slots.items():
+            faculty_weekly_hours[f_key] = len(p_set)
+            for (d, p) in p_set:
+                faculty_daily_hours[(f_key, d)] = faculty_daily_hours.get((f_key, d), 0) + 1
 
         # Audit Double Bookings (HC-02)
-        for (day, period, f_key), sec_list in faculty_time_slots.items():
-            if len(sec_list) > 1:
-                critiques.append(AgentCritique(
-                    agent_name=cls.AGENT_NAME,
-                    rule_id="HC-02_DOUBLE_BOOKING",
-                    severity="HARD_VETO",
-                    message=f"Faculty {f_key} double-booked on {day} P{period} across sections: {', '.join(sec_list)}.",
-                    suggested_action="Re-assign one section to an alternate time or co-faculty."
-                ))
+        from backend.solver.combined_cohorts import is_authorized_combined_cohort
+        for (day, period, f_key), slot_tuples in faculty_time_slots.items():
+            if len(slot_tuples) <= 1:
+                continue
+            distinct_secs = {t[0] for t in slot_tuples}
+            if len(distinct_secs) > 1:
+                is_all_auth = True
+                t_list = list(slot_tuples)
+                for i in range(len(t_list)):
+                    for j in range(i + 1, len(t_list)):
+                        sec_i, sub_i, rm_i = t_list[i]
+                        sec_j, sub_j, rm_j = t_list[j]
+                        canon_ri = ConstraintRules.canonical_room_code(rm_i)
+                        canon_rj = ConstraintRules.canonical_room_code(rm_j)
+                        is_virt = bool(canon_ri and ("VIRTUAL" in str(canon_ri).upper() or canon_ri in ConstraintRules.IGNORED_ROOM_CODES))
+                        if not (canon_ri == canon_rj and (is_virt or is_authorized_combined_cohort(sec_i, sec_j, sub_i, sub_j, room=canon_ri))):
+                            is_all_auth = False
+                            break
+                    if not is_all_auth:
+                        break
+
+                if not is_all_auth:
+                    critiques.append(AgentCritique(
+                        agent_name=cls.AGENT_NAME,
+                        rule_id="HC-02_DOUBLE_BOOKING",
+                        severity="HARD_VETO",
+                        message=f"Faculty {f_key} double-booked on {day} P{period} across unauthorized sections: {', '.join(sorted(distinct_secs))}.",
+                        suggested_action="Re-assign one section to an alternate time or co-faculty."
+                    ))
 
         # Audit Daily Teaching Cap (HC-09 / SC-02: dynamically configured)
         daily_cap = ConstraintRules.get_faculty_daily_cap()
@@ -554,7 +581,7 @@ class VenueBlockAgent:
             is_lab = "(P)" in subj or "LAB" in subj.upper() or stype in ("P", "LAB")
 
             if room and room not in ConstraintRules.IGNORED_ROOM_CODES:
-                room_time_map.setdefault((day, period, room), []).append(sec)
+                room_time_map.setdefault((day, period, room), []).append((sec, subj))
 
                 # Room Type Match (HC-06)
                 lab_rooms = ConstraintRules.get_lab_rooms()
@@ -580,16 +607,33 @@ class VenueBlockAgent:
                         suggested_action="Prioritize high-capacity GPU labs (AFTF-12..14) for Deep Learning / Computer Vision."
                     ))
 
-        # Room Collision (HC-01)
-        for (day, period, room), sec_list in room_time_map.items():
-            if len(sec_list) > 1:
-                critiques.append(AgentCritique(
-                    agent_name=cls.AGENT_NAME,
-                    rule_id="HC-01_ROOM_COLLISION",
-                    severity="HARD_VETO",
-                    message=f"Room {room} double-booked on {day} P{period} by: {', '.join(sec_list)}.",
-                    suggested_action="Re-route one section to an open classroom in the same block."
-                ))
+        # Room Collision (HC-01) - Fix F04: Only officially authorized joint cohorts or virtual rooms may share a physical venue
+        from backend.solver.combined_cohorts import is_authorized_combined_cohort
+        for (day, period, room), slot_tuples in room_time_map.items():
+            if len(slot_tuples) > 1:
+                distinct_secs = {t[0] for t in slot_tuples}
+                if len(distinct_secs) > 1:
+                    canon_r = ConstraintRules.canonical_room_code(room)
+                    is_virt = bool(canon_r in ConstraintRules.IGNORED_ROOM_CODES or (canon_r and "VIRTUAL" in str(canon_r).upper()))
+                    if not is_virt:
+                        is_all_auth = True
+                        t_list = list(slot_tuples)
+                        for i in range(len(t_list)):
+                            for j in range(i + 1, len(t_list)):
+                                sec_i, sub_i = t_list[i]
+                                sec_j, sub_j = t_list[j]
+                                if not is_authorized_combined_cohort(sec_i, sec_j, sub_i, sub_j, room=room):
+                                    is_all_auth = False
+                                    critiques.append(AgentCritique(
+                                        agent_name=cls.AGENT_NAME,
+                                        rule_id="HC-01_ROOM_COLLISION",
+                                        severity="HARD_VETO",
+                                        message=f"Room {room} double-booked on {day} P{period} by unauthorized sections: {sec_i} ({sub_i}) and {sec_j} ({sub_j}).",
+                                        suggested_action="Re-route one section to an open classroom in the same block."
+                                    ))
+                                    break
+                            if not is_all_auth:
+                                break
 
         # Building Block Locality & Transit (SC-09 & Enhanced 3D Spatial Transit)
         transit_audit = ConstraintRules.calculate_block_transit_score(slots)

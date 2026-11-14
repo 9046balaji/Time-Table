@@ -58,6 +58,9 @@ class WorkingVersionSummary(BaseModel):
 
 class WizardGenerationResponse(BaseModel):
     status: str
+    solver_status: Optional[str] = Field(None, description="Raw solver status: OPTIMAL, FEASIBLE, PARTIAL, INFEASIBLE, TIMEOUT")
+    validation_status: Optional[str] = Field(None, description="Authoritative validation status: VALIDATED, REJECTED, FAILED, BYPASSED")
+    publication_status: Optional[str] = Field(None, description="Version publication status: PUBLISHED, DRAFT, FAILED, NOT_APPLICABLE")
     runtime_seconds: float
     entries_count: int
     hard_violations: int
@@ -77,6 +80,9 @@ class WizardGenerationResponse(BaseModel):
     version_updated_at_ist: Optional[str] = Field(None, description="Target timetable version last update timestamp in Indian 12-hour format")
     section_timestamps: Optional[Dict[str, str]] = Field(default_factory=dict, description="Per-section Indian 12-hour creation timestamps under this version")
     agent_audit: Optional[Dict[str, Any]] = Field(None, description="15-Agent Consensus Audit summary")
+    unscheduled_demand: Optional[int] = Field(0, description="Total unscheduled curriculum contact periods across all sections")
+    completion_rate: Optional[float] = Field(100.0, description="Curriculum demand fulfillment percentage")
+    is_complete: Optional[bool] = Field(True, description="True only if every required academic period is scheduled with zero hard violations")
     excel_file_name: Optional[str] = Field(None, description="Generated production Excel file name")
     executive_synthesis: Optional[Dict[str, Any]] = Field(None, description="Explainable AI executive synthesis fusing 7-agent consensus, diurnal rhythm, and compliance certification")
     entries: List[Dict[str, Any]]

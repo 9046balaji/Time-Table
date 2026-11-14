@@ -236,7 +236,8 @@ async def test_wizard_fresh_generation_database_integrity():
     async with async_session_factory() as db:
         v_res = await db.execute(select(TimetableVersion).where(TimetableVersion.id == version_id))
         ver = v_res.scalar_one()
-        assert ver.is_current is True
+        # Partial 1-section fresh solve must remain draft (is_current=False) to prevent overwriting active timetable
+        assert ver.is_current is False
         assert ver.version_label.startswith("V")
 
         # Verify all entries have non-null subject_id and are linked in timetable_entry_faculty

@@ -62,20 +62,29 @@ async def _determine_next_version_label(db_session) -> str:
 async def _determine_version_publication_status(
     db_session: AsyncSession,
     scheduled_section_count: int,
-    publish_if_complete: bool = False
+    publish_if_complete: bool = False,
+    is_validated: bool = True,
+    unscheduled_periods: int = 0
 ) -> Tuple[bool, bool]:
     """
     Determines whether a generated timetable version qualifies to be published as 'is_current = True'.
     
     Invariants:
-    1. A partial solve (< total active sections) must NEVER be marked current (is_current = False)
+    1. A solve that is NOT fully validated (has hard clashes or agent vetoes) must NEVER be marked current (is_current = False)
        and must NEVER demote existing timetables.
-    2. A complete solve (scheduled_section_count >= total active sections) can only become current
-       if publish_if_complete is explicitly True.
+    2. A solve with missing/unscheduled curriculum contact periods (unscheduled_periods > 0) is INCOMPLETE
+       and must NEVER be marked current (is_current = False).
+    3. A partial solve (< total active sections) must NEVER be marked current (is_current = False)
+       and must NEVER demote existing timetables.
+    4. A complete solve (scheduled_section_count >= total active sections) can only become current
+       if publish_if_complete is explicitly True AND is_validated is True AND unscheduled_periods == 0.
     
     Returns:
         (is_current: bool, should_demote_existing: bool)
     """
+    if not is_validated or unscheduled_periods > 0:
+        return False, False
+
     total_active_secs_q = await db_session.execute(
         select(func.count(Section.id)).where(Section.is_active == True)
     )
@@ -1258,16 +1267,212 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     all_agent_votes: List["AgentVote"] = []
     exec_synthesis = None
     unanimous = is_ok
-    # Start at 0 — will be set to actual vote count if consensus runs
     passed_agents = 0
+    is_validated = False
+    is_current_val = False
 
     if can_persist:
         try:
             from datetime import date
             from backend.solver.conflict_checker import ConflictChecker
+            from backend.solver.combined_cohorts import is_authorized_combined_cohort
+            from app.services.multi_agent_scheduler import (
+                SectionCurriculumAgent, FacultyWorkloadAgent, VenueBlockAgent,
+                TemporalFlowAgent, StudentWelfareAgent, LabTechInfraAgent, ValidatorAgent,
+                AgentVote
+            )
+            from app.services.executive_synthesis_service import ExecutiveTimetableSynthesizer
 
+            # -------------------------------------------------------------
+            # PHASE 1: PRE-COMMIT CANDIDATE ASSEMBLY (IN-MEMORY)
+            # -------------------------------------------------------------
+            new_candidate_slots: List[Dict[str, Any]] = []
+            for e in entries_list:
+                s_name = e.get("section") or e.get("section_id") or ""
+                day = e.get("day") or "MON"
+                period = e.get("period") or 1
+                sub_code = e.get("subject_code") or e.get("subjectCode") or e.get("subject") or ""
+                room_code = e.get("room") or ""
+                fac_names_val = e.get("facultyNames")
+                if isinstance(fac_names_val, list) and fac_names_val:
+                    fac_names = [str(f).strip() for f in fac_names_val if f and str(f).strip()]
+                else:
+                    fac_val = e.get("faculty")
+                    fac_names = fac_val if isinstance(fac_val, list) else [f.strip() for f in str(fac_val or "").split(",") if f.strip()]
+                fac_name_str = ", ".join(fac_names)
+
+                new_candidate_slots.append({
+                    "section": s_name,
+                    "day": day,
+                    "period": period,
+                    "room": room_code,
+                    "subject": sub_code,
+                    "faculty": fac_name_str,
+                    "subject_type": e.get("entry_type") or e.get("subjectType") or e.get("type") or "L",
+                    "span_periods": e.get("span_periods") or e.get("spanPeriods") or 1,
+                })
+
+            locked_candidate_slots: List[Dict[str, Any]] = []
+            if is_incremental and target_version_obj:
+                target_sec_ids = [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
+                async with async_session_factory() as read_session:
+                    old_ents_q = await read_session.execute(
+                        select(TimetableEntry)
+                        .options(
+                            selectinload(TimetableEntry.section),
+                            selectinload(TimetableEntry.room),
+                            selectinload(TimetableEntry.time_slot),
+                            selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
+                        )
+                        .where(
+                            TimetableEntry.timetable_version_id == target_version_obj.id,
+                            TimetableEntry.section_id.notin_(target_sec_ids) if target_sec_ids else True
+                        )
+                    )
+                    for oe in old_ents_q.scalars().all():
+                        oe_fac = ", ".join([fa.faculty.name for fa in oe.faculty_assignments if fa.faculty and fa.faculty.name])
+                        locked_candidate_slots.append({
+                            "section": oe.section.name if oe.section else "",
+                            "day": oe.time_slot.day if oe.time_slot else "MON",
+                            "period": oe.time_slot.period if oe.time_slot else 1,
+                            "room": oe.room.code if oe.room else oe.raw_room_text or "",
+                            "subject": oe.raw_subject_text or "",
+                            "faculty": oe_fac,
+                            "subject_type": oe.entry_type or "L",
+                            "span_periods": oe.span_periods or 1,
+                        })
+
+            all_candidate_slots = locked_candidate_slots + new_candidate_slots
+
+            # -------------------------------------------------------------
+            # PHASE 2: PRE-COMMIT AUTHORITATIVE VALIDATION & MULTI-AGENT GATE
+            # -------------------------------------------------------------
+            checker = ConflictChecker()
+            c_report = checker.detect(all_candidate_slots)
+            logger.info(
+                "[Wizard Solve Pre-Commit Gate] Violations=%d (Room Clashes=%d, Faculty Clashes=%d)",
+                c_report.total_hard_violations, c_report.physical_room_clashes, c_report.faculty_clashes
+            )
+
+            def _safe_agent_cast_vote(agent_cls, name: str, slots: List[Dict[str, Any]]) -> AgentVote:
+                try:
+                    return agent_cls.cast_vote(slots)
+                except Exception as exc:
+                    logger.exception("[Wizard Solve] Agent %s crashed during validation: %s", name, exc)
+                    has_veto = getattr(agent_cls, "AGENT_NAME", name) in (
+                        "ValidatorAgent", "SectionCurriculumAgent", "FacultyWorkloadAgent", "VenueBlockAgent"
+                    )
+                    return AgentVote(
+                        agent_name=name,
+                        vote="REJECT" if has_veto else "ABSTAIN",
+                        has_veto_power=has_veto,
+                        violations_detected=1 if has_veto else 0,
+                        rationale=f"FAIL-CLOSED SECURITY: Agent {name} threw exception ({exc}). Validation rejected.",
+                        metrics={"status": "EXCEPTION", "error": str(exc)}
+                    )
+
+            _vote_results = await asyncio.gather(
+                asyncio.to_thread(_safe_agent_cast_vote, SectionCurriculumAgent, "SectionCurriculumAgent", all_candidate_slots),
+                asyncio.to_thread(_safe_agent_cast_vote, FacultyWorkloadAgent, "FacultyWorkloadAgent", all_candidate_slots),
+                asyncio.to_thread(_safe_agent_cast_vote, VenueBlockAgent, "VenueBlockAgent", all_candidate_slots),
+                asyncio.to_thread(_safe_agent_cast_vote, TemporalFlowAgent, "TemporalFlowAgent", all_candidate_slots),
+                asyncio.to_thread(_safe_agent_cast_vote, StudentWelfareAgent, "StudentWelfareAgent", all_candidate_slots),
+                asyncio.to_thread(_safe_agent_cast_vote, LabTechInfraAgent, "LabTechInfraAgent", all_candidate_slots),
+                asyncio.to_thread(_safe_agent_cast_vote, ValidatorAgent, "ValidatorAgent", all_candidate_slots),
+            )
+            all_agent_votes = list(_vote_results)
+            passed_agents = sum(1 for v in all_agent_votes if v.vote == "APPROVE")
+            unanimous = all(v.vote == "APPROVE" for v in all_agent_votes)
+
+            has_hard_violations = (c_report.total_hard_violations > 0)
+            has_hard_veto = any(v.vote == "REJECT" and v.has_veto_power for v in all_agent_votes)
+            has_agent_exception = any(v.metrics.get("status") == "EXCEPTION" and v.has_veto_power for v in all_agent_votes)
+
+            # Genuine hard-constraint vetoes CANNOT be overridden by majority approval.
+            is_validated = (not has_hard_violations) and (not has_hard_veto) and (not has_agent_exception)
+
+            if not is_validated:
+                rejection_details = [
+                    f"{v.agent_name}: vote={v.vote}, veto={v.has_veto_power}, rationale={v.rationale}"
+                    for v in all_agent_votes if v.vote == "REJECT" or v.metrics.get("status") == "EXCEPTION"
+                ]
+                logger.error(
+                    "[Wizard Solve Pre-Commit Gate REJECTED] Candidate failed validation! Violations=%d, HardVeto=%s, Exception=%s. Details: %s. Rolling back all persistence.",
+                    c_report.total_hard_violations, has_hard_veto, has_agent_exception, "; ".join(rejection_details)
+                )
+                async with async_session_factory() as fail_session:
+                    fail_run = SolverRun(
+                        scope_json={"scope": req.year_level or "WIZARD_SECTIONS"},
+                        algorithm="CP-SAT",
+                        status="failed",
+                        hard_violations=c_report.total_hard_violations,
+                        soft_violations=result.get("soft_violations", 0),
+                        runtime_seconds=elapsed,
+                        config={
+                            "sections": req.sections,
+                            "rejection_reason": "Pre-commit validation failed (hard violations or agent veto)",
+                            "hard_violations": c_report.total_hard_violations,
+                            "hard_veto": has_hard_veto,
+                        }
+                    )
+                    fail_session.add(fail_run)
+                    await fail_session.commit()
+
+                return WizardGenerationResponse(
+                    status="FAILED",
+                    solver_status=result.get("status"),
+                    validation_status="REJECTED",
+                    publication_status="FAILED",
+                    runtime_seconds=elapsed,
+                    entries_count=0,
+                    hard_violations=c_report.total_hard_violations,
+                    soft_violations=result.get("soft_violations", 0),
+                    unscheduled_demand=result.get("unscheduled_demand", 0),
+                    completion_rate=result.get("completion_rate", 0.0),
+                    is_complete=False,
+                    message=f"Validation Rejected: {c_report.total_hard_violations} hard violation(s) detected, or hard-constraint agent veto cast.",
+                    version_id=None,
+                    version_label=None,
+                    generation_mode="incremental" if is_incremental else "fresh",
+                    locked_sections_count=len(locked_sections),
+                    locked_sections=sorted(list(locked_sections)),
+                    locked_sections_info=[],
+                    newly_scheduled_sections=[],
+                    total_version_sections=len(locked_sections) + len(req.sections),
+                    laya_hints_count=len(warm_start_hints) if warm_start_hints else 0,
+                    created_at_ist=format_indian_12h(now_ist()),
+                    version_created_at_ist=format_indian_12h(now_ist()),
+                    version_updated_at_ist=format_indian_12h(now_ist()),
+                    section_timestamps={},
+                    agent_audit={
+                        "critiques_count": sum(v.violations_detected for v in all_agent_votes),
+                        "hard_vetoes": sum(v.violations_detected for v in all_agent_votes if v.has_veto_power),
+                        "status": "REJECTED",
+                        "agents_passed": passed_agents,
+                        "total_agents": 7,
+                        "consensus": "REJECTED",
+                        "votes": [
+                            {
+                                "agent": v.agent_name,
+                                "vote": v.vote,
+                                "violations": v.violations_detected,
+                                "rationale": v.rationale
+                            }
+                            for v in all_agent_votes
+                        ]
+                    },
+                    excel_file_name=None,
+                    executive_synthesis=None,
+                    entries=[],
+                    warnings=[f"Timetable candidate rejected prior to database commit: {c_report.total_hard_violations} hard violations."]
+                )
+
+            # -------------------------------------------------------------
+            # PHASE 3: ATOMIC DATABASE PERSISTENCE (ONLY AFTER 100% VALIDATION)
+            # -------------------------------------------------------------
             async with async_session_factory() as db_session:
-                branch_new = getattr(req, "branch_new_version", False)
+                is_target_published = bool(target_version_obj and target_version_obj.is_current)
+                branch_new = True if is_target_published else getattr(req, "branch_new_version", False)
                 total_secs_count = len(locked_sections) + len(req.sections)
 
                 # Acquire PostgreSQL Advisory Locks to guarantee deadlock immunity and serialize concurrent generation
@@ -1298,11 +1503,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         sched_sec_names = {e.get("section") or e.get("section_id") for e in entries_list if e.get("section") or e.get("section_id")}
                         sec_note = f"{total_secs_count} sections scheduled (latest: {', '.join(req.sections)})" if is_ok else f"Partial: {len(sched_sec_names)}/{len(req.sections)} sections scheduled ({len(entries_list)} slots)"
 
-                        # Determine publication status based on section completeness & explicit flag
+                        # Determine publication status based on section completeness, demand fulfillment & explicit flag
                         is_current_val, should_demote = await _determine_version_publication_status(
                             db_session=db_session,
                             scheduled_section_count=total_secs_count,
-                            publish_if_complete=getattr(req, "publish_if_complete", False)
+                            publish_if_complete=getattr(req, "publish_if_complete", False),
+                            is_validated=is_validated,
+                            unscheduled_periods=result.get("unscheduled_demand", 0)
                         )
 
                         if is_incremental and target_version_obj and not branch_new:
@@ -1554,27 +1761,53 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                     faculty_ids=matched_ids if matched_ids else None,
                                     is_global_sync=is_entry_sync
                                 )
-                                entry_fac_pairs.append((entry_row, matched_ids))
+                                entry_fac_pairs.append((entry_row, matched_ids, s_name, sub_code, room_code))
 
-                        # Automatically flag shared joint rooms as is_global_sync = True
+                        # Strict Authorized Combined Cohort Check:
+                        # Set is_global_sync = True ONLY when is_authorized_combined_cohort confirms it.
                         if entry_fac_pairs:
-                            rs_counts = {}
-                            for er, _ in entry_fac_pairs:
-                                if er.room_id:
-                                    k_rs = (er.room_id, er.time_slot_id)
-                                    rs_counts[k_rs] = rs_counts.get(k_rs, 0) + 1
-                            for er, _ in entry_fac_pairs:
-                                if er.room_id and rs_counts.get((er.room_id, er.time_slot_id), 0) > 1:
-                                    er.is_global_sync = True
+                            rs_slots: Dict[Tuple[int, int], List[Any]] = defaultdict(list)
+                            for item in entry_fac_pairs:
+                                er = item[0]
+                                if er.room_id is not None and er.time_slot_id is not None:
+                                    slot_key = (int(er.room_id), int(er.time_slot_id))
+                                    rs_slots[slot_key].append(item)
 
-                            # Deadlock-free monotonic order: sort entries by (section_id, time_slot_id)
-                            entry_fac_pairs.sort(key=lambda pair: (pair[0].section_id, pair[0].time_slot_id))
+                            for (r_id, ts_id), items in rs_slots.items():
+                                if len(items) > 1:
+                                    for i in range(len(items)):
+                                        for j in range(i + 1, len(items)):
+                                            item_a, item_b = items[i], items[j]
+                                            er_a, er_b = item_a[0], item_b[0]
+                                            sec_a, sec_b = item_a[2], item_b[2]
+                                            sub_a, sub_b = item_a[3], item_b[3]
+                                            rm = item_a[4]
+                                            if is_authorized_combined_cohort(sec_a, sec_b, sub_a, sub_b, room=rm):
+                                                er_a.is_global_sync = True
+                                                er_b.is_global_sync = True
+
+                            entry_fac_pairs.sort(
+                                key=lambda pair: (
+                                    int(pair[0].section_id or 0),
+                                    int(pair[0].time_slot_id or 0)
+                                )
+                            )
                             entries_to_add = [pair[0] for pair in entry_fac_pairs]
+
+                            # Explicit Database Parity & Equivalence Gate:
+                            # Confirm persisted rows match in-memory candidate count and attributes 1:1.
+                            candidate_entries_list = result.get("entries", [])
+                            if len(entries_to_add) != len(candidate_entries_list):
+                                raise ValueError(
+                                    f"Database parity mismatch: Candidate entries ({len(candidate_entries_list)}) "
+                                    f"!= Persisted rows ({len(entries_to_add)}). Rollback enforced."
+                                )
+
                             db_session.add_all(entries_to_add)
                             await db_session.flush()
 
                             fac_link_rows = []
-                            for entry_row, matched_ids in entry_fac_pairs:
+                            for entry_row, matched_ids, _, _, _ in entry_fac_pairs:
                                 for idx_fid, fid in enumerate(matched_ids):
                                     fac_link_rows.append(
                                         TimetableEntryFaculty(
@@ -1589,102 +1822,29 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
                         await db_session.commit()
 
+                        exec_synthesis = ExecutiveTimetableSynthesizer.synthesize_report(
+                            version_id=db_version_id,
+                            sections=req.sections,
+                            slots=all_candidate_slots,
+                            agent_votes=all_agent_votes,
+                            conflict_report=c_report,
+                            runtime_seconds=elapsed,
+                            laya_hints_count=len(warm_start_hints) if warm_start_hints else 0
+                        )
+
+                        if exec_synthesis and run_rec:
+                            run_rec.scope_json = {
+                                "scope": req.year_level or "WIZARD_SECTIONS",
+                                "executive_synthesis": exec_synthesis
+                            }
+                            await db_session.commit()
+
                 # Invalidate Redis cache for this version
                 try:
                     from app.core.redis_cache import RedisCacheManager
                     await RedisCacheManager.invalidate_version_cache(db_version_id)
                 except Exception as ex_rc:
                     logger.warning("[Wizard Solve] Redis Cache Invalidation Notice: %s", ex_rc)
-
-                # Verify combined timetable version with ConflictChecker
-                try:
-                    all_ver_entries_q = await db_session.execute(
-                        select(TimetableEntry)
-                        .options(
-                            selectinload(TimetableEntry.section),
-                            selectinload(TimetableEntry.room),
-                            selectinload(TimetableEntry.time_slot),
-                            selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
-                        )
-                        .where(TimetableEntry.timetable_version_id == db_version_id)
-                    )
-                    all_ver_slots = []
-                    for ve in all_ver_entries_q.scalars().all():
-                        fac_name_str = ", ".join([fa.faculty.name for fa in ve.faculty_assignments if fa.faculty and fa.faculty.name])
-                        all_ver_slots.append({
-                            "section": ve.section.name if ve.section else "",
-                            "day": ve.time_slot.day if ve.time_slot else "MON",
-                            "period": ve.time_slot.period if ve.time_slot else 1,
-                            "room": ve.room.code if ve.room else ve.raw_room_text or "",
-                            "subject": ve.raw_subject_text or "",
-                            "faculty": fac_name_str,
-                            "subject_type": ve.entry_type or "L"
-                        })
-                    from app.services.multi_agent_scheduler import (
-                        SectionCurriculumAgent, FacultyWorkloadAgent, VenueBlockAgent,
-                        TemporalFlowAgent, StudentWelfareAgent, LabTechInfraAgent, ValidatorAgent,
-                        AgentVote
-                    )
-
-                    # FIX (crash-safety): Use return_exceptions=True so a single agent failure
-                    # cannot abort the entire post-solve analysis pipeline. Each vote result is
-                    # individually validated before adding to all_agent_votes.
-                    _vote_results = await asyncio.gather(
-                        asyncio.to_thread(SectionCurriculumAgent.cast_vote, all_ver_slots),
-                        asyncio.to_thread(FacultyWorkloadAgent.cast_vote, all_ver_slots),
-                        asyncio.to_thread(VenueBlockAgent.cast_vote, all_ver_slots),
-                        asyncio.to_thread(TemporalFlowAgent.cast_vote, all_ver_slots),
-                        asyncio.to_thread(StudentWelfareAgent.cast_vote, all_ver_slots),
-                        asyncio.to_thread(LabTechInfraAgent.cast_vote, all_ver_slots),
-                        asyncio.to_thread(ValidatorAgent.cast_vote, all_ver_slots),
-                        return_exceptions=True,
-                    )
-                    _agent_names = [
-                        "SectionCurriculum", "FacultyWorkload", "VenueBlock",
-                        "TemporalFlow", "StudentWelfare", "LabTechInfra", "Validator"
-                    ]
-                    for _a_name, _v in zip(_agent_names, _vote_results):
-                        if isinstance(_v, BaseException):
-                            logger.warning("[Wizard Solve] Agent %s raised exception: %s", _a_name, _v)
-
-                    all_agent_votes = [
-                        _v for _v in _vote_results if isinstance(_v, AgentVote)
-                    ]
-                    unanimous = all(v.vote == "APPROVE" for v in all_agent_votes) if all_agent_votes else is_ok
-                    passed_agents = sum(1 for v in all_agent_votes if v.vote == "APPROVE")
-                    logger.info("[Wizard Solve] Multi-Agent Society Consensus: %d/%d agents voted APPROVE (Unanimous: %s)", passed_agents, len(all_agent_votes), unanimous)
-
-                    checker = ConflictChecker()
-                    c_report = checker.detect(all_ver_slots)
-                    logger.info("[Wizard Solve] Combined Version Clash Gate: Total violations=%d, Room clashes=%d, Faculty clashes=%d",
-                                c_report.total_hard_violations, c_report.physical_room_clashes, c_report.faculty_clashes)
-
-                    try:
-                        from app.services.executive_synthesis_service import ExecutiveTimetableSynthesizer
-                    except ImportError:
-                        from backend.app.services.executive_synthesis_service import ExecutiveTimetableSynthesizer
-
-                    exec_synthesis = ExecutiveTimetableSynthesizer.synthesize_report(
-                        version_id=db_version_id,
-                        sections=req.sections,
-                        slots=all_ver_slots,
-                        agent_votes=all_agent_votes,
-                        conflict_report=c_report,
-                        runtime_seconds=elapsed,
-                        laya_hints_count=len(warm_start_hints) if warm_start_hints else 0
-                    )
-
-                    if exec_synthesis and run_rec:
-                        run_rec.scope_json = {
-                            "scope": req.year_level or "WIZARD_SECTIONS",
-                            "executive_synthesis": exec_synthesis
-                        }
-                        await db_session.commit()
-                except Exception as ex_chk:
-                    logger.error("[Wizard Solve] Clash Gate Check Warning: %s", ex_chk, exc_info=True)
-                    all_agent_votes = []
-                    unanimous = is_ok
-                    passed_agents = 0  # No agents voted — error path
 
         except Exception as ex:
             logger.error("[Wizard Solve] DB Save Warning: %s", ex, exc_info=True)
@@ -1758,10 +1918,16 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
     return WizardGenerationResponse(
         status=result["status"],
+        solver_status=result.get("status"),
+        validation_status="VALIDATED" if is_validated else "REJECTED",
+        publication_status="PUBLISHED" if is_current_val else "DRAFT",
         runtime_seconds=elapsed,
         entries_count=actual_entries_count,
         hard_violations=result.get("hard_violations", 0),
         soft_violations=result.get("soft_violations", 0),
+        unscheduled_demand=result.get("unscheduled_demand", 0),
+        completion_rate=result.get("completion_rate", 100.0),
+        is_complete=bool(result.get("is_complete", is_ok and result.get("unscheduled_demand", 0) == 0)),
         message=msg,
         version_id=db_version_id,
         version_label=ver_label_val or (f"V{db_version_id}" if db_version_id else None),
