@@ -2,6 +2,7 @@
 import { authenticatedFetch, getAuthToken } from '@/lib/auth';
 
 import { useEffect, useState, useCallback } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import '@/components/agent/studio.css';
 import {
@@ -49,11 +50,19 @@ export default function AgentConsolePage() {
   type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'pareto';
   const [activeTab, setActiveTabState] = useState<AgentWorkspaceTab>('synthesis');
   const [isClient, setIsClient] = useState(false);
+  const searchParams = useSearchParams();
 
   useEffect(() => {
     setIsClient(true);
-    setActiveTabState(getSavedState<AgentWorkspaceTab>('vfstr_agent_tab', 'tab', 'synthesis'));
-  }, []);
+    // URL param takes priority over localStorage — allows deep-linking from notifications
+    const tabParam = searchParams.get('tab') as AgentWorkspaceTab | null;
+    const validTabs: AgentWorkspaceTab[] = ['synthesis', 'simulation', 'substitute', 'exam', 'pareto'];
+    if (tabParam && validTabs.includes(tabParam)) {
+      setActiveTabState(tabParam);
+    } else {
+      setActiveTabState(getSavedState<AgentWorkspaceTab>('vfstr_agent_tab', 'tab', 'synthesis'));
+    }
+  }, [searchParams]);
   const setActiveTab = (tab: AgentWorkspaceTab) => {
     setActiveTabState(tab);
     saveState('vfstr_agent_tab', tab, 'tab');
