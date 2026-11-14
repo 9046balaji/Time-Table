@@ -32,6 +32,10 @@ class DemandItem:
     normalization_reason: str
     assigned_periods: int = 0
     unscheduled_periods: int = 0
+    source_db_slots: int = 0
+    existing_special_slots: int = 0
+    new_override_slots: int = 0
+    deduplicated_override_slots: int = 0
     assigned_slots: List[Dict[str, Any]] = field(default_factory=list)
     is_mandatory: bool = True
     is_joint_cohort: bool = False
@@ -60,6 +64,8 @@ class SectionDemandSummary:
     expected_weekly_quota: int
     is_quota_compliant: bool
     is_complete: bool
+    new_override_slots: int = 0
+    deduplicated_override_slots: int = 0
     items: List[DemandItem] = field(default_factory=list)
 
     @property
@@ -67,6 +73,19 @@ class SectionDemandSummary:
         if self.normalized_solver_demand <= 0:
             return 100.0
         return round((self.assigned_periods / self.normalized_solver_demand) * 100.0, 1)
+
+
+@dataclass
+class YearGroupDemandSummary:
+    year_level: int
+    group_name: str
+    sections_count: int
+    raw_periods_needed: int
+    new_override_slots: int
+    normalized_solver_demand: int
+    assigned_periods: int
+    unscheduled_periods: int
+    completion_rate: float
 
 
 @dataclass
@@ -82,8 +101,25 @@ class CurriculumDemandReport:
     incomplete_sections_count: int
     unexplained_demand_reductions: int
     section_summaries: Dict[str, SectionDemandSummary] = field(default_factory=dict)
+    year_summaries: Dict[int, YearGroupDemandSummary] = field(default_factory=dict)
     discrepancies: List[Dict[str, Any]] = field(default_factory=list)
     normalization_log: List[Dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def total_required_periods(self) -> int:
+        return self.total_normalized_demand
+
+    @property
+    def total_scheduled_periods(self) -> int:
+        return self.total_assigned_periods
+
+    @property
+    def unscheduled_periods(self) -> int:
+        return self.total_unscheduled_periods
+
+    @property
+    def completion_rate(self) -> float:
+        return self.overall_completion_rate
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -243,7 +279,8 @@ class CurriculumDemandLedger:
                             subject_code="SL_EL",
                             subject_name="Senior Self-Learning / Experiential Learning",
                             activity_type="SL_EL",
-                            raw_required_periods=12,
+                            raw_required_periods=0,
+                            new_override_slots=12,
                             normalized_solver_demand=12,
                             normalization_reason="HC-10: Mandatory Senior SL/EL Invariant (12 slots, P1-P2 MON-SAT)",
                             span_periods=2,
@@ -263,7 +300,8 @@ class CurriculumDemandLedger:
                             subject_code="LIB",
                             subject_name="Library",
                             activity_type="LIB",
-                            raw_required_periods=1,
+                            raw_required_periods=0,
+                            new_override_slots=1,
                             normalized_solver_demand=1,
                             normalization_reason="HC-14: Mandatory 2nd-Year Library Hour",
                             span_periods=1,
@@ -395,6 +433,38 @@ class CurriculumDemandLedger:
                 incomplete_secs += 1
             summ.is_quota_compliant = (summ.assigned_periods >= summ.expected_weekly_quota)
 
+        # Dynamic Year Group Summaries (P0-02)
+        year_groups: Dict[int, YearGroupDemandSummary] = {}
+        for summ in sec_summaries.values():
+            y = summ.year_level
+            if y not in year_groups:
+                g_name = "Year 1 / PG" if y == 1 else f"Year {y}"
+                year_groups[y] = YearGroupDemandSummary(
+                    year_level=y,
+                    group_name=g_name,
+                    sections_count=0,
+                    raw_periods_needed=0,
+                    new_override_slots=0,
+                    normalized_solver_demand=0,
+                    assigned_periods=0,
+                    unscheduled_periods=0,
+                    completion_rate=100.0,
+                )
+            yg = year_groups[y]
+            yg.sections_count += 1
+            yg.raw_periods_needed += summ.raw_periods_needed
+            yg.normalized_solver_demand += summ.normalized_solver_demand
+            yg.assigned_periods += summ.assigned_periods
+            yg.unscheduled_periods += summ.unscheduled_periods
+            yg.new_override_slots += (summ.normalized_solver_demand - summ.raw_periods_needed)
+
+        for yg in year_groups.values():
+            yg.completion_rate = (
+                round((yg.assigned_periods / max(1, yg.normalized_solver_demand)) * 100.0, 1)
+                if yg.normalized_solver_demand > 0
+                else 100.0
+            )
+
         overall_comp = (
             round((total_assigned / max(1, total_norm)) * 100.0, 1)
             if total_norm > 0
@@ -414,5 +484,6 @@ class CurriculumDemandLedger:
             incomplete_sections_count=incomplete_secs,
             unexplained_demand_reductions=unexplained_reductions,
             section_summaries=sec_summaries,
+            year_summaries=year_groups,
             discrepancies=discrepancies,
         )

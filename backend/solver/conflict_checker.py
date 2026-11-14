@@ -622,7 +622,6 @@ class ConflictChecker:
                 + report.special_slot_clashes
                 + report.leadership_morning_clashes
                 + report.lab_start_period_clashes
-                + report.faculty_consecutive_clashes
             )
         return report
 
@@ -715,29 +714,46 @@ class ConflictChecker:
         # HC-04: Subject Frequency / Quotas (Curriculum Demand)
         # -------------------------------------------------------------
         if demand_ledger is not None:
-            unscheduled = getattr(demand_ledger, "unscheduled_periods", 0)
-            comp_rate = getattr(demand_ledger, "completion_rate", 100.0)
-            total_req = getattr(demand_ledger, "total_required_periods", 0)
-            total_sched = getattr(demand_ledger, "total_scheduled_periods", 0)
+            unscheduled = getattr(
+                demand_ledger, "total_unscheduled_periods", getattr(demand_ledger, "unscheduled_periods", 0)
+            )
+            comp_rate = getattr(
+                demand_ledger, "overall_completion_rate", getattr(demand_ledger, "completion_rate", 100.0)
+            )
+            total_req = getattr(
+                demand_ledger, "total_normalized_demand", getattr(demand_ledger, "total_required_periods", 0)
+            )
+            total_sched = getattr(
+                demand_ledger, "total_assigned_periods", getattr(demand_ledger, "total_scheduled_periods", 0)
+            )
+            is_valid_hc04 = (unscheduled == 0 and total_req > 0)
+            discrepancy_list = getattr(demand_ledger, "discrepancies", [])
+            detail_msgs = []
+            for d in discrepancy_list[:10]:
+                if isinstance(d, dict):
+                    detail_msgs.append(f"Missing {d.get('unscheduled', 0)} periods for {d.get('section', '')} - {d.get('subject_code', '')}")
+                else:
+                    detail_msgs.append(str(d))
+
             rules["HC-04"] = {
                 "code": "HC-04",
                 "name": "Subject Frequency / Demand Completeness",
                 "category": "HARD",
-                "status": "PASS" if unscheduled == 0 else "FAIL",
+                "status": "PASS" if is_valid_hc04 else "FAIL",
                 "violations_count": unscheduled,
                 "evaluated_items_count": total_req,
                 "evidence": f"Reconciled demand: {total_sched}/{total_req} periods scheduled ({comp_rate}% completion, {unscheduled} unscheduled).",
-                "details": [f"Missing {u.periods_needed - u.periods_assigned} periods for {u.section_name} - {u.subject_code}" for u in getattr(demand_ledger, "unscheduled_items", [])][:10],
+                "details": detail_msgs,
             }
         else:
             rules["HC-04"] = {
                 "code": "HC-04",
                 "name": "Subject Frequency / Demand Completeness",
                 "category": "HARD",
-                "status": "PASS" if total_slots > 0 else "FAIL",
+                "status": "NOT_EVALUATED",
                 "violations_count": 0,
-                "evaluated_items_count": total_slots,
-                "evidence": f"Schedule contains {total_slots} active periods across {len(sections)} sections (demand ledger not attached).",
+                "evaluated_items_count": 0,
+                "evidence": "Demand ledger was not provided; curriculum demand completeness was not evaluated.",
                 "details": [],
             }
 
@@ -1057,17 +1073,20 @@ class ConflictChecker:
 
         hard_failed = sum(1 for r in hard_rules if r["status"] == "FAIL")
         hard_passed = sum(1 for r in hard_rules if r["status"] == "PASS")
+        hard_not_evaluated = sum(1 for r in hard_rules if r["status"] == "NOT_EVALUATED")
+        hard_violations_sum = sum(r["violations_count"] for r in hard_rules)
         soft_failed = sum(1 for r in soft_rules if r["status"] == "FAIL")
         soft_passed = sum(1 for r in soft_rules if r["status"] == "PASS")
 
         return {
-            "is_valid": hard_failed == 0,
+            "is_valid": hard_failed == 0 and hard_not_evaluated == 0,
             "total_slots": total_slots,
-            "total_hard_violations": report.total_hard_violations,
+            "total_hard_violations": hard_violations_sum,
             "hard_rules_summary": {
                 "total": len(hard_rules),
                 "passed": hard_passed,
                 "failed": hard_failed,
+                "not_evaluated": hard_not_evaluated,
             },
             "soft_rules_summary": {
                 "total": len(soft_rules),
@@ -1090,7 +1109,7 @@ class ConflictChecker:
             f"**Validation Outcome:** {'✅ PASS (100% HARD CONSTRAINT COMPLIANCE)' if matrix.get('is_valid') else '❌ FAIL (HARD CONSTRAINT VIOLATIONS DETECTED)'}  ",
             f"**Total Scheduled Slots:** {matrix.get('total_slots', 0)}  ",
             f"**Total Hard Violations:** {matrix.get('total_hard_violations', 0)}  ",
-            f"**Hard Constraints:** {hard_summary.get('passed', 0)}/{hard_summary.get('total', 0)} PASS  ",
+            f"**Hard Constraints:** {hard_summary.get('passed', 0)}/{hard_summary.get('total', 0)} PASS ({hard_summary.get('failed', 0)} FAIL, {hard_summary.get('not_evaluated', 0)} NOT_EVALUATED)  ",
             f"**Soft Constraints:** {soft_summary.get('passed', 0)}/{soft_summary.get('total', 0)} SATISFIED  ",
             "",
             "## 1. Hard Constraints (HC-01 to HC-15) — Zero Tolerance Gate",

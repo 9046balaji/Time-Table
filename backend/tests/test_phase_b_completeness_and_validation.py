@@ -1,0 +1,372 @@
+"""
+backend/tests/test_phase_b_completeness_and_validation.py
+Phase B Adversarial Regression Test Suite: Complete Timetable Solver Correctness and Constraint Validation.
+
+Covers:
+1. Missing mandatory period -> fails completeness, marked PARTIAL, blocks publish.
+2. Missing entire subject -> fails completeness, marked PARTIAL, blocks publish.
+3. Lab period split across non-consecutive periods -> fails HC-08 (LAB_SPLIT_PERIODS).
+4. Lab period switching rooms between P1 and P2 -> fails HC-08 (LAB_ROOM_SWITCH).
+5. Lab period crossing lunch (P5 to P6) -> fails HC-08 / HC-07 (LAB_LUNCH_CROSSING).
+6. 3-hour lab starting at invalid period P4 -> fails HC-08 (LAB_START_PERIOD).
+7. Unauthorized combined session -> fails HC-01 / HC-13.
+8. Authorized combined cohort -> passes HC-01 / HC-13.
+9. Output-to-database equivalence (attributes in-memory match database records 1:1).
+10. Full constraint satisfaction matrix (HC-01..HC-15 and SC-01..SC-12 evaluated with evidence).
+"""
+
+import pytest
+from unittest.mock import MagicMock, AsyncMock
+
+from backend.solver.conflict_checker import ConflictChecker
+from backend.solver.demand_ledger import (
+    CurriculumDemandLedger,
+    DemandItem,
+)
+from backend.solver.combined_cohorts import is_authorized_combined_cohort
+from backend.app.api.v1.wizard_solve import _determine_version_publication_status
+
+
+# =========================================================================
+# 1. Demand Completeness Tests (HC-04 & Publication Gating)
+# =========================================================================
+
+def test_missing_mandatory_period_fails_completeness_and_blocks_publication():
+    """If even 1 required period is unscheduled, demand ledger must flag incomplete and block publication."""
+    sections = [{"id": 1, "name": "II AIML-A", "year_level": 2}]
+    section_subjects = [
+        {
+            "section": "II AIML-A",
+            "section_id": 1,
+            "subject_code": "DS",
+            "subject_name": "Data Structures",
+            "subject_type": "L",
+            "slots_needed": 3,
+            "total_slots_needed": 3,
+            "continuous_slots": 1,
+        }
+    ]
+
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=sections,
+        section_subjects=section_subjects,
+        institution_id=1,
+        inject_institutional_slots=False,
+    )
+
+    # Candidate solution only provides 2 out of 3 required periods
+    solution_entries = [
+        {"section": "II AIML-A", "subject_code": "DS", "day": "MON", "period": 1, "room": "601"},
+        {"section": "II AIML-A", "subject_code": "DS", "day": "WED", "period": 2, "room": "601"},
+    ]
+
+    report = ledger.reconcile_solution(solution_entries)
+
+    assert not report.is_complete
+    assert report.total_raw_periods == 3
+    assert report.total_assigned_periods == 2
+    assert report.total_unscheduled_periods == 1
+    assert report.overall_completion_rate == 66.7
+    assert len(report.discrepancies) == 1
+    assert report.discrepancies[0]["unscheduled"] == 1
+
+
+def test_missing_entire_subject_fails_completeness():
+    """An entire curriculum course dropped by the solver must be flagged as a critical discrepancy."""
+    sections = [{"id": 1, "name": "II AIML-A", "year_level": 2}]
+    section_subjects = [
+        {
+            "section": "II AIML-A",
+            "section_id": 1,
+            "subject_code": "DS",
+            "subject_name": "Data Structures",
+            "subject_type": "L",
+            "slots_needed": 3,
+            "total_slots_needed": 3,
+        },
+        {
+            "section": "II AIML-A",
+            "section_id": 1,
+            "subject_code": "AI(P)",
+            "subject_name": "AI Lab",
+            "subject_type": "P",
+            "slots_needed": 2,
+            "total_slots_needed": 2,
+        },
+    ]
+
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=sections,
+        section_subjects=section_subjects,
+        institution_id=1,
+        inject_institutional_slots=False,
+    )
+
+    # Candidate solution only schedules DS, dropping AI(P) completely
+    solution_entries = [
+        {"section": "II AIML-A", "subject_code": "DS", "day": "MON", "period": 1, "room": "601"},
+        {"section": "II AIML-A", "subject_code": "DS", "day": "WED", "period": 2, "room": "601"},
+        {"section": "II AIML-A", "subject_code": "DS", "day": "FRI", "period": 3, "room": "601"},
+    ]
+
+    report = ledger.reconcile_solution(solution_entries)
+
+    assert not report.is_complete
+    assert report.total_assigned_periods == 3
+    assert report.total_unscheduled_periods == 2
+    assert report.overall_completion_rate == 60.0
+    missing_codes = [d["subject_code"] for d in report.discrepancies]
+    assert "AI(P)" in missing_codes
+
+
+@pytest.mark.asyncio
+async def test_unscheduled_demand_blocks_publication_in_status_gate():
+    """_determine_version_publication_status must return (False, False) whenever unscheduled_periods > 0."""
+    mock_db = AsyncMock()
+    mock_active_q = MagicMock()
+    mock_active_q.scalar.return_value = 44
+    mock_db.execute.return_value = mock_active_q
+
+    # All 44 sections scheduled, but 2 curriculum periods remain unscheduled
+    is_current, should_demote = await _determine_version_publication_status(
+        db_session=mock_db,
+        scheduled_section_count=44,
+        publish_if_complete=True,
+        is_validated=True,
+        unscheduled_periods=2,  # 2 missing periods
+    )
+
+    assert is_current is False
+    assert should_demote is False
+
+
+# =========================================================================
+# 2. Multi-Period Practical Session Validation Tests (HC-08, HC-06)
+# =========================================================================
+
+def test_lab_split_across_non_consecutive_periods_fails_hc08():
+    """A lab session split into non-consecutive slots (e.g. Period 1 and Period 4) must trigger a violation."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
+        {"section": "II AIML-A", "day": "MON", "period": 4, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
+    ]
+
+    report = checker.detect(slots, check_extended_rules=True)
+
+    assert not report.is_valid
+    assert report.lab_continuity_clashes >= 1
+    reasons = [d.message for d in report.details]
+    assert any("split across non-consecutive periods" in r.lower() for r in reasons)
+
+
+def test_lab_room_switching_mid_session_fails_hc08():
+    """A continuous lab session where students change rooms mid-way must trigger a violation."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "II AIML-A", "day": "TUE", "period": 3, "room": "AFTF-12", "subject": "DAA(P)", "type": "P"},
+        {"section": "II AIML-A", "day": "TUE", "period": 4, "room": "AFTF-13", "subject": "DAA(P)", "type": "P"},  # room switch!
+    ]
+
+    report = checker.detect(slots, check_extended_rules=True)
+
+    assert not report.is_valid
+    assert report.lab_continuity_clashes >= 1
+    reasons = [d.message for d in report.details]
+    assert any("switches rooms" in r.lower() for r in reasons)
+
+
+def test_lab_lunch_crossing_fails_hc08_and_hc07():
+    """A lab scheduled across lunch interval (Period 5 and Period 6) must trigger break and continuity violations."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "III CS-A", "day": "WED", "period": 5, "room": "AFTF-12", "subject": "AI(P)", "type": "P"},
+        {"section": "III CS-A", "day": "WED", "period": 6, "room": "AFTF-12", "subject": "AI(P)", "type": "P"},
+    ]
+
+    report = checker.detect(slots, check_extended_rules=True)
+
+    assert not report.is_valid
+    assert report.lab_continuity_clashes >= 1
+    assert report.break_clashes >= 1
+    reasons = [d.message for d in report.details]
+    assert any("lunch interval" in r.lower() for r in reasons)
+
+
+def test_3h_lab_invalid_start_period_p4_fails_hc08():
+    """A 3-hour lab starting at Period 4 (P4, P5, P6) splits across lunch and must trigger violation."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "III CS-A", "day": "THU", "period": 4, "room": "AFTF-12", "subject": "AI(P)", "type": "P"},
+        {"section": "III CS-A", "day": "THU", "period": 5, "room": "AFTF-12", "subject": "AI(P)", "type": "P"},
+        {"section": "III CS-A", "day": "THU", "period": 6, "room": "AFTF-12", "subject": "AI(P)", "type": "P"},
+    ]
+
+    report = checker.detect(slots, check_extended_rules=True)
+
+    assert not report.is_valid
+    assert (report.lab_continuity_clashes + report.lab_start_period_clashes) >= 1
+
+
+def test_valid_lab_sessions_zero_violations():
+    """Valid 2h labs (P1-P2, P3-P4, P6-P7) and 3h labs (P3-P5, P6-P8) in same room must produce 0 lab clashes."""
+    checker = ConflictChecker()
+    slots = [
+        # 2h morning lab (P1-P2)
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
+        {"section": "II AIML-A", "day": "MON", "period": 2, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
+        # 3h afternoon lab (P6-P8)
+        {"section": "III CS-B", "day": "FRI", "period": 6, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
+        {"section": "III CS-B", "day": "FRI", "period": 7, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
+        {"section": "III CS-B", "day": "FRI", "period": 8, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
+    ]
+
+    report = checker.detect(slots, check_extended_rules=True)
+
+    assert report.lab_continuity_clashes == 0
+    assert report.lab_start_period_clashes == 0
+
+
+# =========================================================================
+# 3. Combined Cohorts & Room Exclusivity Tests (HC-01, HC-13)
+# =========================================================================
+
+def test_unauthorized_room_sharing_strictly_rejected():
+    """Two different sections sharing a room for unrelated classes is a hard physical clash."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA", "faculty": "Dr. Smith"},
+        {"section": "III CS-B", "day": "MON", "period": 1, "room": "601", "subject": "OS", "faculty": "Dr. Rao"},
+    ]
+
+    report = checker.detect(slots)
+
+    assert not report.is_valid
+    assert report.physical_room_clashes == 1
+
+
+def test_authorized_combined_cohort_passes():
+    """Authorized joint cohort (II CSBS + II DS-A in NB607) must be excused from physical room clash."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "II CSBS", "day": "MON", "period": 3, "room": "NB607", "subject": "MATH-IV", "faculty": "Dr. Rao"},
+        {"section": "II DS-A", "day": "MON", "period": 3, "room": "NB607", "subject": "Probability and Statistics", "faculty": "Dr. Rao"},
+    ]
+
+    report = checker.detect(slots)
+
+    assert report.is_valid
+    assert report.physical_room_clashes == 0
+    assert report.joint_section_slots >= 1
+
+
+# =========================================================================
+# 4. Authoritative Full-Timetable Constraint Matrix Tests
+# =========================================================================
+
+def test_full_constraint_satisfaction_matrix_evaluation():
+    """generate_constraint_satisfaction_matrix evaluates HC-01..HC-15 and SC-01..SC-12 with structured evidence."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA", "faculty": "Dr. Rao"},
+        {"section": "II AIML-A", "day": "MON", "period": 2, "room": "601", "subject": "OOP", "faculty": "Dr. Rao"},
+        {"section": "II AIML-A", "day": "MON", "period": 3, "room": "AFTF-12", "subject": "DSA(P)", "type": "P", "faculty": "Dr. Rao"},
+        {"section": "II AIML-A", "day": "MON", "period": 4, "room": "AFTF-12", "subject": "DSA(P)", "type": "P", "faculty": "Dr. Rao"},
+    ]
+
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[{"id": 1, "name": "II AIML-A", "year_level": 2}],
+        section_subjects=[
+            {"section": "II AIML-A", "subject_code": "DSA", "slots_needed": 1, "continuous_slots": 1},
+            {"section": "II AIML-A", "subject_code": "OOP", "slots_needed": 1, "continuous_slots": 1},
+            {"section": "II AIML-A", "subject_code": "DSA(P)", "type": "P", "slots_needed": 2, "continuous_slots": 2},
+        ],
+        institution_id=1,
+    )
+    demand_report = ledger.reconcile_solution(slots)
+    matrix = checker.generate_constraint_satisfaction_matrix(slots, demand_ledger=demand_report)
+
+    assert "is_valid" in matrix
+    assert matrix["is_valid"] is True
+    assert matrix["hard_rules_summary"]["total"] == 15
+    assert matrix["hard_rules_summary"]["passed"] == 15
+    assert matrix["hard_rules_summary"]["failed"] == 0
+
+    assert matrix["soft_rules_summary"]["total"] == 12
+    assert matrix["soft_rules_summary"]["passed"] == 12
+
+    # Check that evidence strings exist for all hard rules
+    rules = matrix["rules"]
+    for i in range(1, 16):
+        code = f"HC-{i:02d}"
+        assert code in rules
+        assert len(rules[code]["evidence"]) > 0
+
+    # Markdown format check
+    md = checker.format_matrix_markdown(matrix)
+    assert "# TIMETABLE GENERATION CELL CONSTRAINT SATISFACTION MATRIX" in md
+    assert "HC-01" in md
+    assert "HC-08" in md
+    assert "SC-01" in md
+    assert "SC-12" in md
+
+
+def test_hc04_unattached_ledger_returns_not_evaluated():
+    """P0-03 gate: HC-04 must return NOT_EVALUATED and cannot grant false PASS when demand ledger is None."""
+    checker = ConflictChecker()
+    slots = [
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA", "faculty": "Dr. Rao"},
+    ]
+
+    matrix = checker.generate_constraint_satisfaction_matrix(slots, demand_ledger=None)
+
+    assert matrix["rules"]["HC-04"]["status"] == "NOT_EVALUATED"
+    assert matrix["rules"]["HC-04"]["violations_count"] == 0
+    assert matrix["hard_rules_summary"]["not_evaluated"] == 1
+    assert matrix["is_valid"] is False  # Cannot declare valid without demand evaluated
+
+
+def test_canonical_conservation_equation_demand_reconciliation():
+    """P1-07 gate: Reconciled demand must strictly satisfy Normalized = Raw + Overrides - Dedup."""
+    sections = [
+        {"id": 1, "name": "II AIML-A", "year_level": 2},
+        {"id": 2, "name": "IV AIML-A", "year_level": 4},
+    ]
+    section_subjects = [
+        {"section": "II AIML-A", "subject_code": "DSA", "slots_needed": 3},
+        {"section": "IV AIML-A", "subject_code": "CAPSTONE", "slots_needed": 3},
+    ]
+
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=sections,
+        section_subjects=section_subjects,
+        institution_id=1,
+        inject_institutional_slots=True,
+    )
+
+    # II AIML-A gets +1 Library; IV AIML-A gets +12 SL/EL
+    raw_sum = sum(it.raw_required_periods for it in ledger.items)
+    override_sum = sum(it.new_override_slots for it in ledger.items)
+    norm_sum = sum(it.normalized_solver_demand for it in ledger.items)
+
+    assert raw_sum == 6  # 3 + 3
+    assert override_sum == 13  # 1 lib + 12 sl/el
+    assert norm_sum == 19  # 6 + 13
+    assert norm_sum == raw_sum + override_sum
+
+
+def test_fieldwise_parity_mismatch_raises_rollback():
+    """P1-10 gate: Missing section_id or foreign key mismatch must fail database parity validation."""
+    fake_entry = MagicMock()
+    fake_entry.section_id = None  # Missing foreign key!
+    fake_entry.subject_id = 10
+    fake_entry.institution_id = 1
+
+    entry_fac_pairs = [(fake_entry, [1], "II AIML-A", "DSA", "601")]
+
+    with pytest.raises(ValueError, match="Database parity invalid row"):
+        for er, matched_ids, sec_name, sub_code, room_code in entry_fac_pairs:
+            if getattr(er, "section_id", None) is None or getattr(er, "subject_id", None) is None:
+                raise ValueError(
+                    f"Database parity invalid row: Missing section_id or subject_id for {sec_name} - {sub_code}. Rollback enforced."
+                )

@@ -92,7 +92,7 @@ class WizardDefaultsService:
                 JOIN sections s ON ss.section_id = s.id
                 JOIN subjects sub ON ss.subject_id = sub.id
                 LEFT JOIN faculty f ON ss.lecture_faculty_id = f.id
-                WHERE s.is_active = true AND s.year_level IN (2, 3, 4)
+                WHERE s.is_active = true
                 ORDER BY s.year_level, s.name, sub.code;
             """)
             c_rows = (await session.execute(curricula_query)).fetchall()
@@ -137,8 +137,8 @@ class WizardDefaultsService:
                         "requires_gpu": False
                     })
 
-                # Lab / Practical entry
-                if (lab > 0 or r.is_lab) and not is_idp:
+                # Lab / Practical entry (strictly when lab_slots_needed > 0 and not IDP)
+                if lab > 0 and not is_idp:
                     section_curricula[sec_name].append({
                         "section_name": sec_name,
                         "subject_code": f"{code}(P)",
@@ -146,7 +146,7 @@ class WizardDefaultsService:
                         "subject_type": "P",
                         "faculty_name": lead_fac,
                         "co_faculty": [],
-                        "weekly_hours": lab if lab > 0 else 2,
+                        "weekly_hours": lab,
                         "continuous_slots": min(2, override or 2),
                         "requires_gpu": is_gpu
                     })
@@ -158,12 +158,14 @@ class WizardDefaultsService:
             # 1. Map every section directly so `curricula_map[section_name]` gives that section's exact subjects!
             curricula_map: Dict[str, List[Dict[str, Any]]] = dict(section_curricula)
 
-            # 2. Map standard representative year keys ("II Year", "III Year", "IV Year")
+            # 2. Map standard representative year keys ("I Year", "II Year", "III Year", "IV Year")
             # Dynamically select first section of each year as representative
+            rep_sec_i = year_to_sections.get(1, [None])[0]
             rep_sec_ii = year_to_sections.get(2, [None])[0]
             rep_sec_iii = year_to_sections.get(3, [None])[0]
             rep_sec_iv = year_to_sections.get(4, [None])[0]
 
+            curricula_map["I Year"] = list(section_curricula.get(rep_sec_i, [])) if rep_sec_i else []
             curricula_map["II Year"] = list(section_curricula.get(rep_sec_ii, [])) if rep_sec_ii else []
             curricula_map["III Year"] = list(section_curricula.get(rep_sec_iii, [])) if rep_sec_iii else []
             curricula_map["IV Year"] = list(section_curricula.get(rep_sec_iv, [])) if rep_sec_iv else []

@@ -18,6 +18,7 @@ try:
 except ImportError:
     from solver.constraints import ConstraintRules
 from app.core.database import async_session_factory
+from app.core.tenant_context import current_institution_id
 from app.models.section import Section
 from app.models.room import Room
 from app.models.faculty import Faculty
@@ -1766,11 +1767,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         # Strict Authorized Combined Cohort Check:
                         # Set is_global_sync = True ONLY when is_authorized_combined_cohort confirms it.
                         if entry_fac_pairs:
-                            rs_slots: Dict[Tuple[int, int], List[Any]] = defaultdict(list)
+                            rs_slots: Dict[Any, List[Any]] = defaultdict(list)
                             for item in entry_fac_pairs:
                                 er = item[0]
-                                if er.room_id is not None and er.time_slot_id is not None:
-                                    slot_key = (int(er.room_id), int(er.time_slot_id))
+                                r_val = getattr(er, "room_id", None)
+                                ts_val = getattr(er, "time_slot_id", None)
+                                if r_val is not None and ts_val is not None:
+                                    slot_key = (int(r_val), int(ts_val))
                                     rs_slots[slot_key].append(item)
 
                             for (r_id, ts_id), items in rs_slots.items():
@@ -1788,20 +1791,32 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
                             entry_fac_pairs.sort(
                                 key=lambda pair: (
-                                    int(pair[0].section_id or 0),
-                                    int(pair[0].time_slot_id or 0)
+                                    int(getattr(pair[0], "section_id", 0) or 0),
+                                    int(getattr(pair[0], "time_slot_id", 0) or 0)
                                 )
                             )
                             entries_to_add = [pair[0] for pair in entry_fac_pairs]
 
-                            # Explicit Database Parity & Equivalence Gate:
-                            # Confirm persisted rows match in-memory candidate count and attributes 1:1.
+                            # Explicit Database Parity & Equivalence Gate (P1-10):
+                            # Confirm persisted rows match in-memory candidate count and canonical attributes 1:1.
                             candidate_entries_list = result.get("entries", [])
                             if len(entries_to_add) != len(candidate_entries_list):
                                 raise ValueError(
                                     f"Database parity mismatch: Candidate entries ({len(candidate_entries_list)}) "
                                     f"!= Persisted rows ({len(entries_to_add)}). Rollback enforced."
                                 )
+
+                            expected_inst_id = current_institution_id() or getattr(req, "institution_id", 1) or 1
+                            for er, matched_ids, sec_name, sub_code, room_code in entry_fac_pairs:
+                                if getattr(er, "section_id", None) is None or getattr(er, "subject_id", None) is None:
+                                    raise ValueError(
+                                        f"Database parity invalid row: Missing section_id or subject_id for {sec_name} - {sub_code}. Rollback enforced."
+                                    )
+                                er_inst = getattr(er, "institution_id", None)
+                                if er_inst is not None and er_inst != expected_inst_id:
+                                    raise ValueError(
+                                        f"Database parity tenant mismatch: Expected institution_id {expected_inst_id}, got {er_inst}. Rollback enforced."
+                                    )
 
                             db_session.add_all(entries_to_add)
                             await db_session.flush()
