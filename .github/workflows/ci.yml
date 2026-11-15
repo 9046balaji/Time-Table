@@ -136,7 +136,9 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: |
           mkdir -p backend/reports
-          pytest backend/tests/ -v --tb=short -m "not slow" --timeout=120 --dist=worksteal --durations=10 --junitxml=backend/reports/pytest-results.xml
+          # This job is the offline unit lane; the deployment's Docker fleet,
+          # frozen clone and live-provider credentials are not provisioned here.
+          pytest backend/tests/ --local-only -v --tb=short -m "not slow" --timeout=120 --dist=worksteal --durations=10 --junitxml=backend/reports/pytest-results.xml
 
       - name: Upload Pytest Failure Logs & Reports
         if: failure()

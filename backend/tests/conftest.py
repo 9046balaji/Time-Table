@@ -29,7 +29,7 @@ from sqlalchemy.pool import StaticPool
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 # Requested explicitly by persistence tests; never an autouse policy override.
-pytest_plugins = ["wizard_persistence_support"]
+pytest_plugins = ["wizard_persistence_support", "pytest_environment_router"]
 
 
 def _reset_app_rate_limiters():

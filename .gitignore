@@ -21,6 +21,8 @@ scripts/
 /scripts/*
 !/scripts/verify_timetable_compliance.py
 !/scripts/fetch_ci_failures.py
+!/scripts/timetable_pytest_runner.py
+!/scripts/timetable_test_environments.py
 var/
 *.egg-info/
 .installed.cfg
