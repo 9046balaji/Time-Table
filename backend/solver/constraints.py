@@ -595,22 +595,9 @@ class ConstraintRules:
 
     @classmethod
     def check_minors_honors_slot_protection(cls, day: str, period: int, subject_code: Optional[str], section_name: Optional[str] = None) -> bool:
-        """HC-09 / G02 FIX: Minors/Honors Global Slot Protection.
-        Applies only to 3rd and 4th year sections with Minors/Honors scope."""
+        """HC-09: Minors/Honors subjects are globally locked to configured slots."""
         if not cls.is_constraint_active("HC-09", default=True):
             return True
-        if section_name:
-            sec_norm = cls.normalize_string(section_name)
-            # 1st and 2nd Year cohorts, and non-B.Tech cohorts (BS, MSC, MTECH) do not participate in Minors/Honors
-            if (
-                any(sec_norm.startswith(p) for p in ("I ", "II ", "I-", "II-"))
-                or " II" in sec_norm
-                or " I" in sec_norm
-                or ("BS" in sec_norm and "CSBS" not in sec_norm)
-                or "MSC" in sec_norm
-                or "MTECH" in sec_norm
-            ):
-                return True
 
         cfg = cls.get_minors_honors_config()
         allowed_days = cfg.get("days", ["WED", "THU"])
@@ -1298,7 +1285,7 @@ class ConstraintRules:
         """
         HC-08 Refinement / Section 2: Laboratory Starting Period Invariant Audit.
         - 2h Labs can ONLY start at Periods 1, 3, 4, 6, 7.
-        - 3h Labs can ONLY start at Periods 3 or 6.
+        - Labs longer than 2 continuous periods are prohibited.
         - Labs NEVER start at Period 2 (hits Morning Break), Period 5 (hits Lunch), or Period 8 (day end).
         - Zero labs cross the morning break (09:55-10:10) or lunch break (12:40-13:40).
         - Multi-period labs must be consecutive in the same physical venue without room switching.

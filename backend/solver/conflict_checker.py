@@ -625,6 +625,7 @@ class ConflictChecker:
                 + report.special_slot_clashes
                 + report.leadership_morning_clashes
                 + report.lab_start_period_clashes
+                + report.faculty_consecutive_clashes
             )
         return report
 

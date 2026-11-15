@@ -87,7 +87,7 @@ class TestLeadershipMorningExclusion:
 # 2. Test Laboratory Starting Period Invariants (HC-08 Refinement & Section 2)
 # ===========================================================================
 class TestLabStartingPeriodInvariants:
-    """Verifies that 2h labs start ONLY at {1, 3, 4, 6, 7} and 3h labs start ONLY at {3, 6}."""
+    """Verifies that labs are at most 2h and start ONLY at {1, 3, 4, 6, 7}."""
 
     def test_scalar_check_lab_start_period_invariant(self):
         # 2-hour labs: valid = {1, 3, 4, 6, 7}
@@ -98,16 +98,12 @@ class TestLabStartingPeriodInvariants:
         for forbidden_p in (2, 5, 8):
             assert ConstraintRules.check_lab_start_period_invariant(forbidden_p, duration_slots=2) is False
 
-        # 3-hour labs: valid = {3, 6}
-        assert ConstraintRules.check_lab_start_period_invariant(3, duration_slots=3) is True
-        assert ConstraintRules.check_lab_start_period_invariant(6, duration_slots=3) is True
-
-        # 3-hour labs: forbidden = {1, 2, 4, 5, 7, 8} (P4 crosses lunch into P6!)
-        for forbidden_3h in (1, 2, 4, 5, 7, 8):
-            assert ConstraintRules.check_lab_start_period_invariant(forbidden_3h, duration_slots=3) is False
+        # HC-08 forbids every 3-hour practical regardless of starting period.
+        for period in range(1, 9):
+            assert ConstraintRules.check_lab_start_period_invariant(period, duration_slots=3) is False
 
     def test_audit_lab_starting_periods_clean(self):
-        # Valid sessions: P1-P2 (2h), P3-P4 (2h), P4-P5 (2h), P6-P7 (2h), P6-P8 (3h)
+        # Valid sessions: P1-P2, P3-P4, and P6-P7 (all 2h)
         slots = [
             {"section": "II AIML-A", "day": "MON", "room": "NB604", "subject": "DBMS LAB", "subject_type": "P", "period": 1},
             {"section": "II AIML-A", "day": "MON", "room": "NB604", "subject": "DBMS LAB", "subject_type": "P", "period": 2},
@@ -115,12 +111,20 @@ class TestLabStartingPeriodInvariants:
             {"section": "II AIML-B", "day": "TUE", "room": "NB605", "subject": "OS LAB", "subject_type": "P", "period": 4},
             {"section": "III AIML-A", "day": "WED", "room": "AFTF-12", "subject": "DL LAB", "subject_type": "P", "period": 6},
             {"section": "III AIML-A", "day": "WED", "room": "AFTF-12", "subject": "DL LAB", "subject_type": "P", "period": 7},
-            {"section": "III AIML-A", "day": "WED", "room": "AFTF-12", "subject": "DL LAB", "subject_type": "P", "period": 8},
         ]
         audit = ConstraintRules.audit_lab_starting_periods(slots)
         assert audit["is_compliant"] is True
         assert audit["violations_count"] == 0
         assert audit["total_lab_sessions"] == 3
+
+    def test_audit_rejects_three_continuous_lab_periods(self):
+        slots = [
+            {"section": "III AIML-A", "day": "WED", "room": "AFTF-12", "subject": "DL LAB", "subject_type": "P", "period": p}
+            for p in (6, 7, 8)
+        ]
+        audit = ConstraintRules.audit_lab_starting_periods(slots)
+        assert audit["is_compliant"] is False
+        assert any("exceeds maximum limit of 2 periods" in violation["reason"] for violation in audit["violations"])
 
     def test_audit_lab_starting_periods_catches_p2_and_p5_starts(self):
         slots = [

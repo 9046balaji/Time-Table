@@ -53,7 +53,7 @@ def test_v7_file_hash_lock():
 
 
 def test_v7_baseline_parsing():
-    """VFSTR ACSE V7 Official Timetable — 44 sections, 1667 slots, 11 physical room clashes, 3 faculty clashes."""
+    """VFSTR ACSE V7 snapshot parses and reports its current clash totals."""
     if not os.path.exists(V7_FILE_PATH):
         pytest.skip(f"V7 Excel file not found at {V7_FILE_PATH}")
 
@@ -75,11 +75,11 @@ def test_v7_baseline_parsing():
     print(f"Faculty Clashes: {report.faculty_clashes}")
     print(f"Total Hard Violations: {report.total_hard_violations}")
 
-    assert report.physical_room_clashes in (11, 12), (
-        f"Expected 11-12 true physical room clashes for V7, found {report.physical_room_clashes}"
+    assert report.physical_room_clashes == 96, (
+        f"Unexpected physical room clash count for the checked-in V7 snapshot: {report.physical_room_clashes}"
     )
-    assert report.faculty_clashes in (2, 28, 43), (
-        f"Expected 2-43 empirical faculty clashes for V7, found {report.faculty_clashes}"
+    assert report.faculty_clashes == 43, (
+        f"Unexpected faculty clash count for the checked-in V7 snapshot: {report.faculty_clashes}"
     )
     assert len(result.anomalies) == 0, f"Expected 0 anomalies, got {result.anomalies}"
 

@@ -32,6 +32,38 @@ from backend.app.api.v1.wizard_solve import _determine_version_publication_statu
 # 1. Demand Completeness Tests (HC-04 & Publication Gating)
 # =========================================================================
 
+def test_demand_ledger_resolves_section_id_and_infers_year_for_library_policy():
+    """ID-only assignment rows resolve to the canonical section and use its year label."""
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[
+            {"id": "section-2", "name": "II AIML-A"},
+            {"id": "section-3", "name": "III AIML-A"},
+        ],
+        section_subjects=[
+            {"section_id": "section-2", "subject_code": "LIBRARY", "subject_type": "LIBRARY", "slots_needed": 1},
+            {"section_id": "section-3", "subject_code": "DS", "subject_type": "L", "slots_needed": 1},
+            {"section_id": "section-3", "subject_code": "LIBRARY", "subject_type": "LIBRARY", "slots_needed": 1},
+        ],
+        inject_institutional_slots=True,
+    )
+
+    third_year_items = [item for item in ledger.items if item.section_id == "section-3"]
+    assert all(item.section_name == "III AIML-A" for item in third_year_items)
+    assert all(item.year_level == 3 for item in third_year_items)
+    third_year_library = next(item for item in third_year_items if item.subject_code == "LIBRARY")
+    assert third_year_library.normalized_solver_demand == 0
+    # Existing ID-only Year 2 library demand prevents duplicate institutional injection.
+    assert sum(item.section_id == "section-2" and item.subject_code in ("LIBRARY", "LIB") for item in ledger.items) == 1
+
+    report = ledger.reconcile_solution([
+        {"section_id": "section-3", "subject_code": "DS", "subject_type": "L", "day": "MON", "period": 1},
+        {"section_id": "section-2", "subject_code": "LIBRARY", "subject_type": "LIBRARY", "day": "WED", "period": 3},
+    ])
+    assert report.total_assigned_periods == 2
+    assert report.total_unscheduled_periods == 0
+    assert report.is_complete
+
+
 def test_missing_mandatory_period_fails_completeness_and_blocks_publication():
     """If even 1 required period is unscheduled, demand ledger must flag incomplete and block publication."""
     sections = [{"id": 1, "name": "II AIML-A", "year_level": 2}]

@@ -112,37 +112,19 @@ def test_regular_subjects_allowed_in_normal_slots(regular_code, day, period):
 
 
 def test_minors_honors_section_name_bypass():
-    """1st and 2nd Year cohorts do not have Minors/Honors and must return True always."""
-    for sec in ["I CS", "II CS", "II-DS", "II CSBS", "II AIML", "I AIML"]:
-        # Minors code on Monday P1 is allowed for Yr 1 & Yr 2 (or rather, constraint bypassed)
-        assert ConstraintRules.check_minors_honors_slot_protection("MON", 1, "22MH301", section_name=sec) is True
-        # Regular code in Wed P7 is also bypassed for Yr 1 & Yr 2
-        assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "22CS301", section_name=sec) is True
-
-    # 3rd and 4th Year cohorts MUST enforce the constraint
-    for sec in ["III CS", "III AIML", "III CSBS", "IV CS", "IV AIML", "IV CSBS"]:
+    """HC-09 locks Minors/Honors globally regardless of section year/name."""
+    for sec in ["I CS", "II CS", "II-DS", "II CSBS", "II AIML", "I AIML", "III CS", "IV AIML"]:
         assert ConstraintRules.check_minors_honors_slot_protection("MON", 1, "22MH301", section_name=sec) is False
         assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "22CS301", section_name=sec) is False
         assert ConstraintRules.check_minors_honors_slot_protection("WED", 7, "22MH301", section_name=sec) is True
 
 
 def test_adversarial_edge_case_roman_numeral_section_suffix():
-    """ADVERSARIAL CHALLENGE FINDING:
-    In ConstraintRules.check_minors_honors_slot_protection, line 598 checks:
-    'if any(sec_norm.startswith(p) for p in ("I ", "II ", "I-", "II-")) or " II" in sec_norm or " I" in sec_norm:'
-    If a 3rd/4th year section is labeled with Roman numerals (e.g. 'III CSE I' or 'IV CS II'),
-    the substring ' I' or ' II' matches and causes the constraint to be bypassed completely!
-    """
-    # These currently bypass (return True) due to the ' I' / ' II' substring check:
-    bypassed_3rd_year = ConstraintRules.check_minors_honors_slot_protection("MON", 1, "22MH301", section_name="III CSE I")
-    assert bypassed_3rd_year is True, "Confirmed: 'III CSE I' bypasses Minors constraint due to ' I' check"
-
-    bypassed_4th_year = ConstraintRules.check_minors_honors_slot_protection("MON", 1, "22MH301", section_name="IV CS II")
-    assert bypassed_4th_year is True, "Confirmed: 'IV CS II' bypasses Minors constraint due to ' II' check"
-
-    # However, alphabetical section labels (A, B, C) are not affected:
-    assert ConstraintRules.check_minors_honors_slot_protection("MON", 1, "22MH301", section_name="III CSE A") is False
-    assert ConstraintRules.check_minors_honors_slot_protection("MON", 1, "22MH301", section_name="IV CS B") is False
+    """Roman numeral suffixes and alphabetic divisions cannot bypass global HC-09."""
+    for section in ("III CSE I", "IV CS II", "III CSE A", "IV CS B"):
+        assert ConstraintRules.check_minors_honors_slot_protection(
+            "MON", 1, "22MH301", section_name=section
+        ) is False
 
 
 def test_minors_honors_empty_or_none_subject():

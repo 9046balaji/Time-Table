@@ -151,19 +151,27 @@ class CurriculumDemandLedger:
         self._item_by_key: Dict[Tuple[str, str, str], DemandItem] = {}
 
     def add_demand_item(self, item: DemandItem) -> None:
-        key = (
-            self._clean(item.section_name),
-            self._clean(item.subject_code),
-            self._clean(item.activity_type),
-        )
+        subject_key = self._clean(item.subject_code)
+        activity_key = self._clean(item.activity_type)
+        key = (self._clean(item.section_name), subject_key, activity_key)
         self.items.append(item)
         self._item_by_key[key] = item
+        section_id_key = self._clean(item.section_id)
+        if section_id_key:
+            self._item_by_key[(section_id_key, subject_key, activity_key)] = item
 
     @staticmethod
     def _clean(val: Any) -> str:
         if not val:
             return ""
         return re.sub(r"[^A-Z0-9]", "", str(val).upper())
+
+    @staticmethod
+    def _infer_year_level(section_name: Any) -> Optional[int]:
+        """Infer the academic year from conventional Roman-numeral section labels."""
+        normalized = re.sub(r"[\-_]+", " ", str(section_name or "").upper().strip())
+        first_token = normalized.split(maxsplit=1)[0] if normalized else ""
+        return {"I": 1, "II": 2, "III": 3, "IV": 4}.get(first_token)
 
     @classmethod
     def build_from_section_subjects(
@@ -183,21 +191,39 @@ class CurriculumDemandLedger:
         from solver.constraints import ConstraintRules
 
         ledger = cls(institution_id=institution_id)
-        sec_meta_map = {
-            cls._clean(s.get("name") or s.get("id")): s for s in sections
-        }
+        # Accept either stable database IDs or display names in assignment rows.
+        # Solver output is normalized to the display name, so resolving an
+        # ID-only section_subjects record here is required for reconciliation.
+        sec_meta_map: Dict[str, Dict[str, Any]] = {}
+        for section_meta in sections:
+            for alias in (section_meta.get("id"), section_meta.get("name")):
+                clean_alias = cls._clean(alias)
+                if clean_alias:
+                    sec_meta_map[clean_alias] = section_meta
 
         # Track existing items per section to detect if institutional slots need injecting
         sec_has_slel: Set[str] = set()
         sec_has_lib: Set[str] = set()
 
         for ss in section_subjects:
-            s_name = str(ss.get("section_name") or ss.get("section") or ss.get("section_id") or ss.get("sectionId") or "")
-            clean_s = cls._clean(s_name)
-            s_meta = sec_meta_map.get(clean_s, {})
+            section_refs = (
+                ss.get("section_id"),
+                ss.get("sectionId"),
+                ss.get("section_name"),
+                ss.get("section"),
+            )
+            s_name = next((str(ref) for ref in section_refs if ref), "")
+            s_meta = next(
+                (sec_meta_map[cls._clean(ref)] for ref in section_refs
+                 if ref and cls._clean(ref) in sec_meta_map),
+                {},
+            )
             resolved_sec_name = str(s_meta.get("name") or s_name)
-            y_lvl = int(s_meta.get("year_level") or ss.get("year_level") or 2)
-            s_id = s_meta.get("id") or ss.get("section_id")
+            clean_s = cls._clean(resolved_sec_name)
+            explicit_year_level = s_meta.get("year_level") or ss.get("year_level")
+            inferred_year_level = cls._infer_year_level(resolved_sec_name or s_name)
+            y_lvl = int(explicit_year_level or inferred_year_level or 2)
+            s_id = s_meta.get("id") or ss.get("section_id") or ss.get("sectionId")
 
             sub_code = str(ss.get("subject_code") or ss.get("subjectCode") or "")
             sub_name = str(ss.get("subject_name") or ss.get("subjectName") or sub_code)
@@ -264,7 +290,7 @@ class CurriculumDemandLedger:
             for s in sections:
                 s_name = str(s.get("name") or s.get("id"))
                 clean_s = cls._clean(s_name)
-                y_lvl = int(s.get("year_level") or 2)
+                y_lvl = int(s.get("year_level") or cls._infer_year_level(s_name) or 2)
                 s_id = s.get("id")
 
                 # 4th Year SL_EL injection
@@ -337,12 +363,26 @@ class CurriculumDemandLedger:
             clean_type = self._clean(type_raw)
 
             # 1. Exact match
-            matched_item = self._item_by_key.get((clean_sec, clean_sub, clean_type))
+            section_keys = [clean_sec]
+            for section_alias in (e.get("section_id"), e.get("sectionId"), e.get("sectionName")):
+                clean_alias = self._clean(section_alias)
+                if clean_alias and clean_alias not in section_keys:
+                    section_keys.append(clean_alias)
+
+            matched_item = next(
+                (self._item_by_key.get((section_key, clean_sub, clean_type))
+                 for section_key in section_keys
+                 if self._item_by_key.get((section_key, clean_sub, clean_type)) is not None),
+                None,
+            )
 
             # 2. Match by section and subject
             if not matched_item:
                 for item in self.items:
-                    if self._clean(item.section_name) == clean_sec:
+                    if clean_sec in (self._clean(item.section_name), self._clean(item.section_id)) or any(
+                        key in (self._clean(item.section_name), self._clean(item.section_id))
+                        for key in section_keys
+                    ):
                         item_sub = self._clean(item.subject_code)
                         item_name = self._clean(item.subject_name)
                         if clean_sub in (item_sub, item_name) or (item_sub and item_sub in clean_sub):
@@ -353,12 +393,12 @@ class CurriculumDemandLedger:
             if not matched_item:
                 if "SL" in clean_sub or "EL" in clean_sub:
                     for item in self.items:
-                        if self._clean(item.section_name) == clean_sec and item.activity_type == "SL_EL":
+                        if any(key in (self._clean(item.section_name), self._clean(item.section_id)) for key in section_keys) and item.activity_type == "SL_EL":
                             matched_item = item
                             break
                 elif "LIB" in clean_sub:
                     for item in self.items:
-                        if self._clean(item.section_name) == clean_sec and item.activity_type == "LIB":
+                        if any(key in (self._clean(item.section_name), self._clean(item.section_id)) for key in section_keys) and item.activity_type == "LIB":
                             matched_item = item
                             break
 
