@@ -64,6 +64,7 @@ class WizardGenerationResponse(BaseModel):
     publication_status: Optional[str] = Field(None, description="Version publication status: PUBLISHED, DRAFT, FAILED, NOT_APPLICABLE")
     runtime_seconds: float
     entries_count: int
+    candidate_entries_count: Optional[int] = Field(None, description="Solver candidate rows before persistence, including locked and newly generated rows")
     hard_violations: int
     soft_violations: int
     message: str
@@ -75,7 +76,9 @@ class WizardGenerationResponse(BaseModel):
     locked_sections_info: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Detailed info of locked sections with slots and creation timestamps")
     newly_scheduled_sections: List[str] = Field(default_factory=list, description="Sections newly scheduled in this run")
     total_version_sections: int = Field(0, description="Total sections present in the updated timetable version")
-    laya_hints_count: Optional[int] = Field(None, description="Number of warm hints injected by Laya System 1 model")
+    warm_start_hints_count: Optional[int] = Field(None, description="Number of generic CP-SAT warm-start hints; not a Laya model count")
+    warm_start_hints_source: Optional[str] = Field(None, description="Reported source of CP-SAT warm-start hints")
+    laya_hints_count: Optional[int] = Field(None, deprecated=True, description="Deprecated compatibility alias; count does not establish Laya model use")
     created_at_ist: Optional[str] = Field(None, description="Generation run timestamp in Indian 12-hour format")
     version_created_at_ist: Optional[str] = Field(None, description="Target timetable version creation timestamp in Indian 12-hour format")
     version_updated_at_ist: Optional[str] = Field(None, description="Target timetable version last update timestamp in Indian 12-hour format")
@@ -84,6 +87,13 @@ class WizardGenerationResponse(BaseModel):
     unscheduled_demand: Optional[int] = Field(0, description="Total unscheduled curriculum contact periods across all sections")
     completion_rate: Optional[float] = Field(100.0, description="Curriculum demand fulfillment percentage")
     is_complete: Optional[bool] = Field(True, description="True only if every required academic period is scheduled with zero hard violations")
+    candidate_assignment_periods: Optional[int] = Field(None, description="All solver candidate period rows before validation")
+    valid_demand_covered_periods: Optional[int] = Field(None, description="Candidate rows credited once against exact canonical demand")
+    excess_assignment_periods: Optional[int] = Field(None, description="Candidate periods beyond exact required demand")
+    unmapped_assignment_periods: Optional[int] = Field(None, description="Candidate periods without a unique exact demand identity")
+    duplicate_assignment_periods: Optional[int] = Field(None, description="Repeated assignment IDs or occupied period identities")
+    persisted_entry_count: Optional[int] = Field(None, description="Rows actually persisted; zero for rejected candidates")
+    constraint_matrix: Optional[Dict[str, Any]] = Field(None, description="Independent hard/soft rule evaluation used by the pre-commit acceptance gate")
     excel_file_name: Optional[str] = Field(None, description="Generated production Excel file name")
     executive_synthesis: Optional[Dict[str, Any]] = Field(None, description="Explainable AI executive synthesis fusing 7-agent consensus, diurnal rhythm, and compliance certification")
     entries: List[Dict[str, Any]]

@@ -1,6 +1,8 @@
 import pytest
 import re
-import subprocess
+import os
+import asyncpg
+from audit_test_support import faculty_clone_url
 from backend.parser.normalizer import normalize_faculty_name, extract_individual_faculty_names
 from backend.parser.excel_parser import ExcelTimetableParser
 
@@ -76,32 +78,25 @@ class TestFacultyDeduplicationAndNormalization:
         assert faculty_map["II AIML-A"]["DS"] == ["Dr. B. Sudha Rani", "Ms. D. Urlamma"]
         assert len(faculty_map["II AIML-A"]["DS"]) == 2
 
-    def test_database_has_zero_multiline_or_duplicate_faculty(self):
-        """
-        Verify against the live Docker PostgreSQL database that:
-        1. Zero composite faculty records exist with chr(10) or chr(13).
-        2. Zero duplicate faculty records exist.
-        """
-        import shutil
-        if not shutil.which("docker"):
-            pytest.skip("Docker CLI not available in test runner environment (running inside container)")
-
-        cmd = [
-            "docker", "exec", "-i", "vfstr_postgres",
-            "psql", "-U", "vfstr", "-d", "timetable_db", "-t", "-A", "-c",
-            "SELECT count(*) FROM faculty WHERE position(chr(10) in name) > 0 OR position(chr(13) in name) > 0;"
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 0:
-            count = int(res.stdout.strip())
-            assert count == 0, f"Expected 0 multiline faculty rows in DB, found {count}"
-
-            # Check duplicates
-            cmd_dup = [
-                "docker", "exec", "-i", "vfstr_postgres",
-                "psql", "-U", "vfstr", "-d", "timetable_db", "-t", "-A", "-c",
-                "SELECT count(*) FROM (SELECT lower(trim(name)) FROM faculty GROUP BY lower(trim(name)) HAVING count(*) > 1) d;"
-            ]
-            res_dup = subprocess.run(cmd_dup, capture_output=True, text=True)
-            dup_count = int(res_dup.stdout.strip())
-            assert dup_count == 0, f"Expected 0 duplicate faculty rows in DB, found {dup_count}"
+    @pytest.mark.no_db
+    @pytest.mark.asyncio
+    async def test_database_has_zero_multiline_or_duplicate_faculty(self):
+        """Audit each tenant in an explicitly selected restricted PostgreSQL clone."""
+        raw = os.getenv("FACULTY_AUDIT_DATABASE_URL") or os.getenv("PHASE1A_CLONE_DATABASE_URL")
+        if not raw:
+            pytest.skip("Set FACULTY_AUDIT_DATABASE_URL to a restricted disposable clone")
+        connection = await asyncpg.connect(faculty_clone_url(raw))
+        try:
+            identity = await connection.fetchrow("SELECT current_database(), current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user")
+            assert tuple(identity) == ("phase1_staging_clone", "timetable_app", False, False)
+            tenants = await connection.fetch("SELECT id FROM institutions ORDER BY id")
+            assert tenants, "Faculty audit needs at least one institution"
+            for tenant in tenants:
+                async with connection.transaction():
+                    await connection.fetchval("SELECT set_config('app.current_institution_id', $1, true)", str(tenant["id"]))
+                    multiline = await connection.fetchval("SELECT count(*) FROM faculty WHERE position(chr(10) in name)>0 OR position(chr(13) in name)>0")
+                    duplicates = await connection.fetchval("SELECT count(*) FROM (SELECT lower(trim(name)) FROM faculty GROUP BY institution_id, lower(trim(name)) HAVING count(*)>1) d")
+                    assert multiline == 0, f"Tenant {tenant['id']} has {multiline} multiline faculty rows"
+                    assert duplicates == 0, f"Tenant {tenant['id']} has {duplicates} duplicate faculty names"
+        finally:
+            await connection.close()

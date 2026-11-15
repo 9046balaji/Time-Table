@@ -395,7 +395,8 @@ def test_status_separation_contract():
 # ==============================================================================
 
 @pytest.mark.asyncio
-async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_session, monkeypatch):
+@pytest.mark.parametrize('recorded_capacity', [70, 30])
+async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_session, monkeypatch, recorded_capacity):
     """
     PRE-COMMIT GATE TEST:
     If the solver produces a candidate that contains an unauthorized physical room clash,
@@ -431,7 +432,7 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
     session.add(fac)
     await session.flush()
 
-    r1 = Room(code="601", room_type="classroom", capacity=70, block="Block-VI")
+    r1 = Room(code="601", room_type="classroom", capacity=recorded_capacity, block="Block-VI")
     session.add(r1)
     await session.flush()
 
@@ -473,10 +474,24 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
         }
 
     import app.api.v1.wizard_solve as wz_mod
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    monkeypatch.setattr(wz_mod, 'async_session_factory', async_sessionmaker(session.bind, expire_on_commit=False))
     monkeypatch.setattr(CPSATSolver, "solve", mock_solve_with_room_clash)
     monkeypatch.setattr(CPSATSolver, "solve_hierarchically", mock_solve_with_room_clash)
     monkeypatch.setattr(wz_mod.CPSATSolver, "solve", mock_solve_with_room_clash)
     monkeypatch.setattr(wz_mod.CPSATSolver, "solve_hierarchically", mock_solve_with_room_clash)
+
+    from backend.solver.conflict_checker import ConflictChecker
+    original_detect = ConflictChecker.detect
+    capacity_findings = []
+
+    def capture_capacity(self, entries, *args, **kwargs):
+        report = original_detect(self, entries, *args, **kwargs)
+        if report.capacity_evaluated_items:
+            capacity_findings.append(report.capacity_clashes)
+        return report
+
+    monkeypatch.setattr(ConflictChecker, 'detect', capture_capacity)
 
     req = TimetableGenerationRequest(
         branch="AIML",
@@ -485,6 +500,7 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
         generation_mode="fresh",
         is_incremental=False,
         use_hierarchical=False,
+        rooms=[{'id': '601', 'code': '601', 'capacity': 5000, 'room_type': 'classroom'}],
         assignments=[
             CourseAssignmentInput(
                 subject_code="DS",
@@ -504,6 +520,7 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
     assert resp.version_id is None
     assert resp.entries_count == 0
     assert "Validation Rejected" in resp.message
+    assert (2 if recorded_capacity == 30 else 0) in capacity_findings
 
     # Verify database was NOT touched (0 entries committed)
     entries_count = (await session.execute(select(func.count(TimetableEntry.id)))).scalar()

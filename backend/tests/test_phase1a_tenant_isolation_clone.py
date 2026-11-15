@@ -124,7 +124,7 @@ def test_clone_target_parser_rejects_unapproved_clone_name():
 
 
 @pytest_asyncio.fixture
-async def clone_engine():
+async def clone_engine(monkeypatch):
     """Only yield a session engine after server-side clone and role preflight."""
     raw_url = os.getenv("PHASE1A_CLONE_DATABASE_URL")
     expected_database = os.getenv("PHASE1A_CLONE_DATABASE_NAME", "phase1_staging_clone")
@@ -150,7 +150,19 @@ async def clone_engine():
             expected = (expected_database, "timetable_app", "timetable_app", False, False, False, False)
             if identity != expected:
                 pytest.fail("database preflight rejected target identity or privileges", pytrace=False)
-        yield engine
+        # Redis async connections belong to the current function's event loop.
+        # A process singleton from a previous test must not leak into this one.
+        from app.core.redis_cache import RedisCacheManager
+        import app.core.database as database_module
+        monkeypatch.setattr(RedisCacheManager, "_redis", None)
+        monkeypatch.setattr(RedisCacheManager, "_redis_available", True)
+        monkeypatch.setattr(RedisCacheManager, "_last_error_time", 0.0)
+        monkeypatch.setattr(database_module, "_CURRENT_SESSION_MAKER", async_sessionmaker(engine, expire_on_commit=False))
+        try:
+            yield engine
+        finally:
+            if RedisCacheManager._redis is not None:
+                await RedisCacheManager._redis.aclose()
     finally:
         await engine.dispose()
 

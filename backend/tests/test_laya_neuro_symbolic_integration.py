@@ -568,10 +568,13 @@ class TestObjectiveWeightTuning:
 # ============================================================
 
 class TestVonDecisionRouter:
-    pytestmark = pytest.mark.skipif(
-        importlib.util.find_spec("torch") is None,
-        reason="Von inference dependencies are installed only in the model-serving image",
-    )
+    @pytest.fixture(autouse=True)
+    def mocked_model_runtime(self, monkeypatch):
+        """These are adapter contracts, not checkpoint/inference tests."""
+        from app.services.laya_service import VonDecisionRouter
+        monkeypatch.setattr(VonDecisionRouter, "_ensure_modernbert_mask_adapter", lambda self: None)
+        monkeypatch.setitem(__import__("sys").modules, "torch", MagicMock())
+        monkeypatch.setenv("VON_CHECKPOINT_DIR", "test-only-mocked-checkpoint")
 
     def test_router_properties_and_context_window(self):
         """VonDecisionRouter initializes with 8,192 token context window and ModernBERT-large backbone."""

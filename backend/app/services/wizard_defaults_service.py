@@ -1,3 +1,4 @@
+import json
 from typing import Dict, Any, List, Optional
 from collections import defaultdict
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,11 +88,16 @@ class WizardDefaultsService:
                     ss.tutorial_slots_needed,
                     ss.lab_slots_needed,
                     ss.lab_consecutive_override,
-                    f.name as faculty_name
+                    fl.name as lecture_faculty_name,
+                    ft.name as tutorial_faculty_name,
+                    fp.name as lab_faculty_name,
+                    ss.lab_co_faculty_ids
                 FROM section_subjects ss
                 JOIN sections s ON ss.section_id = s.id
                 JOIN subjects sub ON ss.subject_id = sub.id
-                LEFT JOIN faculty f ON ss.lecture_faculty_id = f.id
+                LEFT JOIN faculty fl ON ss.lecture_faculty_id = fl.id AND ss.institution_id = fl.institution_id
+                LEFT JOIN faculty ft ON ss.tutorial_faculty_id = ft.id AND ss.institution_id = ft.institution_id
+                LEFT JOIN faculty fp ON ss.lab_lead_faculty_id = fp.id AND ss.institution_id = fp.institution_id
                 WHERE s.is_active = true
                 ORDER BY s.year_level, s.name, sub.code;
             """)
@@ -109,7 +115,14 @@ class WizardDefaultsService:
                 lec = int(r.lecture_slots_needed or 0)
                 tut = int(r.tutorial_slots_needed or 0)
                 lab = int(r.lab_slots_needed or 0)
-                lead_fac = str(r.faculty_name).strip() if r.faculty_name else f"Faculty ({sec_name} - {code})"
+                lead_fac = str(r.lecture_faculty_name).strip() if r.lecture_faculty_name else ""
+                tutorial_fac = str(r.tutorial_faculty_name).strip() if r.tutorial_faculty_name else ""
+                lab_fac = str(r.lab_faculty_name).strip() if r.lab_faculty_name else ""
+                co_ids = r.lab_co_faculty_ids or []
+                if isinstance(co_ids, str):
+                    co_ids = json.loads(co_ids)
+                faculty_by_id = {f.id: f.name for f in fac_rows}
+                co_faculty = [faculty_by_id[cid] for cid in co_ids if cid in faculty_by_id]
                 is_gpu = bool(r.gpu_required) or code in ("DL", "CV", "GENAI", "GEN AI")
                 override = int(r.lab_consecutive_override or 0)
 
@@ -121,7 +134,7 @@ class WizardDefaultsService:
 
                 is_idp = any(k in code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or any(k in name.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL"))
                 # Theory / Tutorial / IDP entry
-                theory_hours = lec + tut
+                theory_hours = lec + tut if is_idp else lec
                 if is_idp and theory_hours == 0 and lab == 0:
                     theory_hours = 2
                 if theory_hours > 0:
@@ -129,12 +142,25 @@ class WizardDefaultsService:
                         "section_name": sec_name,
                         "subject_code": code,
                         "subject_name": name,
-                        "subject_type": "IDP" if is_idp else ("T" if (lec == 0 and tut > 0) else "L"),
+                        "subject_type": "IDP" if is_idp else "L",
                         "faculty_name": lead_fac,
                         "co_faculty": [],
                         "weekly_hours": max(2, theory_hours) if is_idp else theory_hours,
                         "continuous_slots": 2 if is_idp else 1,
                         "requires_gpu": False
+                    })
+
+                if tut > 0 and not is_idp:
+                    section_curricula[sec_name].append({
+                        "section_name": sec_name,
+                        "subject_code": f"{code}(T)",
+                        "subject_name": f"{name} Tutorial",
+                        "subject_type": "T",
+                        "faculty_name": tutorial_fac,
+                        "co_faculty": [],
+                        "weekly_hours": tut,
+                        "continuous_slots": 1,
+                        "requires_gpu": False,
                     })
 
                 # Lab / Practical entry (strictly when lab_slots_needed > 0 and not IDP)
@@ -144,8 +170,8 @@ class WizardDefaultsService:
                         "subject_code": f"{code}(P)",
                         "subject_name": f"{name} Practical Lab",
                         "subject_type": "P",
-                        "faculty_name": lead_fac,
-                        "co_faculty": [],
+                        "faculty_name": lab_fac,
+                        "co_faculty": co_faculty,
                         "weekly_hours": lab,
                         "continuous_slots": min(2, override or 2),
                         "requires_gpu": is_gpu

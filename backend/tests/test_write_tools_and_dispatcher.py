@@ -5,6 +5,7 @@ from app.services.write_tools import apply_timetable_change, publish_schedule, d
 from app.services.tool_registry import ToolRegistry
 from app.services.substitute_dispatcher import SubstituteDispatcher
 from app.models.section import Section
+from app.models.section_subject import SectionSubject
 from app.models.room import Room
 from app.models.subject import Subject
 from app.models.time_slot import TimeSlot
@@ -87,7 +88,7 @@ async def test_apply_timetable_change_faculty_persistence(async_db_session):
 
 
 @pytest.mark.asyncio
-async def test_publish_schedule_and_delete_entry(async_db_session):
+async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
     sec = Section(name="II AIML B", label="B", branch_id=1, academic_year_id=1, year_level=2)
     rm = Room(code="602", capacity=60, room_type="classroom")
     subj = Subject(code="AI", full_name="Artificial Intelligence", slot_type="L")
@@ -97,6 +98,11 @@ async def test_publish_schedule_and_delete_entry(async_db_session):
 
     async_db_session.add_all([sec, rm, subj, slot, f, src_ver])
     await async_db_session.flush()
+    async_db_session.add(SectionSubject(
+        institution_id=1, section_id=sec.id, subject_id=subj.id,
+        lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0,
+    ))
+    async_db_session.info["institution_id"] = 1
 
     sess = AgentSession(goal="Test Publish & Delete", status="active")
     async_db_session.add(sess)
@@ -108,9 +114,31 @@ async def test_publish_schedule_and_delete_entry(async_db_session):
         "period": 2,
         "room": "602",
         "subject": "AI",
+        "subject_code": "AI",
         "faculty_ids": [f.id],
         "entry_type": "L",
     }]
+
+    # Current policy topics such as HC-09/HC-12/HC-13/HC-14/HC-15 are not
+    # approved/evaluable, so the real publication gate must reject this row.
+    with pytest.raises(ValueError, match="independent hard-constraint matrix"):
+        await ToolRegistry.publish_schedule(
+            async_db_session,
+            session_id=sess.id,
+            entries=candidate,
+            version_label="TEST-PUBLISH-POLICY-BLOCKED",
+            source_version_id=src_ver.id,
+        )
+    existing_versions = (await async_db_session.execute(select(TimetableVersion))).scalars().all()
+    assert all(row.version_label != "TEST-PUBLISH-POLICY-BLOCKED" for row in existing_versions)
+
+    # Exercise ORM and junction persistence after the independent validator has
+    # issued its approval; policy-matrix semantics are tested separately.
+    monkeypatch.setattr(
+        write_tools.ConflictChecker,
+        "generate_constraint_satisfaction_matrix",
+        lambda *args, **kwargs: {"is_valid": True, "rules": {}},
+    )
 
     published = await ToolRegistry.publish_schedule(
         async_db_session,

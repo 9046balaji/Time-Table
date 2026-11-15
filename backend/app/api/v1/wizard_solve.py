@@ -3,6 +3,8 @@ import time
 import asyncio
 import re
 import logging
+import os
+from pathlib import Path
 from fastapi import APIRouter, HTTPException, status, Query
 from collections import defaultdict
 from typing import Dict, Any, List, Optional, Tuple, Set
@@ -370,27 +372,27 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                         if clean_fn not in known_sub_fac_map.setdefault(clean_sc, []):
                             known_sub_fac_map[clean_sc].append(clean_fn)
         def resolve_real_faculty(sec_n: str, subj_c: str, role_sfx: str = "") -> str:
+            if CPSATSolver.is_self_directed_subject(role_sfx, subj_c):
+                return ""
             clean_c = subj_c.split("(")[0].strip().upper()
             cands = known_sub_fac_map.get(clean_c, [])
             if cands:
                 idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(cands)
                 return cands[idx]
-            if fallback_fac_pool:
-                idx = abs(hash(f"{sec_n}_{clean_c}_{role_sfx}")) % len(fallback_fac_pool)
-                return fallback_fac_pool[idx]
-            return f"Faculty ({sec_n} - {subj_c})"
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"No recorded subject-qualified faculty for {sec_n} / {subj_c} ({role_sfx}). Approve a component faculty mapping before generation.",
+            )
 
-        # Lead faculty cache per (section_name, clean_subject_code).
-        # Ensures that ONE AND ONLY ONE lead faculty is assigned across lectures, tutorials,
-        # and labs for any course within a section. Multiple faculty will NEVER be assigned
-        # to teach the same subject to the same section.
-        section_subject_lead: Dict[Tuple[str, str], str] = {}
+        # Keep recorded component teachers separate: the approved lecture,
+        # tutorial and practical assignments may belong to different people.
+        section_subject_lead: Dict[Tuple[str, str, str], str] = {}
         allocated_faculty_hours: Dict[str, int] = defaultdict(int)
 
         def get_balanced_faculty(base_fac: Optional[str], sec_n: str, subj_c: str, role_sfx: str, slots: int) -> str:
             clean_c = subj_c.split("(")[0].strip().upper()
             sec_clean = sec_n.strip().upper()
-            cache_key = (sec_clean, clean_c)
+            cache_key = (sec_clean, clean_c, role_sfx.strip().upper())
 
             # Discard corrupted section names mistakenly stored as faculty
             if is_pseudo_or_section_faculty(base_fac):
@@ -415,14 +417,6 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             if cands:
                 cands.sort(key=lambda x: (allocated_faculty_hours[x], x))
                 chosen = cands[0]
-                section_subject_lead[cache_key] = chosen
-                allocated_faculty_hours[chosen] += slots
-                return chosen
-
-            valid_pool = [c for c in fallback_fac_pool if not is_pseudo_or_section_faculty(c)]
-            if valid_pool:
-                valid_pool.sort(key=lambda x: (allocated_faculty_hours[x], x))
-                chosen = valid_pool[0]
                 section_subject_lead[cache_key] = chosen
                 allocated_faculty_hours[chosen] += slots
                 return chosen
@@ -640,7 +634,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 is_idp = any(k in assign.subject_code.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or getattr(assign, "subject_type", "") == "IDP"
                 needed_slots = assign_needed_map.get(idx - 101, 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3))
                 c_slots = 2 if is_idp else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
-                fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
+                fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, assign.subject_type)
 
                 section_subjects.append({
                     "section_id": sec,
@@ -814,7 +808,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                 default_hours = 4 if is_cc else (2 if assign.subject_type == "P" else 3)
                 needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", default_hours)
                 c_slots = 2 if (is_idp or is_cc) else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
-                fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, "L")
+                fac_name = assign.faculty_name.strip() if assign.faculty_name else resolve_real_faculty(sec, assign.subject_code, assign.subject_type)
 
                 section_subjects.append({
                     "section_id": sec,
@@ -1267,6 +1261,45 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             blocked_faculty_slots=blocked_faculty_slots,
         )
 
+    # Reconcile at the API boundary for both flat and hierarchical routes.
+    # This is the publication acceptance source, independent of solver status.
+    canonical_demand = None
+    try:
+        from backend.solver.demand_ledger import CurriculumDemandLedger
+        canonical_ledger = CurriculumDemandLedger.build_from_section_subjects(
+            sections=sections_list,
+            section_subjects=section_subjects,
+            institution_id=int(active_inst_id),
+            inject_institutional_slots=bool(len(sections_list) >= 30),
+        )
+        canonical_demand = canonical_ledger.reconcile_solution(result.get("entries", []))
+        result["demand_report"] = canonical_demand.to_dict()
+        result["unscheduled_demand"] = canonical_demand.total_unscheduled_periods
+        result["completion_rate"] = canonical_demand.overall_completion_rate
+        result["is_complete"] = canonical_demand.is_complete
+        result["candidate_assignment_periods"] = canonical_demand.total_candidate_assignment_periods
+        result["valid_demand_covered_periods"] = canonical_demand.total_valid_covered_periods
+        result["excess_assignment_periods"] = canonical_demand.total_excess_periods
+        result["unmapped_assignment_periods"] = canonical_demand.total_unmapped_periods
+        result["duplicate_assignment_periods"] = canonical_demand.total_duplicate_periods
+        result["exempt_assignment_periods"] = canonical_demand.total_exempt_periods
+        if not canonical_demand.is_complete:
+            result["hard_violations"] = int(result.get("hard_violations", 0)) + (
+                canonical_demand.total_unscheduled_periods
+                + canonical_demand.total_excess_periods
+                + canonical_demand.total_unmapped_periods
+                + canonical_demand.total_duplicate_periods
+            )
+            if result.get("status") in ("OPTIMAL", "FEASIBLE"):
+                result["status"] = "PARTIAL"
+    except Exception:
+        logger.exception("[Wizard Solve] Canonical demand gate failed; rejecting candidate")
+        result["is_complete"] = False
+        result["demand_gate_error"] = "Canonical demand reconciliation failed"
+        result["hard_violations"] = int(result.get("hard_violations", 0)) + 1
+        if result.get("status") in ("OPTIMAL", "FEASIBLE"):
+            result["status"] = "PARTIAL"
+
     elapsed = round(time.time() - start_time, 2)
     is_ok = result["status"] in ("OPTIMAL", "FEASIBLE")
     entries_list = result.get("entries", [])
@@ -1305,6 +1338,23 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             # -------------------------------------------------------------
             # PHASE 1: PRE-COMMIT CANDIDATE ASSEMBLY (IN-MEMORY)
             # -------------------------------------------------------------
+            # Validate against recorded tenant room capacities, never a solver
+            # suggestion or a request override of the physical capacity.
+            async with async_session_factory() as validation_session:
+                await _safe_set_tenant_session(validation_session, active_inst_id)
+                capacity_rows = (await validation_session.execute(
+                    select(Room).where(Room.institution_id == active_inst_id)
+                )).scalars().all()
+            validation_capacities: Dict[str, Optional[int]] = {}
+            capacity_room_ids: Dict[str, int] = {}
+            for capacity_room in capacity_rows:
+                for alias in [capacity_room.code] + list(capacity_room.aliases or []):
+                    room_key = ConstraintRules.canonical_room_code(alias)
+                    if room_key in capacity_room_ids and capacity_room_ids[room_key] != capacity_room.id:
+                        validation_capacities[room_key] = None
+                    else:
+                        capacity_room_ids[room_key] = capacity_room.id
+                        validation_capacities[room_key] = capacity_room.capacity
             new_candidate_slots: List[Dict[str, Any]] = []
             for e in entries_list:
                 s_name = e.get("section") or e.get("section_id") or ""
@@ -1329,6 +1379,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     "faculty": fac_name_str,
                     "subject_type": e.get("entry_type") or e.get("subjectType") or e.get("type") or "L",
                     "span_periods": e.get("span_periods") or e.get("spanPeriods") or 1,
+                    "room_capacity": validation_capacities.get(ConstraintRules.canonical_room_code(room_code)),
+                    "section_strength": section_db_map[s_name].strength if s_name in section_db_map else None,
                 })
 
             locked_candidate_slots: List[Dict[str, Any]] = []
@@ -1359,18 +1411,52 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             "faculty": oe_fac,
                             "subject_type": oe.entry_type or "L",
                             "span_periods": oe.span_periods or 1,
+                            "room_capacity": oe.room.capacity if oe.room else None,
+                            "section_strength": oe.section.strength if oe.section else None,
                         })
 
             all_candidate_slots = locked_candidate_slots + new_candidate_slots
+
+            diagnostic_path = os.environ.get("TIMETABLE_REJECTED_CANDIDATE_DIAGNOSTIC")
+            if diagnostic_path:
+                try:
+                    initial_diagnostic = {
+                        "capture_version": 1,
+                        "capture_point": "solver_return_before_agent_veto",
+                        "institution_id": active_inst_id,
+                        "solver_status": result.get("status"),
+                        "demand_report": result.get("demand_report"),
+                        "candidate_metrics": {key: result.get(key) for key in (
+                            "entries_count", "candidate_assignment_periods", "valid_demand_covered_periods",
+                            "unscheduled_demand", "completion_rate", "excess_assignment_periods",
+                            "unmapped_assignment_periods", "duplicate_assignment_periods", "hard_violations",
+                        )},
+                        "candidate_entries": all_candidate_slots,
+                        "stage_results": result.get("manifest", []),
+                        "blocking_constraints": result.get("blocking_constraints", []),
+                        "agent_findings": None,
+                        "checker": None,
+                        "rejection": None,
+                    }
+                    initial_path = Path(diagnostic_path)
+                    initial_path.parent.mkdir(parents=True, exist_ok=True)
+                    initial_path.write_text(json.dumps(initial_diagnostic, indent=2, default=str), encoding="utf-8")
+                except Exception:
+                    logger.exception("[Wizard Solve] Optional pre-veto candidate capture failed")
 
             # -------------------------------------------------------------
             # PHASE 2: PRE-COMMIT AUTHORITATIVE VALIDATION & MULTI-AGENT GATE
             # -------------------------------------------------------------
             checker = ConflictChecker()
             c_report = checker.detect(all_candidate_slots)
+            candidate_matrix = checker.generate_constraint_satisfaction_matrix(
+                new_candidate_slots,
+                demand_ledger=canonical_demand,
+            )
             logger.info(
-                "[Wizard Solve Pre-Commit Gate] Violations=%d (Room Clashes=%d, Faculty Clashes=%d)",
-                c_report.total_hard_violations, c_report.physical_room_clashes, c_report.faculty_clashes
+                "[Wizard Solve Pre-Commit Gate] Violations=%d, matrix_valid=%s (Room Clashes=%d, Faculty Clashes=%d)",
+                c_report.total_hard_violations, candidate_matrix.get("is_valid", False),
+                c_report.physical_room_clashes, c_report.faculty_clashes
             )
 
             def _safe_agent_cast_vote(agent_cls, name: str, slots: List[Dict[str, Any]]) -> AgentVote:
@@ -1408,9 +1494,55 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             has_agent_exception = any(v.metrics.get("status") == "EXCEPTION" and v.has_veto_power for v in all_agent_votes)
 
             # Genuine hard-constraint vetoes CANNOT be overridden by majority approval.
-            is_validated = (not has_hard_violations) and (not has_hard_veto) and (not has_agent_exception)
+            demand_gate_failed = not bool(result.get("is_complete", False))
+            matrix_gate_failed = not bool(candidate_matrix.get("is_valid", False))
+            is_validated = ((not has_hard_violations) and (not has_hard_veto)
+                            and (not has_agent_exception) and not demand_gate_failed and not matrix_gate_failed)
 
             if not is_validated:
+                diagnostic_path = os.environ.get("TIMETABLE_REJECTED_CANDIDATE_DIAGNOSTIC")
+                if diagnostic_path:
+                    try:
+                        diagnostic = {
+                            "capture_version": 1,
+                            "capture_point": "wizard_precommit_rejection_before_persistence",
+                            "institution_id": active_inst_id,
+                            "solver_status": result.get("status"),
+                            "demand_report": result.get("demand_report"),
+                            "candidate_metrics": {key: result.get(key) for key in (
+                                "entries_count", "candidate_assignment_periods", "valid_demand_covered_periods",
+                                "unscheduled_demand", "completion_rate", "excess_assignment_periods",
+                                "unmapped_assignment_periods", "duplicate_assignment_periods", "hard_violations",
+                            )},
+                            "candidate_entries": all_candidate_slots,
+                            "stage_results": result.get("manifest", []),
+                            "blocking_constraints": result.get("blocking_constraints", []),
+                            "checker": {
+                                "hard_violations": c_report.total_hard_violations,
+                                "room_clashes": c_report.physical_room_clashes,
+                                "faculty_clashes": c_report.faculty_clashes,
+                                "section_clashes": c_report.student_clashes,
+                                "details": [
+                                    {"constraint": item.clash_type, "message": item.message, "day": item.day,
+                                     "period": item.period, "section_a": item.section_a, "section_b": item.section_b}
+                                    for item in c_report.details
+                                ],
+                            },
+                            "constraint_matrix": candidate_matrix,
+                            "agent_findings": [
+                                {"agent": vote.agent_name, "vote": vote.vote,
+                                 "finding_count": vote.violations_detected, "rationale": vote.rationale,
+                                 "metrics": vote.metrics}
+                                for vote in all_agent_votes
+                            ],
+                            "rejection": {"demand_gate_failed": demand_gate_failed,
+                                          "hard_veto": has_hard_veto, "agent_exception": has_agent_exception},
+                        }
+                        path = Path(diagnostic_path)
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(json.dumps(diagnostic, indent=2, default=str), encoding="utf-8")
+                    except Exception:
+                        logger.exception("[Wizard Solve] Optional rejected-candidate diagnostic capture failed")
                 rejection_details = [
                     f"{v.agent_name}: vote={v.vote}, veto={v.has_veto_power}, rationale={v.rationale}"
                     for v in all_agent_votes if v.vote == "REJECT" or v.metrics.get("status") == "EXCEPTION"
@@ -1444,12 +1576,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     publication_status="FAILED",
                     runtime_seconds=elapsed,
                     entries_count=0,
-                    hard_violations=c_report.total_hard_violations,
+                    candidate_entries_count=len(all_candidate_slots),
+                    hard_violations=result.get("hard_violations", c_report.total_hard_violations),
                     soft_violations=result.get("soft_violations", 0),
                     unscheduled_demand=result.get("unscheduled_demand", 0),
                     completion_rate=result.get("completion_rate", 0.0),
                     is_complete=False,
-                    message=f"Validation Rejected: {c_report.total_hard_violations} hard violation(s) detected, or hard-constraint agent veto cast.",
+                    message=(f"Validation Rejected: {c_report.total_hard_violations} hard violation(s), "
+                             f"demand_complete={not demand_gate_failed}, constraint_matrix_valid={not matrix_gate_failed}, "
+                             f"or hard-constraint agent veto cast."),
                     version_id=None,
                     version_label=None,
                     generation_mode="incremental" if is_incremental else "fresh",
@@ -1458,14 +1593,26 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                     locked_sections_info=[],
                     newly_scheduled_sections=[],
                     total_version_sections=len(locked_sections) + len(req.sections),
+                    warm_start_hints_count=len(warm_start_hints) if warm_start_hints else 0,
+                    warm_start_hints_source="not_reported_by_integrator",
                     laya_hints_count=len(warm_start_hints) if warm_start_hints else 0,
+                    candidate_assignment_periods=result.get("candidate_assignment_periods"),
+                    valid_demand_covered_periods=result.get("valid_demand_covered_periods"),
+                    excess_assignment_periods=result.get("excess_assignment_periods"),
+                    unmapped_assignment_periods=result.get("unmapped_assignment_periods"),
+                    duplicate_assignment_periods=result.get("duplicate_assignment_periods"),
+                    persisted_entry_count=0,
+                    constraint_matrix=candidate_matrix,
                     created_at_ist=format_indian_12h(now_ist()),
                     version_created_at_ist=format_indian_12h(now_ist()),
                     version_updated_at_ist=format_indian_12h(now_ist()),
                     section_timestamps={},
                     agent_audit={
                         "critiques_count": sum(v.violations_detected for v in all_agent_votes),
-                        "hard_vetoes": sum(v.violations_detected for v in all_agent_votes if v.has_veto_power),
+                        "hard_vetoes": sum(1 for v in all_agent_votes if v.vote == "REJECT" and v.has_veto_power),
+                        "finding_count": sum(v.violations_detected for v in all_agent_votes),
+                        "rejecting_agents_count": sum(1 for v in all_agent_votes if v.vote == "REJECT"),
+                        "vetoing_agents_count": sum(1 for v in all_agent_votes if v.vote == "REJECT" and v.has_veto_power),
                         "status": "REJECTED",
                         "agents_passed": passed_agents,
                         "total_agents": 7,
@@ -1991,6 +2138,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         publication_status="PUBLISHED" if is_current_val else "DRAFT",
         runtime_seconds=elapsed,
         entries_count=actual_entries_count,
+        candidate_entries_count=len(all_candidate_slots) if "all_candidate_slots" in locals() else len(entries_list),
         hard_violations=result.get("hard_violations", 0),
         soft_violations=result.get("soft_violations", 0),
         unscheduled_demand=result.get("unscheduled_demand", 0),
@@ -2005,14 +2153,26 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         locked_sections_info=locked_sections_info,
         newly_scheduled_sections=req.sections,
         total_version_sections=total_version_secs,
+        warm_start_hints_count=len(warm_start_hints) if warm_start_hints else 0,
+        warm_start_hints_source="not_reported_by_integrator",
         laya_hints_count=len(warm_start_hints) if warm_start_hints else 0,
+        candidate_assignment_periods=result.get("candidate_assignment_periods"),
+        valid_demand_covered_periods=result.get("valid_demand_covered_periods"),
+        excess_assignment_periods=result.get("excess_assignment_periods"),
+        unmapped_assignment_periods=result.get("unmapped_assignment_periods"),
+        duplicate_assignment_periods=result.get("duplicate_assignment_periods"),
+        persisted_entry_count=actual_entries_count,
+        constraint_matrix=candidate_matrix,
         created_at_ist=format_indian_12h(now_ist()),
         version_created_at_ist=format_indian_12h(ver_created_at_val or now_ist()),
         version_updated_at_ist=format_indian_12h(ver_updated_at_val or now_ist()),
         section_timestamps=version_sec_timestamps,
         agent_audit={
             "critiques_count": sum(v.violations_detected for v in all_agent_votes) if all_agent_votes else 0,
-            "hard_vetoes": sum(v.violations_detected for v in all_agent_votes if v.has_veto_power) if all_agent_votes else result.get("hard_violations", 0),
+            "hard_vetoes": sum(1 for v in all_agent_votes if v.vote == "REJECT" and v.has_veto_power),
+            "finding_count": sum(v.violations_detected for v in all_agent_votes) if all_agent_votes else result.get("hard_violations", 0),
+            "rejecting_agents_count": sum(1 for v in all_agent_votes if v.vote == "REJECT"),
+            "vetoing_agents_count": sum(1 for v in all_agent_votes if v.vote == "REJECT" and v.has_veto_power),
             "status": "APPROVED" if (is_ok and unanimous) else ("CONDITIONAL_APPROVE" if is_ok else "REJECTED"),
             "agents_passed": passed_agents,
             "total_agents": 7,

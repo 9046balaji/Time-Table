@@ -12,7 +12,60 @@ import datetime
 
 
 @pytest.mark.asyncio
-async def test_unified_3_stage_creation_lifecycle(async_db_session):
+async def test_unified_3_stage_creation_lifecycle(wizard_persistence_prerequisites):
+    """Exercise persistence/audit/publish rejection after a MOCK policy decision.
+
+    The separate unverified-policy case below uses the real, unmodified gate.
+    """
+    from app.core.database import async_session_factory
+    from app.models.timetable import TimetableVersion, TimetableEntry
+    from sqlalchemy import select, func
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post("/api/v1/solve/generate-from-wizard", json={
+            "branch": "AIML", "year_level": "II Year", "sections": ["II AIML-A"],
+            "preferred_block": "Block-VI (601-619)",
+            "assignments": [
+                {"subject_code": "DS", "subject_name": "Data Structures", "subject_type": "L",
+                 "weekly_hours": 4, "faculty_name": "Dr. Faculty A"},
+                {"subject_code": "DS(P)", "subject_name": "Data Structures Lab", "subject_type": "P",
+                 "weekly_hours": 2, "continuous_slots": 2, "faculty_name": "Dr. Faculty A"},
+                {"subject_code": "SFCDS", "subject_name": "Statistical Foundations", "subject_type": "L",
+                 "weekly_hours": 4, "faculty_name": "Dr. Faculty B"},
+            ],
+        })
+        assert response.status_code == 200, response.text
+        candidate = response.json()
+        assert candidate["status"] in {"OPTIMAL", "FEASIBLE"}, candidate
+        version_id = candidate["version_id"]
+        assert version_id is not None
+        assert candidate["entries_count"] == 10
+        async with async_session_factory() as session:
+            version = await session.get(TimetableVersion, version_id)
+            assert version is not None and version.is_current is False
+            assert await session.scalar(select(func.count()).select_from(TimetableEntry).where(
+                TimetableEntry.timetable_version_id == version_id)) == 10
+
+        audit = await client.get(f"/api/v1/agent/multi-agent/audit?version_id={version_id}")
+        assert audit.status_code == 200, audit.text
+        assert {vote["agent"] for vote in audit.json()["votes"]} == {
+            "SectionCurriculumAgent", "FacultyWorkloadAgent", "VenueBlockAgent", "TemporalFlowAgent",
+            "StudentWelfareAgent", "LabTechInfraAgent", "ValidatorAgent",
+        }
+        publish = await client.post("/api/v1/agent/multi-agent/publish", json={
+            # Pin the actual source and remove one entry deliberately. A magic
+            # default source ID does not establish an incomplete candidate.
+            "version_label": f"LIFECYCLE-V{version_id}", "source_version_id": version_id,
+            "entries": candidate["entries"][:-1], "session_id": 1,
+        })
+        assert publish.status_code == 409, publish.text
+        assert "complete schedule" in publish.json()["detail"]["message"].lower()
+        assert publish.json()["detail"]["missing_slots_by_section"]
+
+
+@pytest.mark.asyncio
+async def test_unified_creation_rejects_unverified_hard_rule_matrix(async_db_session):
     dept = Department(code="ACSE", name="Advanced Computer Science & Engineering")
     ay = AcademicYear(year=2025, semester=1, label="2025-26 Sem I", start_date=datetime.date(2025, 7, 1), end_date=datetime.date(2026, 6, 30), is_current=True)
     async_db_session.add_all([dept, ay])
@@ -70,35 +123,24 @@ async def test_unified_3_stage_creation_lifecycle(async_db_session):
         res_wiz = await client.post("/api/v1/solve/generate-from-wizard", json=wizard_payload)
         assert res_wiz.status_code == 200
         wiz_data = res_wiz.json()
-        assert wiz_data["status"] in ("OPTIMAL", "FEASIBLE")
-        created_version_id = wiz_data.get("version_id")
-        assert created_version_id is not None
+        # The optimizer found a feasible candidate, but the independent gate
+        # must reject publication while required academic rules lack authority
+        # or verifiable capacity/enrolment metadata.
+        assert wiz_data["solver_status"] in ("OPTIMAL", "FEASIBLE")
+        assert wiz_data["status"] == "FAILED"
+        assert wiz_data["validation_status"] == "REJECTED"
+        assert wiz_data["publication_status"] == "FAILED"
+        assert wiz_data["version_id"] is None
+        assert wiz_data["entries_count"] == 0
+        assert wiz_data["candidate_entries_count"] == 10
+        assert wiz_data["is_complete"] is False
 
-        # STAGE 2: 7-Agent Society Audit on Newly Generated Version
-        res_audit = await client.get(f"/api/v1/agent/multi-agent/audit?version_id={created_version_id}")
-        assert res_audit.status_code == 200
-        audit_data = res_audit.json()
-        assert "votes" in audit_data
-        assert len(audit_data["votes"]) == 7
-        agent_names = {v["agent"] for v in audit_data["votes"]}
-        assert "SectionCurriculumAgent" in agent_names
-        assert "FacultyWorkloadAgent" in agent_names
-        assert "VenueBlockAgent" in agent_names
-        assert "TemporalFlowAgent" in agent_names
-        assert "StudentWelfareAgent" in agent_names
-        assert "LabTechInfraAgent" in agent_names
-        assert "ValidatorAgent" in agent_names
-
-        # STAGE 3: Multi-Agent Synthesis & Publish Gate
-        publish_payload = {
-            "version_label": f"LIFECYCLE-V{created_version_id}",
-            "entries": wiz_data.get("entries", []),
-            "session_id": 1
-        }
-        res_pub = await client.post("/api/v1/agent/multi-agent/publish", json=publish_payload)
-        # The wizard request above contains only one section. Publishing must
-        # reject it until the candidate includes every section in its source.
-        assert res_pub.status_code == 409, res_pub.text
-        detail = res_pub.json()["detail"]
-        assert "complete schedule" in detail["message"].lower()
-        assert detail["missing_slots_by_section"]
+        matrix = wiz_data["constraint_matrix"]
+        assert matrix["is_valid"] is False
+        rules = matrix["rules"]
+        assert rules["HC-05"]["status"] == "NOT_EVALUATED"
+        assert "capacity" in rules["HC-05"]["evidence"].lower()
+        assert rules["HC-09"]["status"] == "NOT_EVALUATED"
+        assert rules["HC-12"]["status"] == "NOT_EVALUATED"
+        assert rules["HC-14"]["status"] == "NOT_EVALUATED"
+        assert rules["HC-15"]["status"] == "NOT_EVALUATED"

@@ -41,10 +41,15 @@ class DemandItem:
     is_joint_cohort: bool = False
     joint_cohort_partner: Optional[str] = None
     span_periods: int = 1
+    academic_year: Optional[str] = None
+    session_id: Optional[str] = None
+    valid_covered_periods: int = 0
+    excess_periods: int = 0
+    duplicate_periods: int = 0
 
     @property
     def is_fully_scheduled(self) -> bool:
-        return self.assigned_periods >= self.normalized_solver_demand
+        return self.assigned_periods == self.normalized_solver_demand
 
     @property
     def completion_rate(self) -> float:
@@ -104,6 +109,12 @@ class CurriculumDemandReport:
     year_summaries: Dict[int, YearGroupDemandSummary] = field(default_factory=dict)
     discrepancies: List[Dict[str, Any]] = field(default_factory=list)
     normalization_log: List[Dict[str, Any]] = field(default_factory=list)
+    total_candidate_assignment_periods: int = 0
+    total_valid_covered_periods: int = 0
+    total_excess_periods: int = 0
+    total_unmapped_periods: int = 0
+    total_duplicate_periods: int = 0
+    total_exempt_periods: int = 0
 
     @property
     def total_required_periods(self) -> int:
@@ -126,6 +137,12 @@ class CurriculumDemandReport:
             "total_raw_periods": self.total_raw_periods,
             "total_normalized_demand": self.total_normalized_demand,
             "total_assigned_periods": self.total_assigned_periods,
+            "total_candidate_assignment_periods": self.total_candidate_assignment_periods,
+            "total_valid_covered_periods": self.total_valid_covered_periods,
+            "total_excess_periods": self.total_excess_periods,
+            "total_unmapped_periods": self.total_unmapped_periods,
+            "total_duplicate_periods": self.total_duplicate_periods,
+            "total_exempt_periods": self.total_exempt_periods,
             "total_unscheduled_periods": self.total_unscheduled_periods,
             "overall_completion_rate": self.overall_completion_rate,
             "is_complete": self.is_complete,
@@ -148,17 +165,18 @@ class CurriculumDemandLedger:
     def __init__(self, institution_id: int = 1):
         self.institution_id = institution_id
         self.items: List[DemandItem] = []
-        self._item_by_key: Dict[Tuple[str, str, str], DemandItem] = {}
+        self._item_by_key: Dict[Tuple[str, str, str, str], DemandItem] = {}
 
     def add_demand_item(self, item: DemandItem) -> None:
         subject_key = self._clean(item.subject_code)
         activity_key = self._clean(item.activity_type)
-        key = (self._clean(item.section_name), subject_key, activity_key)
+        institution_key = self._clean(item.institution_id)
+        key = (institution_key, self._clean(item.section_name), subject_key, activity_key)
         self.items.append(item)
         self._item_by_key[key] = item
         section_id_key = self._clean(item.section_id)
         if section_id_key:
-            self._item_by_key[(section_id_key, subject_key, activity_key)] = item
+            self._item_by_key[(institution_key, section_id_key, subject_key, activity_key)] = item
 
     @staticmethod
     def _clean(val: Any) -> str:
@@ -230,7 +248,11 @@ class CurriculumDemandLedger:
             sub_id = ss.get("subject_id") or sub_code
             sub_type = str(ss.get("subject_type") or ss.get("type") or "L").upper()
 
-            raw_needed = int(ss.get("slots_needed") or ss.get("total_slots_needed") or ss.get("weekly_hours") or 0)
+            raw_needed = int(next(
+                (ss[key] for key in ("slots_needed", "total_slots_needed", "required_slots", "weekly_hours")
+                 if ss.get(key) is not None),
+                0,
+            ))
             norm_needed = raw_needed
             reason = "Direct curriculum assignment"
 
@@ -282,6 +304,8 @@ class CurriculumDemandLedger:
                 normalization_reason=reason,
                 span_periods=span,
                 is_mandatory=True,
+                academic_year=str(ss.get("academic_year") or ss.get("academicYear") or s_meta.get("academic_year") or "") or None,
+                session_id=str(ss.get("session_id") or ss.get("sessionId") or "") or None,
             )
             ledger.add_demand_item(item)
 
@@ -338,7 +362,10 @@ class CurriculumDemandLedger:
         return ledger
 
     def reconcile_solution(
-        self, solution_entries: List[Dict[str, Any]]
+        self,
+        solution_entries: List[Dict[str, Any]],
+        *,
+        approved_exemption_ids: Optional[Set[str]] = None,
     ) -> CurriculumDemandReport:
         """
         Reconciles candidate timetable entries against the canonical demand ledger.
@@ -346,70 +373,95 @@ class CurriculumDemandLedger:
         """
         from solver.constraints import ConstraintRules
 
+        # Candidate rows are untrusted input. An `approved: true` flag and a
+        # caller-supplied reference are not proof of authorization; only IDs
+        # supplied by a trusted policy/approval resolver may authorize an
+        # unmapped exemption. No current solve/publish path supplies this set.
+        trusted_exemption_ids = {str(value).strip() for value in (approved_exemption_ids or set()) if str(value).strip()}
+
         # Reset counters
         for item in self.items:
             item.assigned_periods = 0
             item.unscheduled_periods = 0
             item.assigned_slots = []
+            item.valid_covered_periods = 0
+            item.excess_periods = 0
+            item.duplicate_periods = 0
 
-        # Map entries to items
+        # Exact stable-identity matching. Fuzzy subject/name fallbacks allowed
+        # oversupply in one subject to conceal a missing subject elsewhere.
+        candidate_count = 0
+        unmapped_count = 0
+        duplicate_count = 0
+        exempt_count = 0
+        seen_ids: Set[str] = set()
+        seen_slots: Set[Tuple[Any, ...]] = set()
+        unmapped_findings: List[Dict[str, Any]] = []
         for e in solution_entries:
+            candidate_count += 1
             sec_raw = str(e.get("section") or e.get("section_id") or e.get("sectionName") or "")
             sub_raw = str(e.get("subject_code") or e.get("subjectCode") or e.get("subject") or "")
             type_raw = str(e.get("entry_type") or e.get("type") or e.get("subject_type") or "L").upper()
-
-            clean_sec = self._clean(sec_raw)
             clean_sub = self._clean(sub_raw)
             clean_type = self._clean(type_raw)
+            inst = e.get("institution_id", e.get("institutionId", self.institution_id))
+            inst_key = self._clean(inst)
+            section_refs = [e.get(k) for k in ("section_id", "sectionId", "section", "sectionName") if e.get(k) is not None]
+            subjects = {clean_sub} if clean_sub else set()
+            for key in ("subject_id", "subjectId"):
+                if e.get(key) is not None:
+                    subjects.add(self._clean(e[key]))
+            year = e.get("academic_year", e.get("academicYear"))
+            session_id = e.get("session_id", e.get("sessionId"))
+            matches = []
+            for item in self.items:
+                sec_ids = {self._clean(item.section_name), self._clean(item.section_id)}
+                subj_ids = {self._clean(item.subject_code), self._clean(item.subject_id), self._clean(item.subject_name)}
+                if (self._clean(item.institution_id) == inst_key
+                    and bool(section_refs) and all(self._clean(ref) in sec_ids for ref in section_refs)
+                    and bool(subjects) and subjects.issubset(subj_ids)
+                    and self._clean(item.activity_type) == clean_type
+                    and (not item.academic_year or str(year or "") == item.academic_year)
+                    and (not item.session_id or str(session_id or "") == item.session_id)):
+                    matches.append(item)
+            matched_item = matches[0] if len(matches) == 1 else None
 
-            # 1. Exact match
-            section_keys = [clean_sec]
-            for section_alias in (e.get("section_id"), e.get("sectionId"), e.get("sectionName")):
-                clean_alias = self._clean(section_alias)
-                if clean_alias and clean_alias not in section_keys:
-                    section_keys.append(clean_alias)
+            candidate_id = e.get("id", e.get("assignment_id", e.get("assignmentId")))
+            slot_key = (inst_key, tuple(sorted(self._clean(ref) for ref in section_refs)), clean_sub, clean_type,
+                        self._clean(e.get("day")), self._clean(e.get("time_slot_id", e.get("time_slot"))),
+                        str(e.get("period", "")))
+            has_slot_identity = bool(e.get("day") or e.get("time_slot_id") or e.get("time_slot") or e.get("period"))
+            duplicate = ((candidate_id is not None and str(candidate_id) in seen_ids)
+                         or (has_slot_identity and slot_key in seen_slots))
+            if candidate_id is not None:
+                seen_ids.add(str(candidate_id))
+            seen_slots.add(slot_key)
 
-            matched_item = next(
-                (self._item_by_key.get((section_key, clean_sub, clean_type))
-                 for section_key in section_keys
-                 if self._item_by_key.get((section_key, clean_sub, clean_type)) is not None),
-                None,
-            )
-
-            # 2. Match by section and subject
-            if not matched_item:
-                for item in self.items:
-                    if clean_sec in (self._clean(item.section_name), self._clean(item.section_id)) or any(
-                        key in (self._clean(item.section_name), self._clean(item.section_id))
-                        for key in section_keys
-                    ):
-                        item_sub = self._clean(item.subject_code)
-                        item_name = self._clean(item.subject_name)
-                        if clean_sub in (item_sub, item_name) or (item_sub and item_sub in clean_sub):
-                            matched_item = item
-                            break
-
-            # 3. Match special items (SL_EL, LIB)
-            if not matched_item:
-                if "SL" in clean_sub or "EL" in clean_sub:
-                    for item in self.items:
-                        if any(key in (self._clean(item.section_name), self._clean(item.section_id)) for key in section_keys) and item.activity_type == "SL_EL":
-                            matched_item = item
-                            break
-                elif "LIB" in clean_sub:
-                    for item in self.items:
-                        if any(key in (self._clean(item.section_name), self._clean(item.section_id)) for key in section_keys) and item.activity_type == "LIB":
-                            matched_item = item
-                            break
-
-            if matched_item:
-                matched_item.assigned_periods += 1
-                matched_item.assigned_slots.append(e)
+            if matched_item is None:
+                exemption = e.get("approved_exemption")
+                approval_id = str(exemption.get("approval_id", "")).strip() if isinstance(exemption, dict) else ""
+                if (isinstance(exemption, dict) and exemption.get("approved") is True
+                    and str(exemption.get("reason", "")).strip()
+                    and approval_id and approval_id in trusted_exemption_ids):
+                    exempt_count += 1
+                else:
+                    unmapped_count += 1
+                    unmapped_findings.append({"entry_id": candidate_id, "section": sec_raw, "subject_code": sub_raw,
+                                              "activity_type": type_raw, "institution_id": inst,
+                                              "reason": "no unique exact demand identity match"})
+                continue
+            matched_item.assigned_periods += 1
+            matched_item.assigned_slots.append(e)
+            if duplicate:
+                matched_item.duplicate_periods += 1
+                duplicate_count += 1
 
         # Compute unscheduled periods and discrepancies
         total_raw = sum(it.raw_required_periods for it in self.items)
         total_norm = sum(it.normalized_solver_demand for it in self.items)
-        total_assigned = sum(it.assigned_periods for it in self.items)
+        total_assigned = 0
+        total_excess = 0
+        total_valid_covered = 0
         total_unscheduled = 0
         unexplained_reductions = 0
         discrepancies: List[Dict[str, Any]] = []
@@ -417,7 +469,12 @@ class CurriculumDemandLedger:
         sec_summaries: Dict[str, SectionDemandSummary] = {}
 
         for it in self.items:
-            it.unscheduled_periods = max(0, it.normalized_solver_demand - it.assigned_periods)
+            it.valid_covered_periods = min(it.assigned_periods, it.normalized_solver_demand)
+            it.excess_periods = max(0, it.assigned_periods - it.normalized_solver_demand)
+            it.unscheduled_periods = max(0, it.normalized_solver_demand - it.valid_covered_periods)
+            total_valid_covered += it.valid_covered_periods
+            total_assigned += it.valid_covered_periods
+            total_excess += it.excess_periods
             total_unscheduled += it.unscheduled_periods
 
             if it.normalized_solver_demand < it.raw_required_periods:
@@ -434,9 +491,18 @@ class CurriculumDemandLedger:
                     "activity_type": it.activity_type,
                     "demanded": it.normalized_solver_demand,
                     "assigned": it.assigned_periods,
+                    "valid_covered": it.valid_covered_periods,
                     "unscheduled": it.unscheduled_periods,
                     "completion_rate": it.completion_rate,
                     "reason": it.normalization_reason,
+                })
+            if it.excess_periods > 0:
+                discrepancies.append({
+                    "section": it.section_name,
+                    "subject_code": it.subject_code,
+                    "activity_type": it.activity_type,
+                    "excess": it.excess_periods,
+                    "reason": "candidate exceeds exact mandatory demand",
                 })
 
             # Aggregate per section
@@ -466,12 +532,15 @@ class CurriculumDemandLedger:
         complete_secs = 0
         incomplete_secs = 0
         for s_name, summ in sec_summaries.items():
-            summ.is_complete = (summ.unscheduled_periods == 0)
+            summ.is_complete = (summ.unscheduled_periods == 0 and all(
+                item.excess_periods == 0 and item.duplicate_periods == 0
+                for item in summ.items if item.is_mandatory
+            ))
             if summ.is_complete:
                 complete_secs += 1
             else:
                 incomplete_secs += 1
-            summ.is_quota_compliant = (summ.assigned_periods >= summ.expected_weekly_quota)
+            summ.is_quota_compliant = (summ.assigned_periods == summ.normalized_solver_demand)
 
         # Dynamic Year Group Summaries (P0-02)
         year_groups: Dict[int, YearGroupDemandSummary] = {}
@@ -510,7 +579,9 @@ class CurriculumDemandLedger:
             if total_norm > 0
             else 100.0
         )
-        is_complete = (total_unscheduled == 0)
+        discrepancies.extend(unmapped_findings)
+        is_complete = (total_norm > 0 and bool(sec_summaries) and total_unscheduled == 0
+                       and total_excess == 0 and unmapped_count == 0 and duplicate_count == 0)
 
         return CurriculumDemandReport(
             total_raw_periods=total_raw,
@@ -526,4 +597,10 @@ class CurriculumDemandLedger:
             section_summaries=sec_summaries,
             year_summaries=year_groups,
             discrepancies=discrepancies,
+            total_candidate_assignment_periods=candidate_count,
+            total_valid_covered_periods=total_valid_covered,
+            total_excess_periods=total_excess,
+            total_unmapped_periods=unmapped_count,
+            total_duplicate_periods=duplicate_count,
+            total_exempt_periods=exempt_count,
         )

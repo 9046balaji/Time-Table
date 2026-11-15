@@ -427,6 +427,89 @@ async def publish_schedule(
     if not entries:
         raise ValueError("Refusing to publish an empty timetable candidate.")
 
+    # Reconcile against this tenant's recorded L/T/P component demand before
+    # creating the version. A zero-clash candidate is not necessarily complete.
+    from app.models.section_subject import SectionSubject
+    from app.core.tenant_context import current_institution_id
+    institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
+    if db is None or not institution_id:
+        raise ValueError("Refusing to publish a partial timetable without an authenticated tenant demand scope.")
+    section_rows = (await db.execute(
+        select(Section).where(Section.institution_id == institution_id, Section.is_active.is_(True))
+    )).scalars().all()
+    section_subject_rows = (await db.execute(
+        select(SectionSubject).where(SectionSubject.institution_id == institution_id)
+    )).scalars().all()
+    if not section_rows or not section_subject_rows:
+        raise ValueError("Refusing to publish: tenant curriculum demand is unavailable for exact reconciliation.")
+
+    canonical_sections = [{"id": row.id, "name": row.name, "year_level": row.year_level,
+                           "academic_year": str(row.academic_year_id)} for row in section_rows]
+    canonical_demands = []
+    for row in section_subject_rows:
+        subject = await db.get(Subject, row.subject_id)
+        if subject is None or subject.institution_id != institution_id:
+            raise ValueError("Refusing to publish: tenant subject identity is missing or cross-tenant.")
+        for activity, slots_needed in (
+            ("L", row.lecture_slots_needed),
+            ("T", row.tutorial_slots_needed),
+            ("P", row.lab_slots_needed),
+        ):
+            if int(slots_needed or 0) > 0:
+                canonical_demands.append({
+                    "institution_id": institution_id,
+                    "academic_year": str(next((s.academic_year_id for s in section_rows if s.id == row.section_id), "")),
+                    "section_id": row.section_id,
+                    "subject_id": row.subject_id,
+                    "subject_code": subject.code,
+                    "subject_name": subject.full_name,
+                    "subject_type": activity,
+                    "slots_needed": int(slots_needed),
+                    "continuous_slots": row.lab_consecutive_override if activity == "P" and row.lab_consecutive_override else 1,
+                })
+    from backend.solver.demand_ledger import CurriculumDemandLedger
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=canonical_sections,
+        section_subjects=canonical_demands,
+        institution_id=institution_id,
+    )
+    section_by_id = {row.id: row for row in section_rows}
+    section_by_name = {normalize_code(row.name): row for row in section_rows}
+    validation_entries = []
+    for entry in entries:
+        candidate_entry = dict(entry)
+        section_row = section_by_id.get(entry.get("section_id")) or section_by_name.get(normalize_code(entry.get("section")))
+        if section_row:
+            candidate_entry["institution_id"] = institution_id
+            candidate_entry["academic_year"] = str(section_row.academic_year_id)
+        validation_entries.append(candidate_entry)
+    demand_report = ledger.reconcile_solution(validation_entries)
+    if not demand_report.is_complete:
+        raise ValueError(
+            "Refusing to publish an incomplete or non-canonical candidate: "
+            f"{demand_report.total_unscheduled_periods} missing, "
+            f"{demand_report.total_excess_periods} excess, "
+            f"{demand_report.total_unmapped_periods} unmapped, "
+            f"{demand_report.total_duplicate_periods} duplicate periods."
+        )
+    publication_matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
+        validation_entries,
+        demand_ledger=demand_report,
+    )
+    if not publication_matrix.get("is_valid", False):
+        unevaluated = [
+            code for code, rule in publication_matrix.get("rules", {}).items()
+            if rule.get("category") == "HARD" and rule.get("status") == "NOT_EVALUATED"
+        ]
+        failed = [
+            code for code, rule in publication_matrix.get("rules", {}).items()
+            if rule.get("category") == "HARD" and rule.get("status") == "FAIL"
+        ]
+        raise ValueError(
+            "Refusing to publish: the independent hard-constraint matrix is not fully passing "
+            f"(failed={failed}, not_evaluated={unevaluated})."
+        )
+
     # Resolve and validate every required foreign-key mapping before creating the
     # version row. Publishing a partial timetable is never a successful publish.
     maps = await resolve_lookup_maps(db)

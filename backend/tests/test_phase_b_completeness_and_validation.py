@@ -25,6 +25,7 @@ from backend.solver.demand_ledger import (
     DemandItem,
 )
 from backend.solver.combined_cohorts import is_authorized_combined_cohort
+from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from backend.app.api.v1.wizard_solve import _determine_version_publication_status
 
 
@@ -150,6 +151,77 @@ def test_missing_entire_subject_fails_completeness():
     assert report.overall_completion_rate == 60.0
     missing_codes = [d["subject_code"] for d in report.discrepancies]
     assert "AI(P)" in missing_codes
+
+
+def test_exact_reconciliation_rejects_excess_and_unknown_candidate_periods():
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[{"id": 1, "name": "II AIML-A", "year_level": 2}],
+        section_subjects=[{"section_id": 1, "subject_code": "DS", "subject_type": "L", "slots_needed": 1}],
+        institution_id=7,
+    )
+    entries = [
+        {"institution_id": 7, "section_id": 1, "subject_code": "DS", "type": "L", "day": "MON", "period": 1},
+        {"institution_id": 7, "section_id": 1, "subject_code": "DS", "type": "L", "day": "TUE", "period": 1},
+        {"institution_id": 7, "section_id": 1, "subject_code": "ALIEN", "type": "L", "day": "WED", "period": 1},
+    ]
+    report = ledger.reconcile_solution(entries)
+    assert report.total_candidate_assignment_periods == 3
+    assert report.total_valid_covered_periods == 1
+    assert report.total_excess_periods == 1
+    assert report.total_unmapped_periods == 1
+    assert report.total_unscheduled_periods == 0
+    assert report.overall_completion_rate == 100.0
+    assert not report.is_complete
+
+
+def test_excess_in_one_subject_does_not_cover_missing_other_subject():
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[{"id": 1, "name": "II AIML-A", "year_level": 2}],
+        section_subjects=[
+            {"section_id": 1, "subject_code": "DS", "subject_type": "L", "slots_needed": 1},
+            {"section_id": 1, "subject_code": "AI", "subject_type": "L", "slots_needed": 1},
+        ],
+    )
+    report = ledger.reconcile_solution([
+        {"section_id": 1, "subject_code": "DS", "type": "L", "day": "MON", "period": 1},
+        {"section_id": 1, "subject_code": "DS", "type": "L", "day": "TUE", "period": 1},
+    ])
+    assert report.total_valid_covered_periods == 1
+    assert report.total_unscheduled_periods == 1
+    assert report.total_excess_periods == 1
+    assert report.overall_completion_rate == 50.0
+    assert not report.is_complete
+
+
+def test_wrong_institution_or_conflicting_section_alias_is_unmapped():
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[{"id": 1, "name": "II AIML-A", "year_level": 2}],
+        section_subjects=[{"section_id": 1, "subject_code": "DS", "subject_type": "L", "slots_needed": 1}],
+        institution_id=7,
+    )
+    report = ledger.reconcile_solution([
+        {"institution_id": 8, "section_id": 1, "subject_code": "DS", "type": "L", "day": "MON", "period": 1},
+        {"institution_id": 7, "section_id": 1, "section": "II DS-B", "subject_code": "DS", "type": "L", "day": "TUE", "period": 1},
+    ])
+    assert report.total_unmapped_periods == 2
+    assert report.total_valid_covered_periods == 0
+    assert not report.is_complete
+
+
+def test_flat_cpsat_returns_canonical_exact_demand_acceptance_fields():
+    solver = CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False))
+    result = solver.solve(
+        sections=[{"id": "s1", "name": "II AIML-A", "year_level": 2}],
+        section_subjects=[{"section_id": "s1", "subject_id": "ds", "subject_code": "DS",
+                           "subject_type": "L", "total_slots_needed": 1}],
+        rooms=[{"id": "r1", "code": "601", "room_type": "classroom", "capacity": 60}],
+        time_slots=[{"id": 1, "day": "MON", "period": 3, "is_blocked": False}],
+    )
+    assert result["demand_report"] is not None
+    assert result["candidate_assignment_periods"] == 1
+    assert result["is_complete"] is True
+    assert result["completion_rate"] == 100.0
+    assert result["unscheduled_demand"] == 0
 
 
 @pytest.mark.asyncio
@@ -335,9 +407,14 @@ def test_full_constraint_satisfaction_matrix_evaluation():
     matrix = checker.generate_constraint_satisfaction_matrix(slots, demand_ledger=demand_report)
 
     assert "is_valid" in matrix
-    assert matrix["is_valid"] is True
+    # HC-13 cannot claim a complete PASS from merely observing no joint periods.
+    assert matrix["is_valid"] is False
     assert matrix["hard_rules_summary"]["total"] == 15
-    assert matrix["hard_rules_summary"]["passed"] == 15
+    assert matrix["rules"]["HC-13"]["status"] == "NOT_EVALUATED"
+    # Capacity is not proven by a room label without enrolment/capacity metadata.
+    assert matrix["rules"]["HC-05"]["status"] == "NOT_EVALUATED"
+    assert matrix["hard_rules_summary"]["passed"] == 8
+    assert matrix["hard_rules_summary"]["not_evaluated"] == 6
     assert matrix["hard_rules_summary"]["failed"] == 0
 
     assert matrix["soft_rules_summary"]["total"] == 12
@@ -370,7 +447,8 @@ def test_hc04_unattached_ledger_returns_not_evaluated():
 
     assert matrix["rules"]["HC-04"]["status"] == "NOT_EVALUATED"
     assert matrix["rules"]["HC-04"]["violations_count"] == 0
-    assert matrix["hard_rules_summary"]["not_evaluated"] == 1
+    assert matrix["rules"]["HC-05"]["status"] == "NOT_EVALUATED"
+    assert matrix["hard_rules_summary"]["not_evaluated"] == 7
     assert matrix["is_valid"] is False  # Cannot declare valid without demand evaluated
 
 

@@ -5,7 +5,9 @@ import re
 import pytest
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from audit_test_support import repository_root, require_asset
+
+REPO_ROOT = repository_root()
 
 
 def _assignment_values(text: str, key: str) -> list[str]:
@@ -14,9 +16,7 @@ def _assignment_values(text: str, key: str) -> list[str]:
 
 
 def test_example_configuration_has_no_demo_credentials():
-    example_path = REPO_ROOT / ".env.example"
-    if not example_path.exists():
-        pytest.skip("Host file .env.example not mounted into container")
+    example_path = require_asset(".env.example")
     example = example_path.read_text(encoding="utf-8")
 
     for key in (
@@ -63,9 +63,7 @@ def test_legacy_dotenv_demo_entry_is_not_loaded_or_registered():
 
 
 def test_development_compose_does_not_inject_demo_credentials():
-    compose_path = REPO_ROOT / "docker-compose.yml"
-    if not compose_path.exists():
-        pytest.skip("Host file docker-compose.yml not mounted into container")
+    compose_path = require_asset("docker-compose.yml")
     compose = compose_path.read_text(encoding="utf-8")
 
     assert not re.search(r"(?m)^\s*-\s*DEMO_LOGIN_(?:USERNAME|PASSWORD_HASH)=", compose)
@@ -73,9 +71,7 @@ def test_development_compose_does_not_inject_demo_credentials():
 
 
 def test_production_compose_requires_redis_and_jwt_secrets():
-    compose_path = REPO_ROOT / "docker-compose.prod.yml"
-    if not compose_path.exists():
-        pytest.skip("Host file docker-compose.prod.yml not mounted into container")
+    compose_path = require_asset("docker-compose.prod.yml")
     compose = compose_path.read_text(encoding="utf-8")
 
     for key in ("REDIS_PASSWORD", "SECRET_KEY"):

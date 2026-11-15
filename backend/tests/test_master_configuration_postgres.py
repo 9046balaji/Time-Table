@@ -7,14 +7,15 @@ from unittest.mock import AsyncMock
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import settings
-from app.core.database import get_db
-from app.models.base import BaseModel
+from app.core.database import get_db, establish_tenant_context
+from app.core.auth import get_current_user
 from app.services.configure_service import ConfigureService
 from main import app
 
@@ -30,19 +31,33 @@ async def test_postgres_migration_and_concurrent_editor_preconditions(monkeypatc
     sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(ConfigureService, "_invalidate_entity_caches", AsyncMock())
     monkeypatch.setattr(settings, "DATABASE_URL", url)
-    async with engine.begin() as connection:
-        await connection.run_sync(BaseModel.metadata.drop_all)
-        await connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
-        await connection.run_sync(BaseModel.metadata.create_all)
-        for name in ("uq_academic_period", "uq_current_academic_period", "uq_branch_code_normalized"):
-            await connection.execute(text(f"DROP INDEX {name}"))
-    await asyncio.to_thread(command.upgrade, Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+    # This lane starts from the provenance-checked frozen clone. Exercise the
+    # latest migration's downgrade/upgrade, rather than inventing a pre-tenancy
+    # schema with current ORM metadata and expecting obsolete global indexes.
+    migration_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    migration_config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    scripts = ScriptDirectory.from_config(migration_config)
+    head = scripts.get_current_head()
+    previous = scripts.get_revision(head).down_revision
+    async with engine.connect() as connection:
+        source_revision = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
+        assert source_revision == "20261111_tenant_fk_integrity", "Expected the frozen fixture supplied by the isolated audit harness"
+    await asyncio.to_thread(command.upgrade, migration_config, head)
+    await asyncio.to_thread(command.downgrade, migration_config, previous)
+    await asyncio.to_thread(command.upgrade, migration_config, head)
 
     async def database():
         async with sessions() as session:
+            session.info["institution_id"] = 1
             yield session
 
+    prior_overrides = dict(app.dependency_overrides)
     app.dependency_overrides[get_db] = database
+    identity = {"sub": "disposable-test@local.test", "role": "ADMIN", "dept_id": 1, "institution_id": 1}
+    app.dependency_overrides[get_current_user] = lambda: identity
+    async def tenant_context():
+        yield
+    app.dependency_overrides[establish_tenant_context] = tenant_context
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             async def create(resource, body):
@@ -58,16 +73,17 @@ async def test_postgres_migration_and_concurrent_editor_preconditions(monkeypatc
             assert sorted(response.status_code for response in responses) == [200, 409]
             history = (await client.get(f"/api/v1/configure/history?entity_type=subjects&entity_id={course['id']}")).json()
             assert [row["action"] for row in history] == ["MASTER_UPDATE", "MASTER_CREATE"]
-            await create("academic-years", {"year": 2026, "semester": 1, "is_current": True})
-            await asyncio.gather(*[create("academic-years", {"year": year, "semester": 1, "is_current": True}) for year in (2027, 2028)])
+            await create("academic-years", {"year": 2096, "semester": 1, "is_current": True})
+            await asyncio.gather(*[create("academic-years", {"year": year, "semester": 1, "is_current": True}) for year in (2097, 2098)])
             periods = (await client.get("/api/v1/configure/academic-years")).json()
             assert sum(period["is_current"] for period in periods) == 1
             async with engine.connect() as connection:
-                names = set((await connection.execute(text("SELECT indexname FROM pg_indexes WHERE indexname IN ('uq_academic_period','uq_current_academic_period','uq_branch_code_normalized')"))).scalars().all())
+                names = set((await connection.execute(text("SELECT indexname FROM pg_indexes WHERE indexname IN ('uq_academic_years_tenant_scope','uq_current_academic_period_tenant_scope','uq_branches_tenant_scope')"))).scalars().all())
                 assert len(names) == 3
-                assert (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar() == "20261106_change_notifications"
-                assert (await connection.execute(text("SELECT 1 FROM information_schema.columns WHERE table_name='sections' AND column_name='whatsapp_chat_id'")).first())
+                assert (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar() == head
+                assert (await connection.execute(text("SELECT 1 FROM information_schema.columns WHERE table_name='sections' AND column_name='whatsapp_chat_id'"))).first()
                 assert (await connection.execute(text("SELECT to_regclass('public.timetable_change_sets')"))).scalar() == "timetable_change_sets"
     finally:
-        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(prior_overrides)
         await engine.dispose()

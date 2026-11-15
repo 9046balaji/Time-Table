@@ -28,6 +28,9 @@ from sqlalchemy.pool import StaticPool
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
+# Requested explicitly by persistence tests; never an autouse policy override.
+pytest_plugins = ["wizard_persistence_support"]
+
 
 def _reset_app_rate_limiters():
     """Reset process-local rate limiter state between independent API tests."""
@@ -37,11 +40,19 @@ def _reset_app_rate_limiters():
         _in_progress_simulations.clear()
     except Exception:
         pass
-    layer = fastapi_app.middleware_stack
-    while layer is not None:
-        if type(layer).__name__ in {"SolverRateLimiterMiddleware", "AuthRateLimiterMiddleware"}:
-            layer.reset()
-        layer = getattr(layer, "app", None)
+    # Some legacy modules use backend.main.app, others main.app. Reset each
+    # already imported ASGI instance so adding tests cannot consume a sibling
+    # test's rate-limit allowance. Do not import/start another app here.
+    applications = [fastapi_app]
+    legacy_app = getattr(sys.modules.get("backend.main"), "app", None)
+    if legacy_app is not None and legacy_app is not fastapi_app:
+        applications.append(legacy_app)
+    for application in applications:
+        layer = application.middleware_stack
+        while layer is not None:
+            if type(layer).__name__ in {"SolverRateLimiterMiddleware", "AuthRateLimiterMiddleware"}:
+                layer.reset()
+            layer = getattr(layer, "app", None)
 
 
 @pytest.fixture(autouse=True)
@@ -203,6 +214,20 @@ async def setup_test_db_overrides(request):
     db_mod._CURRENT_SESSION_MAKER = orig_maker
     db_mod.ensure_database = orig_ensure
     await test_engine.dispose()
+
+
+def pytest_addoption(parser):
+    parser.addoption("--fail-on-skip", action="store_true", default=False,
+                     help="Fail the selected audit lane if any prerequisite or case is skipped")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    result = yield
+    report = result.get_result()
+    if report.skipped and item.config.getoption("--fail-on-skip"):
+        report.outcome = "failed"
+        report.longrepr = f"Required audit case skipped: {report.longrepr}"
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):

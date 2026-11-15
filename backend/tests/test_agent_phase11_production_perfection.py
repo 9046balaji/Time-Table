@@ -16,7 +16,8 @@ async def test_phase11_cpsat_warm_starts_and_dead_session_recovery():
     # Test 1: CPSATSolver warm start hints & status string
     solver = CPSATSolver()
     sections = [{"id": "SEC1", "name": "II AIML-A"}]
-    sec_subjs = [{"section_id": "SEC1", "subject_id": "DS", "subject_code": "DS", "subject_type": "L"}]
+    # This warm-start fixture schedules one period; declare its demand explicitly.
+    sec_subjs = [{"section_id": "SEC1", "subject_id": "DS", "subject_code": "DS", "subject_type": "L", "total_slots_needed": 1}]
     rooms = [{"id": "601", "code": "601", "room_type": "classroom", "capacity": 60}]
     slots = [{"id": 1, "day": "MON", "period": 1, "is_blocked": False}]
 

@@ -217,7 +217,7 @@ class CPSATSolver:
         return (
             sc.startswith("22SL")
             or sc in ("SL", "SL/EL", "SL_EL", "SL-EL")
-            or any(k in sc for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING", "LEARNING"))
+            or any(k in sc for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in st for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
         ) or any(k in nm for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
 
@@ -2173,19 +2173,52 @@ class CPSATSolver:
                     })
 
         status_str = "OPTIMAL" if status == cp_model.OPTIMAL else ("FEASIBLE" if is_feasible else ("UNKNOWN" if status == cp_model.UNKNOWN else "INFEASIBLE"))
+        demand_report = None
+        try:
+            from backend.solver.demand_ledger import CurriculumDemandLedger
+            ledger = CurriculumDemandLedger.build_from_section_subjects(
+                sections=sections,
+                section_subjects=section_subjects,
+                institution_id=int(getattr(self.config, "institution_id", 1) or 1),
+                inject_institutional_slots=bool(getattr(self.config, "inject_institutional_slots", len(sections) >= 30)),
+            )
+            demand_report = ledger.reconcile_solution(entries)
+        except Exception:
+            logger.exception("[CP-SAT Solver] Canonical demand reconciliation failed")
+        demand_integrity_violations = 0
+        if demand_report:
+            demand_integrity_violations = (
+                demand_report.total_unscheduled_periods + demand_report.total_excess_periods
+                + demand_report.total_unmapped_periods + demand_report.total_duplicate_periods
+            )
+            if not demand_report.is_complete and status_str in ("OPTIMAL", "FEASIBLE"):
+                status_str = "PARTIAL"
+        elif status_str in ("OPTIMAL", "FEASIBLE"):
+            demand_integrity_violations = 1
+            status_str = "PARTIAL"
         logger.info(
             "[CP-SAT Solver] Returning result: status=%s, entries=%d, runtime=%.2fs",
             status_str, len(entries), round(runtime, 2)
         )
-        return {
+        result = {
             "status": status_str,
             "runtime_seconds": round(runtime, 2),
-            "hard_violations": 0 if is_feasible else (5 if status == cp_model.UNKNOWN else 10),
+            "hard_violations": (0 if is_feasible else (5 if status == cp_model.UNKNOWN else 10)) + demand_integrity_violations,
             "soft_violations": 0,
             "entries_count": len(entries),
             "entries": entries,
             "schedule": entries,
+            "unscheduled_demand": demand_report.total_unscheduled_periods if demand_report else 0,
+            "completion_rate": demand_report.overall_completion_rate if demand_report else 0.0,
+            "is_complete": bool(demand_report and demand_report.is_complete and is_feasible),
+            "demand_report": demand_report.to_dict() if demand_report else None,
+            "candidate_assignment_periods": demand_report.total_candidate_assignment_periods if demand_report else len(entries),
+            "valid_demand_covered_periods": demand_report.total_valid_covered_periods if demand_report else 0,
+            "excess_assignment_periods": demand_report.total_excess_periods if demand_report else 0,
+            "unmapped_assignment_periods": demand_report.total_unmapped_periods if demand_report else 0,
+            "duplicate_assignment_periods": demand_report.total_duplicate_periods if demand_report else 0,
         }
+        return result
 
 
     def solve_local_repair(
@@ -3003,12 +3036,20 @@ class CPSATSolver:
             logger.warning("[Hierarchical Solver] Demand Ledger reconciliation warning: %s", ex_ledger)
 
         actual_hard_clashes = clash_rep.total_hard_violations if clash_rep else 0
-        total_hard_violations = actual_hard_clashes + unscheduled_demand + failed_stages_count
+        demand_integrity_violations = 0
+        if demand_report:
+            demand_integrity_violations = (
+                demand_report.total_excess_periods
+                + demand_report.total_unmapped_periods
+                + demand_report.total_duplicate_periods
+            )
+        total_hard_violations = actual_hard_clashes + unscheduled_demand + demand_integrity_violations + failed_stages_count
 
         if not all_entries:
             final_status = "INFEASIBLE"
             total_hard_violations = len(cohort_stages) * 10
-        elif unscheduled_demand > 0 or failed_stages_count > 0:
+        elif (unscheduled_demand > 0 or demand_integrity_violations > 0
+              or not demand_report or not demand_report.is_complete or failed_stages_count > 0):
             # FIX: A solution with missing curriculum contact periods is PARTIAL, never complete/feasible.
             final_status = "PARTIAL"
         elif actual_hard_clashes > 0:
@@ -3075,8 +3116,14 @@ class CPSATSolver:
             "failed_stages": failed_stages_count,
             "unscheduled_demand": unscheduled_demand,
             "completion_rate": completion_rate,
-            "is_complete": (unscheduled_demand == 0 and total_hard_violations == 0 and failed_stages_count == 0),
+            "is_complete": (bool(demand_report and demand_report.is_complete)
+                            and total_hard_violations == 0 and failed_stages_count == 0),
             "demand_report": demand_report.to_dict() if demand_report else None,
+            "candidate_assignment_periods": demand_report.total_candidate_assignment_periods if demand_report else len(all_entries),
+            "valid_demand_covered_periods": demand_report.total_valid_covered_periods if demand_report else 0,
+            "excess_assignment_periods": demand_report.total_excess_periods if demand_report else 0,
+            "unmapped_assignment_periods": demand_report.total_unmapped_periods if demand_report else 0,
+            "duplicate_assignment_periods": demand_report.total_duplicate_periods if demand_report else 0,
             "manifest": stage_audit_manifest,
             "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)",
         }

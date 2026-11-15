@@ -150,14 +150,53 @@ def run_solver_task(
             progress_callback=progress_callback
         )
 
+    # The worker is an independent entry point, so it applies the same exact
+    # demand acceptance gate even when the selected optimizer is GA or a
+    # future solver implementation.
+    try:
+        from backend.solver.demand_ledger import CurriculumDemandLedger
+        demand = CurriculumDemandLedger.build_from_section_subjects(
+            sections=sections,
+            section_subjects=section_subjects,
+            institution_id=institution_id,
+            inject_institutional_slots=bool(len(sections) >= 30),
+        ).reconcile_solution(result.get("entries", []))
+        result.update({
+            "demand_report": demand.to_dict(),
+            "unscheduled_demand": demand.total_unscheduled_periods,
+            "completion_rate": demand.overall_completion_rate,
+            "is_complete": demand.is_complete,
+            "candidate_assignment_periods": demand.total_candidate_assignment_periods,
+            "valid_demand_covered_periods": demand.total_valid_covered_periods,
+            "excess_assignment_periods": demand.total_excess_periods,
+            "unmapped_assignment_periods": demand.total_unmapped_periods,
+            "duplicate_assignment_periods": demand.total_duplicate_periods,
+        })
+        integrity = (demand.total_unscheduled_periods + demand.total_excess_periods
+                     + demand.total_unmapped_periods + demand.total_duplicate_periods)
+        if integrity:
+            result["hard_violations"] = int(result.get("hard_violations", 0)) + integrity
+            if result.get("status") in ("OPTIMAL", "FEASIBLE"):
+                result["status"] = "PARTIAL"
+    except Exception:
+        logger.exception("Celery solver demand gate failed; marking result incomplete")
+        result["is_complete"] = False
+        result["status"] = "PARTIAL"
+        result["hard_violations"] = int(result.get("hard_violations", 0)) + 1
+
     complete_msg = {
         "type": "complete",
-        "version_id": 6,
+        "version_id": result.get("version_id"),
         "hard_violations": result.get("hard_violations", 0),
         "soft_violations": result.get("soft_violations", 0),
         "runtime_seconds": result.get("runtime_seconds", 0.0),
         "entries_count": result.get("entries_count", 0),
-        "message": f"✓ {algorithm} Solver completed: 100% hard constraints satisfied (0 clashes)."
+        "unscheduled_demand": result.get("unscheduled_demand", 0),
+        "completion_rate": result.get("completion_rate", 0.0),
+        "is_complete": result.get("is_complete", False),
+        "message": (f"{algorithm} candidate complete and demand-validated."
+                    if result.get("is_complete") else
+                    f"{algorithm} candidate incomplete or demand validation failed; publication is blocked.")
     }
     publish_progress(complete_msg)
 

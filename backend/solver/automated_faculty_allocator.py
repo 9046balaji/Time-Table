@@ -122,15 +122,12 @@ class AutomatedFacultyAllocator:
                 clean_code = self.get_course_family(scode)
                 sname_norm = ConstraintRules.normalize_string(req.get("subject_name", "")).upper()
                 # Match code or full name keywords
-                if any(qs in clean_code or qs in sname_norm or clean_code in qs or sname_norm in qs for qs in q_subs):
+                if any(
+                    qs and (qs == clean_code or self.get_course_family(qs) == clean_code
+                            or (sname_norm and qs == sname_norm))
+                    for qs in q_subs
+                ):
                     qualified_fac_by_code[scode].append(fname)
-
-        # Fallback: if no faculty explicitly mapped, allow any non-leadership faculty with capacity
-        for req in curriculum_requirements:
-            scode = req["subject_code"]
-            stype = req.get("subject_type", "L")
-            if not qualified_fac_by_code[scode] and stype not in ("SL_EL", "M_H", "LIBRARY"):
-                qualified_fac_by_code[scode] = [f["name"] for f in faculty_pool if not f.get("is_leadership")]
 
         # Group requirements by course family for LTP bundling
         family_to_indices: Dict[str, List[int]] = defaultdict(list)
@@ -145,13 +142,9 @@ class AutomatedFacultyAllocator:
         if enforce_ltp_bundling:
             for fam, r_indices in family_to_indices.items():
                 if len(r_indices) > 1:
-                    # Union of all qualified faculty across components of the family
-                    fam_facs: Set[str] = set()
-                    for idx in r_indices:
-                        sc = curriculum_requirements[idx]["subject_code"]
-                        fam_facs.update(qualified_fac_by_code[sc])
-                    if not fam_facs:
-                        fam_facs = {f["name"] for f in faculty_pool if not f.get("is_leadership")}
+                    # A bundled teacher must qualify for every component.
+                    component_sets = [set(qualified_fac_by_code[curriculum_requirements[idx]["subject_code"]]) for idx in r_indices]
+                    fam_facs = set.intersection(*component_sets)
                     for idx in r_indices:
                         sc = curriculum_requirements[idx]["subject_code"]
                         qualified_fac_by_code[sc] = sorted(fam_facs)
@@ -176,9 +169,7 @@ class AutomatedFacultyAllocator:
                 if is_self_directed:
                     continue  # Self-directed subjects do not require faculty allocation
 
-                eligible_facs = qualified_fac_by_code.get(scode, fac_names)
-                if not eligible_facs:
-                    eligible_facs = fac_names
+                eligible_facs = qualified_fac_by_code.get(scode, [])
 
                 # Exactly 1 primary faculty per (section, requirement)
                 prim_vars = []
@@ -193,7 +184,7 @@ class AutomatedFacultyAllocator:
                 # Co-faculty for practical labs (only if explicitly required)
                 if stype in ("P", "LAB"):
                     co_vars = []
-                    co_eligible = qualified_fac_by_code.get(scode, []) or fac_names
+                    co_eligible = qualified_fac_by_code.get(scode, [])
                     for fname in co_eligible:
                         v_co = model.new_bool_var(f"yco_{sec_id}_{r_idx}_{fname}")
                         y_co[(sec_id, r_idx, fname)] = v_co
@@ -320,7 +311,7 @@ class AutomatedFacultyAllocator:
         is_success = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
         if not is_success:
             return {
-                "status": "INFEASIBLE",
+                "status": solver.status_name(status),
                 "section_subjects": [],
                 "faculty_workloads": {},
                 "allocation_matrix": {},

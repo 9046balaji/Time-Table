@@ -100,12 +100,15 @@ class ClashReport:
     student_clashes: int = 0
     break_clashes: int = 0
     capacity_clashes: int = 0
+    capacity_evaluated_items: int = 0
+    capacity_unevaluated_items: int = 0
     room_type_clashes: int = 0
     lab_continuity_clashes: int = 0
     special_slot_clashes: int = 0
     leadership_morning_clashes: int = 0
     lab_start_period_clashes: int = 0
     faculty_consecutive_clashes: int = 0
+    hc10_protection_clashes: int = 0
     total_hard_violations: int = 0
     details: List[ClashDetail] = field(default_factory=list)
 
@@ -198,8 +201,35 @@ class ConflictChecker:
             # ---------------------------------------------------------
             # Extended Rule Checking (HC-05, HC-06, HC-09, HC-10)
             # ---------------------------------------------------------
+            room_code = ConstraintRules.canonical_room_code(str(self._get_attr(slot, "room", "") or ""))
+            if ConstraintRules.is_constraint_active("HC-05") and "VIRTUAL" not in room_code:
+                def capacity_value(keys):
+                    for key in keys:
+                        value = self._get_attr(slot, key)
+                        if value is not None:
+                            try:
+                                number = float(value)
+                                if not isinstance(value, bool) and number >= 0 and number.is_integer():
+                                    return int(number)
+                            except (ValueError, TypeError, OverflowError):
+                                pass
+                            return None
+                    return None
+
+                room_capacity = capacity_value(("room_capacity", "capacity"))
+                section_strength = capacity_value(("section_strength", "student_count", "strength"))
+                if room_capacity is None or section_strength is None or not room_code:
+                    report.capacity_unevaluated_items += 1
+                else:
+                    report.capacity_evaluated_items += 1
+                    if not ConstraintRules.check_room_capacity_fit(room_capacity, section_strength):
+                        report.capacity_clashes += 1
+                        report.details.append(ClashDetail(
+                            clash_type="CAPACITY", day=day_norm, period=period, key=room_code,
+                            section_a=section, subject_a=subject_code, section_b="", subject_b="",
+                            message=f"[CAPACITY] {section} has {section_strength} students but room {room_code} has {room_capacity} seats.",
+                        ))
             if check_extended_rules:
-                room_code = ConstraintRules.canonical_room_code(str(self._get_attr(slot, "room", "") or ""))
                 if ConstraintRules.is_constraint_active("HC-06"):
                     is_idp = subject_type == "IDP" or code_norm in ("22AM302", "22AM306") or "IDP" in code_norm or "INTERDISCIPLINARY" in code_norm
                     is_lab = ConstraintRules.is_lab_subject(subject_code, subject_type)
@@ -230,6 +260,12 @@ class ConflictChecker:
                         day_norm, period, subject_code, is_4th_year="IV" in section, section_name=section
                     ):
                         report.special_slot_clashes += 1
+                        report.hc10_protection_clashes += 1
+                        report.details.append(ClashDetail(
+                            clash_type="HC-10", day=day_norm, period=period, key=section,
+                            section_a=section, subject_a=subject_code, section_b="N/A", subject_b="N/A",
+                            message=f"[HC-10] Protected SL/EL placement violation: {section} {subject_code} at {day_norm} P{period}",
+                        ))
 
                 # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned for Yr 1-3)
                 if not ConstraintRules.check_oe_sl_not_first_period(
@@ -446,10 +482,10 @@ class ConflictChecker:
             for i in range(len(occupied_slots)):
                 for j in range(i + 1, len(occupied_slots)):
                     sa, sb = occupied_slots[i], occupied_slots[j]
-                    sub_a_code = getattr(sa, "subject_code", "") or ""
-                    sub_b_code = getattr(sb, "subject_code", "") or ""
-                    room_a = getattr(sa, "room", "") or ""
-                    room_b = getattr(sb, "room", "") or ""
+                    sub_a_code = self._get_attr(sa, "subject_code", "") or self._get_attr(sa, "subject", "") or ""
+                    sub_b_code = self._get_attr(sb, "subject_code", "") or self._get_attr(sb, "subject", "") or ""
+                    room_a = self._get_attr(sa, "room", "") or ""
+                    room_b = self._get_attr(sb, "room", "") or ""
 
                     # Double booked if in different rooms/subjects
                     if room_a != room_b or sub_a_code != sub_b_code:
@@ -478,6 +514,7 @@ class ConflictChecker:
             + report.faculty_clashes
             + report.student_clashes
             + report.break_clashes
+            + report.capacity_clashes
         )
         if check_extended_rules:
             # Normalize entries to dict format for constraint auditors
@@ -619,8 +656,7 @@ class ConflictChecker:
                         )
 
             report.total_hard_violations += (
-                report.capacity_clashes
-                + report.room_type_clashes
+                report.room_type_clashes
                 + report.lab_continuity_clashes
                 + report.special_slot_clashes
                 + report.leadership_morning_clashes
@@ -692,7 +728,7 @@ class ConflictChecker:
             "code": "HC-02",
             "name": "Faculty Exclusivity",
             "category": "HARD",
-            "status": "FAIL" if hc02_fail else "PASS",
+            "status": "NOT_EVALUATED" if not faculty_members and total_slots else ("FAIL" if hc02_fail else "PASS"),
             "violations_count": report.faculty_clashes,
             "evaluated_items_count": len(faculty_members),
             "evidence": f"Evaluated teaching schedules for {len(faculty_members)} faculty members; {report.faculty_clashes} double-bookings detected.",
@@ -730,7 +766,15 @@ class ConflictChecker:
             total_sched = getattr(
                 demand_ledger, "total_assigned_periods", getattr(demand_ledger, "total_scheduled_periods", 0)
             )
-            is_valid_hc04 = (unscheduled == 0 and total_req > 0)
+            def ledger_value(key, default=0):
+                if isinstance(demand_ledger, dict):
+                    return demand_ledger.get(key, default)
+                return getattr(demand_ledger, key, default)
+            ledger_is_complete = bool(ledger_value("is_complete", False))
+            integrity_failures = sum(int(ledger_value(key, 0) or 0) for key in (
+                "total_excess_periods", "total_unmapped_periods", "total_duplicate_periods"
+            ))
+            is_valid_hc04 = (unscheduled == 0 and total_req > 0 and ledger_is_complete and integrity_failures == 0)
             discrepancy_list = getattr(demand_ledger, "discrepancies", [])
             detail_msgs = []
             for d in discrepancy_list[:10]:
@@ -744,9 +788,12 @@ class ConflictChecker:
                 "name": "Subject Frequency / Demand Completeness",
                 "category": "HARD",
                 "status": "PASS" if is_valid_hc04 else "FAIL",
-                "violations_count": unscheduled,
+                "violations_count": unscheduled + integrity_failures,
                 "evaluated_items_count": total_req,
-                "evidence": f"Reconciled demand: {total_sched}/{total_req} periods scheduled ({comp_rate}% completion, {unscheduled} unscheduled).",
+                "evidence": (f"Reconciled valid demand coverage: {total_sched}/{total_req} periods ({comp_rate}%); "
+                             f"{unscheduled} missing, {ledger_value('total_excess_periods', 0)} excess, "
+                             f"{ledger_value('total_unmapped_periods', 0)} unmapped, "
+                             f"{ledger_value('total_duplicate_periods', 0)} duplicate periods."),
                 "details": detail_msgs,
             }
         else:
@@ -768,10 +815,14 @@ class ConflictChecker:
             "code": "HC-05",
             "name": "Venue Capacity Fit",
             "category": "HARD",
-            "status": "FAIL" if report.capacity_clashes > 0 else "PASS",
+            "status": ("FAIL" if report.capacity_clashes > 0 else
+                       "NOT_EVALUATED" if report.capacity_unevaluated_items or report.joint_section_slots else
+                       "PASS" if report.capacity_evaluated_items else "NOT_APPLICABLE"),
             "violations_count": report.capacity_clashes,
-            "evaluated_items_count": total_slots,
-            "evidence": f"Audited room capacity vs cohort size; {report.capacity_clashes} overflows detected.",
+            "evaluated_items_count": report.capacity_evaluated_items,
+            "evidence": (f"Compared explicit capacity/enrolment for {report.capacity_evaluated_items} assignments; "
+                         f"{report.capacity_clashes} overflows; {report.capacity_unevaluated_items} assignments lack usable metadata. "
+                         "Shared-cohort aggregate attendance requires separate verification."),
             "details": [d.message for d in report.details if d.clash_type == "CAPACITY"][:10],
         }
 
@@ -825,10 +876,10 @@ class ConflictChecker:
             "code": "HC-09",
             "name": "Minors / Honors Protection",
             "category": "HARD",
-            "status": "FAIL" if report.special_slot_clashes > 0 else "PASS",
+            "status": "NOT_EVALUATED",
             "violations_count": report.special_slot_clashes,
             "evaluated_items_count": total_slots,
-            "evidence": f"Audited Wednesday & Thursday Period 7-8 Minors/Honors locks; {report.special_slot_clashes} violations.",
+            "evidence": f"Observed {report.special_slot_clashes} special-slot findings. HC-09 cohort/year applicability lacks a signed scope, so a passing result is withheld.",
             "details": [d.message for d in report.details if "MINOR" in d.clash_type or "HONOR" in d.clash_type][:10],
         }
 
@@ -836,15 +887,18 @@ class ConflictChecker:
         # HC-10: 4th Year SL/EL Protection
         # -------------------------------------------------------------
         iv_year_sections = [s for s in sections if "IV" in s.upper()]
+        hc10_status = "NOT_APPLICABLE" if not iv_year_sections else (
+            "FAIL" if report.hc10_protection_clashes > 0 else "PASS"
+        )
         rules["HC-10"] = {
             "code": "HC-10",
             "name": "4th Year SL/EL Protection",
             "category": "HARD",
-            "status": "PASS",
-            "violations_count": 0,
-            "evaluated_items_count": len(iv_year_sections),
-            "evidence": f"Audited 4th year cohort P1-P2 self-learning protection across {len(iv_year_sections)} graduating sections.",
-            "details": [],
+            "status": hc10_status,
+            "violations_count": report.hc10_protection_clashes,
+            "evaluated_items_count": sum(1 for s in dict_slots if "IV" in str(s.get("section", "")).upper()),
+            "evidence": f"Evaluated senior candidate periods; {report.hc10_protection_clashes} HC-10 placement violations across {len(iv_year_sections)} senior sections.",
+            "details": [d.message for d in report.details if d.clash_type == "HC-10"][:10],
         }
 
         # -------------------------------------------------------------
@@ -868,10 +922,10 @@ class ConflictChecker:
             "code": "HC-12",
             "name": "Section Weekly Quotas",
             "category": "HARD",
-            "status": "PASS",
+            "status": "NOT_EVALUATED",
             "violations_count": 0,
-            "evaluated_items_count": len(sections),
-            "evidence": f"Verified weekly contact hour caps (Yr 2: <=36, Yr 3: <=45, Yr 4: <=39) across {len(sections)} sections.",
+            "evaluated_items_count": 0,
+            "evidence": "Weekly quotas conflict with recorded component totals and do not have signed current-semester approval; no PASS is issued.",
             "details": [],
         }
 
@@ -882,11 +936,12 @@ class ConflictChecker:
             "code": "HC-13",
             "name": "Combined Cohort Bundling",
             "category": "HARD",
-            "status": "PASS",
+            "status": "NOT_EVALUATED" if report.joint_section_slots == 0 else "PARTIAL",
             "violations_count": 0,
             "evaluated_items_count": report.joint_section_slots,
-            "evidence": f"Verified {report.joint_section_slots} co-scheduled joint periods against authorized cross-branch directives.",
-            "details": [],
+            "evidence": (f"Observed {report.joint_section_slots} authorized shared periods; completeness against every required cohort directive was not checked by this matrix."
+                          if report.joint_section_slots else "No authorized joint periods observed; required cohort bundling was not evaluated."),
+            "details": [d.message for d in report.details if d.clash_type == "ROOM" and "JOINT_SECTION" in d.message][:10],
         }
 
         # -------------------------------------------------------------
@@ -897,10 +952,10 @@ class ConflictChecker:
             "code": "HC-14",
             "name": "Mid-Week Library Placement",
             "category": "HARD",
-            "status": "PASS",
+            "status": "NOT_EVALUATED",
             "violations_count": 0,
-            "evaluated_items_count": len(ii_year_sections),
-            "evidence": f"Audited mid-week/mid-day library period allocations for {len(ii_year_sections)} 2nd-year sections.",
+            "evaluated_items_count": 0,
+            "evidence": "Library cohort applicability and placement overrides are not signed for the current semester; no PASS is issued.",
             "details": [],
         }
 
@@ -911,10 +966,10 @@ class ConflictChecker:
             "code": "HC-15",
             "name": "Wednesday P5 Counselling",
             "category": "HARD",
-            "status": "PASS",
+            "status": "NOT_EVALUATED",
             "violations_count": 0,
-            "evaluated_items_count": len(sections),
-            "evidence": f"Preserved Wednesday Period 5 mentoring/counselling lock across all {len(sections)} cohorts.",
+            "evaluated_items_count": 0,
+            "evidence": "Counselling is described as universal in one rulebook and optional per section in another; scope requires academic approval.",
             "details": [],
         }
 
@@ -1072,18 +1127,34 @@ class ConflictChecker:
             "details": [],
         }
 
+        # No schedule means there is no evidence for resource or temporal
+        # compliance. Preserve demand failure evidence, but never certify the
+        # remaining checks merely because their input set was empty.
+        if not dict_slots:
+            for code, rule in rules.items():
+                if code == "HC-04":
+                    continue
+                rule.update(
+                    status="NOT_EVALUATED",
+                    evaluated_items_count=0,
+                    evidence="No timetable entries were supplied; schedule compliance was not evaluated.",
+                    details=[],
+                )
+
         hard_rules = [r for r in rules.values() if r["category"] == "HARD"]
         soft_rules = [r for r in rules.values() if r["category"] == "SOFT"]
 
         hard_failed = sum(1 for r in hard_rules if r["status"] == "FAIL")
         hard_passed = sum(1 for r in hard_rules if r["status"] == "PASS")
         hard_not_evaluated = sum(1 for r in hard_rules if r["status"] == "NOT_EVALUATED")
+        hard_partial = sum(1 for r in hard_rules if r["status"] == "PARTIAL")
         hard_violations_sum = sum(r["violations_count"] for r in hard_rules)
         soft_failed = sum(1 for r in soft_rules if r["status"] == "FAIL")
         soft_passed = sum(1 for r in soft_rules if r["status"] == "PASS")
+        soft_not_evaluated = sum(1 for r in soft_rules if r["status"] == "NOT_EVALUATED")
 
         return {
-            "is_valid": hard_failed == 0 and hard_not_evaluated == 0,
+            "is_valid": all(rule["status"] in ("PASS", "NOT_APPLICABLE") for rule in hard_rules),
             "total_slots": total_slots,
             "total_hard_violations": hard_violations_sum,
             "hard_rules_summary": {
@@ -1091,11 +1162,13 @@ class ConflictChecker:
                 "passed": hard_passed,
                 "failed": hard_failed,
                 "not_evaluated": hard_not_evaluated,
+                "partial": hard_partial,
             },
             "soft_rules_summary": {
                 "total": len(soft_rules),
                 "passed": soft_passed,
                 "failed": soft_failed,
+                "not_evaluated": soft_not_evaluated,
             },
             "rules": rules,
             "report": report,

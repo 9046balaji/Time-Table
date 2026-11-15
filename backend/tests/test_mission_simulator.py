@@ -83,9 +83,11 @@ async def test_mission_simulator_all_scenarios():
 
 
 @pytest.mark.asyncio
-async def test_mission_simulator_rate_limiting_cooldown_enforced():
+async def test_mission_simulator_rate_limiting_cooldown_enforced(monkeypatch):
     """Verify that rapid consecutive simulation requests trigger HTTP 429 cooldown."""
-    import asyncio
+    import time
+    clock = {'now': 100.0}
+    monkeypatch.setattr(time, 'time', lambda: clock['now'])
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Create Session
         res = await client.post(
@@ -114,12 +116,12 @@ async def test_mission_simulator_rate_limiting_cooldown_enforced():
         assert res2.status_code == 429, f"Expected 429 Too Many Requests, got {res2.status_code}: {res2.text}"
         assert "Simulation cooldown active" in res2.json()["detail"]
 
-        # Call 3: Wait for cooldown period (> 1.0s) and verify recovery
-        await asyncio.sleep(1.05)
+        # Advance only the API cooldown clock; scheduler timing cannot affect this assertion.
+        clock['now'] += 1.05
         res3 = await client.post(
             "/api/v1/agent/simulate/faculty_absence",
             json={"session_id": session_id, "target_code": "Dr. S. Srikantha Reddy"},
         )
-        assert res3.status_code == 200
+        assert res3.status_code == 200, res3.text
         assert res3.json()["scenario"] == "faculty_absence"
 

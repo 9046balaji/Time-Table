@@ -1,4 +1,4 @@
-import os
+from audit_test_support import require_asset
 import pytest
 import openpyxl  # type: ignore
 from backend.parser.excel_parser import ExcelTimetableParser, ParsedSlot
@@ -10,9 +10,7 @@ class TestGapRemediationSuite:
 
     def test_parse_teaching_assistants_sheet_real_file(self):
         """GAP 14: Verifies parser ingests real Teaching Assistants sheet."""
-        file_path = "Section wise Faculty Allotment for 26 - 27 I Semester 01.09.2026 (2).xlsx"
-        if not os.path.exists(file_path):
-            pytest.skip(f"File {file_path} not found in root")
+        file_path = require_asset("time_table/Section wise Faculty Allotment for 26 - 27 I Semester 01.09.2026 (2).xlsx")
 
         parser = ExcelTimetableParser()
         wb = openpyxl.load_workbook(file_path, data_only=True)
