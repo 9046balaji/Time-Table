@@ -206,19 +206,31 @@ class TestConflictCheckerMathematicalGate:
         assert lab_audit["violations_count"] >= 1
 
     def test_hc08_valid_lab_start_periods_zero_violations(self):
-        """HC-08: Valid 3h lab at P3 (P3, P4, P5) and P6 (P6, P7, P8) must produce ZERO violations."""
+        """HC-08: Valid 2h labs at P1 (P1-P2), P3 (P3-P4), and P6 (P6-P7) must produce ZERO violations."""
         dict_slots = [
-            # Morning 3h lab (P3, P4, P5)
+            # Morning 2h lab (P1, P2)
+            {"section": "II-CS-A", "day": "MON", "period": 1, "subject": "WT(P)", "type": "P", "room": "AFTF-12"},
+            {"section": "II-CS-A", "day": "MON", "period": 2, "subject": "WT(P)", "type": "P", "room": "AFTF-12"},
+            # Mid-day 2h lab (P3, P4)
             {"section": "III-CS-A", "day": "THU", "period": 3, "subject": "AI(P)", "type": "P", "room": "AFTF-12"},
             {"section": "III-CS-A", "day": "THU", "period": 4, "subject": "AI(P)", "type": "P", "room": "AFTF-12"},
-            {"section": "III-CS-A", "day": "THU", "period": 5, "subject": "AI(P)", "type": "P", "room": "AFTF-12"},
-            # Afternoon 3h lab (P6, P7, P8)
+            # Afternoon 2h lab (P6, P7)
             {"section": "III-CS-B", "day": "FRI", "period": 6, "subject": "DBMS(P)", "type": "P", "room": "606"},
             {"section": "III-CS-B", "day": "FRI", "period": 7, "subject": "DBMS(P)", "type": "P", "room": "606"},
-            {"section": "III-CS-B", "day": "FRI", "period": 8, "subject": "DBMS(P)", "type": "P", "room": "606"},
         ]
         lab_audit = ConstraintRules.audit_lab_starting_periods(dict_slots)
         assert lab_audit["violations_count"] == 0
+
+    def test_hc08_lab_exceeding_max_2_periods_fails(self):
+        """HC-08: Any lab session exceeding max 2 periods (e.g. 3 continuous periods) is strictly prohibited."""
+        dict_slots = [
+            {"section": "III-CS-A", "day": "THU", "period": 3, "subject": "AI(P)", "type": "P", "room": "AFTF-12"},
+            {"section": "III-CS-A", "day": "THU", "period": 4, "subject": "AI(P)", "type": "P", "room": "AFTF-12"},
+            {"section": "III-CS-A", "day": "THU", "period": 5, "subject": "AI(P)", "type": "P", "room": "AFTF-12"},
+        ]
+        lab_audit = ConstraintRules.audit_lab_starting_periods(dict_slots)
+        assert lab_audit["violations_count"] >= 1
+        assert any("exceeds maximum limit of 2 periods" in v["reason"] for v in lab_audit["violations"])
 
     def test_malformed_and_boundary_inputs_robustness(self):
         """Checker must withstand None fields, negative periods, empty strings without unhandled exceptions."""

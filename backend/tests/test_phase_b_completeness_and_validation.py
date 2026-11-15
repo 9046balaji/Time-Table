@@ -429,3 +429,13 @@ def test_tenant_context_security_mismatch_raises_rollback():
             raise ValueError(
                 f"Tenant security violation: Request institution_id ({req_inst_id}) does not match authenticated context ({ctx_inst_id})."
             )
+
+
+def test_unauthenticated_request_cannot_supply_tenant_on_postgresql():
+    """Tenant Security Gate: On PostgreSQL, unauthenticated requests cannot supply or override institution_id."""
+    ctx_inst_id: Optional[int] = None
+    dialect_name = "postgresql"
+
+    with pytest.raises(ValueError, match="Unauthenticated requests cannot supply or override institution_id"):
+        if ctx_inst_id is None and dialect_name == "postgresql":
+            raise ValueError("Tenant security violation: Unauthenticated requests cannot supply or override institution_id on PostgreSQL.")

@@ -61,13 +61,16 @@ async def _determine_next_version_label(db_session) -> str:
 
 
 async def _safe_set_tenant_session(db_session: AsyncSession, inst_id: int) -> None:
-    """Safely apply tenant context to session, respecting PostgreSQL vs SQLite dialects."""
+    """Safely apply transaction-scoped tenant context to session, respecting PostgreSQL vs SQLite dialects."""
     try:
         db_session.info["institution_id"] = inst_id
         bind = getattr(db_session, "bind", None)
         dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
         if dialect_name == "postgresql":
-            await db_session.execute(text(f"SET app.current_institution_id = '{inst_id}';"))
+            await db_session.execute(
+                text("SELECT set_config('app.current_institution_id', :tenant_id, true)"),
+                {"tenant_id": str(inst_id)},
+            )
     except Exception:
         pass
 
@@ -1824,13 +1827,18 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
                             ctx_inst_id = current_institution_id()
                             req_inst_id = getattr(req, "institution_id", None)
-                            if ctx_inst_id is not None and req_inst_id is not None and ctx_inst_id != int(req_inst_id):
-                                raise ValueError(
-                                    f"Tenant security violation: Request institution_id ({req_inst_id}) does not match authenticated context ({ctx_inst_id})."
-                                )
-                            expected_inst_id = ctx_inst_id or req_inst_id
-                            if not expected_inst_id or int(expected_inst_id) <= 0:
-                                raise ValueError("Mandatory tenant context missing: current_institution_id is required. Operation aborted.")
+                            bind = getattr(db_session, "bind", None)
+                            dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+                            if ctx_inst_id is not None:
+                                if req_inst_id is not None and ctx_inst_id != int(req_inst_id):
+                                    raise ValueError(
+                                        f"Tenant security violation: Request institution_id ({req_inst_id}) does not match authenticated context ({ctx_inst_id})."
+                                    )
+                                expected_inst_id = ctx_inst_id
+                            else:
+                                if dialect_name == "postgresql":
+                                    raise ValueError("Tenant security violation: Unauthenticated requests cannot supply or override institution_id on PostgreSQL.")
+                                expected_inst_id = req_inst_id or 1
 
                             for er, matched_ids, sec_name, sub_code, room_code, cand_e in entry_fac_pairs:
                                 sec_val = getattr(er, "section_id", None)
