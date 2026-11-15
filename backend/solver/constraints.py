@@ -1284,12 +1284,13 @@ class ConstraintRules:
     def check_lab_start_period_invariant(cls, period: int, duration_slots: int = 2) -> bool:
         """HC-08 Refinement: Laboratory Starting Period Invariant.
         
+        - All practical/lab sessions are strictly limited to MAXIMUM 2 continuous periods (duration_slots <= 2).
         - 2h Labs can ONLY start at P1, P3, P4, P6, P7.
-        - 3h Labs can ONLY start at P3 or P6 (never P4, as P4+P5 crosses Lunch into P6).
+        - Labs > 2 continuous periods are strictly prohibited (duration_slots > 2 returns False).
         - NEVER start at P2, P5, or P8 (hitting Break, Lunch, or day end).
         """
-        if duration_slots >= 3:
-            return period in (3, 6)
+        if duration_slots > 2 or duration_slots < 1:
+            return False
         return period in (1, 3, 4, 6, 7)
 
     @classmethod
@@ -1371,9 +1372,21 @@ class ConstraintRules:
                 duration = len(blk)
                 block_room = str(period_to_slot[start_p].get("room") or period_to_slot[start_p].get("roomCode") or "")
 
+                # Max 2 periods limit enforcement (HC-08: Labs are strictly max 2 continuous periods)
+                if duration > 2:
+                    violations.append({
+                        "section": sec,
+                        "day": day,
+                        "room": block_room,
+                        "subject": sub,
+                        "start_period": start_p,
+                        "duration": duration,
+                        "reason": f"Lab session exceeds maximum limit of 2 periods (scheduled for {duration} continuous periods)",
+                    })
+
                 # Check starting period rules
                 is_valid_start = cls.check_lab_start_period_invariant(start_p, duration)
-                if not is_valid_start:
+                if not is_valid_start and duration <= 2:
                     violations.append({
                         "section": sec,
                         "day": day,

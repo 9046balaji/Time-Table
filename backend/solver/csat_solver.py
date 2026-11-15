@@ -1385,20 +1385,17 @@ class CPSATSolver:
                         missing_slots = model.new_int_var(0, needed, f"miss_{s_id}_{sub_id}")
                         model.add(missing_slots == needed - actual_count)
                         obj_terms.append(missing_slots * 500)
-                # 6.2 Lab and IDP start period frequency and consecutiveness (strictly 2 or 3 continuous periods)
+                # 6.2 Lab and IDP start period frequency and consecutiveness (strictly max 2 continuous periods)
                 if is_lab or is_idp:
-                    c_slots = 2 if is_idp else (getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2)
-                    effective_c_slots = 2 if is_idp else min(int(c_slots), needed, 3)
+                    c_slots = 2 if is_idp else min(int(getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2), 2)
+                    effective_c_slots = min(c_slots, needed, 2)
                     if effective_c_slots >= 2:
                         num_sessions = max(1, needed // effective_c_slots)
                         sec_lab_count[s_id] += num_sessions
 
-                        # HC-08: 3-hour practical sessions can ONLY start at Period 3 or Period 6
+                        # HC-08: Practical sessions are strictly max 2 continuous periods
                         # 2-hour practical sessions can start at Periods [1, 3, 4, 6, 7]
-                        if effective_c_slots == 3:
-                            valid_start_periods = [3, 6]
-                        else:
-                            valid_start_periods = [1, 3, 4, 6, 7]
+                        valid_start_periods = [1, 3, 4, 6, 7]
 
                         session_start_vars = []
                         # IDP and practicals can run MON-SAT (Saturday periods 1-5)
@@ -2140,7 +2137,7 @@ class CPSATSolver:
                     if is_idp:
                         span = 2
                     elif sub_type in ("P", "LAB") or "(P)" in sub_code_u:
-                        span = 3 if int(c_slots_def) == 3 else 2
+                        span = min(2, int(c_slots_def) if c_slots_def else 2)
                     else:
                         span = min(2, int(c_slots_def))
                     if is_idp and sub_type == "L":

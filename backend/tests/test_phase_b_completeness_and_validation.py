@@ -210,13 +210,27 @@ def test_3h_lab_invalid_start_period_p4_fails_hc08():
 
 
 def test_valid_lab_sessions_zero_violations():
-    """Valid 2h labs (P1-P2, P3-P4, P6-P7) and 3h labs (P3-P5, P6-P8) in same room must produce 0 lab clashes."""
+    """Valid 2h labs (P1-P2, P3-P4, P6-P7) in same room must produce 0 lab clashes."""
     checker = ConflictChecker()
     slots = [
         # 2h morning lab (P1-P2)
         {"section": "II AIML-A", "day": "MON", "period": 1, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
         {"section": "II AIML-A", "day": "MON", "period": 2, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
-        # 3h afternoon lab (P6-P8)
+        # 2h afternoon lab (P6-P7)
+        {"section": "III CS-B", "day": "FRI", "period": 6, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
+        {"section": "III CS-B", "day": "FRI", "period": 7, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
+    ]
+
+    report = checker.detect(slots, check_extended_rules=True)
+
+    assert report.lab_continuity_clashes == 0
+    assert report.lab_start_period_clashes == 0
+
+
+def test_lab_exceeding_max_2_periods_fails_hc08():
+    """Any lab session exceeding max 2 periods (e.g. 3-hour lab P6-P8) must fail HC-08 with violation."""
+    checker = ConflictChecker()
+    slots = [
         {"section": "III CS-B", "day": "FRI", "period": 6, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
         {"section": "III CS-B", "day": "FRI", "period": 7, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
         {"section": "III CS-B", "day": "FRI", "period": 8, "room": "AFTF-14", "subject": "DBMS(P)", "type": "P"},
@@ -224,8 +238,9 @@ def test_valid_lab_sessions_zero_violations():
 
     report = checker.detect(slots, check_extended_rules=True)
 
-    assert report.lab_continuity_clashes == 0
-    assert report.lab_start_period_clashes == 0
+    assert not report.is_valid
+    assert report.lab_continuity_clashes >= 1
+    assert any("exceeds maximum limit of 2 periods" in d.message for d in report.details)
 
 
 # =========================================================================

@@ -536,6 +536,9 @@ class ConflictChecker:
                     report.lab_continuity_clashes += 1
                     report.break_clashes += 1
                     c_type = "LAB_LUNCH_CROSSING"
+                elif "exceeds maximum limit" in reason_lower or "max limit of 2" in reason_lower:
+                    report.lab_continuity_clashes += 1
+                    c_type = "LAB_MAX_DURATION_EXCEEDED"
                 else:
                     report.lab_start_period_clashes += 1
                     c_type = "LAB_START_PERIOD"
@@ -811,7 +814,7 @@ class ConflictChecker:
             "violations_count": hc08_violations,
             "evaluated_items_count": total_slots,
             "evidence": f"Audited multi-period practical sessions: {report.lab_continuity_clashes} continuity/room-switch clashes, {report.lab_start_period_clashes} invalid start period clashes.",
-            "details": [d.message for d in report.details if d.clash_type in ("LAB_START_PERIOD", "LAB_ROOM_SWITCH", "LAB_SPLIT_PERIODS", "LAB_BREAK_CROSSING", "LAB_LUNCH_CROSSING")][:10],
+            "details": [d.message for d in report.details if d.clash_type in ("LAB_START_PERIOD", "LAB_ROOM_SWITCH", "LAB_SPLIT_PERIODS", "LAB_BREAK_CROSSING", "LAB_LUNCH_CROSSING", "LAB_MAX_DURATION_EXCEEDED")][:10],
         }
 
         # -------------------------------------------------------------

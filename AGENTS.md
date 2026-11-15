@@ -109,7 +109,7 @@ Agents operating in this repository take on specialized personas based on the ta
   - Return a timetable with ANY hard constraint violations (HC-01, HC-02, HC-03, HC-07, etc.).
   - Block the FastAPI async event loop (always dispatch solver jobs to Celery workers).
   - Re-introduce the fatal static $\le 5$ daily teaching cap bug.
-  - Allow 3-hour labs to cross the institutional lunch break (12:40–13:40).
+  - Schedule any laboratory or practical session exceeding 2 continuous periods.
 
 ### 2.4 🧪 Role D — `VALIDATOR`
 * **Activates when:** Writing tests, running the conflict checker, reviewing PRs, or verifying generated schedules.
@@ -206,7 +206,7 @@ Every agent and solver run must enforce the empirical rules discovered across th
 | **HC-05** | Venue Capacity Fit | $\forall (s, c, r, t) \text{ assigned}: \text{Capacity}(r) \ge \text{Enrollment}(s)$ | Relax last resort |
 | **HC-06** | Venue Type Match | Labs $\rightarrow$ `LAB_ROOMS`; Theory $\rightarrow$ `CLASSROOM_ROOMS`; Programming Tutorials $\rightarrow$ `LAB_ROOMS` allowed. | Relax last resort |
 | **HC-07** | Break / Lunch Block | Slots at 09:55–10:10 (Morning Break) and 12:40–13:40 (Lunch) are completely blocked. | NEVER relax |
-| **HC-08** | Lab Consecutiveness & Lunch Guard | 2h and 3h practical sessions must be continuous in the same room. **3-hour labs can ONLY start at Period 3 or Period 6.** Cannot start at Period 4 (splitting across lunch is strictly forbidden). | NEVER relax |
+| **HC-08** | Lab Consecutiveness & Lunch Guard | Practical sessions are strictly **maximum 2 continuous periods** in the same room. Can ONLY start at Periods [1, 3, 4, 6, 7]. Never exceed 2 periods, and never split across lunch or break. | NEVER relax |
 | **HC-09** | Minors / Honors Protection | Global Minors/Honors slots locked strictly to **Wednesday P7-P8 and Thursday P7-P8**. | NEVER relax |
 | **HC-10** | 4th Year SL/EL Protection | 4th-Year Self-Learning / Experiential Learning locked strictly to **P1-P2 MON–SAT** and Saturday afternoon P6-P8. Regular subjects banned from P1-P2 in 4th year. | NEVER relax |
 | **HC-11** | Leadership Morning Exclusion | Deans, HoDs, Academic Leads, and Senior Professors have **0.0% teaching in P1-P2 (08:15–09:55 AM)**. Must be scheduled at Period 3 or later ($\ge P3$). | NEVER relax |
