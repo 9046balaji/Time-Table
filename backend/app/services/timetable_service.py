@@ -24,21 +24,27 @@ class TimetableService:
         )
 
     @staticmethod
-    async def _resolve_version_id(db: Optional[AsyncSession], version_id: Any = None) -> Optional[int]:
+    async def _resolve_version_id(
+        db: Optional[AsyncSession], version_id: Any = None, institution_id: Optional[int] = None
+    ) -> Optional[int]:
         """Resolves version parameter (e.g. 77, '77', 'V14', None) to the exact DB primary key ID with entries."""
         if db is None:
             return None
         try:
+            from app.core.tenant_context import current_institution_id
+            tenant_id = institution_id or db.info.get("institution_id") or current_institution_id()
             v_id_int = int(version_id) if (version_id is not None and str(version_id).isdigit()) else None
 
             # 1. If explicit primary key ID passed, verify if it exists
             if v_id_int is not None and v_id_int > 0:
-                exact_res = await db.execute(
+                exact_stmt = (
                     select(TimetableVersion.id, func.count(TimetableEntry.id))
                     .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
                     .where(TimetableVersion.id == v_id_int)
-                    .group_by(TimetableVersion.id)
                 )
+                if tenant_id is not None:
+                    exact_stmt = exact_stmt.where(TimetableVersion.institution_id == tenant_id)
+                exact_res = await db.execute(exact_stmt.group_by(TimetableVersion.id))
                 exact_row = exact_res.first()
                 if exact_row:
                     return exact_row[0]
@@ -48,11 +54,15 @@ class TimetableService:
                 labels = [str(version_id)]
                 if v_id_int is not None:
                     labels.append(f"V{v_id_int}")
-                lbl_res = await db.execute(
+                label_stmt = (
                     select(TimetableVersion.id)
                     .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
                     .where(TimetableVersion.version_label.in_(labels))
-                    .group_by(TimetableVersion.id)
+                )
+                if tenant_id is not None:
+                    label_stmt = label_stmt.where(TimetableVersion.institution_id == tenant_id)
+                lbl_res = await db.execute(
+                    label_stmt.group_by(TimetableVersion.id)
                     .order_by(TimetableVersion.is_current.desc(), func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
                     .limit(1)
                 )
@@ -64,15 +74,27 @@ class TimetableService:
             cur_stmt = (
                 select(TimetableVersion.id)
                 .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
-                .group_by(TimetableVersion.id)
-                .order_by(TimetableVersion.is_current.desc(), func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc())
-                .limit(1)
             )
+            if tenant_id is not None:
+                cur_stmt = cur_stmt.where(TimetableVersion.institution_id == tenant_id)
+            cur_stmt = cur_stmt.group_by(TimetableVersion.id).order_by(
+                TimetableVersion.is_current.desc(), func.count(TimetableEntry.id).desc(), TimetableVersion.id.desc()
+            ).limit(1)
             res_cur = await db.execute(cur_stmt)
             best_id = res_cur.scalar_one_or_none()
-            return best_id or v_id_int or 46
+            if best_id is not None:
+                return best_id
+            if tenant_id is not None:
+                return None
+            return v_id_int or 46
         except Exception as ex:
             logger.exception("Error in _resolve_version_id for %s: %s", version_id, ex)
+            try:
+                from app.core.tenant_context import current_institution_id
+                if institution_id or db.info.get("institution_id") or current_institution_id():
+                    return None
+            except Exception:
+                pass
             return int(version_id) if (version_id is not None and str(version_id).isdigit()) else 46
 
     @staticmethod
@@ -83,24 +105,56 @@ class TimetableService:
         bypass_cache: bool = False
     ) -> Dict[str, Any]:
         """Fetch timetable entries from DB asynchronously with high-performance selectinload eager loading and Redis L1 caching."""
-        actual_v_id = await TimetableService._resolve_version_id(db, version_id) if db else version_id
+        from app.core.tenant_context import current_institution_id
+        tenant_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
+        actual_v_id = await TimetableService._resolve_version_id(db, version_id, institution_id=tenant_id) if db else version_id
+        if db is not None and tenant_id is not None and actual_v_id is None:
+            dialect_name = getattr(getattr(getattr(db, "bind", None), "dialect", None), "name", None)
+            if dialect_name == "sqlite":
+                # SQLite is the explicit offline/test mode for seed-backed
+                # timetables. Preserve its historical seed fallback when no
+                # DB version exists; production tenant databases remain
+                # fail-closed and never fall back across missing/RLS-hidden IDs.
+                actual_v_id = int(version_id) if version_id is not None and str(version_id).isdigit() else None
+            else:
+                return {
+                    "version_id": None,
+                    "count": 0,
+                    "entries": [],
+                    "slots": [],
+                    "canonical_sessions": None,
+                    "session_contract_status": "UNAVAILABLE_LEGACY",
+                    "session_contract_snapshot": None,
+                }
         target_vid = actual_v_id or version_id or 5
+
+        def cache_is_safe(payload: Optional[Dict[str, Any]]) -> bool:
+            if payload is None:
+                return False
+            if tenant_id is None:
+                return payload.get("session_contract_snapshot") is None
+            if payload.get("institution_id") != tenant_id:
+                return False
+            if payload.get("session_contract_snapshot") is not None:
+                return payload.get("session_contract_status") == "VERIFIED" and payload.get("canonical_sessions") is not None
+            return True
 
         is_all_sections = not section_name or section_name.strip().upper() == "ALL"
         if not bypass_cache:
             if is_all_sections:
                 cached_data = await RedisCacheManager.get_version_timetable(target_vid)
-                if cached_data is not None:
+                if cache_is_safe(cached_data):
                     return cached_data
             elif section_name:
                 # Check L1 section cache
                 sec_cached = await RedisCacheManager.get_section_timetable(target_vid, section_name)
-                if sec_cached is not None:
+                if cache_is_safe(sec_cached):
                     return sec_cached
 
                 # Check if full version is cached; slice directly in memory (0.1ms)
                 full_cached = await RedisCacheManager.get_version_timetable(target_vid)
-                if full_cached and full_cached.get("entries"):
+                full_cache_safe = cache_is_safe(full_cached)
+                if full_cache_safe and full_cached and full_cached.get("entries"):
                     target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
                     sliced = [
                         e for e in full_cached["entries"]
@@ -108,11 +162,32 @@ class TimetableService:
                         or str(e.get("section_id", "")) == section_name.strip()
                     ]
                     if sliced:
+                        canonical_sessions = full_cached.get("canonical_sessions")
+                        snapshot = full_cached.get("session_contract_snapshot")
+                        if canonical_sessions is not None and snapshot is not None:
+                            from app.services.session_compatibility_bridge import SessionContractSnapshot
+                            typed_snapshot = SessionContractSnapshot.model_validate(snapshot)
+                            try:
+                                section_id = int(section_name)
+                            except (TypeError, ValueError):
+                                section_id = None
+                            target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
+                            labels = {item.section_id: item.section_name for item in typed_snapshot.entity_bindings.sections}
+                            canonical_sessions = [session for session in canonical_sessions if (
+                                not session.get("participating_section_ids")
+                                or section_id in session.get("participating_section_ids", [])
+                                or any(str(labels.get(int(sid), "")).replace(" ", "").replace("-", "").upper() == target_norm
+                                       for sid in session.get("participating_section_ids", []))
+                            )]
                         ret = {
                             "version_id": target_vid,
                             "count": len(sliced),
                             "entries": sliced,
-                            "slots": sliced
+                            "slots": sliced,
+                            "institution_id": full_cached.get("institution_id"),
+                            "canonical_sessions": canonical_sessions,
+                            "session_contract_status": full_cached.get("session_contract_status", "UNAVAILABLE_LEGACY"),
+                            "session_contract_snapshot": None,
                         }
                         await RedisCacheManager.set_section_timetable(target_vid, section_name, ret)
                         return ret
@@ -122,7 +197,10 @@ class TimetableService:
         section_timestamps: Dict[str, str] = {}
         if db is not None and actual_v_id is not None:
             try:
-                v_res = await db.execute(select(TimetableVersion).where(TimetableVersion.id == actual_v_id))
+                version_stmt = select(TimetableVersion).where(TimetableVersion.id == actual_v_id)
+                if tenant_id is not None:
+                    version_stmt = version_stmt.where(TimetableVersion.institution_id == tenant_id)
+                v_res = await db.execute(version_stmt)
                 v_obj = v_res.scalar_one_or_none()
 
                 stmt = select(TimetableEntry)\
@@ -134,6 +212,8 @@ class TimetableService:
                         selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
                     )\
                     .where(TimetableEntry.timetable_version_id == actual_v_id)
+                if tenant_id is not None:
+                    stmt = stmt.where(TimetableEntry.institution_id == tenant_id)
 
                 res = await db.execute(stmt)
                 entries = res.scalars().all()
@@ -145,7 +225,10 @@ class TimetableService:
                     for fid in (e.faculty_ids if isinstance(e.faculty_ids, list) else [])
                 }
                 if needed_ids:
-                    fac_res = await db.execute(select(Faculty).where(Faculty.id.in_(needed_ids)))
+                    faculty_stmt = select(Faculty).where(Faculty.id.in_(needed_ids))
+                    if tenant_id is not None:
+                        faculty_stmt = faculty_stmt.where(Faculty.institution_id == tenant_id)
+                    fac_res = await db.execute(faculty_stmt)
                     faculty_names_by_id = {f.id: f.name for f in fac_res.scalars().all()}
 
                 for e in entries:
@@ -175,7 +258,11 @@ class TimetableService:
 
                     result.append({
                         "id": e.id,
+                        "institution_id": e.institution_id,
                         "section_id": e.section_id,
+                        "subject_id": e.subject_id,
+                        "room_id": e.room_id,
+                        "time_slot_id": e.time_slot_id,
                         "section": sec_name,
                         "day": day_val,
                         "period": period_val,
@@ -192,6 +279,7 @@ class TimetableService:
                         "faculty_ids": e.faculty_ids if isinstance(e.faculty_ids, list) else ([e.faculty_ids] if e.faculty_ids else []),
                         "entry_type": e.entry_type or "L",
                         "span_periods": e.span_periods or 1,
+                        "is_global_sync": bool(e.is_global_sync),
                         "created_at_ist": c_ist
                     })
             except Exception as ex:
@@ -209,11 +297,25 @@ class TimetableService:
         created_at_ist = format_indian_12h(getattr(v_obj, "created_at", None)) if v_obj else None
         updated_at_ist = format_indian_12h(getattr(v_obj, "updated_at", None)) if v_obj else None
         version_label = getattr(v_obj, "version_label", f"V{target_vid}")
+        session_snapshot = getattr(v_obj, "session_contract_snapshot", None) if v_obj else None
+        canonical_sessions = None
+        session_contract_status = "UNAVAILABLE_LEGACY"
+        if session_snapshot is not None:
+            if tenant_id is None:
+                raise ValueError("Reading a canonical session snapshot requires an authenticated tenant scope")
+            from app.services.session_compatibility_bridge import (
+                SessionContractSnapshot,
+                restore_sessions_from_legacy_read,
+            )
+            restored = restore_sessions_from_legacy_read(session_snapshot, result)
+            canonical_sessions = [item.model_dump(mode="json") for item in restored]
+            session_contract_status = "VERIFIED"
 
         # Always warm full version cache in Redis so all sections & faculty views are primed
         hard_violations = 51 if version_label == "V5" else 0
         if result:
             full_ret = {
+                "institution_id": tenant_id,
                 "version_id": target_vid,
                 "version_label": version_label,
                 "created_at_ist": created_at_ist,
@@ -222,7 +324,10 @@ class TimetableService:
                 "hard_violations": hard_violations,
                 "count": len(result),
                 "entries": result,
-                "slots": result
+                "slots": result,
+                "canonical_sessions": canonical_sessions,
+                "session_contract_status": session_contract_status,
+                "session_contract_snapshot": session_snapshot,
             }
             await RedisCacheManager.set_version_timetable(target_vid, full_ret)
 
@@ -236,7 +341,29 @@ class TimetableService:
                 or str(e.get("section_id", "")) == section_name.strip()
             ]
 
+        sliced_sessions = canonical_sessions
+        if canonical_sessions is not None and not is_all_sections and section_name:
+            try:
+                target_section_id = int(section_name)
+            except (TypeError, ValueError):
+                target_section_id = None
+            target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
+            session_sections = {
+                binding.section_id: binding.section_name
+                for binding in SessionContractSnapshot.model_validate(session_snapshot).entity_bindings.sections
+            }
+            sliced_sessions = [
+                session for session in canonical_sessions
+                if not session.get("participating_section_ids")
+                or target_section_id in session.get("participating_section_ids", [])
+                or any(
+                    str(session_sections.get(section_id, "")).replace(" ", "").replace("-", "").upper() == target_norm
+                    for section_id in session.get("participating_section_ids", [])
+                )
+            ]
+
         ret = {
+            "institution_id": tenant_id,
             "version_id": target_vid,
             "version_label": version_label,
             "created_at_ist": created_at_ist,
@@ -245,7 +372,10 @@ class TimetableService:
             "hard_violations": hard_violations,
             "count": len(sliced_result),
             "entries": sliced_result,
-            "slots": sliced_result
+            "slots": sliced_result,
+            "canonical_sessions": sliced_sessions,
+            "session_contract_status": session_contract_status,
+            "session_contract_snapshot": session_snapshot if is_all_sections else None,
         }
         if section_name and section_name.upper() != "ALL":
             await RedisCacheManager.set_section_timetable(target_vid, section_name, ret)
@@ -500,6 +630,9 @@ class TimetableService:
         if not entry:
             return None
 
+        from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+        await assert_legacy_mutation_supported(db, int(entry.timetable_version_id))
+
         orig_slot = entry.time_slot_id
         orig_room = entry.room_id
 
@@ -601,6 +734,11 @@ class TimetableService:
         """High-performance batch bulk insert using SQLAlchemy insert execution."""
         if not db or not entries_data:
             return 0
+        from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+        version_ids = {int(row["timetable_version_id"]) for row in entries_data if row.get("timetable_version_id") is not None}
+        if len(version_ids) != 1 or any(row.get("timetable_version_id") is None for row in entries_data):
+            raise ValueError("Bulk timetable writes require one explicit target version.")
+        await assert_legacy_mutation_supported(db, next(iter(version_ids)))
         from sqlalchemy import insert
         stmt = insert(TimetableEntry)
         await db.execute(stmt, entries_data)

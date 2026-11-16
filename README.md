@@ -2,6 +2,8 @@
 
 # 🎓 VFSTR ACSE Automated Timetable Scheduler
 
+> **Current verification status — 16 November 2026:** This README contains historical architecture and benchmark descriptions. File/class presence does not establish integration or institutional acceptance. Use [the phase roadmap](TIMETABLE_COMPLETE_PHASE_ROADMAP_2026-11-16.md), [the current capability register](docs/p00/TIMETABLE_P00_CAPABILITY_REGISTER_v1_2026-11-16.csv) and each phase's raw evidence for current status. Real academic approvals and a complete independently validated institutional timetable remain release gates.
+
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Next.js](https://img.shields.io/badge/Next.js-14.2-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org)
@@ -65,7 +67,7 @@ Between July 10 and July 15, 2026, the department went through **5 emergency rev
 2. **Cascading Ripple Effects**: Moving one 3-period lab block to resolve a venue conflict required adjusting 3 separate slots, which in turn forced instructor swaps across up to 4 other sections.
 3. **Rigid Cohort Lockouts**: University regulations mandate that `MINORS/HONORS` classes for 3rd-year students must happen simultaneously across all branches on **Wednesday P7–P8 and Thursday P7–P8**. Coordinating 18 sections into compatible venues for that shared time slot proved nearly impossible by hand.
 4. **4th Year Industrial Block Constraints**: 4th-year students participate in self-learning and experiential learning (`SL/EL`), requiring **P1–P2 (08:15–09:55) Monday through Saturday** and **Saturday afternoon (P6–P8)** to be reserved without traditional classroom lectures.
-5. **Multi-Period Lab Continuity**: Computer science practicals cannot be scheduled in fragmented 1-hour chunks; they require 2 or 3 contiguous periods that must never straddle the morning break (between P2 and P3) or the lunch hour (between P5 and P6).
+5. **Multi-Period Lab Continuity**: Practical sessions must preserve their approved component demand and occupy at most two continuous periods under the current governing specification. Sessions must never cross the morning break (between P2 and P3) or lunch (between P5 and P6).
 
 ---
 
@@ -112,7 +114,7 @@ where $x_{s, c, r, t} = 1$ if section $s$ takes subject $c$ in room $r$ at time 
 * **Curriculum Hours Satisfaction (HC-04)**: For every section $s \in \mathcal{S}$ and subject $c \in \mathcal{C}$ requiring $H_{s,c}$ weekly periods:
   $$\sum_{r \in \mathcal{R}} \sum_{t \in \mathcal{T}} x_{s, c, r, t} = H_{s,c}$$
 * **Break / Lunch Inviolability (HC-07 & HC-08)**:
-  Lab sessions of length $L \in \{2, 3\}$ starting at period $p$ must satisfy $p \notin \{2, 5\}$, guaranteeing that no practical extends across the morning break ($09:55\text{--}10:10$) or lunch ($12:40\text{--}13:40$).
+  Practical sessions occupy at most two continuous periods under the current governing specification. Their actual occupied times must not cross the morning break ($09:55\text{--}10:10$) or lunch ($12:40\text{--}13:40$); checking a start-period label alone is not a general calendar-validity proof.
 
 #### Objective Function (Soft Constraint Optimization)
 The solver minimizes a weighted penalty function across all soft constraints:
@@ -298,7 +300,7 @@ To eliminate latency bottlenecks and token-waste from traditional generative LLM
 * **Interactive 6×8 Matrix**: View Monday through Saturday schedules across 8 periods with clearly delineated break and lunch rows.
 * **Anatomy of a Slot Cell**: Each grid cell displays the course code, venue code, assigned faculty name, and a color badge indicating slot type (Lecture: Blue, Lab: Purple, Tutorial: Green, Library: Amber, Conflict: Red).
 * **Drag-and-Drop Move Validation**: Coordinators can drag classes across periods; the `ScheduleIndexStore` validates the move in $< 5\text{ms}$ and warns of any room or instructor collisions before saving.
-* **Continuous Multi-Period Lab Merging**: Lab sessions running across 2 or 3 consecutive periods visually merge into unified wide cells.
+* **Continuous Multi-Period Lab Merging**: The grid can display multi-period sessions. Display capability does not authorize a session exceeding the current two-continuous-period lab limit.
 * **Perspective Switching**: Toggle views instantly between **Section Schedule**, **Faculty Schedule**, **Venue Availability**, and **Cohort Overview**.
 
 ### 3. Master Data Configuration Panel (`/configure`)
@@ -357,8 +359,9 @@ Instruction runs across a 6-day academic week (Monday through Saturday):
 
 ---
 
-### 2. Hard Constraints (HC) — Zero Tolerance (100% Enforced)
-Any timetable violating a Hard Constraint is classified as invalid and cannot be published:
+### 2. Historical Constraint Catalogue
+
+The table below preserves an older constraint taxonomy and is not the current HC-01..15 acceptance matrix. Its numbering and policy interpretations differ from `AGENTS.md` and unresolved institutional decisions. Consult the current policy decision register and phase P05 trace before treating a rule as approved or implemented. Publication must reject violations and unknown/unapproved mandatory rules; this is not a claim that all historical rules have already been exercised on a complete institutional candidate.
 
 | ID | Constraint Name | Mathematical / Operational Rule | Relaxation Policy |
 |---|---|---|---|
@@ -369,7 +372,7 @@ Any timetable violating a Hard Constraint is classified as invalid and cannot be
 | **HC-05** | Venue Capacity | Student strength must not exceed room seating capacity. | Last Resort Only |
 | **HC-06** | Venue Type Match | Lab courses must be placed in computer/GPU labs, never lecture halls. | Last Resort Only |
 | **HC-07** | Break Guard | Teaching sessions cannot be scheduled during Break (09:55) or Lunch (12:40). | **NEVER RELAX** |
-| **HC-08** | Lab Consecutiveness | Labs must occupy contiguous periods starting only at P1, P3, P4, P6, or P7. | Relax 3h to 2h if room deficit |
+| **HC-08** | Lab Consecutiveness | Labs occupy at most two continuous periods without crossing a break/lunch. | No implicit three-period allowance |
 | **HC-09** | Faculty Daily Cap | Faculty teaching hours cannot exceed 5 hours on any single day. | Soft warning threshold |
 | **HC-10** | Continuous Limit | Faculty cannot teach $> 3$ consecutive hours without a 50-minute break. | Soft warning threshold |
 | **HC-11** | Rank Workload Cap | Professor: $\le 12$h · Assoc. Professor: $\le 14$h · Asst. Professor: $\le 16$h. | Strict ceiling |
@@ -503,23 +506,21 @@ npm run dev
 
 ## 🧪 Test Suite & Verification
 
-The platform maintains an automated test suite comprising **43 specialized test modules** in `backend/tests/`:
+Run the suite from the host checkout in Conda `heart`. The automatic router selects the backend, host, disposable PostgreSQL and live-service lanes and verifies exact collected-versus-executed case coverage. Both runner scripts in `scripts/` are required. See [testing environments](docs/testing_environments.md) for prerequisites and evidence output.
 
 ```bash
-# Run the complete test suite inside the container
-docker exec -it vfstr_backend python -m pytest /app/tests/ -v --tb=short
+# From the repository root with Docker running
+conda run --no-capture-output -n heart python -m pytest backend/tests/ -v --tb=short
 
-# Run baseline ground-truth validation against V5 Excel
-docker exec -it vfstr_backend python -m parser.excel_parser \
-  --input "time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx" \
-  --validate-only
-# Expected Output: "Room clashes: 51, Faculty clashes: 0"
+# Frontend static verification (from frontend/)
+npm run type-check
 ```
 
 ### Quality & Performance Metrics
-* **Automated Test Suite**: **413 test cases** collected across 63 test suites in `backend/tests/` running via Pytest.
-* **30-Endpoint Integration Audit**: Automated script `comprehensive_endpoint_audit.py` passes 30/30 production endpoints through the Nginx gateway with `200 OK`.
-* **Zero Clashes**: Generated CP-SAT timetables eliminate 100% of hard constraints, achieving 0 room clashes, 0 faculty clashes, and 0 student cohort clashes on empirical department data.
+* **Saved automated result**: The 16 November routed-test artifact records **1,352 passed, 0 failed, 0 errors, 0 skipped**. This is a dated result, not a fixed current collection count. New phases require fresh applicable checks.
+* **Endpoint evidence**: Earlier endpoint-count and HTTP-200 summaries are historical; an HTTP success code does not prove authorization, exact persistence or timetable correctness.
+* **Institutional acceptance**: A complete approved-input 44-section candidate, all applicable independent hard-rule checks and authorized database publication/readback are separate gates. A green unit suite does not establish those outcomes.
+* **Retired missing fixture**: The unavailable V5/fourth-year workbook test prerequisites were retired by the user's decision. Historical 51-room-clash/zero-faculty-clash descriptions remain historical context, not a newly executed baseline or a reason to recreate missing workbooks.
 
 ---
 

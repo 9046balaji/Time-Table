@@ -32,6 +32,15 @@ class VersionLifecycleService:
         if not version:
             raise HTTPException(status_code=404, detail=f"Timetable version #{version_id} not found.")
 
+        if version.session_contract_snapshot is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This version has a canonical session snapshot, but the legacy archive backup schema cannot preserve it. "
+                    "Archiving is blocked to prevent loss of teaching-session identity."
+                ),
+            )
+
         if version.is_current:
             raise HTTPException(
                 status_code=400,
@@ -201,7 +210,8 @@ class VersionLifecycleService:
                 "slots_count": b.slots_count,
                 "deleted_at": deleted_at_val.isoformat() if deleted_at_val else None,
                 "deleted_at_ist": format_indian_12h(deleted_at_val) if deleted_at_val else "N/A",
-                "deleted_by": b.deleted_by
+                "deleted_by": b.deleted_by,
+                "session_contract_status": "UNAVAILABLE_LEGACY",
             })
         return results
 
@@ -297,6 +307,7 @@ class VersionLifecycleService:
             "restored_version_id": new_version.id,
             "version_label": new_label,
             "slots_restored": slots_restored,
+            "session_contract_status": "UNAVAILABLE_LEGACY",
             "message": f"Version '{new_label}' successfully restored from backup with {slots_restored} scheduled slots."
         }
 

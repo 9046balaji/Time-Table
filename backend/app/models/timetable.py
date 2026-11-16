@@ -18,6 +18,9 @@ class TimetableVersion(BaseModel):
     notes = Column(Text, nullable=True)
     period_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
     constraint_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
+    # Nullable, immutable canonical calendar/session sidecar. Legacy versions
+    # remain NULL until explicitly created through the P04 bridge.
+    session_contract_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
 
     __table_args__ = (
         Index('uq_active_version_per_institution_year', 'institution_id', 'academic_year_id', unique=True, postgresql_where=(is_current == True), sqlite_where=(is_current == True)),

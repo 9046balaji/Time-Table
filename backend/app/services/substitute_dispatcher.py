@@ -539,6 +539,8 @@ class SubstituteDispatcher:
         institution_id = current_institution_id()
         if type(institution_id) is not int or entry.institution_id != institution_id:
             raise ValueError("Substitute dispatch requires the authenticated institution's timetable entry")
+        from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+        await assert_legacy_mutation_supported(db, int(entry.timetable_version_id))
         if expected_version_id is not None and entry.timetable_version_id != expected_version_id:
             raise ValueError("The timetable version changed after this offer was sent. Request a new substitution offer.")
         if expected_version_token is not None and entry.version_token != expected_version_token:

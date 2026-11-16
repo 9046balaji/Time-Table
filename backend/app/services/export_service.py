@@ -727,6 +727,29 @@ class ExportService:
     async def generate_ical_export(db: Any = None, faculty_id: int = 1, version_id: int = 5) -> str:
         """Generate standard iCal (.ics) calendar file for faculty member teaching schedule."""
         from app.services.timetable_service import TimetableService
+        full_timetable = await TimetableService.get_version_timetable(
+            db, version_id=version_id, section_name="ALL"
+        )
+        canonical_snapshot = full_timetable.get("session_contract_snapshot")
+        if canonical_snapshot is not None:
+            from app.services.session_compatibility_bridge import SessionContractSnapshot
+            from app.services.calendar_sync_service import CalendarSyncService
+
+            snapshot = SessionContractSnapshot.model_validate(canonical_snapshot)
+            faculty_names = {
+                item.faculty_id: item.faculty_name
+                for item in snapshot.entity_bindings.faculty
+            }
+            allowed = {
+                session.teaching_session_id
+                for session in snapshot.sessions
+                if any(assignment.faculty_id == faculty_id for assignment in session.faculty)
+            }
+            faculty_label = faculty_names.get(faculty_id, f"Faculty_{faculty_id}")
+            return CalendarSyncService._build_session_contract_ical(
+                f"{faculty_label} Teaching Schedule", canonical_snapshot, allowed
+            )
+
         tt_res = await TimetableService.get_faculty_timetable(db, faculty_id=faculty_id, version_id=version_id)
         fac_name = tt_res.get("faculty_name", f"Faculty_{faculty_id}")
         entries = tt_res.get("entries", [])

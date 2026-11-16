@@ -59,18 +59,28 @@ AUDITED_NOT_NULL_COLUMNS = [
     ("timetable_versions_backup", "updated_at"),
 ]
 
-# This fixture is intentionally frozen at the Phase 1 revision. Current-head
-# zero drift is checked after migrations in test_p02_policy_postgres.py.
+# This fixture is intentionally frozen at the Phase 1 revision. The exact
+# accepted forward additions are reviewed P02 policy objects plus the additive
+# P04 timetable-version session snapshot. Current-head zero drift is checked
+# after migrations in test_p02_policy_postgres.py.
 P02_POLICY_TABLES = {"academic_policy_versions", "academic_policy_events"}
 
 
 def _assert_frozen_forward_delta(diffs):
-    """Accept precisely the reviewed P02 delta; every other change still fails."""
+    """Accept precisely reviewed P02 and P04 additions; all other drift fails."""
     actual = []
     for diff in diffs:
         kind, obj = diff[0], diff[1]
         if kind == "add_table":
             actual.append((kind, obj.name))
+        elif kind == "add_column":
+            string_values = [value for value in diff[1:] if isinstance(value, str)]
+            table_name = next((value for value in string_values if value == "timetable_versions"), None)
+            column_name = next(
+                (getattr(value, "name", None) for value in diff[1:] if getattr(value, "name", None)),
+                None,
+            ) or next((value for value in string_values if value != table_name), None)
+            actual.append((kind, table_name, column_name))
         elif kind == "add_index":
             actual.append((kind, obj.table.name, obj.name, tuple(c.name for c in obj.columns)))
         elif kind == "add_constraint":
@@ -84,6 +94,7 @@ def _assert_frozen_forward_delta(diffs):
             expected.append(("add_index", name, f"ix_{name}_{column}", (column,)))
     expected.append(("add_constraint", "UniqueConstraint", "academic_years",
                      "uq_academic_years_policy_tenant_id", ("institution_id", "id")))
+    expected.append(("add_column", "timetable_versions", "session_contract_snapshot"))
     assert Counter(actual) == Counter(expected), f"Unexpected drift from frozen Phase 1 schema: {actual}"
 
 

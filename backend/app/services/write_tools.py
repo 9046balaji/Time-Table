@@ -41,14 +41,20 @@ def normalize_code(value: Any) -> str:
     return str(value or "").replace(" ", "").replace("-", "").upper()
 
 
-async def resolve_lookup_maps(db: AsyncSession) -> Dict[str, Any]:
+async def resolve_lookup_maps(db: AsyncSession, institution_id: Optional[int] = None) -> Dict[str, Any]:
     """Build code -> id maps for sections, rooms, subjects, time slots, and faculty."""
     from backend.solver.conflict_checker import faculty_identity_key
-    sections = (await db.execute(select(Section))).scalars().all()
-    rooms = (await db.execute(select(Room))).scalars().all()
-    subjects = (await db.execute(select(Subject))).scalars().all()
-    slots = (await db.execute(select(TimeSlot))).scalars().all()
-    faculty = (await db.execute(select(Faculty))).scalars().all()
+    from app.core.tenant_context import current_institution_id
+    scoped_tenant = institution_id or (db.info.get("institution_id") if db is not None else None) or current_institution_id()
+    def tenant_query(model):
+        stmt = select(model)
+        return stmt.where(model.institution_id == scoped_tenant) if scoped_tenant else stmt
+
+    sections = (await db.execute(tenant_query(Section))).scalars().all()
+    rooms = (await db.execute(tenant_query(Room))).scalars().all()
+    subjects = (await db.execute(tenant_query(Subject))).scalars().all()
+    slots = (await db.execute(tenant_query(TimeSlot))).scalars().all()
+    faculty = (await db.execute(tenant_query(Faculty))).scalars().all()
 
     sub_map = {}
     for s in subjects:
@@ -61,13 +67,31 @@ async def resolve_lookup_maps(db: AsyncSession) -> Dict[str, Any]:
 
     return {
         "sections": {normalize_code(s.name): s.id for s in sections},
+        "section_by_id": {int(s.id): str(s.name) for s in sections},
+        "section_year_by_id": {int(s.id): int(s.year_level) for s in sections if s.year_level is not None},
+        "section_academic_year_by_id": {int(s.id): int(s.academic_year_id) for s in sections if s.academic_year_id is not None},
         "rooms": {normalize_code(r.code): r.id for r in rooms},
+        "room_by_id": {int(r.id): str(r.code) for r in rooms},
         "subjects": sub_map,
+        "subject_by_id": {int(s.id): str(s.code) for s in subjects},
+        "subject_name_by_id": {int(s.id): str(s.full_name) for s in subjects},
         "slots": {
             (str(s.day).upper()[:3], int(s.period)): s.id
             for s in slots
             if s.period is not None
         },
+        "slot_by_id": {int(s.id): (str(s.day).upper()[:3], int(s.period)) for s in slots if s.period is not None},
+        "slot_details_by_id": {
+            int(s.id): {
+                "institution_id": int(s.institution_id),
+                "day": str(s.day).upper()[:3],
+                "period": int(s.period),
+                "starts_at": s.start_time.replace(tzinfo=None),
+                "ends_at": s.end_time.replace(tzinfo=None),
+            }
+            for s in slots if s.period is not None
+        },
+        "faculty_by_id": {int(f.id): str(f.name) for f in faculty},
         "faculty_by_name": {normalize_code(f.name): f.id for f in faculty},
         "faculty_by_key": {faculty_identity_key(f.name): f.id for f in faculty if faculty_identity_key(f.name)},
     }
@@ -113,6 +137,8 @@ async def apply_timetable_change(
     if resolved_v is None:
         raise ValueError("A valid source timetable version is required before applying a repair.")
     version_id = int(resolved_v)
+    from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+    await assert_legacy_mutation_supported(db, version_id)
 
     before = await TimetableService.get_version_timetable(
         db, version_id=version_id, section_name="ALL", bypass_cache=True
@@ -406,6 +432,7 @@ async def publish_schedule(
     version_label: str,
     source_version_id: int = 5,
     notes: str = "",
+    session_contract_snapshot: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Save a validated candidate as a new draft version with its audit record.
@@ -416,6 +443,26 @@ async def publish_schedule(
     from app.services.tool_registry import ToolRegistry
 
     started = time.time()
+    canonical_snapshot = None
+    if session_contract_snapshot is not None:
+        from app.services.session_compatibility_bridge import (
+            SessionContractSnapshot,
+            validate_write_entries_against_snapshot,
+            verify_snapshot_digest,
+        )
+        canonical_snapshot = (
+            session_contract_snapshot
+            if isinstance(session_contract_snapshot, SessionContractSnapshot)
+            else SessionContractSnapshot.model_validate(session_contract_snapshot)
+        )
+        verify_snapshot_digest(canonical_snapshot)
+        if any(link.entry_id is not None for link in canonical_snapshot.row_links):
+            raise ValueError("a new draft requires unbound session snapshot row links")
+        if any(session.activity_kind == "PROTECTED_NON_TEACHING" for session in canonical_snapshot.sessions):
+            raise ValueError(
+                "Protected activities require a revalidated approved P02 policy reference; payload authority/reason text is not authorization."
+            )
+        validate_write_entries_against_snapshot(entries, canonical_snapshot)
     report = ConflictChecker().detect(entries)
     if report.total_hard_violations > 0:
         raise ValueError(
@@ -434,6 +481,11 @@ async def publish_schedule(
     institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
     if db is None or not institution_id:
         raise ValueError("Refusing to publish a partial timetable without an authenticated tenant demand scope.")
+    if canonical_snapshot is not None:
+        if canonical_snapshot.calendar.institution_id != int(institution_id):
+            raise ValueError("Canonical calendar institution differs from the authenticated tenant.")
+        if any(session.institution_id != int(institution_id) for session in canonical_snapshot.sessions):
+            raise ValueError("Canonical teaching-session institution differs from the authenticated tenant.")
     section_rows = (await db.execute(
         select(Section).where(Section.institution_id == institution_id, Section.is_active.is_(True))
     )).scalars().all()
@@ -512,13 +564,63 @@ async def publish_schedule(
 
     # Resolve and validate every required foreign-key mapping before creating the
     # version row. Publishing a partial timetable is never a successful publish.
-    maps = await resolve_lookup_maps(db)
+    maps = await resolve_lookup_maps(db, institution_id=institution_id)
     unresolved_entries = []
+    canonical_rows_by_key = (
+        {row.legacy_row_key: row for row in canonical_snapshot.legacy_rows}
+        if canonical_snapshot is not None else {}
+    )
+    canonical_subjects = (
+        {item.subject_id: item for item in canonical_snapshot.entity_bindings.subjects}
+        if canonical_snapshot is not None else {}
+    )
+    canonical_faculty = (
+        {item.faculty_id: item.faculty_name for item in canonical_snapshot.entity_bindings.faculty}
+        if canonical_snapshot is not None else {}
+    )
     for index, entry in enumerate(entries):
         section_code = normalize_code(entry.get("section"))
-        section_id = maps["sections"].get(section_code)
+        supplied_section_id = entry.get("section_id")
+        section_id = int(supplied_section_id) if supplied_section_id is not None else maps["sections"].get(section_code)
+        if section_id is not None and section_id not in maps["section_by_id"]:
+            section_id = None
         slot_key = _slot_key(entry)
         slot_id = maps["slots"].get(slot_key) if slot_key else None
+        supplied_slot_id = entry.get("time_slot_id")
+        if supplied_slot_id is not None and (slot_id is None or int(supplied_slot_id) != int(slot_id)):
+            slot_id = None
+        if canonical_snapshot is not None and section_id is not None and slot_id is not None:
+            row_key = f"{canonical_snapshot.calendar.institution_id}:{section_id}:{slot_id}"
+            expected_row = canonical_rows_by_key.get(row_key)
+            if expected_row is None:
+                unresolved_entries.append({"index": index, "section": entry.get("section"), "day": entry.get("day"), "period": entry.get("period"), "missing": ["session_contract_row"]})
+            elif (
+                normalize_code(maps["section_by_id"].get(section_id)) != normalize_code(expected_row.section)
+                or normalize_code(maps["subject_by_id"].get(expected_row.subject_id)) != normalize_code(expected_row.subject_code)
+                or normalize_code(maps["subject_name_by_id"].get(expected_row.subject_id)) != normalize_code(canonical_subjects[expected_row.subject_id].subject_name)
+                or normalize_code(maps["room_by_id"].get(expected_row.room_id)) != normalize_code(expected_row.room)
+                or maps["slot_by_id"].get(expected_row.time_slot_id) != (expected_row.day, expected_row.period)
+                or any(
+                    fid not in maps["faculty_by_id"]
+                    or normalize_code(maps["faculty_by_id"].get(fid)) != normalize_code(canonical_faculty.get(fid))
+                    for fid in expected_row.faculty_ids
+                )
+            ):
+                unresolved_entries.append({"index": index, "section": entry.get("section"), "day": entry.get("day"), "period": entry.get("period"), "missing": ["tenant lookup parity"]})
+            elif canonical_snapshot is not None:
+                period_binding = next(
+                    binding for binding in canonical_snapshot.period_bindings
+                    if binding.period_id == expected_row.canonical_period_id
+                )
+                actual_slot = maps["slot_details_by_id"].get(expected_row.time_slot_id)
+                if actual_slot != {
+                    "institution_id": int(institution_id),
+                    "day": expected_row.day,
+                    "period": expected_row.period,
+                    "starts_at": period_binding.starts_at,
+                    "ends_at": period_binding.ends_at,
+                }:
+                    unresolved_entries.append({"index": index, "section": entry.get("section"), "day": entry.get("day"), "period": entry.get("period"), "missing": ["canonical calendar/time-slot parity"]})
         if section_id is None or slot_id is None:
             unresolved_entries.append({
                 "index": index,
@@ -550,13 +652,35 @@ async def publish_schedule(
     if existing is not None:
         version_label = f"{version_label}-{int(time.time())}"
 
-    source = (
-        await db.execute(
-            select(TimetableVersion).where(TimetableVersion.id == source_version_id)
-        )
-    ).scalar_one_or_none()
+    source_stmt = select(TimetableVersion).where(TimetableVersion.id == source_version_id)
+    if canonical_snapshot is not None:
+        source_stmt = source_stmt.where(TimetableVersion.institution_id == institution_id)
+    source = (await db.execute(source_stmt)).scalar_one_or_none()
+    if canonical_snapshot is not None:
+        if source is None:
+            await db.rollback()
+            raise ValueError("Canonical session draft requires an existing source timetable version in this tenant.")
+        if any(session.academic_year_id != int(source.academic_year_id) for session in canonical_snapshot.sessions):
+            await db.rollback()
+            raise ValueError("Canonical session academic year differs from the source timetable version.")
+        section_binding_by_id = {
+            int(binding.section_id): binding for binding in canonical_snapshot.entity_bindings.sections
+        }
+        for session in canonical_snapshot.sessions:
+            for section_id in session.participating_section_ids:
+                binding = section_binding_by_id.get(int(section_id))
+                if binding is None or section_id not in maps["section_academic_year_by_id"]:
+                    await db.rollback()
+                    raise ValueError("Canonical session references a section without a tenant/year binding.")
+                if maps["section_academic_year_by_id"][section_id] != int(source.academic_year_id):
+                    await db.rollback()
+                    raise ValueError("Canonical session section belongs to a different academic year.")
+                if binding.year_level is not None and maps["section_year_by_id"].get(section_id) != binding.year_level:
+                    await db.rollback()
+                    raise ValueError("Canonical section year_level differs from the tenant section record.")
 
     new_version = TimetableVersion(
+        institution_id=int(institution_id),
         academic_year_id=getattr(source, "academic_year_id", None) or 1,
         version_label=version_label,
         is_current=False,
@@ -573,9 +697,13 @@ async def publish_schedule(
     entry_fac_pairs: List[Tuple[TimetableEntry, List[int]]] = []
 
     for entry in entries:
-        section_id = maps["sections"].get(normalize_code(entry.get("section")))
+        supplied_section_id = entry.get("section_id")
+        section_id = int(supplied_section_id) if supplied_section_id is not None else maps["sections"].get(normalize_code(entry.get("section")))
         slot_key = _slot_key(entry)
         slot_id = maps["slots"].get(slot_key) if slot_key else None
+        supplied_slot_id = entry.get("time_slot_id")
+        if supplied_slot_id is not None and int(supplied_slot_id) != int(slot_id or -1):
+            slot_id = None
         if section_id is None or slot_id is None:
             # The preflight above guarantees this; keep a fail-closed guard in
             # case lookup resolution changes between the preflight and write.
@@ -583,6 +711,9 @@ async def publish_schedule(
             raise ValueError("Timetable mappings changed during publish; no version was written. Retry validation.")
 
         fac_ids = list(entry.get("faculty_ids") or [])
+        if any(int(fid) not in maps["faculty_by_id"] for fid in fac_ids):
+            await db.rollback()
+            raise ValueError("Refusing to persist faculty IDs outside the authenticated tenant lookup scope.")
         if not fac_ids and entry.get("faculty"):
             fac_raw = entry.get("faculty")
             if isinstance(fac_raw, str):
@@ -598,16 +729,30 @@ async def publish_schedule(
                     fac_ids.append(fid)
 
         sub_raw = entry.get("subject")
-        sub_id = maps["subjects"].get(normalize_code(sub_raw)) or maps["subjects"].get(normalize_code(str(sub_raw or "").split("(")[0]))
+        supplied_subject_id = entry.get("subject_id")
+        sub_id = int(supplied_subject_id) if supplied_subject_id is not None else (
+            maps["subjects"].get(normalize_code(entry.get("subject_code") or entry.get("subjectCode") or sub_raw))
+            or maps["subjects"].get(normalize_code(str(sub_raw or "").split("(")[0]))
+        )
+        if sub_id is not None and sub_id not in maps["subject_by_id"]:
+            await db.rollback()
+            raise ValueError("Refusing to persist a subject ID outside the authenticated tenant lookup scope.")
+        supplied_room_id = entry.get("room_id")
+        room_id = int(supplied_room_id) if supplied_room_id is not None else maps["rooms"].get(normalize_code(entry.get("room")))
+        if room_id is not None and room_id not in maps["room_by_id"]:
+            await db.rollback()
+            raise ValueError("Refusing to persist a venue ID outside the authenticated tenant lookup scope.")
 
         new_entry = TimetableEntry(
+            institution_id=int(institution_id),
             timetable_version_id=new_version.id,
             section_id=section_id,
             subject_id=sub_id,
-            room_id=maps["rooms"].get(normalize_code(entry.get("room"))),
+            room_id=room_id,
             time_slot_id=slot_id,
             faculty_ids=fac_ids,
             entry_type=str(entry.get("entry_type") or "L"),
+            is_global_sync=bool(entry.get("is_global_sync", False)),
             span_periods=int(entry.get("span_periods") or 1),
             raw_subject_text=str(entry.get("subject") or ""),
             raw_room_text=str(entry.get("room") or ""),
@@ -637,6 +782,18 @@ async def publish_schedule(
             db.add_all(faculty_links)
             await db.flush()
 
+    snapshot_hash = None
+    if canonical_snapshot is not None:
+        from app.services.session_compatibility_bridge import bind_persisted_entry_ids
+        entry_id_by_key = {
+            (int(row.section_id), int(row.time_slot_id)): int(row.id)
+            for row in entries_to_add
+        }
+        bound_snapshot = bind_persisted_entry_ids(canonical_snapshot, entry_id_by_key)
+        new_version.session_contract_snapshot = bound_snapshot.model_dump(mode="json")
+        snapshot_hash = bound_snapshot.content_sha256
+        await db.flush()
+
     committed_version_id = new_version.id
     # The audit is mandatory and belongs to the same transaction as the data.
     # A later cache/readback failure cannot undo or obscure this commit.
@@ -647,7 +804,8 @@ async def publish_schedule(
             "publish_schedule",
             {"version_label": version_label, "candidate_count": len(entries)},
             {"version_id": committed_version_id, "written": written,
-             "unresolved": unresolved, "publication_status": "DRAFT"},
+             "unresolved": unresolved, "publication_status": "DRAFT",
+             "session_contract_sha256": snapshot_hash},
             int((time.time() - started) * 1000),
             commit=False,
         )
@@ -674,6 +832,8 @@ async def publish_schedule(
         "entries_written": written,
         "unresolved": unresolved,
         "hard_violations": 0,
+        "canonical_session_count": len(canonical_snapshot.sessions) if canonical_snapshot else None,
+        "session_contract_sha256": snapshot_hash,
     }
 
 
@@ -705,6 +865,8 @@ async def assign_faculty_to_entry(
     ).scalar_one_or_none()
     if row is None:
         raise ValueError(f"Timetable entry {entry_id} not found")
+    from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+    await assert_legacy_mutation_supported(db, int(row.timetable_version_id))
 
     faculty_rows = (
         await db.execute(select(Faculty).where(Faculty.id.in_(faculty_ids)))
@@ -786,6 +948,8 @@ async def create_timetable_entry(
 
     started = time.time()
     maps = await resolve_lookup_maps(db)
+    from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+    await assert_legacy_mutation_supported(db, int(version_id))
 
     section_id = maps["sections"].get(normalize_code(section))
     if section_id is None:
@@ -914,6 +1078,8 @@ async def delete_timetable_entry(
         raise ValueError(f"Timetable entry {entry_id} not found")
 
     version_id = row.timetable_version_id
+    from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+    await assert_legacy_mutation_supported(db, int(version_id))
 
     # Clean up associated faculty records first
     existing_facs = (

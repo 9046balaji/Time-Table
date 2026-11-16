@@ -38,6 +38,82 @@ class CalendarSyncService:
     }
 
     @staticmethod
+    def _ics_escape(value: Any) -> str:
+        return str(value or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+    @classmethod
+    def _build_session_contract_ical(
+        cls,
+        cal_name: str,
+        snapshot_data: Dict[str, Any],
+        allowed_session_ids: Optional[set[str]] = None,
+    ) -> str:
+        """Export an explicitly versioned canonical sidecar using its actual times.
+
+        This path never falls back to `PERIOD_TIMES`; unsupported/malformed
+        snapshots fail closed in the P04 bridge validator.
+        """
+        from zoneinfo import ZoneInfo
+        from datetime import datetime, time, timedelta, timezone
+        from app.services.session_compatibility_bridge import snapshot_for_ics, verify_snapshot_digest, SessionContractSnapshot
+
+        snapshot = SessionContractSnapshot.model_validate(snapshot_data)
+        verify_snapshot_digest(snapshot)
+        events = snapshot_for_ics(snapshot)
+        allowed = allowed_session_ids
+        if allowed is not None:
+            events = [event for event in events if event["teaching_session_id"] in allowed]
+        zone = ZoneInfo(snapshot.calendar.timezone)
+        day_codes = {1: "MO", 2: "TU", 3: "WE", 4: "TH", 5: "FR", 6: "SA", 7: "SU"}
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        lines = [
+            "BEGIN:VCALENDAR", "VERSION:2.0",
+            "PRODID:-//VFSTR University//Canonical Timetable Sessions 1.0//EN",
+            "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+            f"X-WR-CALNAME:{cls._ics_escape(cal_name)}",
+            f"X-WR-TIMEZONE:{snapshot.calendar.timezone}",
+        ]
+        session_by_id = {session.teaching_session_id: session for session in snapshot.sessions}
+        for event in events:
+            session = session_by_id[event["teaching_session_id"]]
+            start_local = session.starts_at.astimezone(zone)
+            if event["recurrence_frequency"] == "ONCE":
+                occurrence_date = session.recurrence.starts_on
+            else:
+                first_day_delta = (
+                    event["weekday_iso_number"] - session.recurrence.starts_on.isoweekday()
+                ) % 7
+                occurrence_date = session.recurrence.starts_on + timedelta(days=first_day_delta)
+                if occurrence_date > session.recurrence.ends_on:
+                    raise ValueError("canonical weekly recurrence has no occurrence within its date bounds")
+            date_str = occurrence_date.strftime("%Y%m%d")
+            start_time = event["starts_at_local"].replace(":", "")
+            end_time = event["ends_at_local"].replace(":", "")
+            lines.extend([
+                "BEGIN:VEVENT",
+                f"UID:{cls._ics_escape(event['uid'])}",
+                "SEQUENCE:0",
+                f"DTSTAMP:{stamp}",
+                f"DTSTART;TZID={snapshot.calendar.timezone}:{date_str}T{start_time}",
+                f"DTEND;TZID={snapshot.calendar.timezone}:{date_str}T{end_time}",
+            ])
+            if event["recurrence_frequency"] == "WEEKLY":
+                byday = ",".join(day_codes[number] for number in event["recurrence_weekday_iso_numbers"])
+                until_local = datetime.combine(session.recurrence.ends_on, time(23, 59, 59), tzinfo=zone)
+                until_utc = until_local.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                lines.append(f"RRULE:FREQ=WEEKLY;BYDAY={byday};UNTIL={until_utc}")
+            section_label = ", ".join(event["sections"])
+            summary = event["subject"] or event["activity_type"]
+            lines.extend([
+                f"SUMMARY:{cls._ics_escape(summary)} ({cls._ics_escape(section_label)})",
+                f"LOCATION:{cls._ics_escape(event['room'] or 'TBD')}",
+                f"DESCRIPTION:{cls._ics_escape('Activity: ' + event['activity_kind'] + '; Type: ' + event['activity_type'] + '; Faculty: ' + ', '.join(event['faculty']))}",
+                "STATUS:CONFIRMED", "END:VEVENT",
+            ])
+        lines.append("END:VCALENDAR")
+        return "\r\n".join(lines) + "\r\n"
+
+    @staticmethod
     def _build_ics_document(
         cal_name: str,
         events: List[Dict[str, Any]],
@@ -115,6 +191,23 @@ class CalendarSyncService:
         ]
 
         cal_name = f"VFSTR {section_identifier} Timetable"
+        snapshot = tt_res.get("session_contract_snapshot")
+        if snapshot is not None:
+            from app.services.session_compatibility_bridge import SessionContractSnapshot
+            typed = SessionContractSnapshot.model_validate(snapshot)
+            target = section_identifier.upper().replace("-", "").replace(" ", "")
+            allowed = {
+                session.teaching_session_id for session in typed.sessions
+                if not session.participating_section_ids
+                or any(
+                    str(binding.section_name).upper().replace("-", "").replace(" ", "") == target
+                    or str(binding.section_id) == section_identifier
+                    for section_id in session.participating_section_ids
+                    for binding in typed.entity_bindings.sections
+                    if binding.section_id == section_id
+                )
+            }
+            return CalendarSyncService._build_session_contract_ical(cal_name, snapshot, allowed)
         return CalendarSyncService._build_ics_document(cal_name, section_entries)
 
     @staticmethod
@@ -141,6 +234,26 @@ class CalendarSyncService:
             cohort_entries = all_entries
             label = "All Cohorts"
 
+        snapshot = tt_res.get("session_contract_snapshot")
+        if snapshot is not None:
+            from app.services.session_compatibility_bridge import SessionContractSnapshot
+            typed = SessionContractSnapshot.model_validate(snapshot)
+            year_token = "II" if "2" in c_key or "II" in c_key else "III" if "3" in c_key or "III" in c_key else "IV" if "4" in c_key or "IV" in c_key else None
+            year_level = 2 if year_token == "II" else 3 if year_token == "III" else 4 if year_token == "IV" else None
+            if year_level is not None and any(binding.year_level is None for binding in typed.entity_bindings.sections):
+                raise ValueError("canonical cohort export is unavailable: one or more section bindings lack explicit year_level")
+            allowed = {
+                session.teaching_session_id for session in typed.sessions
+                if not year_token or not session.participating_section_ids
+                or any(
+                    binding.year_level == year_level
+                    for section_id in session.participating_section_ids
+                    for binding in typed.entity_bindings.sections
+                    if binding.section_id == section_id
+                )
+            }
+            return CalendarSyncService._build_session_contract_ical(f"VFSTR {label} Master Calendar", snapshot, allowed)
+
         return CalendarSyncService._build_ics_document(f"VFSTR {label} Master Calendar", cohort_entries)
 
     @staticmethod
@@ -150,6 +263,11 @@ class CalendarSyncService:
     ) -> str:
         """Generates full department master .ics calendar stream."""
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+        snapshot = tt_res.get("session_contract_snapshot")
+        if snapshot is not None:
+            return CalendarSyncService._build_session_contract_ical(
+                f"VFSTR ACSE Master Timetable V{version_id}", snapshot
+            )
         return CalendarSyncService._build_ics_document(f"VFSTR ACSE Master Timetable V{version_id}", tt_res.get("entries", []))
 
     @classmethod

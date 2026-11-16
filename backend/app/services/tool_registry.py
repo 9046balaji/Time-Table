@@ -10,6 +10,7 @@ from app.models.section import Section
 from app.models.faculty import Faculty
 from app.services.timetable_service import TimetableService
 from app.services import write_tools as _write_tools
+from app.services.session_compatibility_bridge import publish_session_contract_schedule as _publish_session_contract_schedule
 from backend.solver.conflict_checker import ConflictChecker
 
 
@@ -35,7 +36,15 @@ class ToolRegistry:
         # Ensure session exists to avoid FK constraint violation
         sess_check = (await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))).scalar_one_or_none()
         if not sess_check:
-            fallback_sess = AgentSession(goal=f"Automated Tool Execution: {tool_name}", status="active")
+            from app.core.tenant_context import current_institution_id
+            tenant_id = db.info.get("institution_id") or current_institution_id()
+            if type(tenant_id) is not int or tenant_id < 1:
+                raise ValueError("Tool audit requires an authenticated institution scope")
+            fallback_sess = AgentSession(
+                institution_id=tenant_id,
+                goal=f"Automated Tool Execution: {tool_name}",
+                status="active",
+            )
             db.add(fallback_sess)
             await db.flush()
             session_id = fallback_sess.id
@@ -494,6 +503,7 @@ class ToolRegistry:
     # =================================================================
     apply_timetable_change = staticmethod(_write_tools.apply_timetable_change)
     publish_schedule = staticmethod(_write_tools.publish_schedule)
+    publish_session_contract_schedule = staticmethod(_publish_session_contract_schedule)
     assign_faculty_to_entry = staticmethod(_write_tools.assign_faculty_to_entry)
     create_timetable_entry = staticmethod(_write_tools.create_timetable_entry)
     delete_timetable_entry = staticmethod(_write_tools.delete_timetable_entry)

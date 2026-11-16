@@ -1192,6 +1192,13 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         except Exception as ex:
             logger.warning("[Incremental Block Warning] %s", ex)
 
+    if is_incremental and target_version_obj and target_version_obj.session_contract_snapshot is not None:
+        from app.services.session_compatibility_bridge import require_legacy_clone_supported
+        try:
+            require_legacy_clone_supported(target_version_obj.session_contract_snapshot)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     if is_incremental:
         logger.info(
             "[Wizard Solve] Incremental clash barriers: target_version=%s, locked_sections=%s, blocked_rooms=%d, blocked_faculty=%d",

@@ -18,7 +18,12 @@ def route_for(nodeid, fixtures):
     name = parts[-1] if parts else ""
     if filename in {"test_pytest_environment_router.py", "test_p00_evidence_register.py"}:
         return "host"
-    if filename in {"test_master_configuration_postgres.py", "test_p02_policy_postgres.py"}:
+    if filename in {
+        "test_master_configuration_postgres.py",
+        "test_p02_policy_postgres.py",
+        "test_p03_master_data_postgres.py",
+        "test_p04_session_postgres.py",
+    }:
         return "master"
     if filename.startswith(("test_phase1a_", "test_phase1b_", "test_phase1c_", "test_phase1d_", "test_phase1e_", "test_phase1g_")):
         if set(fixtures) & {"clone_engine", "clone_conn", "clone_connection", "clone_session", "db_session"}:

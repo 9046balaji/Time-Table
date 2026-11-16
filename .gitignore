@@ -24,6 +24,7 @@ scripts/
 !/scripts/timetable_pytest_runner.py
 !/scripts/timetable_test_environments.py
 !/scripts/timetable_p00_register.py
+!/scripts/timetable_p03_master_data_preflight.py
 var/
 *.egg-info/
 .installed.cfg

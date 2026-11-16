@@ -1,10 +1,71 @@
 from fastapi import APIRouter, Depends, Query, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from app.core.auth import get_current_user, require_roles
 from typing import Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.services.timetable_service import TimetableService
 
 router = APIRouter()
+
+
+class CanonicalDraftRequest(BaseModel):
+    """Versioned P04 envelope accepted only through the gated draft writer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version_label: str = Field(min_length=1, max_length=100)
+    source_version_id: int = Field(gt=0)
+    notes: str = Field(default="", max_length=2000)
+    session_contract_snapshot: Dict[str, Any]
+
+
+@router.post("/canonical-draft")
+async def create_canonical_timetable_draft(
+    payload: CanonicalDraftRequest,
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
+    """Create a canonical-session draft, retaining all legacy correctness gates.
+
+    The API never trusts a caller-supplied institution. Tenant identity comes
+    from the authenticated principal and is checked against the calendar.
+    """
+    from app.services.session_compatibility_bridge import (
+        SessionContractSnapshot,
+        publish_session_contract_schedule,
+    )
+
+    institution_id = user.get("institution_id")
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=401, detail="An authenticated institution context is required")
+    try:
+        snapshot = SessionContractSnapshot.model_validate(payload.session_contract_snapshot)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid canonical session contract: {exc}") from exc
+    if snapshot.calendar.institution_id != institution_id or any(
+        session.institution_id != institution_id for session in snapshot.sessions
+    ):
+        raise HTTPException(status_code=403, detail="Canonical session tenant does not match the authenticated institution")
+    if db.info.get("institution_id") not in (None, institution_id):
+        raise HTTPException(status_code=403, detail="Database tenant context does not match the authenticated institution")
+    db.info["institution_id"] = institution_id
+    try:
+        return await publish_session_contract_schedule(
+            db,
+            # 0 is deliberately not a user ID: ToolRegistry will create a fresh
+            # audit AgentSession scoped to this authenticated tenant.
+            session_id=0,
+            snapshot_data=snapshot,
+            version_label=payload.version_label,
+            source_version_id=payload.source_version_id,
+            notes=payload.notes,
+        )
+    except ValueError as exc:
+        # The production acceptance and demand gates remain fail-closed while
+        # their independent rule coverage is incomplete.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _current_tenant_id(db: AsyncSession) -> int:
@@ -317,6 +378,11 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
             from app.services.advisory_lock_manager import AdvisoryLockManager
             from app.core.redis_cache import RedisCacheManager
             async with AdvisoryLockManager.acquire_version_lock(db, version_id):
+                from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+                try:
+                    await assert_legacy_mutation_supported(db, int(version_id))
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
                 # Find matching section & time slot
                 sec_res = await db.execute(select(Section).where(Section.name == sec_name))
                 sec_obj = sec_res.scalar_one_or_none()
@@ -488,6 +554,9 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
 
                 await db.commit()
                 await RedisCacheManager.invalidate_version_cache(version_id)
+        except HTTPException:
+            await db.rollback()
+            raise
         except Exception as ex:
             await db.rollback()
             import logging
@@ -693,6 +762,11 @@ async def delete_timetable_slot(
 
     try:
         async with AdvisoryLockManager.acquire_version_lock(db, v_id):
+            from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
+            try:
+                await assert_legacy_mutation_supported(db, int(v_id))
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             await db.execute(
                 delete(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id == entry_id)
             )
@@ -700,6 +774,9 @@ async def delete_timetable_slot(
             await db.commit()
             if v_id:
                 await RedisCacheManager.invalidate_version_cache(v_id)
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as ex:
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to delete slot {entry_id}: {ex}")
