@@ -62,6 +62,9 @@ class WizardGenerationResponse(BaseModel):
     solver_status: Optional[str] = Field(None, description="Raw solver status: OPTIMAL, FEASIBLE, PARTIAL, INFEASIBLE, TIMEOUT")
     validation_status: Optional[str] = Field(None, description="Authoritative validation status: VALIDATED, REJECTED, FAILED, BYPASSED")
     publication_status: Optional[str] = Field(None, description="Version publication status: PUBLISHED, DRAFT, FAILED, NOT_APPLICABLE")
+    persistence_status: str = Field("NOT_ATTEMPTED", description="NOT_ATTEMPTED, COMMITTED or FAILED; independent of solver feasibility")
+    persistence_error: Optional[str] = Field(None, description="Safe summary when a candidate was not committed")
+    warnings: List[str] = Field(default_factory=list, description="Non-fatal post-commit notices or candidate outcome details")
     runtime_seconds: float
     entries_count: int
     candidate_entries_count: Optional[int] = Field(None, description="Solver candidate rows before persistence, including locked and newly generated rows")
@@ -96,7 +99,7 @@ class WizardGenerationResponse(BaseModel):
     constraint_matrix: Optional[Dict[str, Any]] = Field(None, description="Independent hard/soft rule evaluation used by the pre-commit acceptance gate")
     excel_file_name: Optional[str] = Field(None, description="Generated production Excel file name")
     executive_synthesis: Optional[Dict[str, Any]] = Field(None, description="Explainable AI executive synthesis fusing 7-agent consensus, diurnal rhythm, and compliance certification")
-    entries: List[Dict[str, Any]]
+    entries: List[Dict[str, Any]] = Field(description="Solver candidate rows; these are not saved unless persistence_status is COMMITTED")
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -20,6 +20,7 @@ from app.api.v1.calendar import router as calendar_router
 from app.api.v1.scenario import router as scenario_router
 from app.api.v1.substitute import router as substitute_router
 from app.api.v1.constraints import router as constraints_router
+from app.api.v1.academic_policy import router as academic_policy_router
 
 api_v1_router = APIRouter()
 
@@ -28,6 +29,7 @@ api_v1_router.include_router(auth_router, prefix="/auth", tags=["Authentication"
 
 # Protected Core Institutional Resource Endpoints
 tenant_dependencies = [Depends(establish_tenant_context)]
+api_v1_router.include_router(academic_policy_router, prefix="/academic-policies", tags=["Academic Policy Approvals"], dependencies=tenant_dependencies)
 api_v1_router.include_router(constraints_router, prefix="/constraints", tags=["Rules & Constraints Engine"], dependencies=tenant_dependencies)
 api_v1_router.include_router(sections_router, prefix="/sections", tags=["Sections"], dependencies=tenant_dependencies)
 api_v1_router.include_router(faculty_router, prefix="/faculty", tags=["Faculty"], dependencies=tenant_dependencies)

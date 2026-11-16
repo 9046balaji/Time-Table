@@ -1261,6 +1261,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             blocked_faculty_slots=blocked_faculty_slots,
         )
 
+    raw_solver_status = result.get("status")
     # Reconcile at the API boundary for both flat and hierarchical routes.
     # This is the publication acceptance source, independent of solver status.
     canonical_demand = None
@@ -1304,7 +1305,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     is_ok = result["status"] in ("OPTIMAL", "FEASIBLE")
     entries_list = result.get("entries", [])
     has_entries = len(entries_list) > 0
-    can_persist = is_ok or (result.get("status") == "PARTIAL" and has_entries)
+    can_persist = has_entries and (is_ok or result.get("status") == "PARTIAL")
     logger.info(
         "[Wizard Solve] Solver execution finished in %.2fs: status=%s, entries=%d, hard_violations=%d, soft_violations=%d (can_persist=%s)",
         elapsed,
@@ -1318,10 +1319,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     db_version_id = None
     all_agent_votes: List["AgentVote"] = []
     exec_synthesis = None
-    unanimous = is_ok
+    unanimous = False
     passed_agents = 0
     is_validated = False
     is_current_val = False
+    persistence_status = "NOT_ATTEMPTED"
+    persistence_error = None
+    response_warnings: List[str] = []
+    persisted_entry_count = 0
+    candidate_matrix: Dict[str, Any] = {}
 
     if can_persist:
         try:
@@ -1571,7 +1577,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
                 return WizardGenerationResponse(
                     status="FAILED",
-                    solver_status=result.get("status"),
+                    solver_status=raw_solver_status,
                     validation_status="REJECTED",
                     publication_status="FAILED",
                     runtime_seconds=elapsed,
@@ -1636,6 +1642,7 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             # -------------------------------------------------------------
             # PHASE 3: ATOMIC DATABASE PERSISTENCE (ONLY AFTER 100% VALIDATION)
             # -------------------------------------------------------------
+            persistence_status = "FAILED"  # COMMITTED only after commit returns successfully.
             async with async_session_factory() as db_session:
                 await _safe_set_tenant_session(db_session, active_inst_id)
                 is_target_published = bool(target_version_obj and target_version_obj.is_current)
@@ -1867,6 +1874,9 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                             period = e.get("period")
                             ts_id = ts_map.get((day, period))
 
+                            if not sec_id or not ts_id:
+                                raise ValueError("Database mapping missing for candidate section or time slot; rollback required")
+
                             if sec_id and ts_id:
                                 sub_code = e.get("subject_code") or e.get("subjectCode") or e.get("subject")
                                 sub_name = e.get("subject_name") or e.get("subjectName") or e.get("subject") or sub_code
@@ -2036,6 +2046,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
                                 await db_session.flush()
 
                         await db_session.commit()
+                        persistence_status = "COMMITTED"
+                        persisted_entry_count = len(entries_list)
 
                         exec_synthesis = ExecutiveTimetableSynthesizer.synthesize_report(
                             version_id=db_version_id,
@@ -2063,9 +2075,20 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
 
         except Exception as ex:
             logger.error("[Wizard Solve] DB Save Warning: %s", ex, exc_info=True)
-            all_agent_votes = []
-            unanimous = is_ok
-            passed_agents = 0  # No agents voted — error path
+            if persistence_status == "COMMITTED":
+                # Summary/cache enrichment is optional and happens after the
+                # timetable transaction. Do not claim that committed data rolled back.
+                response_warnings.append("Timetable committed; optional post-commit processing failed.")
+            else:
+                db_version_id = None
+                is_current_val = False
+                persisted_entry_count = 0
+                persistence_error = (
+                    "Timetable storage failed; no saved version is confirmed."
+                    if persistence_status == "FAILED" else
+                    "Candidate validation could not complete; no candidate changes were committed."
+                )
+                response_warnings.append(persistence_error)
 
     version_sec_timestamps: Dict[str, str] = {}
     locked_sections_info: List[Dict[str, Any]] = []
@@ -2110,17 +2133,21 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             logger.warning("[Wizard Solve] Section Timestamps Read Warning: %s", ex_ts)
 
     total_version_secs = len(locked_sections) + len(req.sections)
-    if is_ok:
-        msg = f"✓ 100% Clash-Free Timetable Generated! ({len(req.sections)} section(s) scheduled, {len(locked_sections)} existing section(s) protected)"
+    if persistence_error:
+        msg = persistence_error
+    elif persistence_status == "COMMITTED" and is_ok:
+        msg = f"Validated timetable saved as {'published' if is_current_val else 'draft'} ({len(req.sections)} section(s) scheduled, {len(locked_sections)} existing section(s) protected)."
+    elif not has_entries and is_ok:
+        msg = "Solver returned no timetable entries; no version was saved or published."
     elif result.get("status") == "PARTIAL":
         scheduled_secs_count = len({e.get("section") or e.get("section_id") for e in result.get("entries", []) if e.get("section") or e.get("section_id")})
         msg = f"⚠ Partial Timetable Generated: {scheduled_secs_count}/{len(req.sections)} sections scheduled ({len(result.get('entries', []))} slots). Some sections encountered constraint bottlenecks."
     elif result.get("status") == "UNKNOWN":
-        msg = f"Timeout: Solver exceeded {calc_timeout}s time limit before finding an optimal solution. Try running with an increased timeout or selecting fewer sections."
-    elif preflight.get("warnings"):
-        msg = f"Infeasible: {preflight['warnings'][0]}"
+        msg = f"Solver returned UNKNOWN within the {calc_timeout}s limit; no timetable was saved. This does not prove infeasibility."
+    elif result.get("status") == "INFEASIBLE":
+        msg = "Solver proved the modeled instance infeasible; no timetable was saved."
     else:
-        msg = "Infeasible: Resource constraints over-subscribed."
+        msg = f"Solver returned {result.get('status', 'UNKNOWN')}; no timetable was saved."
 
     excel_filename = f"VFSTR_ACSE_TIMETABLE_AI_V{db_version_id}_{int(time.time())}.xlsx" if db_version_id else None
 
@@ -2132,12 +2159,15 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
     )
 
     return WizardGenerationResponse(
-        status=result["status"],
-        solver_status=result.get("status"),
-        validation_status="VALIDATED" if is_validated else "REJECTED",
-        publication_status="PUBLISHED" if is_current_val else "DRAFT",
+        status="FAILED" if persistence_error or (is_ok and not has_entries) else result["status"],
+        solver_status=raw_solver_status,
+        validation_status="VALIDATED" if is_validated else ("FAILED" if persistence_error else "NOT_EVALUATED"),
+        publication_status=("PUBLISHED" if is_current_val else "DRAFT") if persistence_status == "COMMITTED" else ("FAILED" if persistence_error else "NOT_APPLICABLE"),
+        persistence_status=persistence_status,
+        persistence_error=persistence_error,
+        warnings=response_warnings,
         runtime_seconds=elapsed,
-        entries_count=actual_entries_count,
+        entries_count=persisted_entry_count,
         candidate_entries_count=len(all_candidate_slots) if "all_candidate_slots" in locals() else len(entries_list),
         hard_violations=result.get("hard_violations", 0),
         soft_violations=result.get("soft_violations", 0),
@@ -2151,8 +2181,8 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         locked_sections_count=len(locked_sections),
         locked_sections=sorted(list(locked_sections)),
         locked_sections_info=locked_sections_info,
-        newly_scheduled_sections=req.sections,
-        total_version_sections=total_version_secs,
+        newly_scheduled_sections=req.sections if persistence_status == "COMMITTED" else [],
+        total_version_sections=total_version_secs if persistence_status == "COMMITTED" else 0,
         warm_start_hints_count=len(warm_start_hints) if warm_start_hints else 0,
         warm_start_hints_source="not_reported_by_integrator",
         laya_hints_count=len(warm_start_hints) if warm_start_hints else 0,
@@ -2161,11 +2191,11 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
         excess_assignment_periods=result.get("excess_assignment_periods"),
         unmapped_assignment_periods=result.get("unmapped_assignment_periods"),
         duplicate_assignment_periods=result.get("duplicate_assignment_periods"),
-        persisted_entry_count=actual_entries_count,
+        persisted_entry_count=persisted_entry_count,
         constraint_matrix=candidate_matrix,
         created_at_ist=format_indian_12h(now_ist()),
-        version_created_at_ist=format_indian_12h(ver_created_at_val or now_ist()),
-        version_updated_at_ist=format_indian_12h(ver_updated_at_val or now_ist()),
+        version_created_at_ist=format_indian_12h(ver_created_at_val) if db_version_id else None,
+        version_updated_at_ist=format_indian_12h(ver_updated_at_val) if db_version_id else None,
         section_timestamps=version_sec_timestamps,
         agent_audit={
             "critiques_count": sum(v.violations_detected for v in all_agent_votes) if all_agent_votes else 0,
@@ -2173,10 +2203,12 @@ async def generate_from_wizard(req: TimetableGenerationRequest):
             "finding_count": sum(v.violations_detected for v in all_agent_votes) if all_agent_votes else result.get("hard_violations", 0),
             "rejecting_agents_count": sum(1 for v in all_agent_votes if v.vote == "REJECT"),
             "vetoing_agents_count": sum(1 for v in all_agent_votes if v.vote == "REJECT" and v.has_veto_power),
-            "status": "APPROVED" if (is_ok and unanimous) else ("CONDITIONAL_APPROVE" if is_ok else "REJECTED"),
+            "status": ("NOT_EVALUATED" if not all_agent_votes else
+                       "APPROVED" if (is_validated and unanimous) else
+                       "CONDITIONAL_APPROVE" if is_validated else "REJECTED"),
             "agents_passed": passed_agents,
             "total_agents": 7,
-            "consensus": "UNANIMOUS" if unanimous else ("MAJORITY" if passed_agents >= 5 else "SPLIT"),
+            "consensus": "NOT_EVALUATED" if not all_agent_votes else "UNANIMOUS" if unanimous else ("MAJORITY" if passed_agents >= 5 else "SPLIT"),
             "votes": [
                 {
                     "agent": v.agent_name,

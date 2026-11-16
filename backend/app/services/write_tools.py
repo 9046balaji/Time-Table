@@ -408,10 +408,10 @@ async def publish_schedule(
     notes: str = "",
 ) -> Dict[str, Any]:
     """
-    Create a new immutable timetable version from a validated candidate.
+    Save a validated candidate as a new draft version with its audit record.
 
-    Refused unless the candidate has zero hard violations, so any published
-    version is clean by construction.
+    This historical tool name does not activate the version. The separate
+    authorized publication workflow remains responsible for activation.
     """
     from app.services.tool_registry import ToolRegistry
 
@@ -637,24 +637,39 @@ async def publish_schedule(
             db.add_all(faculty_links)
             await db.flush()
 
-    await db.commit()
-    await RedisCacheManager.invalidate_version_cache(new_version.id)
+    committed_version_id = new_version.id
+    # The audit is mandatory and belongs to the same transaction as the data.
+    # A later cache/readback failure cannot undo or obscure this commit.
     try:
-        from app.services.timetable_service import TimetableService
-        await TimetableService.get_version_timetable(db, version_id=new_version.id)
+        await ToolRegistry.log_action(
+            db,
+            session_id,
+            "publish_schedule",
+            {"version_label": version_label, "candidate_count": len(entries)},
+            {"version_id": committed_version_id, "written": written,
+             "unresolved": unresolved, "publication_status": "DRAFT"},
+            int((time.time() - started) * 1000),
+            commit=False,
+        )
+        await db.commit()
     except Exception:
-        pass
-    await ToolRegistry.log_action(
-        db,
-        session_id,
-        "publish_schedule",
-        {"version_label": version_label, "candidate_count": len(entries)},
-        {"version_id": new_version.id, "written": written, "unresolved": unresolved},
-        int((time.time() - started) * 1000),
-    )
+        await db.rollback()
+        raise
+    warnings = []
+    try:
+        await RedisCacheManager.invalidate_version_cache(committed_version_id)
+    except Exception:
+        warnings.append("Draft committed; cache invalidation failed and requires retry.")
+    try:
+        await TimetableService.get_version_timetable(db, version_id=committed_version_id)
+    except Exception:
+        warnings.append("Draft committed; optional timetable cache warmup failed.")
     return {
-        "status": "published",
-        "version_id": new_version.id,
+        "status": "draft",
+        "persistence_status": "COMMITTED",
+        "publication_status": "DRAFT",
+        "warnings": warnings,
+        "version_id": committed_version_id,
         "version_label": version_label,
         "entries_written": written,
         "unresolved": unresolved,

@@ -23,6 +23,7 @@ scripts/
 !/scripts/fetch_ci_failures.py
 !/scripts/timetable_pytest_runner.py
 !/scripts/timetable_test_environments.py
+!/scripts/timetable_p00_register.py
 var/
 *.egg-info/
 .installed.cfg

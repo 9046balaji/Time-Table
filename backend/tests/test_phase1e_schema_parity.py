@@ -6,7 +6,7 @@ Verifies:
 3. Specific Model Registration: MultiFacultyAssignment, TimetableVersionBackup, TimetableEntryBackup are registered.
 4. Column Nullability Parity: The 15 audited columns in constraint_definitions and timetable backups are NOT NULL in both ORM and catalog.
 5. Column Type & Length Parity: ConstraintDefinition.name (100), Subject.code (30), Faculty.aliases (JSONB).
-6. Alembic Zero Drift: Alembic check / compare_metadata yields zero diffs on the staging clone.
+6. Frozen Schema Drift: exact reviewed P02 forward delta; migrated current-head zero drift is checked separately.
 7. Adversarial Schema Detection (No Hidden Exclusions): Validates that include_object does NOT mask new tables or columns.
 8. Storage Engine Multi-Tenant Invariants: 40 tenant tables retain relrowsecurity=True, relforcerowsecurity=True.
 9. Composite Foreign Key & Unique Constraint Parity: Validates tenant-composite FKs and unique constraints on solver_runs, clash_reports, etc.
@@ -18,6 +18,7 @@ Role: timetable_app (NOSUPERUSER, NOBYPASSRLS, NOINHERIT).
 from __future__ import annotations
 
 import os
+from collections import Counter
 import pytest
 import pytest_asyncio
 import asyncpg
@@ -57,6 +58,33 @@ AUDITED_NOT_NULL_COLUMNS = [
     ("timetable_versions_backup", "created_at"),
     ("timetable_versions_backup", "updated_at"),
 ]
+
+# This fixture is intentionally frozen at the Phase 1 revision. Current-head
+# zero drift is checked after migrations in test_p02_policy_postgres.py.
+P02_POLICY_TABLES = {"academic_policy_versions", "academic_policy_events"}
+
+
+def _assert_frozen_forward_delta(diffs):
+    """Accept precisely the reviewed P02 delta; every other change still fails."""
+    actual = []
+    for diff in diffs:
+        kind, obj = diff[0], diff[1]
+        if kind == "add_table":
+            actual.append((kind, obj.name))
+        elif kind == "add_index":
+            actual.append((kind, obj.table.name, obj.name, tuple(c.name for c in obj.columns)))
+        elif kind == "add_constraint":
+            actual.append((kind, type(obj).__name__, obj.table.name, obj.name,
+                           tuple(c.name for c in obj.columns)))
+        else:
+            actual.append(("UNEXPECTED", repr(diff)))
+    expected = [("add_table", name) for name in P02_POLICY_TABLES]
+    for name in P02_POLICY_TABLES:
+        for column in ("id", "institution_id"):
+            expected.append(("add_index", name, f"ix_{name}_{column}", (column,)))
+    expected.append(("add_constraint", "UniqueConstraint", "academic_years",
+                     "uq_academic_years_policy_tenant_id", ("institution_id", "id")))
+    assert Counter(actual) == Counter(expected), f"Unexpected drift from frozen Phase 1 schema: {actual}"
 
 
 def _parse_clone_url(raw_url: str | None, expected_db: str = "phase1_staging_clone") -> str:
@@ -155,7 +183,8 @@ async def clone_engine():
 
 @pytest.mark.asyncio
 async def test_phase1e_model_table_completeness(clone_conn):
-    """Verify all 41 public domain tables in PostgreSQL catalog are mapped to BaseModel.metadata."""
+    """Preserve 41 frozen tables and account exactly for two current P02 tables."""
+    assert await clone_conn.fetchval("SELECT version_num FROM alembic_version") == "20261111_tenant_fk_integrity"
     rows = await clone_conn.fetch("""
         SELECT table_name 
         FROM information_schema.tables 
@@ -168,8 +197,9 @@ async def test_phase1e_model_table_completeness(clone_conn):
     orm_tables = set(BaseModel.metadata.tables.keys())
 
     assert len(db_tables) == 41, f"Expected 41 domain tables in DB catalog, got {len(db_tables)}"
-    assert len(orm_tables) == 41, f"Expected 41 domain tables in BaseModel metadata, got {len(orm_tables)}"
-    assert db_tables == orm_tables, f"Mismatch between DB and ORM tables: {db_tables ^ orm_tables}"
+    assert len(orm_tables) == 43, f"Expected 41 historical plus 2 P02 tables, got {len(orm_tables)}"
+    assert db_tables <= orm_tables, f"Historical domain mappings disappeared: {db_tables - orm_tables}"
+    assert orm_tables - db_tables == P02_POLICY_TABLES
 
 
 def test_phase1e_critical_models_registered():
@@ -234,14 +264,14 @@ async def test_phase1e_column_types_and_lengths(clone_conn):
 
 
 @pytest.mark.asyncio
-async def test_phase1e_alembic_compare_metadata_zero_drift(clone_engine):
-    """Verify that Alembic compare_metadata with include_object yields exactly 0 diffs."""
+async def test_phase1e_alembic_compare_metadata_exact_forward_delta(clone_engine):
+    """Frozen schema differs only by the exact reviewed P02 forward migration."""
     async with clone_engine.connect() as conn:
         def check(sync_conn):
             mc = MigrationContext.configure(sync_conn, opts={"include_object": include_object})
             return compare_metadata(mc, BaseModel.metadata)
         diffs = await conn.run_sync(check)
-        assert len(diffs) == 0, f"Expected 0 diffs from compare_metadata, got: {diffs}"
+        _assert_frozen_forward_delta(diffs)
 
 
 @pytest.mark.asyncio

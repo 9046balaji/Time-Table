@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Date, Boolean, Index, ForeignKey
+from sqlalchemy import Column, String, Integer, Date, Boolean, Index, ForeignKey, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -15,6 +15,7 @@ class AcademicYear(BaseModel):
     end_date = Column(Date, nullable=True)
 
     __table_args__ = (
+        UniqueConstraint("institution_id", "id", name="uq_academic_years_policy_tenant_id"),
         Index("uq_academic_years_tenant_scope", "institution_id", "year", "semester", unique=True),
         Index("uq_current_academic_period", "institution_id", "is_current", unique=True, postgresql_where=is_current.is_(True), sqlite_where=is_current.is_(True)),
     )

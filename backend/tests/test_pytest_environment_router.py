@@ -22,6 +22,8 @@ def _runner():
     ("tests/test_phase1a_tenant_isolation_clone.py::test_target_guard", [], "backend"),
     ("tests/test_phase1a_tenant_isolation_clone.py::test_query", ["clone_engine"], "clone"),
     ("tests/test_master_configuration_postgres.py::test_migration", [], "master"),
+    ("tests/test_p02_policy_postgres.py::test_approval_lifecycle", [], "master"),
+    ("tests/test_p00_evidence_register.py::test_register_coverage", [], "host"),
     ("tests/test_logging_system.py::test_docker_session_logger_naming", [], "host"),
     ("tests/test_laya_service_live.py::test_real_laya_service_decision", [], "services"),
 ])

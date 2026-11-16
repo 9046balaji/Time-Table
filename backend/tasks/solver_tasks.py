@@ -100,8 +100,9 @@ def run_solver_task(
         "type": "status",
         "message": f"Initializing {algorithm} engine for {len(sections)} sections across {len(rooms)} rooms...",
         "generation": 0,
-        "hard_violations": 51,
-        "soft_violations": 12,
+        "hard_violations": None,
+        "soft_violations": None,
+        "metrics_status": "NOT_MEASURED",
         "runtime_seconds": 0.0
     })
 
@@ -150,6 +151,7 @@ def run_solver_task(
             progress_callback=progress_callback
         )
 
+    raw_solver_status = result.get("status")
     # The worker is an independent entry point, so it applies the same exact
     # demand acceptance gate even when the selected optimizer is GA or a
     # future solver implementation.
@@ -186,7 +188,13 @@ def run_solver_task(
 
     complete_msg = {
         "type": "complete",
-        "version_id": result.get("version_id"),
+        # This task generates candidates; no persistence path is executed here.
+        "version_id": None,
+        "solver_status": raw_solver_status,
+        "validation_status": "DEMAND_VALIDATED" if result.get("is_complete") else "REJECTED",
+        "persistence_status": "NOT_ATTEMPTED",
+        "publication_status": "NOT_APPLICABLE",
+        "metrics_status": "MEASURED",
         "hard_violations": result.get("hard_violations", 0),
         "soft_violations": result.get("soft_violations", 0),
         "runtime_seconds": result.get("runtime_seconds", 0.0),
@@ -198,6 +206,12 @@ def run_solver_task(
                     if result.get("is_complete") else
                     f"{algorithm} candidate incomplete or demand validation failed; publication is blocked.")
     }
+    result.update({
+        "solver_status": raw_solver_status, "version_id": None,
+        "validation_status": complete_msg["validation_status"],
+        "persistence_status": "NOT_ATTEMPTED", "publication_status": "NOT_APPLICABLE",
+        "persisted_entry_count": 0,
+    })
     publish_progress(complete_msg)
 
     return result

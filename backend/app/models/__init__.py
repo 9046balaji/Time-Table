@@ -20,6 +20,7 @@ try:
     )
     from app.models.department import Department
     from app.models.academic_year import AcademicYear
+    from app.models.academic_policy import AcademicPolicyVersion, AcademicPolicyEvent
     from app.models.branch import Branch
     from app.models.section import Section
     from app.models.faculty import Faculty
@@ -67,6 +68,8 @@ __all__ = [
     "SectionBatch",
     "Department",
     "AcademicYear",
+    "AcademicPolicyVersion",
+    "AcademicPolicyEvent",
     "Branch",
     "Section",
     "Faculty",

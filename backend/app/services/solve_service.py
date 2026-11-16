@@ -40,9 +40,18 @@ class SolveService:
             "institution_id": institution_id,
             "status": "RUNNING",
             "algorithm": config.algorithm,
-            "hard_violations": 51,
-            "soft_violations": 12,
-            "fitness_score": -51012,
+            "hard_violations": None,
+            "soft_violations": None,
+            "fitness_score": None,
+            "metrics_status": "NOT_MEASURED",
+            "solver_status": None,
+            "validation_status": "NOT_EVALUATED",
+            "persistence_status": "NOT_ATTEMPTED",
+            "publication_status": "NOT_APPLICABLE",
+            "version_id": None,
+            "entries_count": 0,
+            "persisted_entry_count": 0,
+            "excel_exported": False,
             "generation": 0,
             "runtime_seconds": 0.0,
         }
@@ -66,9 +75,14 @@ class SolveService:
             config=config.model_dump(),
             status="RUNNING",
         ))
-        await db.flush()
-        agent_session_id = int(agent_session.id)
-        await db.commit()
+        try:
+            await db.flush()
+            agent_session_id = int(agent_session.id)
+            await db.commit()
+        except Exception:
+            cls._solver_runs_memory.pop(run_id, None)
+            await db.rollback()
+            raise
 
         asyncio.create_task(
             cls._execute_solver_async(run_id, config, institution_id, agent_session_id)
@@ -333,17 +347,27 @@ class SolveService:
             )
 
             if run_id in cls._solver_runs_memory:
-                status_str = "COMPLETED" if result["status"] in ("OPTIMAL", "FEASIBLE") else "FAILED"
+                entries_list = result.get("entries", [])
+                can_validate = bool(entries_list) and result["status"] in ("OPTIMAL", "FEASIBLE")
+                status_str = "VALIDATING" if can_validate else "FAILED"
                 cls._solver_runs_memory[run_id].update({
                     "status": status_str,
+                    "solver_status": result.get("status"),
+                    "metrics_status": "MEASURED",
                     "hard_violations": result.get("hard_violations", 0),
                     "soft_violations": result.get("soft_violations", 0),
                     "runtime_seconds": result.get("runtime_seconds", 0.0),
-                    "entries_count": result.get("entries_count", 0)
+                    "candidate_entries_count": len(entries_list),
+                    "entries_count": 0,
+                    "persistence_status": "NOT_ATTEMPTED",
+                    "publication_status": "NOT_APPLICABLE",
+                    "version_id": None,
+                    "is_complete": bool(result.get("is_complete", False)),
+                    "message": "Candidate requires independent validation and persistence." if can_validate else "Solver did not produce a savable timetable; no version was published.",
                 })
 
                 # Run Multi-Agent Ecosystem Audit & Export Production Excel Workbook
-                if status_str == "COMPLETED":
+                if can_validate:
                     entries_list = result.get("entries", [])
                     try:
                         from app.services.multi_agent_scheduler import SectionCurriculumAgent
@@ -358,65 +382,97 @@ class SolveService:
                         import logging as _log
                         _log.getLogger(__name__).warning("[SolveService Agent Audit Warning] %s", _agent_exc)
 
-                    # Export Production Excel (.xlsx) file
-                    try:
-                        from parser.excel_exporter import ExcelTimetableExporter
-                        import os
-                        import datetime
-                        sec_names = list({str(e.get("section") or e.get("section_id")) for e in entries_list if e.get("section") or e.get("section_id")})
-                        exp_payload = {
-                            "sections": [{"name": sn} for sn in sec_names],
-                            "slots": [
-                                {
-                                    "section": str(e.get("section") or e.get("section_id")),
-                                    "day": e.get("day"),
-                                    "period": e.get("period"),
-                                    "subject": str(e.get("subject") or e.get("subject_code") or ""),
-                                    "room": str(e.get("room") or e.get("room_code") or ""),
-                                    "faculty": str(e.get("faculty") or e.get("faculty_name") or "")
-                                }
-                                for e in entries_list
-                            ]
-                        }
-                        exporter = ExcelTimetableExporter()
-                        excel_bytes = exporter.export_timetable(exp_payload)
-
-                        os.makedirs("time_table", exist_ok=True)
-                        os.makedirs(os.path.join("data", "test_outputs"), exist_ok=True)
-                        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-
-                        primary_path = os.path.join("time_table", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
-                        timestamped_path = os.path.join("time_table", f"VFSTR_ACSE_TIMETABLE_GENERATED_{timestamp}.xlsx")
-                        data_path = os.path.join("data", "test_outputs", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
-
-                        for p in [timestamped_path, primary_path, data_path]:
-                            try:
-                                with open(p, "wb") as f:
-                                    f.write(excel_bytes)
-                            except Exception:
-                                pass
-                        cls._solver_runs_memory[run_id]["excel_exported"] = True
-                        cls._solver_runs_memory[run_id]["excel_primary_path"] = primary_path
-                    except Exception as _exp_exc:
-                        import logging as _log
-                        _log.getLogger(__name__).warning("[SolveService Excel Export Warning] %s", _exp_exc)
-
                     # Save version and entries to DB using AsyncSessionLocal
                     try:
                         from app.core.database import AsyncSessionLocal
                         from app.services.write_tools import publish_schedule
                         async with AsyncSessionLocal() as session:
                             session.info["institution_id"] = institution_id
-                            await publish_schedule(
+                            saved = await publish_schedule(
                                 db=session,
                                 session_id=agent_session_id,
                                 entries=entries_list,
                                 version_label=f"SOLVER-{run_id.upper()}",
                                 notes=f"Auto-generated via {config.algorithm} engine"
                             )
+                            if (saved.get("persistence_status") != "COMMITTED"
+                                    or saved.get("status") not in {"published", "draft"}
+                                    or not saved.get("version_id")):
+                                raise ValueError("Publication did not confirm a committed version")
+                            cls._solver_runs_memory[run_id].update({
+                                "status": "COMPLETED", "validation_status": "VALIDATED",
+                                "persistence_status": "COMMITTED", "publication_status": saved.get("publication_status", "DRAFT"),
+                                "version_id": saved["version_id"],
+                                "entries_count": saved.get("entries_written", len(entries_list)),
+                                "persisted_entry_count": saved.get("entries_written", len(entries_list)),
+                                "message": f"Validated timetable committed as {saved.get('publication_status', 'DRAFT').lower()}.",
+                                "warnings": saved.get("warnings", []),
+                            })
                     except Exception as ex:
                         import logging
                         logging.getLogger(__name__).warning("[SolveService Publish Warning] %s", ex)
+                        cls._solver_runs_memory[run_id].update({
+                            "status": "FAILED", "validation_status": "NOT_CONFIRMED",
+                            "persistence_status": "FAILED", "publication_status": "FAILED",
+                            "version_id": None, "entries_count": 0, "persisted_entry_count": 0,
+                            "message": "Candidate validation or persistence failed; no saved version is confirmed.",
+                            "excel_exported": False,
+                        })
+                    if cls._solver_runs_memory[run_id].get("persistence_status") == "COMMITTED":
+                        # Export only the committed candidate; this may be a draft.
+                        try:
+                            from parser.excel_exporter import ExcelTimetableExporter
+                            import os
+                            import datetime
+                            sec_names = list({str(e.get("section") or e.get("section_id")) for e in entries_list if e.get("section") or e.get("section_id")})
+                            exp_payload = {
+                                "sections": [{"name": sn} for sn in sec_names],
+                                "slots": [
+                                    {
+                                        "section": str(e.get("section") or e.get("section_id")),
+                                        "day": e.get("day"),
+                                        "period": e.get("period"),
+                                        "subject": str(e.get("subject") or e.get("subject_code") or ""),
+                                        "room": str(e.get("room") or e.get("room_code") or ""),
+                                        "faculty": str(e.get("faculty") or e.get("faculty_name") or "")
+                                    }
+                                    for e in entries_list
+                                ]
+                            }
+                            exporter = ExcelTimetableExporter()
+                            excel_bytes = exporter.export_timetable(exp_payload)
+
+                            os.makedirs("time_table", exist_ok=True)
+                            os.makedirs(os.path.join("data", "test_outputs"), exist_ok=True)
+                            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+                            primary_path = os.path.join("time_table", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
+                            timestamped_path = os.path.join("time_table", f"VFSTR_ACSE_TIMETABLE_GENERATED_{timestamp}.xlsx")
+                            data_path = os.path.join("data", "test_outputs", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
+
+                            export_paths = [timestamped_path, primary_path, data_path]
+                            written_paths = []
+                            for p in export_paths:
+                                try:
+                                    with open(p, "wb") as f:
+                                        f.write(excel_bytes)
+                                    written_paths.append(p)
+                                except Exception:
+                                    pass
+                            cls._solver_runs_memory[run_id]["excel_exported"] = len(written_paths) == len(export_paths)
+                            cls._solver_runs_memory[run_id]["excel_primary_path"] = primary_path if primary_path in written_paths else None
+                            if len(written_paths) != len(export_paths):
+                                cls._solver_runs_memory[run_id].setdefault("warnings", []).append(
+                                    f"Timetable committed; workbook export saved {len(written_paths)}/{len(export_paths)} requested files."
+                                )
+                        except Exception as _exp_exc:
+                            import logging as _log
+                            _log.getLogger(__name__).warning("[SolveService Excel Export Warning] %s", _exp_exc)
+                            cls._solver_runs_memory[run_id]["excel_exported"] = False
+                            cls._solver_runs_memory[run_id].setdefault("warnings", []).append(
+                                "Timetable committed; optional workbook export failed."
+                            )
+
         except asyncio.CancelledError:
             import logging
             logging.getLogger(__name__).info("[SolveService] Run %s cancelled during shutdown.", run_id)
@@ -489,10 +545,15 @@ class SolveService:
 
         elapsed = time.time() - start_time
         return {
-            "status": "COMPLETED",
+            "status": "COMPLETED",  # Benchmark execution completed; not a saved timetable.
+            "candidate_status": "AVAILABLE" if res.get("entries") else "EMPTY",
+            "solver_status": res.get("status"),
+            "persistence_status": "NOT_ATTEMPTED",
+            "publication_status": "NOT_APPLICABLE",
+            "synthetic_benchmark": True,
             "total_sections": total_sections,
             "total_faculty": total_faculty,
-            "total_slots_generated": res.get("entries_count", 1000),
+            "total_slots_generated": len(res.get("entries", [])),
             "hard_violations": res.get("hard_violations", 0),
             "soft_violations": res.get("soft_violations", 0),
             "benchmark_runtime_seconds": round(elapsed, 3)

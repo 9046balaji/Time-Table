@@ -147,7 +147,9 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
         version_label="TEST-PUBLISH-CLEAN",
         source_version_id=src_ver.id
     )
-    assert published["status"] == "published"
+    assert published["status"] == "draft"
+    assert published["persistence_status"] == "COMMITTED"
+    assert published["publication_status"] == "DRAFT"
     assert published["entries_written"] == 1
     new_version_id = published["version_id"]
 

@@ -27,9 +27,11 @@ class ToolRegistry:
         arguments: Dict[str, Any],
         result: Dict[str, Any],
         execution_time_ms: int,
-        status: str = "success"
+        status: str = "success",
+        *,
+        commit: bool = True,
     ) -> AgentAction:
-        """Persists a tool execution record to agent_actions audit table."""
+        """Record a tool action, optionally within the caller's transaction."""
         # Ensure session exists to avoid FK constraint violation
         sess_check = (await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))).scalar_one_or_none()
         if not sess_check:
@@ -73,8 +75,11 @@ class ToolRegistry:
             execution_time_ms=execution_time_ms
         )
         db.add(action)
-        await db.commit()
-        await db.refresh(action)
+        if commit:
+            await db.commit()
+            await db.refresh(action)
+        else:
+            await db.flush()
         return action
 
     @staticmethod
