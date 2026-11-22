@@ -99,8 +99,8 @@ def test_lns_repair_solver_bounded_displacement():
     """Validates that LNS resolves a conflict while keeping displacement minimal."""
     # Two clashing entries in the exact same room and period
     entries = [
-        {"id": "E_FROZEN", "section": "II CSE B", "day": "MON", "period": 3, "room": "NB601", "type": "L", "faculty": "FAC_1"},
-        {"id": "E_DISRUPTED", "section": "II CSE A", "day": "MON", "period": 3, "room": "NB601", "type": "L", "faculty": "FAC_2"},
+        {"id": "E_FROZEN", "section": "II CSE B", "subject_code": "SUB-B", "day": "MON", "period": 3, "room": "NB601", "type": "L", "faculty": "FAC_1"},
+        {"id": "E_DISRUPTED", "section": "II CSE A", "subject_code": "SUB-A", "day": "MON", "period": 3, "room": "NB601", "type": "L", "faculty": "FAC_2"},
     ]
     rooms = [
         {"id": "R1", "code": "NB601", "room_type": "classroom"},
@@ -112,9 +112,15 @@ def test_lns_repair_solver_bounded_displacement():
         all_entries=entries,
         unfrozen_slot_ids={"E_DISRUPTED"},
         available_rooms=rooms,
-        timeout_seconds=4.0
+        timeout_seconds=4.0,
+        time_slots=[{"id": 3, "day": "MON", "period": 3}],
+        required_demand={
+            ("II CSE A", "SUB-A", "L"): 1,
+            ("II CSE B", "SUB-B", "L"): 1,
+        },
     )
-    assert res["status"] in ("OPTIMAL", "FEASIBLE")
+    assert res["candidate_status"] in ("OPTIMAL", "FEASIBLE")
+    assert res["status"] == "NOT_EVALUATED" and res["accepted"] is False
 
     # E_FROZEN must remain completely unchanged
     frozen_res = next(e for e in res["entries"] if e["id"] == "E_FROZEN")

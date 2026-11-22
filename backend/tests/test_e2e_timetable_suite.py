@@ -36,10 +36,13 @@ LOGS_DIR = os.path.join(OUTPUT_DIR, "logs")
 def ensure_output_dir():
     global OUTPUT_DIR, LOGS_DIR
     try:
+        if os.path.exists(OUTPUT_DIR) and not os.path.isdir(OUTPUT_DIR):
+            OUTPUT_DIR = tempfile.mkdtemp(prefix="timetable-test-outputs-")
+            LOGS_DIR = os.path.join(OUTPUT_DIR, "logs")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         os.makedirs(LOGS_DIR, exist_ok=True)
     except OSError:
-        OUTPUT_DIR = os.path.join(tempfile.gettempdir(), "timetable-test-outputs")
+        OUTPUT_DIR = tempfile.mkdtemp(prefix="timetable-test-outputs-")
         LOGS_DIR = os.path.join(OUTPUT_DIR, "logs")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         os.makedirs(LOGS_DIR, exist_ok=True)

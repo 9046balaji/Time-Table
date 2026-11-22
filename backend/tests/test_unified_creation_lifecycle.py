@@ -22,6 +22,20 @@ async def test_unified_3_stage_creation_lifecycle(wizard_persistence_prerequisit
     from sqlalchemy import select, func
 
     transport = ASGITransport(app=app)
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(
+        section_names=["II AIML-A"],
+        assignments=[
+            {"subject_code": "DS", "subject_type": "L", "weekly_hours": 4,
+             "faculty_name": "Dr. Faculty A"},
+            {"subject_code": "DS(P)", "subject_type": "P", "weekly_hours": 2,
+             "faculty_name": "Dr. Faculty A"},
+            {"subject_code": "SFCDS", "subject_type": "L", "weekly_hours": 4,
+             "faculty_name": "Dr. Faculty B"},
+            {"subject_code": "LIBRARY", "subject_type": "LIBRARY", "weekly_hours": 1,
+             "faculty_name": ""},
+        ],
+    )
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.post("/api/v1/solve/generate-from-wizard", json={
             "branch": "AIML", "year_level": "II Year", "sections": ["II AIML-A"],
@@ -33,6 +47,8 @@ async def test_unified_3_stage_creation_lifecycle(wizard_persistence_prerequisit
                  "weekly_hours": 2, "continuous_slots": 2, "faculty_name": "Dr. Faculty A"},
                 {"subject_code": "SFCDS", "subject_name": "Statistical Foundations", "subject_type": "L",
                  "weekly_hours": 4, "faculty_name": "Dr. Faculty B"},
+                {"subject_code": "LIBRARY", "subject_name": "Library", "subject_type": "LIBRARY",
+                 "weekly_hours": 1, "faculty_name": ""},
             ],
         })
         assert response.status_code == 200, response.text
@@ -40,12 +56,12 @@ async def test_unified_3_stage_creation_lifecycle(wizard_persistence_prerequisit
         assert candidate["status"] in {"OPTIMAL", "FEASIBLE"}, candidate
         version_id = candidate["version_id"]
         assert version_id is not None
-        assert candidate["entries_count"] == 10
+        assert candidate["entries_count"] == 11
         async with async_session_factory() as session:
             version = await session.get(TimetableVersion, version_id)
             assert version is not None and version.is_current is False
             assert await session.scalar(select(func.count()).select_from(TimetableEntry).where(
-                TimetableEntry.timetable_version_id == version_id)) == 10
+                TimetableEntry.timetable_version_id == version_id)) == 11
 
         audit = await client.get(f"/api/v1/agent/multi-agent/audit?version_id={version_id}")
         assert audit.status_code == 200, audit.text
@@ -65,25 +81,70 @@ async def test_unified_3_stage_creation_lifecycle(wizard_persistence_prerequisit
 
 
 @pytest.mark.asyncio
-async def test_unified_creation_rejects_unverified_hard_rule_matrix(async_db_session):
-    dept = Department(code="ACSE", name="Advanced Computer Science & Engineering")
-    ay = AcademicYear(year=2025, semester=1, label="2025-26 Sem I", start_date=datetime.date(2025, 7, 1), end_date=datetime.date(2026, 6, 30), is_current=True)
-    async_db_session.add_all([dept, ay])
-    await async_db_session.flush()
+async def test_unified_creation_rejects_unverified_hard_rule_matrix():
+    from app.core.database import async_session_factory
+    async with async_session_factory() as async_db_session:
+        dept = Department(code="ACSE", name="Advanced Computer Science & Engineering")
+        ay = AcademicYear(year=2025, semester=1, label="2025-26 Sem I", start_date=datetime.date(2025, 7, 1), end_date=datetime.date(2026, 6, 30), is_current=True)
+        async_db_session.add_all([dept, ay])
+        await async_db_session.flush()
 
-    br = Branch(dept_id=dept.id, code="AIML", name="Artificial Intelligence & Machine Learning")
-    async_db_session.add(br)
-    await async_db_session.flush()
+        br = Branch(dept_id=dept.id, code="AIML", name="Artificial Intelligence & Machine Learning")
+        async_db_session.add(br)
+        await async_db_session.flush()
 
-    sec = Section(name="II AIML-A", label="A", branch_id=br.id, academic_year_id=ay.id, year_level=2)
-    async_db_session.add(sec)
+        sec = Section(institution_id=1, name="II AIML-A", label="A", branch_id=br.id,
+                      academic_year_id=ay.id, year_level=2)
+        async_db_session.add(sec)
+        await async_db_session.flush()
 
-    slots = []
-    for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]:
-        for p in range(1, 9):
-            slots.append(TimeSlot(day=d, period=p, start_time=datetime.time(8, 0), end_time=datetime.time(9, 0)))
-    async_db_session.add_all(slots)
-    await async_db_session.commit()
+        from app.models.faculty import Faculty
+        from app.models.subject import Subject
+        from app.models.section_subject import SectionSubject
+        ds = Subject(institution_id=1, code="DS", full_name="Data Structures", slot_type="L", dept_id=dept.id)
+        ds_lab = Subject(institution_id=1, code="DS(P)", full_name="Data Structures Lab", slot_type="P", is_lab=True, dept_id=dept.id)
+        sfcds = Subject(institution_id=1, code="SFCDS", full_name="Statistical Foundations", slot_type="L", dept_id=dept.id)
+        library = Subject(institution_id=1, code="LIBRARY", full_name="Library", slot_type="LIBRARY", dept_id=dept.id)
+        faculty_a = Faculty(institution_id=1, name="Dr. Faculty A", designation="Assistant Professor", dept_id=dept.id)
+        faculty_b = Faculty(institution_id=1, name="Dr. Faculty B", designation="Assistant Professor", dept_id=dept.id)
+        async_db_session.add_all([ds, ds_lab, sfcds, library, faculty_a, faculty_b])
+        await async_db_session.flush()
+        async_db_session.add_all([
+            SectionSubject(institution_id=1, section_id=sec.id, subject_id=ds.id,
+                           lecture_slots_needed=4, tutorial_slots_needed=0, lab_slots_needed=0,
+                           lecture_faculty_id=faculty_a.id),
+            SectionSubject(institution_id=1, section_id=sec.id, subject_id=ds_lab.id,
+                           lecture_slots_needed=0, tutorial_slots_needed=0, lab_slots_needed=2,
+                           lab_lead_faculty_id=faculty_a.id),
+            SectionSubject(institution_id=1, section_id=sec.id, subject_id=sfcds.id,
+                           lecture_slots_needed=4, tutorial_slots_needed=0, lab_slots_needed=0,
+                           lecture_faculty_id=faculty_b.id),
+            SectionSubject(institution_id=1, section_id=sec.id, subject_id=library.id,
+                           lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0),
+        ])
+
+        slots = []
+        for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]:
+            for p in range(1, 9):
+                slots.append(TimeSlot(day=d, period=p, start_time=datetime.time(8, 0), end_time=datetime.time(9, 0)))
+        async_db_session.add_all(slots)
+        from wizard_persistence_support import ensure_synthetic_calendar
+        await ensure_synthetic_calendar(async_db_session, institution_id=1, academic_year_id=ay.id)
+        from wizard_persistence_support import seed_approved_policy_bundle
+        await seed_approved_policy_bundle(
+            async_db_session,
+            institution_id=1,
+            academic_year_id=ay.id,
+            section_ids={int(sec.id)},
+            year_levels={2},
+            quota_by_section={int(sec.id): 11},
+            policy_overrides={"LIBRARY": {
+                "required_periods_by_section": {str(sec.id): 1},
+                "allowed_days": ["WED"],
+                "allowed_periods": [3, 4, 5],
+            }},
+        )
+        await async_db_session.commit()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -117,6 +178,13 @@ async def test_unified_creation_rejects_unverified_hard_rule_matrix(async_db_ses
                     "subject_type": "L",
                     "weekly_hours": 4,
                     "faculty_name": "Dr. Faculty B"
+                },
+                {
+                    "subject_code": "LIBRARY",
+                    "subject_name": "Library",
+                    "subject_type": "LIBRARY",
+                    "weekly_hours": 1,
+                    "faculty_name": ""
                 }
             ]
         }
@@ -132,7 +200,7 @@ async def test_unified_creation_rejects_unverified_hard_rule_matrix(async_db_ses
         assert wiz_data["publication_status"] == "FAILED"
         assert wiz_data["version_id"] is None
         assert wiz_data["entries_count"] == 0
-        assert wiz_data["candidate_entries_count"] == 10
+        assert wiz_data["candidate_entries_count"] == 11
         assert wiz_data["is_complete"] is False
 
         matrix = wiz_data["constraint_matrix"]
@@ -140,7 +208,10 @@ async def test_unified_creation_rejects_unverified_hard_rule_matrix(async_db_ses
         rules = matrix["rules"]
         assert rules["HC-05"]["status"] == "NOT_EVALUATED"
         assert "capacity" in rules["HC-05"]["evidence"].lower()
-        assert rules["HC-09"]["status"] == "NOT_EVALUATED"
-        assert rules["HC-12"]["status"] == "NOT_EVALUATED"
-        assert rules["HC-14"]["status"] == "NOT_EVALUATED"
-        assert rules["HC-15"]["status"] == "NOT_EVALUATED"
+        assert rules["HC-09"]["status"] == "NOT_APPLICABLE"
+        # Exact canonical demand and its synthetic quota are aligned; HC-12
+        # should therefore pass. HC-05 remains the independent hard rule that
+        # rejects this candidate because no trusted capacity was recorded.
+        assert rules["HC-12"]["status"] == "PASS"
+        assert rules["HC-14"]["status"] in {"PASS", "NOT_APPLICABLE"}
+        assert rules["HC-15"]["status"] == "NOT_APPLICABLE"

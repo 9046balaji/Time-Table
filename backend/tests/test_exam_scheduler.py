@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 from app.services.exam_scheduler_agent import ExamSchedulerAgent
 
@@ -24,7 +26,7 @@ async def test_generate_exam_schedule(async_db_session):
     result = await ExamSchedulerAgent.generate_exam_schedule(
         db=async_db_session,
         exam_type="MID_TERM_1",
-        start_date="2026-10-12",
+        start_date=date.today().isoformat(),
         num_days=4,
         spacing_factor=0.5,
         target_sections=["II AIML-A", "II AIML-B", "III AIML-A"]
@@ -69,6 +71,7 @@ def test_audit_exam_timetable_detects_clashes():
     self_inv_report = ExamSchedulerAgent.audit_exam_timetable(self_inv_exams)
     assert self_inv_report["is_valid"] is False
     assert self_inv_report["self_invigilation_clashes"] == 1
+    assert isinstance(self_inv_report["violations"], list)
     assert "EC-05" in self_inv_report["violations"][0]
 
 
@@ -96,19 +99,188 @@ async def test_exam_run_history_returns_saved_result(async_db_session):
     from app.api.v1.agent import list_exam_runs, get_exam_run
 
     run = SolverRun(
-        algorithm="CP-SAT-EXAM", status="completed", celery_job_id="0f2d9d76-2c38-41c2-8d23-825f6c265384",
+        institution_id=1, algorithm="CP-SAT-EXAM", status="completed", celery_job_id="0f2d9d76-2c38-41c2-8d23-825f6c265384",
         config={"exam_type": "MID_TERM_1", "target_sections": ["II AIML-A"]},
         result_json={"status": "COMPLETED", "scheduled_exams": [{"time_window": "09:30–12:30"}]},
     )
     async_db_session.add(run)
     await async_db_session.commit()
 
-    history = await list_exam_runs(limit=25, db=async_db_session, coordinator={})
+    history = await list_exam_runs(limit=25, db=async_db_session, coordinator={"institution_id": 1})
     saved = next(item for item in history["runs"] if item["job_id"] == run.celery_job_id)
     assert saved["has_result"] is True
 
-    reopened = await get_exam_run(run.id, db=async_db_session, coordinator={})
+    reopened = await get_exam_run(run.id, db=async_db_session, coordinator={"institution_id": 1})
+    assert reopened.get("result") is not None
     assert reopened["result"]["scheduled_exams"][0]["time_window"] == "09:30–12:30"
+
+
+@pytest.mark.asyncio
+async def test_exam_job_does_not_disclose_cross_tenant_celery_state(async_db_session, monkeypatch):
+    from fastapi import HTTPException
+    from app.models.institution import Institution
+    from app.models.solver_run import SolverRun
+    from app.api.v1.agent import get_exam_job
+    from app.core.tenant_context import set_current_institution_id, reset_current_institution_id
+    import celery.result
+
+    tenant_two = set_current_institution_id(2)
+    async_db_session.info["institution_id"] = 2
+    try:
+        async_db_session.add(Institution(id=2, name="Other Institution", short_name="OTHER"))
+        run = SolverRun(
+            institution_id=2, algorithm="CP-SAT-EXAM", status="running",
+            celery_job_id="4d4ed831-9e8e-4cd9-9be4-6f933c7c3f0f",
+        )
+        async_db_session.add(run)
+        await async_db_session.commit()
+    finally:
+        reset_current_institution_id(tenant_two)
+        async_db_session.info["institution_id"] = 1
+    celery_calls = []
+    monkeypatch.setattr(celery.result, "AsyncResult", lambda *args, **kwargs: celery_calls.append(args))
+
+    with pytest.raises(HTTPException) as rejected:
+        await get_exam_job(run.celery_job_id, db=async_db_session, coordinator={"institution_id": 1})
+    assert rejected.value.status_code == 404
+    assert celery_calls == []
+
+
+@pytest.mark.asyncio
+async def test_exam_enqueue_creates_tenant_run_before_celery_publish(async_db_session, monkeypatch):
+    from sqlalchemy import select
+    from app.models.solver_run import SolverRun
+    from app.api.v1.agent import generate_exam_schedule
+    from backend.tasks.exam_tasks import run_exam_task
+
+    publish_calls = []
+
+    def inspect_owner_then_publish(*, args, task_id):
+        owned = [row for row in async_db_session.identity_map.values()
+                 if isinstance(row, SolverRun) and row.celery_job_id == task_id]
+        assert len(owned) == 1
+        assert owned[0].institution_id == 1
+        assert owned[0].status == "pending"
+        publish_calls.append(task_id)
+
+    monkeypatch.setattr(run_exam_task, "apply_async", inspect_owner_then_publish)
+    queued = await generate_exam_schedule(
+        payload={"exam_type": "MID_TERM_1", "start_date": date.today().isoformat(), "num_days": 3,
+                 "target_sections": ["II AIML-A"]},
+        db=async_db_session,
+        coordinator={"institution_id": 1},
+    )
+    run = (await async_db_session.execute(select(SolverRun).where(
+        SolverRun.institution_id == 1,
+        SolverRun.celery_job_id == queued["job_id"],
+    ))).scalar_one()
+    assert queued["status"] == "QUEUED"
+    assert publish_calls == [queued["job_id"]]
+    assert run.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_exam_cancel_is_tenant_scoped_audited_and_worker_safe(async_db_session, monkeypatch):
+    from fastapi import HTTPException
+    from sqlalchemy import select
+    from app.models.audit_log import AuditLog
+    from app.models.institution import Institution
+    from app.models.solver_run import SolverRun
+    from app.api.v1.agent import cancel_exam_job, get_exam_job
+    from backend.tasks.celery_app import celery_app
+    from app.core.tenant_context import set_current_institution_id, reset_current_institution_id
+
+    pending_job_id = "96ae56b4-37be-42d1-94f8-589a706732d8"
+    active_job_id = "a52ff7ca-b22b-4688-a1b9-a387453fb9b3"
+    other_tenant_job_id = "c70fa7b9-3c1a-4ee4-b2e8-c007c67325e6"
+    pending = SolverRun(institution_id=1, algorithm="CP-SAT-EXAM", status="pending", celery_job_id=pending_job_id)
+    active = SolverRun(institution_id=1, algorithm="CP-SAT-EXAM", status="running", celery_job_id=active_job_id)
+    tenant_two = set_current_institution_id(2)
+    async_db_session.info["institution_id"] = 2
+    try:
+        async_db_session.add(Institution(id=2, name="Other Institution", short_name="OTHER"))
+        other_tenant = SolverRun(institution_id=2, algorithm="CP-SAT-EXAM", status="pending",
+                                 celery_job_id=other_tenant_job_id)
+        async_db_session.add(other_tenant)
+        await async_db_session.commit()
+    finally:
+        reset_current_institution_id(tenant_two)
+        async_db_session.info["institution_id"] = 1
+    async_db_session.add_all([pending, active])
+    await async_db_session.commit()
+
+    revoked = []
+    monkeypatch.setattr(celery_app.control, "revoke", lambda task_id, terminate=False: revoked.append((task_id, terminate)))
+    cancelled = await cancel_exam_job(
+        pending_job_id, db=async_db_session,
+        coordinator={"institution_id": 1, "sub": "coordinator@example.test"},
+    )
+    assert cancelled == {"status": "CANCELLED", "job_id": pending_job_id, "revoke_requested": True}
+    await async_db_session.refresh(pending)
+    assert pending.status == "cancelled"
+    assert pending.completed_at is not None
+    assert revoked == [(pending_job_id, False)]
+    audit = (await async_db_session.execute(select(AuditLog).where(
+        AuditLog.institution_id == 1,
+        AuditLog.action == "CANCEL_EXAM_JOB",
+        AuditLog.entity_id == str(pending.id),
+    ))).scalar_one()
+    assert audit.user_id == "coordinator@example.test"
+    assert audit.old_values["status"] == "pending"
+    assert audit.new_values["status"] == "cancelled"
+    # The durable result is returned without consulting Celery state.
+    assert (await get_exam_job(pending_job_id, db=async_db_session,
+                               coordinator={"institution_id": 1}))["status"] == "REVOKED"
+
+    # Duplicate requests are idempotent and may retry broker revoke, without
+    # creating a second state-transition audit row.
+    await cancel_exam_job(pending_job_id, db=async_db_session, coordinator={"institution_id": 1})
+    assert revoked == [(pending_job_id, False), (pending_job_id, False)]
+    assert len((await async_db_session.execute(select(AuditLog).where(
+        AuditLog.institution_id == 1, AuditLog.action == "CANCEL_EXAM_JOB",
+        AuditLog.entity_id == str(pending.id),
+    ))).scalars().all()) == 1
+
+    with pytest.raises(HTTPException) as active_rejected:
+        await cancel_exam_job(active_job_id, db=async_db_session, coordinator={"institution_id": 1})
+    assert active_rejected.value.status_code == 409
+    with pytest.raises(HTTPException) as cross_tenant_rejected:
+        await cancel_exam_job(other_tenant_job_id, db=async_db_session, coordinator={"institution_id": 1})
+    assert cross_tenant_rejected.value.status_code == 404
+    assert revoked == [(pending_job_id, False), (pending_job_id, False)]
+
+
+@pytest.mark.asyncio
+async def test_infeasible_exam_metric_round_trips_as_unmeasured(async_db_session):
+    from app.models.solver_run import SolverRun
+    from app.api.v1.agent import get_exam_run, list_exam_runs, get_exam_job
+
+    job_id = "defe3120-185a-498d-aed7-dfcc23edaca5"
+    run = SolverRun(
+        institution_id=1, algorithm="CP-SAT-EXAM", status="failed", celery_job_id=job_id,
+        hard_violations=0,
+        result_json={"status": "INFEASIBLE", "metrics_status": "NOT_MEASURED",
+                     "hard_violations": None,
+                     "audit_report": {"is_valid": False, "metrics_status": "NOT_MEASURED",
+                                      "hard_violations": None}},
+    )
+    async_db_session.add(run)
+    await async_db_session.commit()
+    tenant = {"institution_id": 1}
+
+    detail = await get_exam_run(run.id, db=async_db_session, coordinator=tenant)
+    assert detail["hard_violations"] is None
+    assert detail["metrics_status"] == "NOT_MEASURED"
+    assert detail["result"] is not None
+    assert detail["result"]["hard_violations"] is None
+    history = await list_exam_runs(limit=25, db=async_db_session, coordinator=tenant)
+    saved = next(item for item in history["runs"] if item["job_id"] == job_id)
+    assert saved["hard_violations"] is None
+    assert saved["metrics_status"] == "NOT_MEASURED"
+    status = await get_exam_job(job_id, db=async_db_session, coordinator=tenant)
+    assert status["result"] is not None
+    assert status["result"]["status"] == "INFEASIBLE"
+    assert status["result"]["hard_violations"] is None
 
 
 @pytest.mark.asyncio
@@ -120,9 +292,6 @@ async def test_get_faculty_schedule_summary(async_db_session):
         version_id=46
     )
     assert summary["faculty_name"] == "Dr. Arnab De"
-    assert summary["total_slots"] > 0
-    assert len(summary["slots"]) > 0
-    assert "day" in summary["slots"][0]
-    assert "period" in summary["slots"][0]
-    assert "subject" in summary["slots"][0]
+    assert summary["total_slots"] == 0
+    assert summary["slots"] == []
 

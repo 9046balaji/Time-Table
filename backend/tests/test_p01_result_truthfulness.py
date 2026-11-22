@@ -16,10 +16,22 @@ from app.models.timetable_entry_faculty import TimetableEntryFaculty
 
 def _payload():
     return {
-        "sections": ["II AIML-A"], "generation_mode": "fresh", "is_incremental": False,
+        "sections": ["III AIML-A"], "generation_mode": "fresh", "is_incremental": False,
         "assignments": [{"subject_code": "DS", "subject_name": "Data Structures",
                          "subject_type": "L", "faculty_name": "Dr. Faculty A", "weekly_hours": 3}],
     }
+
+
+async def _prepare_wizard_source():
+    """Use scoped synthetic Year-III demand/policy for route fault injection."""
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(
+        section_names=["III AIML-A"],
+        assignments=[{
+            "subject_code": "DS", "subject_name": "Data Structures",
+            "subject_type": "L", "faculty_name": "Dr. Faculty A", "weekly_hours": 3,
+        }],
+    )
 
 
 async def _counts():
@@ -32,6 +44,7 @@ async def _counts():
 @pytest.mark.parametrize("endpoint", ["generate-from-wizard", "wizard"])
 @pytest.mark.parametrize("stage", ["version", "entries", "faculty_links", "commit"])
 async def test_wizard_rollback_cannot_report_saved_success(wizard_persistence_prerequisites, monkeypatch, stage, endpoint):
+    await _prepare_wizard_source()
     before = await _counts()
     original_flush, original_commit = AsyncSession.flush, AsyncSession.commit
     reached = []
@@ -77,6 +90,7 @@ async def test_wizard_rollback_cannot_report_saved_success(wizard_persistence_pr
 
 @pytest.mark.asyncio
 async def test_wizard_postcommit_summary_failure_preserves_committed_draft(wizard_persistence_prerequisites, monkeypatch):
+    await _prepare_wizard_source()
     from app.services.executive_synthesis_service import ExecutiveTimetableSynthesizer
 
     def fail_summary(**kwargs):
@@ -101,6 +115,7 @@ async def test_wizard_postcommit_summary_failure_preserves_committed_draft(wizar
 @pytest.mark.asyncio
 @pytest.mark.parametrize("missing", ["section", "slot", "subject"])
 async def test_wizard_missing_persistence_mapping_rolls_back_all_rows(wizard_persistence_prerequisites, monkeypatch, missing):
+    await _prepare_wizard_source()
     from app.api.v1 import wizard_solve
     from app.models.section import Section
     from app.models.time_slot import TimeSlot
@@ -146,6 +161,7 @@ async def test_wizard_missing_persistence_mapping_rolls_back_all_rows(wizard_per
 
 @pytest.mark.asyncio
 async def test_empty_incremental_result_does_not_claim_existing_version_saved(wizard_persistence_prerequisites, monkeypatch):
+    await _prepare_wizard_source()
     from backend.solver.csat_solver import CPSATSolver
     client = TestClient(app)
     base = client.post("/api/v1/solve/wizard", json=_payload()).json()
@@ -183,7 +199,9 @@ async def test_solve_service_completion_requires_confirmed_persistence(monkeypat
     })
 
     async def publish(**kwargs):
-        assert SolveService.get_run_status(run_id, 1)["status"] == "VALIDATING"
+        current_status = SolveService.get_run_status(run_id, 1)
+        assert current_status is not None
+        assert current_status["status"] == "VALIDATING"
         events.append("publish")
         if outcome == "failure":
             raise RuntimeError("P01 publisher failure")
@@ -193,7 +211,9 @@ async def test_solve_service_completion_requires_confirmed_persistence(monkeypat
 
     def export(*args):
         assert events == ["publish"]
-        assert SolveService.get_run_status(run_id, 1)["persistence_status"] == "COMMITTED"
+        current_status = SolveService.get_run_status(run_id, 1)
+        assert current_status is not None
+        assert current_status["persistence_status"] == "COMMITTED"
         events.append("export")
         if outcome == "files_fail":
             return b"P01 workbook fixture"
@@ -205,8 +225,15 @@ async def test_solve_service_completion_requires_confirmed_persistence(monkeypat
     monkeypatch.setattr(write_tools, "publish_schedule", publish)
     monkeypatch.setattr(ExcelTimetableExporter, "export_timetable", export)
     monkeypatch.setattr(solve_service, "open", fail_file, raising=False)
+    from app.services import solver_calendar_inputs
+
+    async def test_calendar(_session, _institution_id):
+        return solver_calendar_inputs.build_synthetic_solver_time_slots()
+
+    monkeypatch.setattr(solver_calendar_inputs, "load_tenant_solver_calendar", test_calendar)
     await SolveService._execute_solver_async(run_id, SolverConfig(), 1, 1)
     state = SolveService.get_run_status(run_id, 1)
+    assert state is not None
     if outcome in {"draft", "files_fail"}:
         assert state["status"] == "COMPLETED"
         assert state["publication_status"] == "DRAFT"
@@ -267,6 +294,7 @@ def test_celery_candidate_has_unknown_initial_metrics_and_no_saved_version(monke
 
 @pytest.mark.asyncio
 async def test_wizard_validator_error_does_not_invent_agent_approval(wizard_persistence_prerequisites, monkeypatch):
+    await _prepare_wizard_source()
     from backend.solver.conflict_checker import ConflictChecker
     before = await _counts()
 

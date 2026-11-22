@@ -23,7 +23,7 @@ def test_export_pdf_endpoint():
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/pdf"
     assert response.content.startswith(b"%PDF")
-    assert len(response.content) > 1000
+    assert response.content.rstrip().endswith(b"%%EOF")
 
 
 def test_export_json_endpoint():

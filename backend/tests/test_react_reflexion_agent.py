@@ -150,6 +150,54 @@ def test_react_agent_solves_room_collision():
     assert slot_102_repaired["room"] != "NB607"
 
 
+def test_react_agent_does_not_accept_solver_feasible_lns_without_independent_acceptance(monkeypatch):
+    buffer = EpisodicMemoryBuffer()
+    agent = ReActTimetableAgent(memory_buffer=buffer)
+    initial = [
+        {
+            "id": "entry_a", "day": "MON", "period": 3, "room": "NB607",
+            "roomCode": "NB607", "section": "CSBS-A", "faculty": "Faculty A",
+            "subject": "Compiler Design", "enrollment": 40,
+        },
+        {
+            "id": "entry_b", "day": "MON", "period": 3, "room": "NB607",
+            "roomCode": "NB607", "section": "AIML-B", "faculty": "Faculty B",
+            "subject": "Deep Learning", "enrollment": 40,
+        },
+    ]
+    candidate = [dict(initial[0]), dict(initial[1], room="NB609", roomCode="NB609")]
+
+    monkeypatch.setattr(
+        "app.services.react_solver_agent.LearnedLNSRepairSolver.solve_bounded_local_repair",
+        staticmethod(lambda **_kwargs: {
+            "status": "FEASIBLE",
+            "candidate_status": "FEASIBLE",
+            "accepted": False,
+            "validation_status": "NOT_EVALUATED",
+            "acceptance_reason": "Exact demand and approved calendar were not supplied.",
+            "moved_count": 1,
+            "entries": candidate,
+        }),
+    )
+
+    trace = agent.solve_disrupted_schedule(
+        disrupted_slot={**initial[1], "clash_type": "FACULTY_CLASH"},
+        current_schedule=initial,
+        # No direct-swap room is available, forcing execution through the
+        # bounded LNS candidate gate below.
+        available_rooms=[],
+        # The ReAct loop starts at step 2, so two steps are required to enter it.
+        max_steps=2,
+    )
+
+    assert trace.status != "RESOLVED"
+    assert trace.final_violations == 1
+    assert trace.repaired_entries == initial
+    lns_step = next(step for step in trace.steps if step.action == ReActActionType.EXECUTE_BOUNDED_LNS)
+    assert "not accepted" in lns_step.observation.lower()
+    assert "NOT_EVALUATED" in lns_step.observation
+
+
 def test_react_agent_reflexion_records_persisted():
     """Verify that when ReAct resolves a conflict, a reflexion record is persisted into EpisodicMemory."""
     buffer = EpisodicMemoryBuffer()

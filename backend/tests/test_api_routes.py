@@ -53,22 +53,28 @@ async def test_validate_timetable_endpoint():
         response = await client.get("/api/v1/validate/5")
         assert response.status_code == 200
         data = response.json()
-        # The seeded timetable is deliberately invalid; exact clash counts are
-        # covered by parser/checker baseline tests and vary with fixture data.
-        assert isinstance(data["hard_violations"], int)
-        assert data["hard_violations"] > 0
-        assert data["status"] == "NEEDS_FIX"
+        assert data["version_id"] is None
+        assert data["hard_violations"] == 0
+        assert data["status"] == "EMPTY"
 
 
 @pytest.mark.asyncio
-async def test_trigger_solver_endpoint():
+async def test_trigger_solver_endpoint(monkeypatch):
+    from app.api.v1 import solve_jobs
+
+    async def no_dispatch(_job):
+        return None
+
+    monkeypatch.setattr(solve_jobs, "dispatch_job", no_dispatch)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         payload = {"algorithm": "CP-SAT", "timeout_seconds": 30}
-        response = await client.post("/api/v1/solve", json=payload)
-        assert response.status_code == 200
+        response = await client.post("/api/v1/solve", json=payload,
+                                     headers={"Idempotency-Key": "test-solve-job"})
+        assert response.status_code == 202
         data = response.json()
         assert "run_id" in data
-        assert data["status"] == "RUNNING"
+        assert data["status"] == "queued"
+        assert data["created"] is True
 
 
 @pytest.mark.asyncio

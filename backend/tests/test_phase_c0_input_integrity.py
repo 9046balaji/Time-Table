@@ -16,6 +16,27 @@ def test_demand_alias_preserves_declared_required_slots_and_explicit_zero():
     assert [item.raw_required_periods for item in ledger.items] == [2, 0]
 
 
+def test_hc10_twelve_period_override_applies_only_to_year_four():
+    sections = [
+        {"id": "Y2", "name": "II C0-A", "year_level": 2},
+        {"id": "Y3", "name": "III C0-A", "year_level": 3},
+        {"id": "Y4", "name": "IV C0-A", "year_level": 4},
+    ]
+    section_subjects = [
+        {"section_id": "Y2", "subject_code": "22SL401", "subject_type": "SL_EL", "slots_needed": 5},
+        {"section_id": "Y3", "subject_code": "22SL401", "subject_type": "SL_EL", "slots_needed": 9},
+        {"section_id": "Y4", "subject_code": "SL_EL", "subject_type": "SL_EL", "slots_needed": 8},
+    ]
+
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections, section_subjects, inject_institutional_slots=False,
+    )
+
+    normalized_by_section = {item.section_id: item.normalized_solver_demand for item in ledger.items}
+    assert normalized_by_section == {"Y2": 5, "Y3": 9, "Y4": 12}
+    assert ledger.items[0].normalization_reason == "Source SL/EL demand outside Year 4 (HC-10 not applicable)"
+
+
 @pytest.mark.parametrize('code', ['MACHINE LEARNING', 'DEEP LEARNING', 'REINFORCEMENT LEARNING'])
 def test_solver_does_not_reclassify_learning_courses_as_self_learning(code):
     assert CPSATSolver.is_sl_subject(code, 'L', code) is False
@@ -56,8 +77,8 @@ def test_allocator_preserves_qualified_assignment_without_subject_title():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('unassigned', [False, True])
-async def test_wizard_preserves_recorded_ltp_teachers(async_test_engine, monkeypatch, unassigned):
+@pytest.mark.parametrize('faculty_case', ['recorded', 'all_missing', 'lecture_only'])
+async def test_wizard_requires_exact_ltp_component_faculty_mapping(async_test_engine, monkeypatch, faculty_case):
     from app.api.v1 import wizard_solve
     from app.models.faculty import Faculty
     from app.models.section import Section
@@ -67,27 +88,52 @@ async def test_wizard_preserves_recorded_ltp_teachers(async_test_engine, monkeyp
 
     factory = async_sessionmaker(async_test_engine, expire_on_commit=False)
     async with factory() as session:
+        from wizard_persistence_support import ensure_synthetic_calendar, seed_approved_policy_bundle
+        await ensure_synthetic_calendar(session, institution_id=1, academic_year_id=1)
         session.add(Section(id=1, institution_id=1, branch_id=1, academic_year_id=1,
                             name='II C0-A', label='A', year_level=2, strength=32))
         session.add(Subject(id=1, institution_id=1, code='C0DS', full_name='Data Structures',
                             lecture_hours=2, tutorial_hours=1, lab_hours=2))
+        session.add(Subject(id=2, institution_id=1, code='LIBRARY', full_name='Library',
+                            slot_type='LIBRARY', lecture_hours=1, tutorial_hours=0, lab_hours=0))
         session.add_all([Faculty(id=i, institution_id=1, name=name) for i, name in
                          [(1, 'Dr Lecture'), (2, 'Dr Tutorial'), (3, 'Dr Practical')]])
         session.add(SectionSubject(institution_id=1, section_id=1, subject_id=1,
                                    lecture_slots_needed=2, tutorial_slots_needed=1, lab_slots_needed=2,
-                                   lecture_faculty_id=None if unassigned else 1,
-                                   tutorial_faculty_id=None if unassigned else 2,
-                                   lab_lead_faculty_id=None if unassigned else 3))
+                                   lecture_faculty_id=None if faculty_case == 'all_missing' else 1,
+                                   tutorial_faculty_id=None if faculty_case != 'recorded' else 2,
+                                   lab_lead_faculty_id=None if faculty_case != 'recorded' else 3))
+        session.add(SectionSubject(institution_id=1, section_id=1, subject_id=2,
+                                   lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0))
+        await seed_approved_policy_bundle(
+            session,
+            institution_id=1,
+            academic_year_id=1,
+            section_ids={1},
+            year_levels={2},
+            # This synthetic source curriculum is L2 + T1 + P2; keep the
+            # approved test quota exact so the test reaches its faculty gate.
+            quota_by_section={1: 6},
+            policy_overrides={"LIBRARY": {
+                "required_periods_by_section": {"1": 1},
+                "allowed_days": ["WED"],
+                "allowed_periods": [3, 4, 5],
+            }},
+        )
         await session.commit()
     from app.services.wizard_defaults_service import WizardDefaultsService
     async with factory() as session:
         defaults = await WizardDefaultsService.get_wizard_defaults(session)
     components = defaults['section_curricula']['II C0-A']
-    assert {r['subject_type']: (r['faculty_name'], r['weekly_hours']) for r in components} == {
-        'L': ('' if unassigned else 'Dr Lecture', 2),
-        'T': ('' if unassigned else 'Dr Tutorial', 1),
-        'P': ('' if unassigned else 'Dr Practical', 2),
-    }
+    expected_faculty = (
+        {'L': ('', 2), 'T': ('', 1), 'P': ('', 2)}
+        if faculty_case == 'all_missing'
+        else {'L': ('Dr Lecture', 2), 'T': ('', 1), 'P': ('', 2)}
+        if faculty_case == 'lecture_only'
+        else {'L': ('Dr Lecture', 2), 'T': ('Dr Tutorial', 1), 'P': ('Dr Practical', 2)}
+    )
+    assert {r['subject_type']: (r['faculty_name'], r['weekly_hours']) for r in components
+            if r['subject_code'].startswith('C0DS')} == expected_faculty
     monkeypatch.setattr(wizard_solve, 'async_session_factory', factory)
 
     class CapturedSolverInput(Exception):
@@ -103,22 +149,31 @@ async def test_wizard_preserves_recorded_ltp_teachers(async_test_engine, monkeyp
     request = TimetableGenerationRequest(sections=['II C0-A'], generation_mode='fresh',
                                          enforce_ltp_bundling=False,
                                          rooms=[{'id': 1, 'code': '601', 'capacity': 70, 'room_type': 'classroom'}])
-    if unassigned:
+    if faculty_case != 'recorded':
         from fastapi import HTTPException
         with pytest.raises(HTTPException) as exc:
             await wizard_solve.generate_from_wizard(request)
         assert exc.value.status_code == 422
         assert 'No recorded subject-qualified faculty' in exc.value.detail
+        if faculty_case == 'lecture_only':
+            assert 'Same-subject faculty matches are unapproved candidates only' in exc.value.detail
+            assert 'Dr Lecture' in exc.value.detail
     else:
         with pytest.raises(CapturedSolverInput):
             await wizard_solve.generate_from_wizard(request)
 
         # Legitimately self-directed activities must not require an invented teacher.
         from app.schemas.wizard import CourseAssignmentInput
-        request.assignments = [CourseAssignmentInput(
-            section_name='II C0-A', subject_code='LIBRARY', subject_name='Library',
-            subject_type='LIBRARY', faculty_name='', weekly_hours=1,
-        )]
+        request.assignments = [
+            CourseAssignmentInput(section_name='II C0-A', subject_code='C0DS', subject_name='Data Structures',
+                                 subject_type='L', faculty_name='Dr Lecture', weekly_hours=2),
+            CourseAssignmentInput(section_name='II C0-A', subject_code='C0DS(T)', subject_name='Data Structures Tutorial',
+                                 subject_type='T', faculty_name='Dr Tutorial', weekly_hours=1),
+            CourseAssignmentInput(section_name='II C0-A', subject_code='C0DS(P)', subject_name='Data Structures Practical',
+                                 subject_type='P', faculty_name='Dr Practical', weekly_hours=2, continuous_slots=2),
+            CourseAssignmentInput(section_name='II C0-A', subject_code='LIBRARY', subject_name='Library',
+                                 subject_type='LIBRARY', faculty_name='', weekly_hours=1),
+        ]
 
         def capture_library(self, *args, **kwargs):
             library = [r for r in kwargs['section_subjects'] if r['subject_code'] == 'LIBRARY']
@@ -126,5 +181,15 @@ async def test_wizard_preserves_recorded_ltp_teachers(async_test_engine, monkeyp
             raise CapturedSolverInput
 
         monkeypatch.setattr(wizard_solve.CPSATSolver, 'solve', capture_library)
+        # This test isolates the self-directed activity's faculty-input shape;
+        # Library policy execution is separately covered by the P05 gate tests.
+        from app.services import academic_policy_solver_bridge
+        monkeypatch.setattr(
+            academic_policy_solver_bridge,
+            "policy_topic_execution_coverage",
+            lambda *args, **kwargs: {
+                "status": "CONNECTED", "topics": [], "blockers": [], "combined_groups": []
+            },
+        )
         with pytest.raises(CapturedSolverInput):
             await wizard_solve.generate_from_wizard(request)

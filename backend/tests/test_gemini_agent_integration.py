@@ -157,11 +157,29 @@ async def test_gemini_got_arbitration_integration():
 
 
 @pytest.mark.asyncio
-async def test_full_agent_timetable_creation_with_gemini_audit():
+async def test_full_agent_timetable_creation_with_gemini_audit(monkeypatch):
     """
     Test full end-to-end timetable creation lifecycle:
-    Multi-Agent peer audit + Gemini System 2 clash analysis + CP-SAT deterministic solving.
+    Multi-Agent peer audit + Gemini System 2 parsing + CP-SAT candidate repair.
+
+    Provider transport is stubbed here for deterministic contract coverage;
+    the explicit live-provider test in this module owns external connectivity.
     """
+    import json
+
+    async def synthetic_gemini_response(prompt, **_kwargs):
+        if str(prompt).startswith("Given "):
+            response = {"clash_summary": "One room clash", "highest_severity_clashes": [],
+                        "suggested_relocations": [], "zero_clash_guidance": "Use hard room exclusivity."}
+        else:
+            response = {"root_cause": "Room collision", "action_type": "REPAIR_SCHEDULE",
+                        "target_entity": "NB-601", "constraint_codes": ["HC-01"],
+                        "reasoning": "Move one entry to another room.", "confidence": 0.9,
+                        "recommended_parameters": {}}
+        return {"status": "SUCCESS", "text": json.dumps(response), "model": "synthetic-test",
+                "latency_ms": 1, "tokens": 1}
+
+    monkeypatch.setattr(gemini_system2, "generate_content", synthetic_gemini_response)
     # 1. Candidate initial schedule with an intentional physical clash
     raw_schedule = [
         {"id": "e1", "day": "WED", "period": 3, "room": "NB-601", "section": "II AIML-A", "subject": "DS", "faculty": "Dr. Rao", "enrollment": 50, "is_lab": False},
@@ -189,22 +207,33 @@ async def test_full_agent_timetable_creation_with_gemini_audit():
 
     # 4. Deterministic CP-SAT interval repair
     available_rooms = [
-        {"id": 1, "code": "NB-601", "room_type": "classroom"},
-        {"id": 2, "code": "NB-602", "room_type": "classroom"},
-        {"id": 3, "code": "NB-603", "room_type": "classroom"},
+        {"id": 1, "code": "NB-601", "room_type": "classroom", "capacity": 70},
+        {"id": 2, "code": "NB-602", "room_type": "classroom", "capacity": 70},
+        {"id": 3, "code": "NB-603", "room_type": "classroom", "capacity": 70},
     ]
 
     repair_res = CPSATSolver.solve_lns_repair(
         current_entries=raw_schedule,
         unfrozen_slot_ids={"e2"},
         available_rooms=available_rooms,
+        time_slots=[
+            {"id": 1, "day": "WED", "period": 3, "is_blocked": False},
+            {"id": 2, "day": "WED", "period": 4, "is_blocked": False},
+        ],
         timeout_seconds=4.0
     )
 
-    assert repair_res["status"] in ("OPTIMAL", "FEASIBLE")
+    # This integration fixture has no exact curriculum demand or approved
+    # policy snapshot. It can prove the solver found a zero-clash candidate,
+    # but the acceptance gate must correctly report NOT_EVALUATED.
+    assert repair_res["status"] == "NOT_EVALUATED"
+    assert repair_res["candidate_status"] in ("OPTIMAL", "FEASIBLE")
+    assert repair_res["accepted"] is False
+    assert repair_res["validation_status"] == "NOT_EVALUATED"
     final_schedule = repair_res["entries"]
 
-    # 5. Verify Zero Hard Violations Gate
+    # 5. Verify the collision detector on this candidate (the full acceptance
+    # matrix remains NOT_EVALUATED without exact demand and policy evidence).
     final_report = checker.detect(final_schedule)
     assert final_report.total_hard_violations == 0
     assert final_report.physical_room_clashes == 0

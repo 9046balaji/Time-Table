@@ -19,6 +19,7 @@ Covers:
 import os
 import secrets
 from datetime import time
+from typing import Any, cast
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
@@ -627,7 +628,7 @@ async def test_open_websocket_revalidates_shared_redis_token_revocation(clone_se
 
     websocket.state.revalidate_auth = revalidate
     manager = AgentWebSocketManager()
-    manager.active_connections[91] = {websocket}
+    manager.active_connections[91] = {cast(Any, websocket)}
     token_key, _ = _revocation_keys(token, user.email, 1)
     redis = RedisCacheManager.get_client()
     assert redis is not None, "the clone-only shared Redis service must be available"

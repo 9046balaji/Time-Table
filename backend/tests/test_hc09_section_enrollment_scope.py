@@ -1,0 +1,158 @@
+"""Regression tests for opt-in, section-scoped HC-09 class coverage."""
+
+import pytest
+from datetime import date
+
+from backend.solver.csat_solver import CPSATSolver, SolverConfig, cp_model
+from backend.solver.constraints import ConstraintRules
+from backend.solver.conflict_checker import ConflictChecker
+from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
+
+
+def test_hc09_global_default_and_explicit_section_enrollment_scope(monkeypatch):
+    monkeypatch.setattr(
+        ConstraintRules,
+        "get_minors_honors_config",
+        classmethod(lambda cls: {"days": ["WED", "THU"], "periods": [7, 8]}),
+    )
+
+    # Existing callers keep the historical global reservation by default.
+    assert not ConstraintRules.check_minors_honors_slot_protection("WED", 8, "CS101")
+    # In the opt-in mode, only a section with Minors/Honors enrollment reserves
+    # those cells; ordinary curriculum remains free for other sections.
+    assert ConstraintRules.check_minors_honors_slot_protection(
+        "WED", 8, "CS101", section_name="II AIML-E",
+        scope_mode="section_enrollment", section_has_minors=False,
+    )
+    assert not ConstraintRules.check_minors_honors_slot_protection(
+        "WED", 8, "CS101", section_name="III AIML-A",
+        scope_mode="section_enrollment", section_has_minors=True,
+    )
+    # A Minor/Honors class is still required to stay inside its configured window.
+    assert ConstraintRules.check_minors_honors_slot_protection(
+        "WED", 8, "22MH301", scope_mode="section_enrollment", section_has_minors=True,
+    )
+    assert not ConstraintRules.check_minors_honors_slot_protection(
+        "WED", 6, "22MH301", scope_mode="section_enrollment", section_has_minors=True,
+    )
+
+
+def test_compiled_minors_policy_accepts_only_the_typed_optional_scope():
+    from app.services.academic_policy_compiler import (
+        IncompleteAcademicPolicy,
+        _validate_policy_parameters,
+    )
+
+    # Existing signed policies without scope_mode keep the global default.
+    assert _validate_policy_parameters("MINORS", {
+        "applicable": True, "weekdays": ["WED", "THU"], "periods": [7, 8],
+    })["periods"] == [7, 8]
+    assert _validate_policy_parameters("MINORS", {
+        "applicable": True, "weekdays": ["WED", "THU"], "periods": [7, 8],
+        "scope_mode": "section_enrollment",
+    })["scope_mode"] == "section_enrollment"
+    with pytest.raises(IncompleteAcademicPolicy, match="scope_mode"):
+        _validate_policy_parameters("MINORS", {
+            "applicable": True, "weekdays": ["WED", "THU"], "periods": [7, 8],
+            "scope_mode": "everyone_everywhere",
+        })
+
+
+def _tiny_scope_problem():
+    return {
+        "sections": [{"id": "1", "name": "II SYN-A", "year_level": 2, "strength": 20}],
+        "section_subjects": [{
+            "section_id": "1", "subject_id": "101", "subject_code": "CS101",
+            "subject_name": "Synthetic Theory", "subject_type": "L",
+            "total_slots_needed": 2, "continuous_slots": 1,
+            "faculty_name": "Synthetic Faculty",
+        }],
+        "rooms": [{"id": "R1", "code": "CLASS-1", "room_type": "classroom",
+                   "capacity": 100, "is_available": True}],
+        "time_slots": [
+            {"id": 1, "day": "WED", "period": 8},
+            {"id": 2, "day": "THU", "period": 7},
+        ],
+        "faculty_subject_map": {"Synthetic Faculty": ["CS101"]},
+    }
+
+
+def test_solver_section_scope_and_class_coverage_mode_keep_global_defaults(monkeypatch):
+    assert SolverConfig().class_coverage_only is False
+    assert SolverConfig().minors_honors_scope_mode == "global"
+
+    calls = []
+    original_minimize = cp_model.CpModel.minimize
+
+    def record_minimize(model, *args, **kwargs):
+        calls.append(True)
+        return original_minimize(model, *args, **kwargs)
+
+    monkeypatch.setattr(cp_model.CpModel, "minimize", record_minimize)
+    config = SolverConfig(
+        algorithm="CP-SAT",
+        use_hierarchical=False,
+        timeout_seconds=5,
+        global_minors_honors_scope=True,
+        minors_honors_scope_mode="section_enrollment",
+        class_coverage_only=True,
+    )
+    result = CPSATSolver(config).solve(**_tiny_scope_problem())
+
+    assert result["status"] in {"OPTIMAL", "FEASIBLE"}, result
+    assert result["is_complete"] is True, result.get("demand_report")
+    assert len(result["entries"]) == 2
+    assert {(row["day"], int(row["period"])) for row in result["entries"]} == {
+        ("WED", 8), ("THU", 7),
+    }
+    assert calls == []  # class-coverage mode does not attach the soft objective
+
+
+def test_global_scope_still_blocks_nonminor_entries_in_reserved_windows():
+    result = CPSATSolver(SolverConfig(
+        algorithm="CP-SAT",
+        use_hierarchical=False,
+        timeout_seconds=3,
+        global_minors_honors_scope=True,
+        minors_honors_scope_mode="global",
+        class_coverage_only=True,
+    )).solve(**_tiny_scope_problem())
+    assert result["is_complete"] is False, result
+    assert result["entries"] == []
+    assert result["unscheduled_demand"] == 2
+
+
+def test_hc09_matrix_uses_module_constraint_rules_without_local_import_shadowing():
+    snapshot = ApprovedAcademicPolicySnapshot(
+        institution_id=1,
+        academic_year_id=1,
+        as_of=date.today(),
+        policies={"MINORS": {
+            "version_id": "synthetic-v1",
+            "parameters": {
+                "applicable": True,
+                "weekdays": ["WED", "THU"],
+                "periods": [7, 8],
+                "scope_mode": "section_enrollment",
+            },
+        }},
+        policy_sha256="synthetic-digest",
+    )
+    matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
+        [{
+            "institution_id": 1,
+            "academic_year_id": 1,
+            "section_id": 101,
+            "section": "II AIML-E",
+            "subject_code": "DBMS(T)",
+            "subject_type": "T",
+            "day": "WED",
+            "period": 7,
+        }],
+        context={
+            "approved_policy_snapshot": snapshot,
+            "minors_honors_scope_mode": "section_enrollment",
+            "minors_honors_participating_sections": ["III AIML-A"],
+        },
+    )
+    assert matrix["rules"]["HC-09"]["status"] == "PASS"

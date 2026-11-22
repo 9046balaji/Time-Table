@@ -17,7 +17,10 @@ from app.services import write_tools
 
 
 @pytest.mark.asyncio
-async def test_apply_timetable_change_faculty_persistence(async_db_session):
+async def test_apply_timetable_change_faculty_persistence(async_db_session, monkeypatch):
+    async def accepted(*args, **kwargs):
+        return {"demand": {"is_complete": True}, "matrix": {"is_valid": True}, "hard_violations": 0}
+    monkeypatch.setattr(write_tools, "_validate_repair_acceptance", accepted)
     sec = Section(name="II AIML A", label="A", branch_id=1, academic_year_id=1, year_level=2)
     rm = Room(code="601", capacity=60, room_type="classroom")
     subj = Subject(code="DS", full_name="Data Structures", slot_type="L")
@@ -61,6 +64,7 @@ async def test_apply_timetable_change_faculty_persistence(async_db_session):
         "room": "601",
         "subject": "DS",
         "faculty_ids": [f1.id, f2.id],
+        "version_token": entry.version_token,
         "entry_type": "L",
     }]
 
@@ -92,36 +96,58 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
     sec = Section(name="II AIML B", label="B", branch_id=1, academic_year_id=1, year_level=2)
     rm = Room(code="602", capacity=60, room_type="classroom")
     subj = Subject(code="AI", full_name="Artificial Intelligence", slot_type="L")
+    library_subj = Subject(code="LIBRARY", full_name="Library", slot_type="LIBRARY")
     slot = TimeSlot(day="TUE", period=2, start_time=datetime.time(9, 5), end_time=datetime.time(9, 55))
     f = Faculty(name="Dr. K. Srinivas", designation="Assistant Professor", max_hours_per_week=16)
     src_ver = TimetableVersion(academic_year_id=1, version_label="SRC-V1", is_current=False)
 
-    async_db_session.add_all([sec, rm, subj, slot, f, src_ver])
+    async_db_session.add_all([sec, rm, subj, library_subj, slot, f, src_ver])
     await async_db_session.flush()
     async_db_session.add(SectionSubject(
         institution_id=1, section_id=sec.id, subject_id=subj.id,
+        lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0,
+    ))
+    async_db_session.add(SectionSubject(
+        institution_id=1, section_id=sec.id, subject_id=library_subj.id,
         lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0,
     ))
     async_db_session.info["institution_id"] = 1
 
     sess = AgentSession(goal="Test Publish & Delete", status="active")
     async_db_session.add(sess)
+    from wizard_persistence_support import ensure_synthetic_calendar
+    await ensure_synthetic_calendar(async_db_session, institution_id=1, academic_year_id=1)
     await async_db_session.commit()
 
     candidate = [{
         "section": "II AIML B",
+        "section_id": sec.id,
         "day": "TUE",
         "period": 2,
         "room": "602",
         "subject": "AI",
         "subject_code": "AI",
+        "subject_id": subj.id,
+        "subject_type": "L",
         "faculty_ids": [f.id],
+        "entry_type": "L",
+    }, {
+        "section": "II AIML B",
+        "section_id": sec.id,
+        "day": "WED",
+        "period": 3,
+        "room": "602",
+        "subject": "LIBRARY",
+        "subject_code": "LIBRARY",
+        "subject_id": library_subj.id,
+        "subject_type": "L",
+        "faculty_ids": [],
         "entry_type": "L",
     }]
 
     # Current policy topics such as HC-09/HC-12/HC-13/HC-14/HC-15 are not
     # approved/evaluable, so the real publication gate must reject this row.
-    with pytest.raises(ValueError, match="independent hard-constraint matrix"):
+    with pytest.raises(ValueError, match="incomplete or non-canonical|independent hard-constraint matrix"):
         await ToolRegistry.publish_schedule(
             async_db_session,
             session_id=sess.id,
@@ -131,6 +157,16 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
         )
     existing_versions = (await async_db_session.execute(select(TimetableVersion))).scalars().all()
     assert all(row.version_label != "TEST-PUBLISH-POLICY-BLOCKED" for row in existing_versions)
+
+    from wizard_persistence_support import seed_approved_policy_bundle
+    await seed_approved_policy_bundle(
+        async_db_session, institution_id=1, academic_year_id=1,
+        section_ids={sec.id}, year_levels={2}, quota_by_section={sec.id: 2},
+        policy_overrides={"LIBRARY": {
+            "required_periods_by_section": {str(sec.id): 1},
+            "allowed_days": ["WED"], "allowed_periods": [3, 4, 5],
+        }},
+    )
 
     # Exercise ORM and junction persistence after the independent validator has
     # issued its approval; policy-matrix semantics are tested separately.
@@ -150,14 +186,14 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
     assert published["status"] == "draft"
     assert published["persistence_status"] == "COMMITTED"
     assert published["publication_status"] == "DRAFT"
-    assert published["entries_written"] == 1
+    assert published["entries_written"] == 2
     new_version_id = published["version_id"]
 
     new_entries = (await async_db_session.execute(
         select(TimetableEntry).where(TimetableEntry.timetable_version_id == new_version_id)
     )).scalars().all()
-    assert len(new_entries) == 1
-    published_entry_id = new_entries[0].id
+    assert len(new_entries) == 2
+    published_entry_id = next(row.id for row in new_entries if row.subject_id == subj.id)
 
     # Verify TimetableEntryFaculty row was created
     entry_facs = (await async_db_session.execute(
@@ -213,16 +249,17 @@ async def test_master_arbiter_session_persistence(async_db_session):
         max_negotiation_rounds=1,
         scope="ALL"
     )
-    assert "votes" in synth_res
-    assert len(synth_res["votes"]) == 7
+    assert synth_res["status"] == "NO_SOURCE_SCHEDULE"
+    assert synth_res["unanimous_consensus"] is False
+    assert synth_res["votes"] == []
+    assert synth_res["candidate_entries"] == []
 
     # Verify session was updated with candidate entries and consensus step
     updated_sess = (await async_db_session.execute(
         select(AgentSession).where(AgentSession.id == sess.id)
     )).scalar_one()
-    assert updated_sess.current_step == "consensus"
-    assert "candidate_entries" in updated_sess.context
-    assert len(updated_sess.context["candidate_entries"]) > 0
+    assert updated_sess.current_step != "consensus"
+    assert "candidate_entries" not in (updated_sess.context or {})
 
     # Verify AgentEvent was created
     ev = (await async_db_session.execute(
@@ -231,7 +268,7 @@ async def test_master_arbiter_session_persistence(async_db_session):
             AgentEvent.event_type == "MULTI_AGENT_SYNTHESIS_COMPLETE"
         )
     )).scalar_one_or_none()
-    assert ev is not None
+    assert ev is None
 
 
 @pytest.mark.asyncio
@@ -246,6 +283,7 @@ async def test_exam_scheduler_with_session_id(async_db_session):
     exam_res = await ExamSchedulerAgent.generate_exam_schedule(
         db=async_db_session,
         exam_type="MID_TERM_1",
+        start_date=datetime.date.today().isoformat(),
         num_days=4,
         session_id=sess.id
     )
@@ -295,27 +333,61 @@ async def test_multi_agent_consensus_session_state(async_db_session):
         session_id=sess.id,
         timetable_entries=entries[:20]
     )
-    assert "consensus_passed" in consensus_res
+    assert consensus_res["consensus_passed"] is False
+    assert consensus_res["status"] == "VETOED"
 
     updated_sess = (await async_db_session.execute(
         select(AgentSession).where(AgentSession.id == sess.id)
     )).scalar_one()
-    assert updated_sess.current_step in ("publish", "repair")
-    assert "last_consensus" in updated_sess.context
+    assert updated_sess.current_step == "observe"
+    assert "last_consensus" not in (updated_sess.context or {})
 
 
 @pytest.mark.asyncio
-async def test_publish_refuses_unmapped_entries_before_creating_a_version(monkeypatch):
-    async def no_mappings(_db):
+async def test_publish_refuses_unmapped_entries_before_creating_a_version(async_db_session, monkeypatch):
+    async_db_session.info["institution_id"] = 1
+    sec = Section(name="S1", label="S1", branch_id=1, academic_year_id=1, year_level=2)
+    subj = Subject(code="AI", full_name="AI", slot_type="L")
+    async_db_session.add_all([sec, subj])
+    await async_db_session.flush()
+    async_db_session.add(SectionSubject(
+        institution_id=1, section_id=sec.id, subject_id=subj.id,
+        lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0,
+    ))
+    from wizard_persistence_support import ensure_synthetic_calendar
+    await ensure_synthetic_calendar(async_db_session, institution_id=1, academic_year_id=1)
+    await async_db_session.commit()
+
+    monkeypatch.setattr(
+        "backend.solver.demand_ledger.CurriculumDemandLedger.reconcile_solution",
+        lambda *args, **kwargs: type("Report", (), {"is_complete": True})(),
+    )
+    async def _mock_compile(*_args, **_kwargs):
+        return type("Snapshot", (), {"get": lambda self, _k: {}})()
+
+    monkeypatch.setattr(
+        "app.services.academic_policy_compiler.compile_approved_policy_snapshot",
+        _mock_compile,
+    )
+    monkeypatch.setattr(
+        "app.services.academic_policy_solver_bridge.policy_topic_execution_coverage",
+        lambda *args, **kwargs: {"blockers": []},
+    )
+    monkeypatch.setattr(
+        write_tools.ConflictChecker,
+        "generate_constraint_satisfaction_matrix",
+        lambda *args, **kwargs: {"is_valid": True, "rules": {}},
+    )
+    async def no_mappings(_db, **_kwargs):
         return {"sections": {}, "slots": {}, "rooms": {}, "subjects": {}, "faculty_by_name": {}, "faculty_by_key": {}}
 
     monkeypatch.setattr(write_tools, "resolve_lookup_maps", no_mappings)
     with pytest.raises(ValueError, match="Refusing to publish a partial timetable"):
         await publish_schedule(
-            db=None,
+            db=async_db_session,
             session_id=1,
             entries=[{"section": "UNKNOWN", "day": "MON", "period": 3, "room": "601", "subject": "AI"}],
             version_label="UNMAPPED-TEST",
-            source_version_id=1,
+            source_version_id=None,
         )
 

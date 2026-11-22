@@ -1,5 +1,6 @@
 import asyncio
 import sys
+from typing import Any
 
 import pytest
 from fastapi import HTTPException, WebSocketException
@@ -63,7 +64,7 @@ def test_open_websocket_closes_when_shared_auth_revalidation_fails(
     expected_close_code,
 ):
     class FakeState:
-        pass
+        revalidate_auth: Any = None
 
     class FakeWebSocket:
         def __init__(self):
@@ -95,7 +96,7 @@ def test_open_websocket_closes_when_shared_auth_revalidation_fails(
 
 def test_open_websocket_revalidates_before_returning_protected_identity():
     class FakeState:
-        pass
+        revalidate_auth: Any = None
 
     class FakeWebSocket:
         def __init__(self):
@@ -125,7 +126,7 @@ def test_idle_websocket_is_closed_after_revalidation_detects_revocation(monkeypa
     import app.core.database as database_module
 
     class FakeState:
-        pass
+        revalidate_auth: Any = None
 
     class FakeWebSocket:
         def __init__(self):
@@ -157,7 +158,7 @@ def test_websocket_managers_do_not_send_after_revocation(manager_kind):
     from app.services.telemetry_service import TelemetryWebSocketManager
 
     class FakeState:
-        pass
+        revalidate_auth: Any = None
 
     class FakeWebSocket:
         def __init__(self):
@@ -174,31 +175,31 @@ def test_websocket_managers_do_not_send_after_revocation(manager_kind):
         async def send_text(self, message):
             self.sent.append(message)
 
-    websocket = FakeWebSocket()
+    websocket: Any = FakeWebSocket()
 
     async def reject_revalidation():
         raise HTTPException(status_code=401, detail="revoked")
 
     websocket.state.revalidate_auth = reject_revalidation
     if manager_kind == "agent":
-        manager = AgentWebSocketManager()
-        manager.active_connections[7] = {websocket}
+        agent_manager = AgentWebSocketManager()
+        getattr(agent_manager, "active_connections")[7] = {websocket}
 
         async def broadcast():
-            await manager.broadcast_event(7, {"type": "protected"})
+            await agent_manager.broadcast_event(7, {"type": "protected"})
 
         asyncio.run(broadcast())
-        assert 7 not in manager.active_connections
+        assert 7 not in agent_manager.active_connections
     else:
-        manager = TelemetryWebSocketManager()
-        manager.active_connections[1] = {websocket}
-        manager._connection_tenants[websocket] = 1
+        telemetry_manager = TelemetryWebSocketManager()
+        getattr(telemetry_manager, "active_connections")[1] = {websocket}
+        getattr(telemetry_manager, "_connection_tenants")[websocket] = 1
 
         async def broadcast():
-            await manager.broadcast(1, {"type": "protected"})
+            await telemetry_manager.broadcast(1, {"type": "protected"})
 
         asyncio.run(broadcast())
-        assert websocket not in manager._connection_tenants
+        assert websocket not in telemetry_manager._connection_tenants
 
     assert websocket.sent == []
     assert websocket.close_calls == [(4401, "Authentication expired")]

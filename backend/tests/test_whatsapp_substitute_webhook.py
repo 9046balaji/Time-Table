@@ -1,6 +1,6 @@
 import pytest
 import datetime
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models.section import Section
 from app.models.section_subject import SectionSubject
@@ -10,7 +10,7 @@ from app.models.time_slot import TimeSlot
 from app.models.faculty import Faculty
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
-from app.models.agent import AgentSession
+from app.models.agent import AgentEvent, AgentSession
 from app.services.notification_gateway import (
     NotificationGatewayPort,
     ConsoleNotificationAdapter,
@@ -18,16 +18,45 @@ from app.services.notification_gateway import (
     set_notification_gateway
 )
 from app.services.substitute_dispatcher import SubstituteDispatcher
+from app.services import write_tools
 
 
 @pytest.fixture(autouse=True)
-def setup_notification_adapter():
+def setup_notification_adapter(monkeypatch):
     """Ensure clean console adapter for zero-I/O testing."""
+    from app.core.config import settings
+    from backend.tasks.substitute_offer_tasks import deliver_substitute_offer_outbox, process_substitute_offer_response
+
+    monkeypatch.setattr(settings, "SUBSTITUTE_OFFER_HMAC_ACTIVE_KEY_ID", "test-v1")
+    monkeypatch.setattr(settings, "SUBSTITUTE_OFFER_HMAC_KEYS", {"test-v1": "synthetic-test-key-material-at-least-32-bytes"})
+    # Tests explicitly invoke the worker coroutine against the disposable test
+    # database; they never publish to the configured live broker.
+    monkeypatch.setattr(deliver_substitute_offer_outbox, "delay", lambda *args, **kwargs: None)
+    monkeypatch.setattr(process_substitute_offer_response, "delay", lambda *args, **kwargs: None)
     adapter = ConsoleNotificationAdapter()
     set_notification_gateway(adapter)
     SubstituteDispatcher.clear_pending_requests()
     yield adapter
     SubstituteDispatcher.clear_pending_requests()
+
+
+async def _deliver_offer(async_db_session, offer_id: int, kind: str = "OFFER"):
+    from sqlalchemy import select
+    from app.models.substitute_offer import SubstituteOfferOutbox
+    from app.services.substitute_offer_service import deliver_outbox
+
+    row = (await async_db_session.execute(select(SubstituteOfferOutbox).where(
+        SubstituteOfferOutbox.offer_id == offer_id,
+        SubstituteOfferOutbox.message_kind == kind,
+    ).order_by(SubstituteOfferOutbox.id.desc()).limit(1))).scalar_one()
+    return await deliver_outbox(async_db_session, int(row.institution_id), int(row.id))
+
+
+async def _process_response(async_db_session, offer_id: int):
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+    from app.core.tenant_context import current_institution_id
+    institution_id = async_db_session.info.get("institution_id") or current_institution_id()
+    return await SubstituteDispatcher.process_durable_offer_response(async_db_session, int(institution_id), offer_id)
 
 
 @pytest.fixture
@@ -65,7 +94,12 @@ async def sample_timetable_data(async_db_session):
         role_type="LEAD"
     ))
 
+    # This source version intentionally contains one lecture demand and one
+    # matching timetable row. The default SectionSubject demand is three; keep
+    # the synthetic ledger exact so mutation acceptance exercises a valid
+    # source schedule rather than testing a knowingly incomplete curriculum.
     async_db_session.add(SectionSubject(section_id=sec.id,subject_id=subj.id,
+        lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0,
         lecture_faculty_id=f1.id,tutorial_faculty_id=f2.id,lab_lead_faculty_id=f3.id))
     sess = AgentSession(goal="Test WhatsApp Dispatch", status="active")
     async_db_session.add(sess)
@@ -79,6 +113,32 @@ async def sample_timetable_data(async_db_session):
         "session": sess,
         "version": ver
     }
+
+
+@pytest.fixture
+def synthetic_approved_policy_authority(monkeypatch):
+    """Approve policy scope only for notification-flow tests using synthetic data.
+
+    Production acceptance remains fail-closed: the current institutional policy
+    matrix deliberately withholds HC-09/12/13/14/15 PASS until approvals exist.
+    These tests focus on request/reply transport and mutation wiring, while the
+    separate acceptance tests cover rejection when policy evidence is absent.
+    """
+    async def accept_synthetic_policy(db, version_id, entries):
+        return {
+            "demand": {"is_complete": True, "synthetic_test_fixture": True},
+            "matrix": {"is_valid": True, "synthetic_approved_policy_authority": True},
+            "hard_violations": 0,
+        }
+
+    monkeypatch.setattr(write_tools, "_validate_repair_acceptance", accept_synthetic_policy)
+    # Keep focused substitute workflow tests deterministic and independent of
+    # the local decision-model weights/device; candidate ranking remains the
+    # deterministic timetable/workload calculation under test.
+    from types import SimpleNamespace
+    import sys
+    monkeypatch.setitem(sys.modules, "app.services.laya_service", SimpleNamespace(laya_engine=SimpleNamespace(is_available=False)))
+    return accept_synthetic_policy
 
 
 @pytest.mark.asyncio
@@ -137,7 +197,7 @@ async def test_notification_gateway_adapters(setup_notification_adapter):
     assert pres_res["presence"] == "typing"
 
 @pytest.mark.asyncio
-async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, setup_notification_adapter, sample_timetable_data):
+async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, setup_notification_adapter, sample_timetable_data, synthetic_approved_policy_authority):
     adapter = setup_notification_adapter
     entry = sample_timetable_data["entry"]
     f1 = sample_timetable_data["f1"]
@@ -161,17 +221,21 @@ async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, set
         reason="Medical emergency test"
     )
 
-    assert request_res["status"] == "REQUEST_SENT"
-    token = request_res["token"]
-    assert token
+    assert request_res["status"] == "REQUEST_QUEUED"
+    assert request_res["token"] == f"offer-{request_res['offer_id']}"
     assert request_res["substitute_faculty_id"] == substitute.id
+    assert adapter.dispatched_messages == []
+    sent = await _deliver_offer(async_db_session, request_res["offer_id"])
+    assert sent["status"] == "COMPLETED"
+    token = adapter.dispatched_messages[-1]["callback_token"]
     assert len(adapter.dispatched_messages) == 1
 
-    # Verify pending state registered
-    pending = SubstituteDispatcher.get_pending_requests()
-    assert len(pending) == 1
-    assert pending[0]["token"] == token
-    assert pending[0]["status"] == "PENDING"
+    # New workflow state is persisted; raw callback material is not retained.
+    from app.models.substitute_offer import SubstituteOffer
+    offer = (await async_db_session.execute(select(SubstituteOffer).where(SubstituteOffer.id == request_res["offer_id"]))).scalar_one()
+    assert offer.status == "PENDING"
+    assert token not in str(offer.token_digest)
+    assert SubstituteDispatcher.get_pending_requests() == []
 
     # 2. Inbound Webhook: Faculty replies "YES" / "ACCEPT <token>"
     webhook_res = await SubstituteDispatcher.handle_whatsapp_webhook(
@@ -182,22 +246,132 @@ async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, set
         }
     )
 
-    assert webhook_res["status"] == "CONFIRMED"
-    assert webhook_res["action"] == "ACCEPT"
-    assert webhook_res["request_token"] == token
-    assert webhook_res["substitute_faculty_id"] == substitute.id
+    assert webhook_res["status"] == "RESPONSE_QUEUED"
+    process_res = await _process_response(async_db_session, request_res["offer_id"])
+    assert process_res["status"] == "CONFIRMED"
+    assert process_res["action"] == "ACCEPT"
+    assert process_res["substitute_faculty_id"] == substitute.id
+    await _deliver_offer(async_db_session, request_res["offer_id"], "CONFIRMATION")
+
+    # The acceptance is authoritative exactly once. Replaying the same
+    # provider callback must not increment the OCC token, add another event,
+    # or send a second confirmation.
+    await async_db_session.refresh(entry)
+    accepted_faculty_ids = list(entry.faculty_ids)
+    accepted_version_token = entry.version_token
+    dispatched_event_count = (await async_db_session.execute(
+        select(func.count()).select_from(AgentEvent).where(
+            AgentEvent.event_type == "SUBSTITUTE_DISPATCHED"
+        )
+    )).scalar_one()
+    replay_res = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload={"From": f"whatsapp:{substitute.phone}", "Body": f"YES {token}"},
+    )
+    assert replay_res["status"] == "ALREADY_PROCESSED"
+    assert replay_res["current_status"] == "ACCEPTED"
+    await async_db_session.refresh(entry)
+    assert list(entry.faculty_ids) == accepted_faculty_ids
+    assert entry.version_token == accepted_version_token
+    assert (await async_db_session.execute(
+        select(func.count()).select_from(AgentEvent).where(
+            AgentEvent.event_type == "SUBSTITUTE_DISPATCHED"
+        )
+    )).scalar_one() == dispatched_event_count
 
     # Verify confirmation notification was dispatched
     confirmations = [m for m in adapter.dispatched_messages if m["type"] == "DISPATCH_CONFIRMATION"]
     assert len(confirmations) == 1
 
     # Verify pending status updated to ACCEPTED
-    pending_after = SubstituteDispatcher.get_pending_requests()
-    assert pending_after[0]["status"] == "ACCEPTED"
+    await async_db_session.refresh(offer)
+    assert offer.status == "ACCEPTED"
+    assert len([m for m in adapter.dispatched_messages if m["type"] == "DISPATCH_CONFIRMATION"]) == 1
 
 
 @pytest.mark.asyncio
-async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, setup_notification_adapter, sample_timetable_data):
+async def test_provider_timeout_is_durable_ambiguous_and_requires_reconciliation(
+    async_db_session, setup_notification_adapter, sample_timetable_data
+):
+    adapter = setup_notification_adapter
+    entry = sample_timetable_data["entry"]
+    f1 = sample_timetable_data["f1"]
+    substitute = sample_timetable_data["f2"]
+
+    async def fail_delivery(**kwargs):
+        return {"status": "DELIVERY_FAILED", "error": "synthetic provider timeout"}
+
+    adapter.send_substitute_request = fail_delivery
+    event_count_before = (await async_db_session.execute(
+        select(func.count()).select_from(AgentEvent).where(
+            AgentEvent.event_type == "SUBSTITUTE_OFFER_QUEUED"
+        )
+    )).scalar_one()
+
+    request = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        db=async_db_session,
+        session_id=sample_timetable_data["session"].id,
+        entry_id=entry.id,
+        substitute_faculty_id=substitute.id,
+        phone_number=substitute.phone,
+        original_faculty_name=f1.name,
+        reason="Synthetic timeout replay test",
+    )
+    delivery = await _deliver_offer(async_db_session, request["offer_id"])
+    assert delivery["status"] == "AMBIGUOUS"
+
+    from app.models.substitute_offer import SubstituteOffer
+    offer = (await async_db_session.execute(select(SubstituteOffer).where(SubstituteOffer.id == request["offer_id"]))).scalar_one()
+    assert offer.status == "SEND_AMBIGUOUS"
+    assert SubstituteDispatcher.get_pending_requests() == []
+    from app.models.substitute_offer import SubstituteOfferOutbox
+    from app.services.substitute_offer_service import authorize_retry
+    outbox = (await async_db_session.execute(select(SubstituteOfferOutbox).where(
+        SubstituteOfferOutbox.offer_id == request["offer_id"],
+        SubstituteOfferOutbox.message_kind == "OFFER",
+    ))).scalar_one()
+    with pytest.raises(ValueError, match="confirmation that the provider did not deliver"):
+        await authorize_retry(
+            async_db_session,
+            int(outbox.institution_id),
+            int(outbox.id),
+            confirmed_not_delivered=False,
+            reason="Provider delivery remains uncertain",
+        )
+    retried = await authorize_retry(
+        async_db_session,
+        int(outbox.institution_id),
+        int(outbox.id),
+        confirmed_not_delivered=True,
+        reason="Provider confirmed no message was delivered",
+    )
+    assert retried.status == "RETRY"
+    event_count_after = (await async_db_session.execute(
+        select(func.count()).select_from(AgentEvent).where(
+            AgentEvent.event_type == "SUBSTITUTE_OFFER_QUEUED"
+        )
+    )).scalar_one()
+    assert event_count_after == event_count_before + 1
+    assert adapter.dispatched_messages == []
+
+
+@pytest.mark.asyncio
+async def test_real_unapproved_policy_authority_rejects_complete_synthetic_source(async_db_session, sample_timetable_data):
+    """A complete demand ledger cannot waive institutionally unapproved hard rules."""
+    from app.services.timetable_service import TimetableService
+
+    source = await TimetableService.get_version_timetable(
+        async_db_session, version_id=sample_timetable_data["version"].id,
+        section_name="ALL", bypass_cache=True,
+    )
+    with pytest.raises(ValueError, match="independent hard-rule acceptance failed"):
+        await write_tools._validate_repair_acceptance(
+            async_db_session, sample_timetable_data["version"].id, source["entries"],
+        )
+
+
+@pytest.mark.asyncio
+async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, setup_notification_adapter, sample_timetable_data, synthetic_approved_policy_authority):
     adapter = setup_notification_adapter
     entry = sample_timetable_data["entry"]
     f1 = sample_timetable_data["f1"]
@@ -221,12 +395,16 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
         original_faculty_name=f1.name,
         reason="Leave coverage"
     )
-    token1 = req_res["token"]
+    await _deliver_offer(async_db_session, req_res["offer_id"])
+    token1 = adapter.dispatched_messages[-1]["callback_token"]
 
     # Attach fallback candidate into candidate_queue to test automatic cascading
-    SubstituteDispatcher._pending_requests[token1]["candidate_queue"] = [
+    from app.models.substitute_offer import SubstituteOffer
+    offer1 = (await async_db_session.execute(select(SubstituteOffer).where(SubstituteOffer.id == req_res["offer_id"]))).scalar_one()
+    offer1.candidate_queue = [
         {"id": cand2.id, "name": cand2.name}
     ]
+    await async_db_session.commit()
 
     # Inbound Webhook: Candidate 1 declines with "REJECT"
     decline_res = await SubstituteDispatcher.handle_whatsapp_webhook(
@@ -237,18 +415,33 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
         }
     )
 
-    assert decline_res["status"] == "CASCADED"
-    assert decline_res["action"] == "REJECT"
-    assert decline_res["rejected_by"] == cand1.name
-    assert decline_res["cascaded_to"] == cand2.name
-    token2 = decline_res["next_token"]
+    assert decline_res["status"] == "RESPONSE_QUEUED"
+    processed_decline = await _process_response(async_db_session, req_res["offer_id"])
+    assert processed_decline["status"] == "CASCADED"
+    assert processed_decline["action"] == "REJECT"
+    assert processed_decline["rejected_by"] == cand1.name
+    assert processed_decline["next_offer"]["candidate_name"] == cand2.name
+    child_offer_id = processed_decline["next_offer"]["offer_id"]
+    assert child_offer_id != req_res["offer_id"]
+    await _deliver_offer(async_db_session, child_offer_id)
+    token2 = adapter.dispatched_messages[-1]["callback_token"]
     assert token2 != token1
 
     # Verify Candidate 2 has now received an active PENDING request
-    pending = SubstituteDispatcher.get_pending_requests()
-    p2 = next(p for p in pending if p["token"] == token2)
-    assert p2["status"] == "PENDING"
-    assert p2["substitute_name"] == cand2.name
+    offer2 = (await async_db_session.execute(select(SubstituteOffer).where(SubstituteOffer.id == child_offer_id))).scalar_one()
+    assert offer2.status == "PENDING"
+    assert offer2.candidate_name == cand2.name
+
+    # A replay of the first candidate's decline must not cascade again or
+    # send another request to the next candidate.
+    message_count_after_cascade = len(adapter.dispatched_messages)
+    replay_decline = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload={"From": f"whatsapp:{cand1.phone}", "Body": f"REJECT {token1}"},
+    )
+    assert replay_decline["status"] == "ALREADY_PROCESSED"
+    assert replay_decline["current_status"] == "CASCADED"
+    assert len(adapter.dispatched_messages) == message_count_after_cascade
 
     # Now Candidate 2 accepts via "ACCEPT"
     accept_res = await SubstituteDispatcher.handle_whatsapp_webhook(
@@ -259,8 +452,11 @@ async def test_substitute_whatsapp_reject_and_auto_cascade(async_db_session, set
             "action": "ACCEPT"
         }
     )
-    assert accept_res["status"] == "CONFIRMED"
-    assert accept_res["substitute_name"] == cand2.name
+    assert accept_res["status"] == "RESPONSE_QUEUED"
+    processed_accept = await _process_response(async_db_session, child_offer_id)
+    assert processed_accept["status"] == "CONFIRMED"
+    assert processed_accept["substitute_name"] == cand2.name
+    await _deliver_offer(async_db_session, child_offer_id, "CONFIRMATION")
 
 
 @pytest.mark.asyncio
@@ -316,7 +512,7 @@ async def test_whatsapp_webhook_edge_cases(async_db_session, setup_notification_
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_timetable_data, async_db_session, monkeypatch):
+async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_timetable_data, async_db_session, monkeypatch, synthetic_approved_policy_authority):
     import hashlib
     import hmac
     import json
@@ -399,20 +595,36 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
             )
             assert req_resp.status_code == 200, req_resp.text
             data = req_resp.json()
-            assert data["status"] == "REQUEST_SENT"
-            token = data["token"]
+            assert data["status"] == "REQUEST_QUEUED"
+            assert data["token"] == f"offer-{data['offer_id']}"
+            assert "phone" not in data
+            await _deliver_offer(async_db_session, data["offer_id"])
+            token = adapter.dispatched_messages[-1]["callback_token"]
+            assert token.startswith("V1.")
 
             # 2. Query pending requests
             list_resp = await client.get("/api/v1/agent/substitute/pending-requests", headers=auth_headers)
             assert list_resp.status_code == 200
             list_data = list_resp.json()
             assert list_data["total_pending"] >= 1
-            assert any(r["token"] == token for r in list_data["requests"])
+            assert any(r["token"] == data["token"] for r in list_data["requests"])
 
             # 3. Simulate WhatsApp webhook reply
             hook_payload = {"From": f"whatsapp:{f2.phone}", "Body": f"YES {token}"}
             raw_body = json.dumps(hook_payload, separators=(",", ":")).encode("utf-8")
             signature = hmac.new(webhook_secret.encode("utf-8"), raw_body, hashlib.sha512).hexdigest()
+            missing_signature = await client.post(
+                "/api/v1/agent/substitute/webhook",
+                content=raw_body,
+                headers={"Content-Type": "application/json"},
+            )
+            assert missing_signature.status_code == 401
+            invalid_signature = await client.post(
+                "/api/v1/agent/substitute/confirm-whatsapp",
+                content=raw_body,
+                headers={"Content-Type": "application/json", "X-Webhook-Hmac": "0" * 128, "X-Webhook-Hmac-Algorithm": "sha512"},
+            )
+            assert invalid_signature.status_code == 401
             hook_resp = await client.post(
                 "/api/v1/agent/substitute/webhook",
                 content=raw_body,
@@ -424,8 +636,10 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
             )
             assert hook_resp.status_code == 200, hook_resp.text
             hook_data = hook_resp.json()
-            assert hook_data["status"] == "CONFIRMED"
-            assert hook_data["action"] == "ACCEPT"
+            assert hook_data["status"] == "RESPONSE_QUEUED"
+            processed = await _process_response(async_db_session, data["offer_id"])
+            assert processed["status"] == "CONFIRMED"
+            await _deliver_offer(async_db_session, data["offer_id"], "CONFIRMATION")
     finally:
         app.dependency_overrides.pop(get_db, None)
         app.dependency_overrides.pop(get_webhook_db, None)
@@ -445,7 +659,7 @@ async def test_unqualified_manual_recipient_is_rejected_without_sending(async_db
 
 
 @pytest.mark.asyncio
-async def test_waha_poll_vote_flow(async_db_session, setup_notification_adapter, sample_timetable_data):
+async def test_waha_poll_vote_flow(async_db_session, setup_notification_adapter, sample_timetable_data, synthetic_approved_policy_authority):
     adapter = setup_notification_adapter
     entry = sample_timetable_data["entry"]
     f1 = sample_timetable_data["f1"]
@@ -469,8 +683,9 @@ async def test_waha_poll_vote_flow(async_db_session, setup_notification_adapter,
         original_faculty_name=f1.name,
         reason="Testing WAHA 1-tap poll vote"
     )
-    assert request_res["status"] == "REQUEST_SENT"
-    token = request_res["token"]
+    assert request_res["status"] == "REQUEST_QUEUED"
+    await _deliver_offer(async_db_session, request_res["offer_id"])
+    token = adapter.dispatched_messages[-1]["callback_token"]
 
     # 2. Simulate WAHA poll.vote webhook payload
     poll_webhook_payload = {
@@ -490,14 +705,168 @@ async def test_waha_poll_vote_flow(async_db_session, setup_notification_adapter,
         payload=poll_webhook_payload
     )
 
-    assert process_res["status"] == "CONFIRMED"
-    assert process_res["action"] == "ACCEPT"
-    assert process_res["entry_id"] == entry.id
-    assert process_res["substitute_faculty_id"] == substitute.id
+    assert process_res["status"] == "RESPONSE_QUEUED"
+    processed = await _process_response(async_db_session, request_res["offer_id"])
+    assert processed["status"] == "CONFIRMED"
+    assert processed["action"] == "ACCEPT"
+    assert processed["entry_id"] == entry.id
+    assert processed["substitute_faculty_id"] == substitute.id
 
     # 4. Verify DB was updated
     await async_db_session.refresh(entry)
     assert substitute.id in entry.faculty_ids
+
+
+@pytest.mark.asyncio
+async def test_durable_callback_rejects_tenant_tampering_wrong_sender_and_expiry(
+    async_db_session, setup_notification_adapter, sample_timetable_data, synthetic_approved_policy_authority, monkeypatch
+):
+    adapter = setup_notification_adapter
+    entry = sample_timetable_data["entry"]
+    absent = sample_timetable_data["f1"]
+    substitute = sample_timetable_data["f2"]
+    request = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        db=async_db_session,
+        session_id=sample_timetable_data["session"].id,
+        entry_id=entry.id,
+        substitute_faculty_id=substitute.id,
+        original_faculty_name=absent.name,
+    )
+    await _deliver_offer(async_db_session, request["offer_id"])
+    token = adapter.dispatched_messages[-1]["callback_token"]
+    from app.models.substitute_offer import SubstituteOffer
+    offer = (await async_db_session.execute(select(SubstituteOffer).where(
+        SubstituteOffer.id == request["offer_id"]
+    ))).scalar_one()
+
+    altered = token.split(".")
+    altered[2] = "2" if altered[2] != "2" else "3"
+    with pytest.raises(ValueError, match="No matching pending substitute offer"):
+        await SubstituteDispatcher.handle_whatsapp_webhook(
+            db=async_db_session,
+            payload={"From": substitute.phone, "token": ".".join(altered), "action": "ACCEPT"},
+        )
+
+    wrong_sender = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload={"From": "+19995550999", "token": token, "action": "ACCEPT"},
+    )
+    assert wrong_sender["status"] == "NOT_FOUND"
+    await async_db_session.refresh(offer)
+    assert offer.status == "PENDING"
+    assert offer.response_action is None
+
+    import app.services.substitute_offer_service as offer_service
+    real_datetime = offer_service.datetime
+    class ExpiredClock(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            expiry = offer.expires_at
+            future = expiry + datetime.timedelta(seconds=1)
+            if future.tzinfo is None:
+                future = future.replace(tzinfo=datetime.timezone.utc)
+            return future if tz else future.replace(tzinfo=None)
+    monkeypatch.setattr(offer_service, "datetime", ExpiredClock)
+    expired = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload={"From": substitute.phone, "token": token, "action": "ACCEPT"},
+    )
+    assert expired["status"] == "EXPIRED"
+    await async_db_session.refresh(offer)
+    assert offer.status == "EXPIRED"
+    assert adapter.dispatched_messages[0]["callback_token"] == token
+
+
+@pytest.mark.asyncio
+async def test_durable_callback_source_snapshot_change_fails_closed(
+    async_db_session, setup_notification_adapter, sample_timetable_data, synthetic_approved_policy_authority
+):
+    adapter = setup_notification_adapter
+    entry = sample_timetable_data["entry"]
+    absent = sample_timetable_data["f1"]
+    substitute = sample_timetable_data["f2"]
+    request = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        db=async_db_session,
+        session_id=sample_timetable_data["session"].id,
+        entry_id=entry.id,
+        substitute_faculty_id=substitute.id,
+        original_faculty_name=absent.name,
+    )
+    await _deliver_offer(async_db_session, request["offer_id"])
+    token = adapter.dispatched_messages[-1]["callback_token"]
+    before_faculty_ids = list(entry.faculty_ids)
+    entry.version_token = int(entry.version_token or 1) + 1
+    await async_db_session.commit()
+    queued = await SubstituteDispatcher.handle_whatsapp_webhook(
+        db=async_db_session,
+        payload={"From": substitute.phone, "token": token, "action": "ACCEPT"},
+    )
+    assert queued["status"] == "RESPONSE_QUEUED"
+    result = await _process_response(async_db_session, request["offer_id"])
+    assert result["status"] == "RESPONSE_FAILED"
+    assert result["reason"] == "SOURCE_VERSION_CHANGED"
+    await async_db_session.refresh(entry)
+    assert list(entry.faculty_ids) == before_faculty_ids
+
+
+@pytest.mark.asyncio
+async def test_absence_endpoint_does_not_invent_candidates_without_matching_timetable(
+    async_db_session, sample_timetable_data
+):
+    from fastapi import HTTPException
+    from app.api.v1.substitute import AbsenceLogRequest, log_faculty_absence_and_dispatch
+
+    with pytest.raises(HTTPException) as error:
+        await log_faculty_absence_and_dispatch(
+            AbsenceLogRequest(
+                faculty_id=sample_timetable_data["f1"].id,
+                absence_date="2026-10-05",  # Monday
+                impacted_periods=[1],  # Fixture only has Monday P3.
+            ),
+            async_db_session,
+            {"institution_id": int(async_db_session.info.get("institution_id") or 1)},
+        )
+    assert error.value.status_code == 409
+    assert "no scheduled timetable entries" in error.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_substitute_management_routes_deny_student_role(monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+    from main import app
+    from app.core.auth import get_current_user
+    from app.core.database import get_db, establish_tenant_context
+
+    async def student():
+        return {"sub": "student@vfstr.ac.in", "role": "STUDENT", "institution_id": 1, "dept_id": 1}
+
+    async def tenant_context():
+        yield
+
+    async def empty_db():
+        yield None
+
+    app.dependency_overrides[get_current_user] = student
+    app.dependency_overrides[establish_tenant_context] = tenant_context
+    app.dependency_overrides[get_db] = empty_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            probes = [
+                ("GET", "/api/v1/agent/substitute/pending-requests", None),
+                ("GET", "/api/v1/agent/whatsapp/status", None),
+                ("POST", "/api/v1/agent/whatsapp/mode", {"mode": "console"}),
+                ("POST", "/api/v1/agent/whatsapp/test-message", {"phone": "+919999999999"}),
+                ("POST", "/api/v1/substitute/absence", {"faculty_id": 1, "absence_date": "2026-10-05", "impacted_periods": [1]}),
+                ("GET", "/api/v1/substitute/dispatches", None),
+            ]
+            for method, path, payload in probes:
+                response = await client.request(method, path, json=payload)
+                assert response.status_code == 403, f"{method} {path}: {response.status_code} {response.text}"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(establish_tenant_context, None)
+        app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.mark.asyncio
@@ -510,3 +879,91 @@ async def test_missing_registered_phone_never_fabricates_a_number(async_db_sessi
             sample_timetable_data["session"].id, sample_timetable_data["entry"].id,
             substitute.id, original_faculty_name=sample_timetable_data["f1"].name)
     assert setup_notification_adapter.dispatched_messages == []
+
+
+@pytest.mark.asyncio
+async def test_caller_phone_cannot_replace_missing_registered_phone(async_db_session, setup_notification_adapter, sample_timetable_data):
+    substitute = sample_timetable_data["f2"]
+    substitute.phone = None
+    await async_db_session.commit()
+    with pytest.raises(ValueError, match="verified registered phone"):
+        await SubstituteDispatcher.request_substitute_via_whatsapp(
+            async_db_session,
+            sample_timetable_data["session"].id,
+            sample_timetable_data["entry"].id,
+            substitute.id,
+            phone_number="+919999999999",
+            original_faculty_name=sample_timetable_data["f1"].name,
+        )
+    assert setup_notification_adapter.dispatched_messages == []
+
+
+@pytest.mark.asyncio
+async def test_expired_queued_offer_is_not_sent(async_db_session, setup_notification_adapter, sample_timetable_data):
+    from sqlalchemy import select
+    from app.models.substitute_offer import SubstituteOffer, SubstituteOfferOutbox
+
+    request = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        async_db_session,
+        sample_timetable_data["session"].id,
+        sample_timetable_data["entry"].id,
+        sample_timetable_data["f2"].id,
+        original_faculty_name=sample_timetable_data["f1"].name,
+    )
+    offer = (await async_db_session.execute(select(SubstituteOffer).where(
+        SubstituteOffer.id == request["offer_id"]
+    ))).scalar_one()
+    offer.expires_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=1)
+    await async_db_session.commit()
+
+    result = await _deliver_offer(async_db_session, request["offer_id"])
+    await async_db_session.refresh(offer)
+    outbox = (await async_db_session.execute(select(SubstituteOfferOutbox).where(
+        SubstituteOfferOutbox.offer_id == request["offer_id"],
+        SubstituteOfferOutbox.message_kind == "OFFER",
+    ))).scalar_one()
+    assert result["status"] == "DEAD"
+    assert offer.status == "EXPIRED"
+    assert outbox.status == "DEAD"
+    assert setup_notification_adapter.dispatched_messages == []
+
+
+@pytest.mark.asyncio
+async def test_accept_deadlock_keeps_callback_queued_for_retry(
+    async_db_session, setup_notification_adapter, sample_timetable_data,
+    synthetic_approved_policy_authority, monkeypatch,
+):
+    from sqlalchemy import select
+    from app.models.substitute_offer import SubstituteOffer
+    from app.services.substitute_offer_service import RetryableSubstituteResponseError
+
+    request = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        async_db_session,
+        sample_timetable_data["session"].id,
+        sample_timetable_data["entry"].id,
+        sample_timetable_data["f2"].id,
+        original_faculty_name=sample_timetable_data["f1"].name,
+    )
+    await _deliver_offer(async_db_session, request["offer_id"])
+    token = setup_notification_adapter.dispatched_messages[-1]["callback_token"]
+    queued = await SubstituteDispatcher.handle_whatsapp_webhook(
+        async_db_session,
+        {"From": sample_timetable_data["f2"].phone, "Body": f"YES {token}"},
+    )
+    assert queued["status"] == "RESPONSE_QUEUED"
+
+    class DeadlockError(Exception):
+        sqlstate = "40P01"
+
+    async def fail_dispatch(**kwargs):
+        raise DeadlockError("synthetic PostgreSQL deadlock")
+
+    monkeypatch.setattr(SubstituteDispatcher, "dispatch_substitute", staticmethod(fail_dispatch))
+    with pytest.raises(RetryableSubstituteResponseError):
+        await _process_response(async_db_session, request["offer_id"])
+
+    offer = (await async_db_session.execute(select(SubstituteOffer).where(
+        SubstituteOffer.id == request["offer_id"]
+    ))).scalar_one()
+    assert offer.status == "RESPONSE_QUEUED"
+    assert offer.response_action == "ACCEPT"

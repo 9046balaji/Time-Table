@@ -11,6 +11,7 @@ import pytest
 def register_tool():
     path = Path(__file__).resolve().parents[2] / "scripts/timetable_p00_register.py"
     spec = importlib.util.spec_from_file_location("p00_register_tool", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

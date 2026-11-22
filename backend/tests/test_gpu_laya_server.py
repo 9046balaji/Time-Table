@@ -14,6 +14,7 @@ pytestmark = pytest.mark.skipif(gpu_laya_server is None, reason="gpu_laya_server
 
 
 def test_predict_request_rejects_questions_without_instructions():
+    assert gpu_laya_server is not None
     with pytest.raises(ValidationError, match="requires non-empty instructions"):
         gpu_laya_server.PredictRequest(
             text="audit the timetable",
@@ -22,6 +23,7 @@ def test_predict_request_rejects_questions_without_instructions():
 
 
 def test_predict_serializes_access_to_shared_laya_tokenizer(monkeypatch):
+    assert gpu_laya_server is not None
     class ConcurrentRouter:
         def __init__(self):
             self.active_calls = 0

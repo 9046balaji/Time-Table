@@ -393,6 +393,27 @@ def test_canonical_ical_uses_first_weekday_in_recurrence_range_and_rejects_multi
         })
 
 
+def test_canonical_ical_folds_long_utf8_content_lines_at_rfc_octet_limit():
+    from app.services.calendar_sync_service import CalendarSyncService
+
+    _, _, _, _, _, snapshot = make_bridge_fixture()
+    cal_name = "課程表" * 35
+    ical = CalendarSyncService._build_session_contract_ical(
+        cal_name, snapshot.model_dump(mode="json"),
+    )
+
+    physical_lines = ical.split("\r\n")[:-1]
+    assert physical_lines
+    assert all(len(line.encode("utf-8")) <= 75 for line in physical_lines)
+    reconstructed = []
+    for line in physical_lines:
+        if line.startswith(" "):
+            reconstructed[-1] += line[1:]
+        else:
+            reconstructed.append(line)
+    assert f"X-WR-CALNAME:{cal_name}" in reconstructed
+
+
 @pytest.mark.asyncio
 async def test_canonical_cohort_export_uses_explicit_year_level_for_nonroman_labels(monkeypatch):
     _, _, _, _, _, snapshot = make_bridge_fixture()
@@ -407,7 +428,7 @@ async def test_canonical_cohort_export_uses_explicit_year_level_for_nonroman_lab
     from app.services.calendar_sync_service import CalendarSyncService
 
     async def canonical_read(*args, **kwargs):
-        return {"entries": [], "session_contract_snapshot": updated.model_dump(mode="json")}
+        return {"entries": [], "session_contract_status": "VERIFIED", "session_contract_snapshot": updated.model_dump(mode="json")}
 
     monkeypatch.setattr(TimetableService, "get_version_timetable", canonical_read)
     cohort_ical = await CalendarSyncService.generate_cohort_ical(object(), "YEAR_2", version_id=9)
@@ -422,11 +443,87 @@ async def test_canonical_cohort_export_uses_explicit_year_level_for_nonroman_lab
     missing_year = missing_year.model_copy(update={"content_sha256": snapshot_digest(missing_year)})
 
     async def canonical_read_without_year(*args, **kwargs):
-        return {"entries": [], "session_contract_snapshot": missing_year.model_dump(mode="json")}
+        return {"entries": [], "session_contract_status": "VERIFIED", "session_contract_snapshot": missing_year.model_dump(mode="json")}
 
     monkeypatch.setattr(TimetableService, "get_version_timetable", canonical_read_without_year)
     with pytest.raises(ValueError, match="lack explicit year_level"):
         await CalendarSyncService.generate_cohort_ical(object(), "YEAR_2", version_id=9)
+
+
+@pytest.mark.asyncio
+async def test_timetable_ical_export_fails_closed_without_verified_canonical_snapshot(monkeypatch):
+    from app.services.timetable_service import TimetableService
+    from app.services.calendar_sync_service import CalendarSyncService, CanonicalCalendarUnavailable
+
+    async def legacy_read(*args, **kwargs):
+        return {
+            "entries": [{"section": "II CS-A", "day": "MON", "period": 1}],
+            "session_contract_status": "UNAVAILABLE_LEGACY",
+            "session_contract_snapshot": None,
+        }
+
+    monkeypatch.setattr(TimetableService, "get_version_timetable", legacy_read)
+    with pytest.raises(CanonicalCalendarUnavailable, match="verified canonical session snapshot"):
+        await CalendarSyncService.generate_master_ical(object(), version_id=9)
+
+
+def test_canonical_calendar_uses_snapshot_timezone_times_and_stable_uid_only():
+    from app.services.calendar_sync_service import CalendarSyncService
+
+    calendar = CalendarDefinition(
+        calendar_id="new-york-test", calendar_version="term-2026",
+        institution_id=7, timezone="America/New_York",
+        valid_from=date(2026, 11, 1), valid_to=date(2026, 12, 1),
+        weekday_keys=("SUN",), weekday_iso_numbers={"SUN": 7},
+        periods=(CalendarPeriod(
+            period_id="sun-morning", weekday_key="SUN", order_index=10,
+            label="Sunday block", starts_at="09:15", ends_at="10:15",
+        ),),
+    )
+    session = TeachingSession(
+        teaching_session_id="stable-teach-uid-7", institution_id=7,
+        academic_year_id=2026, calendar_id="new-york-test",
+        calendar_version="term-2026", policy_version="policy-test",
+        data_version="data-test", activity_kind="TEACHING", activity_type="L",
+        subject_id=1, component_id="MATH-L", participating_section_ids=(10,),
+        faculty=(FacultyAssignment(faculty_id=20, role="LEAD"),), venue_id=30,
+        weekday_key="SUN", occupied_period_ids=("sun-morning",),
+        starts_at=datetime(2026, 11, 1, 9, 15, tzinfo=ZoneInfo("America/New_York")),
+        ends_at=datetime(2026, 11, 1, 10, 15, tzinfo=ZoneInfo("America/New_York")),
+        recurrence=SessionRecurrence(
+            frequency="WEEKLY", weekday_keys=("SUN",),
+            starts_on=date(2026, 11, 1), ends_on=date(2026, 12, 1),
+        ),
+    )
+    bindings = (LegacyPeriodBinding(
+        period_id="sun-morning", time_slot_id=1, day="SUN", period=1,
+        starts_at="09:15", ends_at="10:15",
+    ),)
+    entities = LegacyEntityBindings(
+        sections=(LegacySectionBinding(section_id=10, section_name="Synthetic Section", year_level=1),),
+        subjects=(LegacySubjectBinding(subject_id=1, subject_code="MATH", subject_name="Mathematics"),),
+        venues=(LegacyVenueBinding(venue_id=30, room_code="ROOM-1"),),
+        faculty=(LegacyFacultyBinding(faculty_id=20, faculty_name="Dr. Test"),),
+        entry_type_by_activity={"L": "L"},
+    )
+    snapshot = build_session_contract_snapshot(
+        calendar=calendar, sessions=(session,), period_bindings=bindings,
+        entity_bindings=entities,
+    )
+
+    first = CalendarSyncService._build_session_contract_ical("Synthetic", snapshot.model_dump(mode="json"))
+    second = CalendarSyncService._build_session_contract_ical("Synthetic", snapshot.model_dump(mode="json"))
+
+    assert "X-WR-TIMEZONE:America/New_York" in first
+    assert "UID:stable-teach-uid-7@timetable.vfstr.ac.in" in first
+    assert "DTSTART;TZID=America/New_York:20261101T091500" in first
+    assert "DTEND;TZID=America/New_York:20261101T101500" in first
+    assert "RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20261202T045959Z" in first
+    assert "20261005" not in first and "20270101" not in first
+    assert "EXDATE" not in first  # no holiday authority exists in this contract
+    assert [line for line in first.splitlines() if line.startswith("UID:")] == [
+        line for line in second.splitlines() if line.startswith("UID:")
+    ]
 
 
 @pytest.mark.asyncio

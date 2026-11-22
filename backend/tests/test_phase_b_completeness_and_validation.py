@@ -53,6 +53,7 @@ def test_demand_ledger_resolves_section_id_and_infers_year_for_library_policy():
     assert all(item.year_level == 3 for item in third_year_items)
     third_year_library = next(item for item in third_year_items if item.subject_code == "LIBRARY")
     assert third_year_library.normalized_solver_demand == 0
+    assert third_year_library.activity_type == "LIB"
     # Existing ID-only Year 2 library demand prevents duplicate institutional injection.
     assert sum(item.section_id == "section-2" and item.subject_code in ("LIBRARY", "LIB") for item in ledger.items) == 1
 
@@ -63,6 +64,28 @@ def test_demand_ledger_resolves_section_id_and_infers_year_for_library_policy():
     assert report.total_assigned_periods == 2
     assert report.total_unscheduled_periods == 0
     assert report.is_complete
+
+
+def test_library_activity_aliases_match_canonical_demand_identity():
+    """Legacy LIBRARY rows and solver LIB rows reconcile to the same demand."""
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[{"id": "section-2", "name": "II AIML-A", "year_level": 2}],
+        section_subjects=[{
+            "section_id": "section-2", "subject_code": "LIBRARY",
+            "subject_type": "LIBRARY", "slots_needed": 1,
+        }],
+        inject_institutional_slots=True,
+    )
+
+    for activity_type in ("LIBRARY", "LIB"):
+        report = ledger.reconcile_solution([{
+            "section_id": "section-2", "subject_code": "LIBRARY",
+            "subject_type": activity_type, "day": "WED", "period": 3,
+        }])
+        assert report.is_complete
+        assert report.total_unscheduled_periods == 0
+        assert report.total_unmapped_periods == 0
+        assert report.total_excess_periods == 0
 
 
 def test_missing_mandatory_period_fails_completeness_and_blocks_publication():
@@ -174,6 +197,34 @@ def test_exact_reconciliation_rejects_excess_and_unknown_candidate_periods():
     assert not report.is_complete
 
 
+def test_legacy_22am302_idp_schedule_type_maps_to_exact_lecture_demand():
+    """The source stores 22AM302/L while the solver labels its two-period block IDP."""
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[{"id": "s3", "name": "III AIML-A", "year_level": 3}],
+        section_subjects=[{
+            "section_id": "s3", "subject_code": "22AM302", "subject_type": "L",
+            "slots_needed": 2, "continuous_slots": 2,
+        }],
+        institution_id=7,
+    )
+
+    report = ledger.reconcile_solution([
+        {"institution_id": 7, "section_id": "s3", "subject_code": "22AM302", "type": "IDP",
+         "day": "MON", "period": 1},
+        {"institution_id": 7, "section_id": "s3", "subject_code": "22AM302", "type": "IDP",
+         "day": "MON", "period": 2},
+    ])
+
+    assert report.total_candidate_assignment_periods == 2
+    assert report.total_valid_covered_periods == 2
+    assert report.total_unmapped_periods == 0
+    assert report.total_unscheduled_periods == 0
+    assert report.is_complete
+    assert report.identity_alias_matches == [{
+        "section": "III AIML-A", "subject_code": "22AM302", "alias": "22AM302:IDP->L", "periods": 2,
+    }]
+
+
 def test_excess_in_one_subject_does_not_cover_missing_other_subject():
     ledger = CurriculumDemandLedger.build_from_section_subjects(
         sections=[{"id": 1, "name": "II AIML-A", "year_level": 2}],
@@ -253,8 +304,8 @@ def test_lab_split_across_non_consecutive_periods_fails_hc08():
     """A lab session split into non-consecutive slots (e.g. Period 1 and Period 4) must trigger a violation."""
     checker = ConflictChecker()
     slots = [
-        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
-        {"section": "II AIML-A", "day": "MON", "period": 4, "room": "AFTF-12", "subject": "WT(P)", "type": "P"},
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "AFTF-12", "subject": "WT(P)", "type": "P", "span_periods": 2},
+        {"section": "II AIML-A", "day": "MON", "period": 4, "room": "AFTF-12", "subject": "WT(P)", "type": "P", "span_periods": 2},
     ]
 
     report = checker.detect(slots, check_extended_rules=True)
@@ -385,13 +436,13 @@ def test_authorized_combined_cohort_passes():
 # =========================================================================
 
 def test_full_constraint_satisfaction_matrix_evaluation():
-    """generate_constraint_satisfaction_matrix evaluates HC-01..HC-15 and SC-01..SC-12 with structured evidence."""
+    """The matrix covers HC-01..HC-15 plus R-07 and approved-policy gates."""
     checker = ConflictChecker()
     slots = [
-        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA", "faculty": "Dr. Rao"},
-        {"section": "II AIML-A", "day": "MON", "period": 2, "room": "601", "subject": "OOP", "faculty": "Dr. Rao"},
-        {"section": "II AIML-A", "day": "MON", "period": 3, "room": "AFTF-12", "subject": "DSA(P)", "type": "P", "faculty": "Dr. Rao"},
-        {"section": "II AIML-A", "day": "MON", "period": 4, "room": "AFTF-12", "subject": "DSA(P)", "type": "P", "faculty": "Dr. Rao"},
+        {"section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "room_type": "classroom", "subject": "DSA", "subject_type": "L", "faculty": "Dr. Rao"},
+        {"section": "II AIML-A", "day": "MON", "period": 2, "room": "601", "room_type": "classroom", "subject": "OOP", "subject_type": "L", "faculty": "Dr. Rao"},
+        {"section": "II AIML-A", "day": "MON", "period": 3, "room": "AFTF-12", "room_type": "gpu_lab", "subject": "DSA(P)", "subject_type": "P", "faculty": "Dr. Rao"},
+        {"section": "II AIML-A", "day": "MON", "period": 4, "room": "AFTF-12", "room_type": "gpu_lab", "subject": "DSA(P)", "subject_type": "P", "faculty": "Dr. Rao"},
     ]
 
     ledger = CurriculumDemandLedger.build_from_section_subjects(
@@ -409,16 +460,35 @@ def test_full_constraint_satisfaction_matrix_evaluation():
     assert "is_valid" in matrix
     # HC-13 cannot claim a complete PASS from merely observing no joint periods.
     assert matrix["is_valid"] is False
-    assert matrix["hard_rules_summary"]["total"] == 15
+    # In addition to HC-01..HC-15 the hard matrix includes R-07 and seven
+    # P02 topic gates. These remain visible as NOT_EVALUATED when this fixture
+    # supplies no approved policy snapshot.
     assert matrix["rules"]["HC-13"]["status"] == "NOT_EVALUATED"
     # Capacity is not proven by a room label without enrolment/capacity metadata.
     assert matrix["rules"]["HC-05"]["status"] == "NOT_EVALUATED"
-    assert matrix["hard_rules_summary"]["passed"] == 8
-    assert matrix["hard_rules_summary"]["not_evaluated"] == 6
+    # R-07 depends on approved SAT_P8 policy. With no policy snapshot, its
+    # behavior is unknown and it must not be reported as passing.
+    assert matrix["rules"]["R-07"]["status"] == "NOT_EVALUATED"
+    policy_gates = (
+        "P02-SAT-P8", "P02-LAB-SPAN", "P02-GPU-ROOMS", "P02-BELL-TIMES",
+        "P02-YEAR3_SL", "P02-YEAR4_SL", "P02-CREDITS",
+    )
+    assert all(matrix["rules"][code]["status"] == "NOT_EVALUATED" for code in policy_gates)
+    hard_rules = [rule for rule in matrix["rules"].values() if rule["category"] == "HARD"]
+    assert matrix["hard_rules_summary"]["total"] == len(hard_rules)
+    assert matrix["hard_rules_summary"]["passed"] == sum(rule["status"] == "PASS" for rule in hard_rules)
+    assert matrix["hard_rules_summary"]["not_evaluated"] == sum(
+        rule["status"] == "NOT_EVALUATED" for rule in hard_rules
+    )
     assert matrix["hard_rules_summary"]["failed"] == 0
 
     assert matrix["soft_rules_summary"]["total"] == 12
-    assert matrix["soft_rules_summary"]["passed"] == 12
+    assert matrix["rules"]["SC-01"]["status"] == "NOT_EVALUATED"
+    soft_rules = [rule for rule in matrix["rules"].values() if rule["category"] == "SOFT"]
+    assert matrix["soft_rules_summary"]["passed"] == sum(rule["status"] == "PASS" for rule in soft_rules)
+    assert matrix["soft_rules_summary"]["not_evaluated"] == sum(
+        rule["status"] == "NOT_EVALUATED" for rule in soft_rules
+    )
 
     # Check that evidence strings exist for all hard rules
     rules = matrix["rules"]
@@ -448,7 +518,12 @@ def test_hc04_unattached_ledger_returns_not_evaluated():
     assert matrix["rules"]["HC-04"]["status"] == "NOT_EVALUATED"
     assert matrix["rules"]["HC-04"]["violations_count"] == 0
     assert matrix["rules"]["HC-05"]["status"] == "NOT_EVALUATED"
-    assert matrix["hard_rules_summary"]["not_evaluated"] == 7
+    assert matrix["hard_rules_summary"]["not_evaluated"] == 15
+    for code in (
+        "P02-SAT-P8", "P02-LAB-SPAN", "P02-GPU-ROOMS", "P02-BELL-TIMES",
+        "P02-YEAR3_SL", "P02-YEAR4_SL", "P02-CREDITS",
+    ):
+        assert matrix["rules"][code]["status"] == "NOT_EVALUATED"
     assert matrix["is_valid"] is False  # Cannot declare valid without demand evaluated
 
 

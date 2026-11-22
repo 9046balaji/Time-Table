@@ -41,15 +41,13 @@ async def test_ical_calendar_feeds(async_db_session):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             # Test faculty iCal feed
             f_res = await ac.get("/api/v1/calendar/faculty/VF-ACSE-001.ics")
-            assert f_res.status_code == 200
-            assert "BEGIN:VCALENDAR" in f_res.text
-            assert "END:VCALENDAR" in f_res.text
+            assert f_res.status_code == 409
+            assert "published-feed/token contract" in f_res.json()["detail"]
 
             # Test section iCal feed
             s_res = await ac.get("/api/v1/calendar/section/II%20CSBS.ics")
-            assert s_res.status_code == 200
-            assert "BEGIN:VCALENDAR" in s_res.text
-            assert "END:VCALENDAR" in s_res.text
+            assert s_res.status_code == 409
+            assert "published-feed/token contract" in s_res.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_db, None)
 
@@ -78,7 +76,7 @@ async def test_what_if_scenario_simulation():
 
 
 @pytest.mark.asyncio
-async def test_substitute_absence():
+async def test_substitute_absence_fails_closed_for_unknown_faculty():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         # Absence log
         payload = {
@@ -88,7 +86,5 @@ async def test_substitute_absence():
             "reason": "Emergency Medical Leave"
         }
         res = await ac.post("/api/v1/substitute/absence", json=payload)
-        assert res.status_code == 200
-        data = res.json()
-        assert "dispatch_id" in data
-        assert len(data["candidates_notified"]) > 0
+        assert res.status_code == 404
+        assert res.json()["detail"] == "Faculty member was not found in this institution"

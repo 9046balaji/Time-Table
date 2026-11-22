@@ -38,7 +38,7 @@ def test_prm_dense_evaluation_and_lunch_guard_pruning():
         }
     ]
 
-    # Candidate 1: 3-hour lab placed at Period 4 (breaks lunch barrier 12:40-13:40)
+    # Candidate 1: three-period labs violate the institutional two-period maximum.
     bad_lab_action = {
         "id": "e_bad_lab",
         "day": "MON",
@@ -92,6 +92,64 @@ def test_prm_dense_evaluation_and_lunch_guard_pruning():
     assert res_good.is_valid
     assert res_good.reward >= 0.85
     assert res_good.hard_violations == 0
+
+
+@pytest.mark.parametrize("period", [1, 3, 4, 6, 7])
+def test_prm_accepts_two_period_labs_at_allowed_starts(period):
+    result = ProcessRewardModel().evaluate_step([], {
+        "id": f"lab-{period}",
+        "day": "MON",
+        "period": period,
+        "room": "LAB_1",
+        "section": "CSBS-A",
+        "faculty": "Dr. Ramesh",
+        "subject": "Networks Practical",
+        "subject_type": "P",
+        "span_periods": 2,
+        "room_capacity": 70,
+        "enrollment": 60,
+    })
+
+    assert result.is_valid
+    assert result.hard_violations == 0
+
+
+@pytest.mark.parametrize(
+    "period,duration",
+    [(2, 2), (8, 2), (3, 3)],
+)
+def test_prm_rejects_lab_start_or_duration_outside_hc08(period, duration):
+    result = ProcessRewardModel().evaluate_step([], {
+        "id": f"invalid-lab-{period}-{duration}",
+        "day": "MON",
+        "period": period,
+        "room": "LAB_1",
+        "section": "CSBS-A",
+        "faculty": "Dr. Ramesh",
+        "subject": "Networks Practical",
+        "subject_type": "P",
+        "duration": duration,
+    })
+
+    assert not result.is_valid
+    assert result.reward == 0.0
+    assert result.hard_violations == 1
+    assert result.penalties["HC-08"] == 1.0
+
+
+def test_prm_defaults_lab_duration_to_two_periods():
+    result = ProcessRewardModel().evaluate_step([], {
+        "id": "default-lab-duration",
+        "day": "MON",
+        "period": 4,
+        "room": "LAB_1",
+        "section": "CSBS-A",
+        "faculty": "Dr. Ramesh",
+        "subject": "Networks Practical",
+        "is_lab": True,
+    })
+
+    assert result.is_valid
 
 
 def test_mcts_lookahead_scheduler_prunes_dead_ends():

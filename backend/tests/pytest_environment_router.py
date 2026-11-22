@@ -16,13 +16,46 @@ def route_for(nodeid, fixtures):
     path, *parts = canonical_nodeid(nodeid).split("::")
     filename = path.rsplit("/", 1)[-1]
     name = parts[-1] if parts else ""
-    if filename in {"test_pytest_environment_router.py", "test_p00_evidence_register.py"}:
+    if (filename == "test_p08_synthetic_full44_postgres.py"
+            and name.startswith("test_p08_synthetic_full44_authenticated_wizard_celery")
+            and os.getenv("TIMETABLE_P08_RETAINED_TARGET") == "1"):
+        return "retained_p08"
+    if filename in {
+        "test_pytest_environment_router.py",
+        "test_p00_evidence_register.py",
+        "test_provisional_acse_policy_profile.py",
+        # This guard imports helpers from the checkout's root scripts/ tree,
+        # which is not mounted in the backend-only test container.
+        "test_p07_bootstrap_target_guard.py",
+        "test_p19_integrated_release_gate.py",
+        "test_unified_release_evidence.py",
+        "test_p06_celery_redis_redelivery_integration.py",
+        "test_p18_genuine_backup_restore.py",
+        "test_p19_live_draft_evidence.py",
+        "test_p20_physical_room_allocator.py",
+    }:
         return "host"
     if filename in {
         "test_master_configuration_postgres.py",
         "test_p02_policy_postgres.py",
         "test_p03_master_data_postgres.py",
         "test_p04_session_postgres.py",
+        "test_p06_solve_job_postgres.py",
+        "test_p06_broker_worker_redelivery.py",
+        "test_p07_postgres_acceptance.py",
+        "test_p08_synthetic_full44_postgres.py",
+        "test_p11_substitute_offer_postgres.py",
+        "test_p13_exam_postgres.py",
+        "test_p11_occ_postgres.py",
+        "test_p14_calendar_exception_outbox_postgres.py",
+        "test_p15_workflow_postgres.py",
+        "test_p18_fencing_postgres.py",
+        "test_p18_worker_redelivery.py",
+        "test_p01_write_ack_postgres.py",
+        # Room-pending wizard acceptance inserts source rows and timetable
+        # drafts through the production async session factory. Keep its writes
+        # inside the disposable master database lane rather than vfstr_backend.
+        "test_class_coverage_room_pending.py",
     }:
         return "master"
     if filename.startswith(("test_phase1a_", "test_phase1b_", "test_phase1c_", "test_phase1d_", "test_phase1e_", "test_phase1g_")):

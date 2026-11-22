@@ -96,10 +96,12 @@ def test_hc07_break_block_protection():
 
 
 def test_hc08_lab_consecutiveness_rules():
-    """HC-08: Verify lab pair validity and break guard rules."""
+    """HC-08: Verify lab pair validity, Saturday eligibility, and break guards."""
     assert ConstraintRules.is_valid_lab_pair(1, 2, "MON") is True
     assert ConstraintRules.is_valid_lab_pair(2, 3, "MON") is False
-    assert ConstraintRules.is_valid_lab_pair(1, 2, "SAT") is False
+    assert ConstraintRules.is_valid_lab_pair(1, 2, "SAT") is True
+    assert ConstraintRules.is_valid_lab_pair(7, 8, "SAT") is True
+    assert ConstraintRules.is_valid_lab_pair(2, 3, "SAT") is False
 
 
 def test_hc09_faculty_daily_cap():

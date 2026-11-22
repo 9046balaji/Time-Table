@@ -45,7 +45,11 @@ from app.services.session_compatibility_bridge import (
 )
 from main import app
 
-pytestmark = [pytest.mark.no_db, pytest.mark.asyncio]
+pytestmark = [
+    pytest.mark.no_db,
+    pytest.mark.asyncio,
+    pytest.mark.skipif(not os.getenv("MASTER_TEST_POSTGRES_URL"), reason="Disposable PostgreSQL test URL not supplied"),
+]
 
 
 async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monkeypatch):
@@ -90,8 +94,8 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
                 {"tenant": tenant, "dept": department, "code": prefix})).scalar_one()
             section = (await conn.execute(text("""INSERT INTO sections
                 (institution_id,branch_id,year_level,label,name,strength,academic_year_id,is_active,created_at,updated_at)
-                VALUES (:tenant,:branch,2,'A',:name,30,:year,true,now(),now()) RETURNING id"""),
-                {"tenant": tenant, "branch": branch, "name": f"II {prefix}-A", "year": year})).scalar_one()
+                VALUES (:tenant,:branch,3,'A',:name,30,:year,true,now(),now()) RETURNING id"""),
+                {"tenant": tenant, "branch": branch, "name": f"III {prefix}-A", "year": year})).scalar_one()
             subject = (await conn.execute(text("""INSERT INTO subjects
                 (institution_id,dept_id,code,full_name,lecture_hours,tutorial_hours,lab_hours,is_lab,gpu_required,slot_type,created_at,updated_at)
                 VALUES (:tenant,:dept,:code,'P04 Synthetic Subject',2,0,0,false,false,'L',now(),now()) RETURNING id"""),
@@ -127,7 +131,7 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
             fixture = {"tenant": tenant, "year": year, "department": department, "branch": branch,
                        "section": section, "subject": subject, "faculty": faculty, "room": room,
                        "slots": slot_ids, "source_version": source_version, "user": user,
-                       "section_name": f"II {prefix}-A", "subject_code": f"S{prefix}",
+                       "section_name": f"III {prefix}-A", "subject_code": f"S{prefix}",
                        "room_code": f"R{prefix}", "faculty_name": "P04 Faculty", "email": f"{prefix}@synthetic.test"}
 
         weekday = next(candidate for candidate in (date(2099, 11, day) for day in range(1, 29)) if candidate.isoweekday() == 3)
@@ -157,7 +161,7 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
             LegacyPeriodBinding(period_id="p-b", time_slot_id=fixture["slots"][1], day="WED", period=2, starts_at="09:00", ends_at="10:00"),
         )
         entities = LegacyEntityBindings(
-            sections=(LegacySectionBinding(section_id=fixture["section"], section_name=fixture["section_name"], year_level=2),),
+            sections=(LegacySectionBinding(section_id=fixture["section"], section_name=fixture["section_name"], year_level=3),),
             subjects=(LegacySubjectBinding(subject_id=fixture["subject"], subject_code=fixture["subject_code"], subject_name="P04 Synthetic Subject"),),
             venues=(LegacyVenueBinding(venue_id=fixture["room"], room_code=fixture["room_code"]),),
             faculty=(LegacyFacultyBinding(faculty_id=fixture["faculty"], faculty_name=fixture["faculty_name"]),),
@@ -182,6 +186,32 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
                       "session_contract_snapshot": snapshot.model_dump(mode="json")})
             assert fail_closed.status_code == 422, fail_closed.text
             assert "independent hard-constraint matrix" in fail_closed.text
+
+        # The production API remains fail-closed above. For the positive path,
+        # create synthetic policy decisions through the same persisted P02
+        # proposal/review/approval service, with a distinct coordinator and
+        # administrator, scoped to this disposable tenant/year/section.
+        from wizard_persistence_support import seed_approved_policy_bundle
+        async with async_sessionmaker(restricted, expire_on_commit=False, autoflush=False)() as policy_db:
+            policy_db.info["institution_id"] = fixture["tenant"]
+            await policy_db.execute(text("SELECT set_config('app.current_institution_id', :tenant, true)"),
+                                    {"tenant": str(fixture["tenant"])})
+            await seed_approved_policy_bundle(
+                policy_db,
+                institution_id=fixture["tenant"],
+                academic_year_id=fixture["year"],
+                section_ids={fixture["section"]},
+                year_levels={3},
+                quota_by_section={fixture["section"]: 2},
+                working_days=("WED",),
+                daily_periods=4,
+                policy_overrides={
+                    "SAT_P8": {
+                        "applicable": False,
+                        "not_applicable_reason": "Synthetic Wednesday-only calendar has no Saturday Period 8 coordinate.",
+                    },
+                },
+            )
 
         # Test-only matrix seam proves only that the established writer can
         # atomically store/read the typed contract. The real checker and demand

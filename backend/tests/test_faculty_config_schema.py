@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas.configure import FacultyCreate, FacultyUpdate
+from app.schemas.faculty import FacultyCreate as ApiFacultyCreate, FacultyUpdate as ApiFacultyUpdate
 
 pytestmark = pytest.mark.no_db
 
@@ -33,10 +34,23 @@ def test_faculty_availability_rejects_invalid_days_periods_and_duplicates(availa
     ("field", "value"),
     [
         ("relief_hours", 21),
-        ("max_hours_per_week", 31),
+        ("max_hours_per_week", 61),
         ("max_daily_classes", 9),
     ],
 )
 def test_faculty_update_enforces_workload_bounds(field, value):
     with pytest.raises(ValidationError):
         FacultyUpdate(**{field: value})
+
+
+@pytest.mark.parametrize("schema", [FacultyCreate, FacultyUpdate, ApiFacultyCreate, ApiFacultyUpdate])
+@pytest.mark.parametrize("hours", [0, 61, 100])
+def test_all_faculty_write_schemas_reject_out_of_range_weekly_hours(schema, hours):
+    with pytest.raises(ValidationError):
+        schema(name="Schema boundary test", max_hours_per_week=hours)
+
+
+@pytest.mark.parametrize("schema", [FacultyCreate, FacultyUpdate, ApiFacultyCreate, ApiFacultyUpdate])
+@pytest.mark.parametrize("hours", [1, 31, 60])
+def test_all_faculty_write_schemas_accept_weekly_hour_boundaries(schema, hours):
+    assert schema(name="Schema boundary test", max_hours_per_week=hours).max_hours_per_week == hours

@@ -146,7 +146,8 @@ async def test_calendar_sync_exception_rest_endpoints():
     """Tests /api/v1/export/ical/entry/{id}/exception and /api/v1/export/ical/exception endpoints."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Custom JSON exception generation
+        # 1. Arbitrary JSON exceptions are disabled because their UID and
+        #    occurrence cannot be bound to a tenant-owned canonical series.
         resp = await client.post(
             "/api/v1/export/ical/exception",
             json={
@@ -161,17 +162,18 @@ async def test_calendar_sync_exception_rest_endpoints():
                 "reason": "Relocated to GPU Lab"
             }
         )
-        assert resp.status_code == 200
-        assert "text/calendar" in resp.headers["content-type"]
-        assert "RECURRENCE-ID;TZID=Asia/Kolkata:20261005T110000" in resp.text
-        assert "SEQUENCE:3" in resp.text
+        assert resp.status_code == 409
+        assert "tenant-owned published timetable" in resp.json()["detail"]
+        assert "/api/v1/export/ical/entry/{entry_id}/exception" in resp.json()["detail"]
 
-        # 2. Entry-based exception query
+        # 2. Entry-based exception export remains disabled until the requested
+        #    substitution/relocation is persisted and has a durable sequence.
         resp_entry = await client.get(
             "/api/v1/export/ical/entry/1/exception?occurrence_date=2026-09-28&new_faculty=Dr.+Kalpana"
         )
-        assert resp_entry.status_code == 200
-        assert "RECURRENCE-ID" in resp_entry.text
+        assert resp_entry.status_code == 409
+        assert "approved timetable mutation" in resp_entry.json()["detail"]
+        assert "RECURRENCE-ID" not in resp_entry.text
 
 
 # ============================================================================

@@ -11,6 +11,65 @@ from backend.main import app
 client = TestClient(app)
 
 
+async def _seed_tenant_calendar_and_sections(section_names, year_level):
+    """Persist tenant/year/calendar identities so wizard tests reach the solver gate."""
+    from app.core.database import async_session_factory
+    from app.models.academic_year import AcademicYear
+    from app.models.branch import Branch
+    from app.models.department import Department
+    from app.models.faculty import Faculty
+    from app.models.section import Section
+    from app.models.institution import Institution
+    from datetime import date
+    from sqlalchemy import select
+    from wizard_persistence_support import ensure_synthetic_calendar
+
+    async with async_session_factory() as session:
+        institution = await session.get(Institution, 1)
+        if institution is None:
+            institution = Institution(id=1, name="Wizard test institution", short_name="WIZ")
+            session.add(institution)
+            await session.flush()
+        if await session.get(AcademicYear, 1) is None:
+            session.add(AcademicYear(
+                id=1, institution_id=1, year=2026, semester=1,
+                label="Wizard synthetic year", is_current=True,
+                start_date=date(2026, 7, 1), end_date=date(2027, 6, 30),
+            ))
+            await session.flush()
+        department = await session.scalar(select(Department).where(Department.code == "WIZ"))
+        if department is None:
+            department = Department(code="WIZ", name="Wizard test department")
+            session.add(department)
+            await session.flush()
+        branch = await session.scalar(select(Branch).where(Branch.code == "AIML"))
+        if branch is None:
+            branch = Branch(code="AIML", name="AI and ML", dept_id=department.id)
+            session.add(branch)
+            await session.flush()
+        for name in section_names:
+            section = await session.scalar(select(Section).where(Section.name == name))
+            if section is None:
+                session.add(Section(
+                    institution_id=1, name=name, label=name.rsplit("-", 1)[-1],
+                    branch_id=branch.id, academic_year_id=1, year_level=year_level,
+                    strength=40,
+                ))
+        faculty_names = {
+            "Dr. S. Srikantha Reddy", "Dr. B. Sudha Rani", "P. Girija", "K. Nikhitha",
+            "Mr. Mahendra Varma", "Dr. Eva Patel", "V. Amarnath", "A. Hruday Raj",
+        }
+        for name in faculty_names:
+            exists = await session.scalar(select(Faculty.id).where(Faculty.name == name))
+            if exists is None:
+                session.add(Faculty(name=name, designation="Assistant Professor", dept_id=department.id))
+        await ensure_synthetic_calendar(session, institution_id=1, academic_year_id=1)
+        selected_sections = (await session.execute(
+            select(Section).where(Section.name.in_(section_names))
+        )).scalars().all()
+        await session.commit()
+
+
 async def _assert_saved_entries(response):
     from app.core.database import async_session_factory
     from app.models.timetable import TimetableEntry, TimetableVersion
@@ -50,6 +109,7 @@ def _assert_wizard_matrix_gate(response):
 
 @pytest.mark.asyncio
 async def test_wizard_solve_endpoint_obeys_validation_matrix():
+    await _seed_tenant_calendar_and_sections(["II AIML-A", "II AIML-B"], 2)
     payload = {
         "branch": "AIML",
         "year_level": "II Year",
@@ -77,6 +137,8 @@ async def test_wizard_solve_endpoint_obeys_validation_matrix():
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
@@ -88,6 +150,7 @@ async def test_wizard_solve_endpoint_obeys_validation_matrix():
 
 @pytest.mark.asyncio
 async def test_wizard_solve_multi_faculty_lab_obeys_validation_matrix():
+    await _seed_tenant_calendar_and_sections(["II AIML-A", "II AIML-B"], 2)
     payload = {
         "branch": "AIML",
         "year_level": "II Year",
@@ -115,6 +178,8 @@ async def test_wizard_solve_multi_faculty_lab_obeys_validation_matrix():
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
@@ -142,6 +207,7 @@ async def test_wizard_solve_multi_faculty_lab_obeys_validation_matrix():
 
 @pytest.mark.asyncio
 async def test_wizard_solve_iii_year_with_minor_honors_obeys_validation_matrix():
+    await _seed_tenant_calendar_and_sections(["III AIML-A", "III AIML-B"], 3)
     payload = {
         "branch": "AIML",
         "year_level": "III Year",
@@ -170,6 +236,8 @@ async def test_wizard_solve_iii_year_with_minor_honors_obeys_validation_matrix()
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
@@ -180,13 +248,15 @@ async def test_wizard_solve_iii_year_with_minor_honors_obeys_validation_matrix()
 @pytest.mark.asyncio
 async def test_wizard_fresh_generation_does_not_persist_unverified_candidate():
 
+    await _seed_tenant_calendar_and_sections(["II AIML-A"], 2)
+
     from app.core.database import async_session_factory
     from app.models.timetable import TimetableVersion, TimetableEntry
     from sqlalchemy import select, func
 
     async with async_session_factory() as db:
-        versions_before = await db.scalar(select(func.count()).select_from(TimetableVersion))
-        entries_before = await db.scalar(select(func.count()).select_from(TimetableEntry))
+        versions_before = await db.scalar(select(func.count()).select_from(TimetableVersion)) or 0
+        entries_before = await db.scalar(select(func.count()).select_from(TimetableEntry)) or 0
 
     payload = {
         "branch": "AIML",
@@ -217,14 +287,16 @@ async def test_wizard_fresh_generation_does_not_persist_unverified_candidate():
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
     valid = _assert_wizard_matrix_gate(data)
 
     async with async_session_factory() as db:
-        versions_after = await db.scalar(select(func.count()).select_from(TimetableVersion))
-        entries_after = await db.scalar(select(func.count()).select_from(TimetableEntry))
+        versions_after = await db.scalar(select(func.count()).select_from(TimetableVersion)) or 0
+        entries_after = await db.scalar(select(func.count()).select_from(TimetableEntry)) or 0
         if valid:
             assert versions_after == versions_before + 1
             assert entries_after > entries_before
@@ -271,6 +343,10 @@ async def test_wizard_branch_version_clones_faculty_links_only_after_validation(
             "continuous_slots": 1,
         }],
     }
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(
+        section_names=base_payload["sections"], assignments=base_payload["assignments"]
+    )
     base_response = client.post("/api/v1/solve/generate-from-wizard", json=base_payload)
     assert base_response.status_code == 200
     base_data = base_response.json()
@@ -317,6 +393,9 @@ async def test_wizard_branch_version_clones_faculty_links_only_after_validation(
             "continuous_slots": 1,
         }],
     }
+    await configure_wizard_source_demand(
+        section_names=branch_payload["sections"], assignments=branch_payload["assignments"]
+    )
     branch_response = client.post("/api/v1/solve/generate-from-wizard", json=branch_payload)
     assert branch_response.status_code == 200
     branch_data = branch_response.json()

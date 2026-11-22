@@ -21,7 +21,11 @@ from app.core.alembic_filter import include_object
 from app.models.base import BaseModel
 from main import app
 
-pytestmark = [pytest.mark.no_db, pytest.mark.asyncio]
+pytestmark = [
+    pytest.mark.no_db,
+    pytest.mark.asyncio,
+    pytest.mark.skipif(not os.getenv("MASTER_TEST_POSTGRES_URL"), reason="Disposable PostgreSQL test URL not supplied"),
+]
 
 
 async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(monkeypatch):
@@ -36,9 +40,25 @@ async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(m
     await asyncio.to_thread(command.upgrade, config, "head")
     admin = create_async_engine(url)
     async with admin.connect() as conn:
-        assert (await conn.execute(text("SELECT count(*) FROM academic_policy_versions"))).scalar_one() == 0, "Refuse policy downgrade with retained history"
-    await asyncio.to_thread(command.downgrade, config, "20261113_harden_login_resolver")
-    await asyncio.to_thread(command.upgrade, config, "head")
+        baseline_revision = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
+        baseline_versions = (await conn.execute(text("SELECT count(*) FROM academic_policy_versions"))).scalar_one()
+        baseline_events = (await conn.execute(text("SELECT count(*) FROM academic_policy_events"))).scalar_one()
+    if baseline_versions or baseline_events:
+        # A preceding routed acceptance test may have created append-only test
+        # history in this shared disposable master DB. Verify that downgrade is
+        # refused without erasing rows or changing the Alembic revision.
+        with pytest.raises(DBAPIError) as refused_downgrade:
+            await asyncio.to_thread(command.downgrade, config, "20261113_harden_login_resolver")
+        assert "retained history" in str(refused_downgrade.value.orig)
+        async with admin.connect() as conn:
+            assert (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one() == baseline_revision
+            assert (await conn.execute(text("SELECT count(*) FROM academic_policy_versions"))).scalar_one() == baseline_versions
+            assert (await conn.execute(text("SELECT count(*) FROM academic_policy_events"))).scalar_one() == baseline_events
+    else:
+        # Keep clean-schema downgrade/upgrade coverage when this test receives
+        # a fresh disposable database with no append-only history.
+        await asyncio.to_thread(command.downgrade, config, "20261113_harden_login_resolver")
+        await asyncio.to_thread(command.upgrade, config, "head")
     async with admin.connect() as conn:
         differences = await conn.run_sync(lambda sync: compare_metadata(
             MigrationContext.configure(sync, opts={"include_object": include_object, "compare_type": True}),

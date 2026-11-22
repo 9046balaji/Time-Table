@@ -369,7 +369,7 @@ def test_wizard_solve_syllabus_preservation():
         {"subject_code": "22CS408", "subject_type": "T", "weekly_hours": 4},
     ] # Total demanded = 32 hours. Max allowed = 29. Excess = 3 hours.
 
-    assign_needed_map = {i: a["weekly_hours"] for i, a in enumerate(clean_assigns)}
+    assign_needed_map: dict[int, int] = {i: int(a["weekly_hours"]) for i, a in enumerate(clean_assigns)}
     max_core_allowed = 29
     tot_core = sum(assign_needed_map.values())
     assert tot_core == 32
@@ -381,7 +381,7 @@ def test_wizard_solve_syllabus_preservation():
     for i, assign in enumerate(clean_assigns):
         if excess_core <= 0:
             break
-        st = assign["subject_type"].upper()
+        st = str(assign["subject_type"]).upper()
         if st not in ("P", "LAB") and assign_needed_map[i] > 3:
             trim_amt = min(excess_core, assign_needed_map[i] - 3)
             assign_needed_map[i] -= trim_amt

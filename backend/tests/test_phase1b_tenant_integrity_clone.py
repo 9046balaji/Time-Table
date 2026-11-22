@@ -154,11 +154,11 @@ def test_orm_relationship_joins_include_tenant_identity():
 @pytest_asyncio.fixture
 async def clone_connection():
     expected_database = os.getenv("PHASE1B_CLONE_DATABASE_NAME", "phase1_staging_clone")
-    raw_url = os.getenv("PHASE1B_CLONE_DATABASE_URL")
+    raw_url = os.getenv("PHASE1B_CLONE_DATABASE_URL") or os.getenv("PHASE1A_CLONE_DATABASE_URL")
     if not raw_url:
-        raw_url = os.getenv("PHASE1A_CLONE_DATABASE_URL") or os.getenv("MIGRATION_DATABASE_URL")
-    if not raw_url:
-        pytest.skip("set PHASE1B_CLONE_DATABASE_URL or MIGRATION_DATABASE_URL to run the isolated clone suite")
+        if os.getenv("PHASE1B_REQUIRE_CLONE") == "1":
+            pytest.fail("PHASE1B_CLONE_DATABASE_URL is required in mandatory clone mode", pytrace=False)
+        pytest.skip("set PHASE1B_CLONE_DATABASE_URL to run the isolated clone suite")
     try:
         dsn = _clone_url(raw_url, expected_database=expected_database)
     except ValueError as exc:

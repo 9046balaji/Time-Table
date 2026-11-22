@@ -1,4 +1,5 @@
 import pytest
+from datetime import date, timedelta
 from httpx import AsyncClient, ASGITransport
 from main import app
 
@@ -15,6 +16,8 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         enqueued.append({"args": args, "task_id": task_id})
         return SimpleNamespace(id=task_id)
 
+    exam_start_date = (date.today() + timedelta(days=1)).isoformat()
+
     monkeypatch.setattr(run_exam_task, "apply_async", fake_apply_async)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. Substitute candidates API
@@ -25,12 +28,12 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         assert sub_res.status_code == 200
         sub_data = sub_res.json()
         assert "candidates" in sub_data
-        assert len(sub_data["candidates"]) > 0
+        assert sub_data["candidates"] == []
 
         # 2. Exam scheduler API
         exam_res = await client.post(
             "/api/v1/agent/exam/generate",
-            json={"exam_type": "MID_TERM_1", "start_date": "2026-10-12", "num_days": 3, "target_sections": ["II AIML-A", "II AIML-B"]}
+            json={"exam_type": "MID_TERM_1", "start_date": exam_start_date, "num_days": 3, "target_sections": ["II AIML-A", "II AIML-B"]}
         )
         assert exam_res.status_code == 200
         exam_data = exam_res.json()
@@ -39,7 +42,7 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         assert enqueued == [{
             "args": [{
                 "exam_type": "MID_TERM_1",
-                "start_date": "2026-10-12",
+                "start_date": exam_start_date,
                 "num_days": 3,
                 "target_sections": ["II AIML-A", "II AIML-B"],
                 "institution_id": 1,
@@ -64,17 +67,19 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         )
         assert hier_res.status_code == 200
         hier_data = hier_res.json()
-        assert hier_data["status"] == "COMPLETED"
+        assert hier_data["status"] == "EMPTY"
+        assert hier_data["total_slots"] == 0
+        assert hier_data["is_feasible"] is None
 
         # 7. iCalendar Exports
         sec_ical = await client.get("/api/v1/export/ical/section/II_AIML_A")
-        assert sec_ical.status_code == 200
-        assert "BEGIN:VCALENDAR" in sec_ical.text
+        assert sec_ical.status_code == 409
+        assert "verified canonical session snapshot" in sec_ical.json()["detail"]
 
         cohort_ical = await client.get("/api/v1/export/ical/cohort/YEAR_2")
-        assert cohort_ical.status_code == 200
-        assert "BEGIN:VCALENDAR" in cohort_ical.text
+        assert cohort_ical.status_code == 409
+        assert "verified canonical session snapshot" in cohort_ical.json()["detail"]
 
         master_ical = await client.get("/api/v1/export/ical/master")
-        assert master_ical.status_code == 200
-        assert "BEGIN:VCALENDAR" in master_ical.text
+        assert master_ical.status_code == 409
+        assert "verified canonical session snapshot" in master_ical.json()["detail"]

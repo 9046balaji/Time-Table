@@ -373,9 +373,19 @@ class TestCPSATAndLNSRepairSolverStress:
             available_rooms=available_rooms,
             timeout_seconds=3.0,
             max_displacement_radius=2,
+            time_slots=[
+                {"id": f"MON-{period}", "day": "MON", "period": period}
+                for period in range(1, 9)
+            ],
         )
 
-        assert result["status"] in ("OPTIMAL", "FEASIBLE")
+        # This legacy fixture proves a feasible local repair and zero selected
+        # collision types. It has no authoritative curriculum demand or
+        # approved policy snapshot, so it must remain an unaccepted candidate.
+        assert result["status"] == "NOT_EVALUATED"
+        assert result["candidate_status"] in ("OPTIMAL", "FEASIBLE")
+        assert result["accepted"] is False
+        assert result["validation_status"] == "NOT_EVALUATED"
         assert result["moved_count"] == 1
 
         repaired_entries = result["entries"]
@@ -432,17 +442,13 @@ class TestCPSATAndLNSRepairSolverStress:
             available_rooms=available_rooms,
             timeout_seconds=2.0,
             max_displacement_radius=8,
+            time_slots=[
+                {"id": f"{day}-{period}", "day": day, "period": period}
+                for day in days for period in periods
+            ],
         )
 
-        # EMPIRICAL BUG FINDING:
-        # LearnedLNSRepairSolver has `if candidate_vars: model.add_exactly_one(candidate_vars)`.
-        # When candidate_vars is empty (no valid placement), it skips adding constraints.
-        # CP-SAT trivially solves an empty model and returns 'OPTIMAL', silently dropping
-        # the unplaced active entry from result['entries'].
-        if result["status"] == "OPTIMAL":
-            # Empirically proves the slot was dropped rather than preserved or flagged INFEASIBLE:
-            assert len(result["entries"]) < len(all_entries), "Proves silent slot dropping bug"
-            assert "E_CLASH" not in [e.get("id") for e in result["entries"]], "E_CLASH was silently deleted"
-        else:
-            assert result["status"] == "INFEASIBLE"
-            assert len(result["entries"]) == len(all_entries)
+        assert result["status"] == "INFEASIBLE"
+        assert result["accepted"] is False
+        assert len(result["entries"]) == len(all_entries)
+        assert "E_CLASH" in [e.get("id") for e in result["entries"]]

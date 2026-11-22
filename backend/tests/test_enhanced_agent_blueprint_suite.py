@@ -171,7 +171,7 @@ def test_enhanced_lab_tech_infra_agent():
 
 
 # ============================================================================
-# 7. Agent 7: ValidatorAgent Tests (Formal Proof Certificates)
+# 7. Agent 7: ValidatorAgent Tests (Bounded Conflict Summary)
 # ============================================================================
 
 def test_enhanced_validator_agent():
@@ -180,19 +180,29 @@ def test_enhanced_validator_agent():
         {"day": "MON", "period": 1, "room": "601", "section": "II A", "faculty": "Dr. A"},
         {"day": "MON", "period": 1, "room": "602", "section": "II B", "faculty": "Dr. B"},
     ]
-    cert_clean = agent.generate_formal_proof_certificate(clean_entries)
-    assert cert_clean["mathematical_proof_status"] == "SAT_CERTIFIED"
-    assert cert_clean["accreditation_ready"] is True
-    assert cert_clean["merkle_digest"]
+    cert_clean = agent.summarize_candidate_conflicts(clean_entries)
+    assert cert_clean["validation_status"] == "NO_CHECKED_CONFLICTS"
+    assert cert_clean["is_conflict_free"] is True
+    assert cert_clean["formal_proof_generated"] is False
+    assert cert_clean["accreditation_ready"] is False
+    assert cert_clean["content_sha256"]
 
     clash_entries = [
         {"day": "MON", "period": 1, "room": "601", "section": "II A", "faculty": "Dr. A"},
         {"day": "MON", "period": 1, "room": "601", "section": "II B", "faculty": "Dr. B"},  # Room clash
     ]
-    cert_clash = agent.generate_formal_proof_certificate(clash_entries)
-    assert cert_clash["mathematical_proof_status"] == "UNSAT_VIOLATION"
+    cert_clash = agent.summarize_candidate_conflicts(clash_entries)
+    assert cert_clash["validation_status"] == "CONFLICTS_FOUND"
     assert cert_clash["clash_count"] == 1
     assert cert_clash["accreditation_ready"] is False
+
+    duplicate_section_slot = [
+        {"day": "MON", "period": 2, "room": "601", "section": "II A", "faculty": "Dr. A"},
+        {"day": "MON", "period": 2, "room": "602", "section": "II A", "faculty": "Dr. B"},
+    ]
+    cert_section_clash = agent.summarize_candidate_conflicts(duplicate_section_slot)
+    assert cert_section_clash["validation_status"] == "CONFLICTS_FOUND"
+    assert cert_section_clash["clashes"][0]["type"] == "SECTION_CLASH"
 
 
 # ============================================================================
@@ -261,21 +271,26 @@ def test_contract_net_protocol():
 @pytest.mark.asyncio
 async def test_mcp_timetable_server():
     # 1. Ping
-    ping_req = MCPRequest(id="1", method="ping")
+    ping_req = MCPRequest(jsonrpc="2.0", id="1", method="ping")
     ping_res = await MCPTimetableServer.process_rpc_request(ping_req)
+    assert ping_res is not None
     assert ping_res["result"]["status"] == "pong"
 
     # 2. Tools list
-    list_req = MCPRequest(id="2", method="tools/list")
+    list_req = MCPRequest(jsonrpc="2.0", id="2", method="tools/list")
     list_res = await MCPTimetableServer.process_rpc_request(list_req)
-    assert len(list_res["result"]["tools"]) >= 5
+    assert list_res is not None
+    assert {tool["name"] for tool in list_res["result"]["tools"]} == {
+        "detect_room_clashes", "validate_candidate_conflicts"
+    }
 
-    # 3. Tool call: generate_formal_proof_certificate
+    # 3. Tool call: bounded candidate conflict summary
     call_req = MCPRequest(
+        jsonrpc="2.0",
         id="3",
         method="tools/call",
         params={
-            "name": "generate_formal_proof_certificate",
+            "name": "validate_candidate_conflicts",
             "arguments": {
                 "entries": [
                     {"day": "MON", "period": 1, "room": "601", "section": "A"}
@@ -284,7 +299,10 @@ async def test_mcp_timetable_server():
         }
     )
     call_res = await MCPTimetableServer.process_rpc_request(call_req)
-    assert call_res["result"]["mathematical_proof_status"] == "SAT_CERTIFIED"
+    assert call_res is not None
+    assert call_res["result"]["validation_status"] == "NO_CHECKED_CONFLICTS"
+    assert call_res["result"]["evidence_type"] == "BOUNDED_CONFLICT_SCAN"
+    assert call_res["result"]["formal_proof_generated"] is False
 
 
 # ============================================================================
@@ -370,9 +388,10 @@ async def test_enhanced_agent_service_workflow():
 @pytest.mark.asyncio
 async def test_enhanced_agent_rest_api_endpoints():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # Proof certificate endpoint
+        # Deprecated proof-certificate route remains a bounded summary only;
+        # the canonical route is candidate-conflict-summary.
         cert_resp = await client.post(
-            "/api/v1/agent/enhanced/proof-certificate",
+            "/api/v1/agent/enhanced/candidate-conflict-summary",
             json={
                 "entries": [
                     {"day": "MON", "period": 1, "room": "601", "section": "A", "faculty": "Dr. A"}
@@ -380,7 +399,10 @@ async def test_enhanced_agent_rest_api_endpoints():
             }
         )
         assert cert_resp.status_code == 200, cert_resp.text
-        assert cert_resp.json()["mathematical_proof_status"] == "SAT_CERTIFIED"
+        assert cert_resp.json()["validation_status"] == "NO_CHECKED_CONFLICTS"
+        assert cert_resp.json()["evidence_type"] == "BOUNDED_CONFLICT_SCAN"
+        assert cert_resp.json()["formal_proof_generated"] is False
+        assert cert_resp.json()["accreditation_ready"] is False
 
         # CNP Auction endpoint
         cnp_resp = await client.post(

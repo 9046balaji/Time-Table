@@ -41,16 +41,80 @@ async def test_section_curriculum_agent_audit():
     assert len(minors_veto) > 0
 
 
+@pytest.mark.no_db
+def test_section_curriculum_agent_uses_explicit_hc09_enrollment_scope():
+    ordinary_nonparticipant = [{
+        "section": "II SYN-NO-MINORS", "day": "WED", "period": 7,
+        "subject": "CS201", "subject_code": "CS201", "subject_type": "L",
+    }]
+    assert SectionCurriculumAgent.cast_vote(ordinary_nonparticipant).vote == "REJECT"
+    scoped_nonparticipant = SectionCurriculumAgent.cast_vote(
+        ordinary_nonparticipant,
+        minors_honors_scope_mode="section_enrollment",
+        minors_honors_participating_sections={"II SYN-WITH-MINORS"},
+    )
+    assert scoped_nonparticipant.vote == "APPROVE"
+
+    participant_ordinary = [{
+        "section": "II SYN-WITH-MINORS", "day": "THU", "period": 8,
+        "subject": "CS202", "subject_code": "CS202", "subject_type": "L",
+    }]
+    scoped_participant = SectionCurriculumAgent.cast_vote(
+        participant_ordinary,
+        minors_honors_scope_mode="section_enrollment",
+        minors_honors_participating_sections={"II SYN-WITH-MINORS"},
+    )
+    assert scoped_participant.vote == "REJECT"
+    assert scoped_participant.metrics["finding_counts_by_rule_id"] == {"HC-09_MINORS_HONORS": 1}
+
+    minor_outside_window = [{
+        "section": "III SYN-WITH-MINORS", "day": "TUE", "period": 3,
+        "subject": "22MH301", "subject_code": "22MH301", "subject_type": "MINORS",
+    }]
+    scoped_minor = SectionCurriculumAgent.cast_vote(
+        minor_outside_window,
+        minors_honors_scope_mode="section_enrollment",
+        minors_honors_participating_sections={"III SYN-WITH-MINORS"},
+    )
+    assert scoped_minor.vote == "REJECT"
+
+
 @pytest.mark.asyncio
 async def test_faculty_workload_agent_fatigue():
-    # Test daily teaching cap (exceeds 5 hours in one day)
+    # SC-02 daily fatigue is soft, even above its configured 4/5-hour targets.
+    periods = (1, 3, 4, 6, 7, 8)
     overworked_slots = [
-        {"section": f"II AIML {chr(65+i)}", "day": "MON", "period": i+1, "subject": "SFCDS", "faculty": "Dr. P. Kalpana"}
-        for i in range(6)
+        {"section": f"II AIML {chr(65+i)}", "day": "MON", "period": period, "subject": "SFCDS", "faculty": "Dr. P. Kalpana"}
+        for i, period in enumerate(periods)
     ]
     critiques = FacultyWorkloadAgent.audit(overworked_slots)
-    daily_veto = [c for c in critiques if c.rule_id == "HC-09_DAILY_CAP"]
-    assert len(daily_veto) > 0
+    daily_veto = [c for c in critiques if c.rule_id == "APPROVED_FACULTY_DAILY_HARD_CAP"]
+    fatigue = [c for c in critiques if c.rule_id == "SC-02_DAILY_FATIGUE"]
+    assert len(daily_veto) == 0
+    assert len(fatigue) == 1
+    assert fatigue[0].severity == "SOFT_PENALTY"
+    no_approved_cap_vote = FacultyWorkloadAgent.cast_vote(overworked_slots)
+    assert no_approved_cap_vote.vote == "APPROVE"
+    assert no_approved_cap_vote.metrics["daily_hard_cap_evaluation"] == "NOT_EVALUATED_NO_APPROVED_CAP"
+    synthetic_cap8 = FacultyWorkloadAgent.audit(
+        overworked_slots, approved_hard_daily_caps={"Dr. P. Kalpana": 8}
+    )
+    assert not any(c.severity == "HARD_VETO" for c in synthetic_cap8)
+    assert FacultyWorkloadAgent.cast_vote(
+        overworked_slots, approved_hard_daily_caps={"Dr. P. Kalpana": 8}
+    ).vote == "APPROVE"
+
+    # A separately supplied approved cap remains enforceable as a hard rule.
+    approved_cap = FacultyWorkloadAgent.audit(
+        overworked_slots, approved_hard_daily_caps={"Dr. P. Kalpana": 5}
+    )
+    assert any(
+        c.rule_id == "APPROVED_FACULTY_DAILY_HARD_CAP" and c.severity == "HARD_VETO"
+        for c in approved_cap
+    )
+    assert FacultyWorkloadAgent.cast_vote(
+        overworked_slots, approved_hard_daily_caps={"Dr. P. Kalpana": 5}
+    ).vote == "REJECT"
 
     # Test double booking
     double_booked_slots = [
@@ -120,18 +184,8 @@ async def test_multi_agent_api_audit():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         resp = await client.get("/api/v1/agent/multi-agent/audit?version_id=12")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "votes" in data
-        assert len(data["votes"]) == 7
-        agent_names = {v["agent"] for v in data["votes"]}
-        assert "SectionCurriculumAgent" in agent_names
-        assert "FacultyWorkloadAgent" in agent_names
-        assert "VenueBlockAgent" in agent_names
-        assert "TemporalFlowAgent" in agent_names
-        assert "StudentWelfareAgent" in agent_names
-        assert "LabTechInfraAgent" in agent_names
-        assert "ValidatorAgent" in agent_names
+        assert resp.status_code == 400
+        assert "No timetable entries" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -142,9 +196,11 @@ async def test_multi_agent_api_sections():
         assert resp.status_code == 200
         data = resp.json()
         assert "total_sections" in data
-        assert data["total_sections"] > 0
+        assert data["version_id"] is None
+        assert data["total_sections"] == 0
+        assert data["all_sections"] == []
         assert "by_year" in data
-        assert "II_YEAR" in data["by_year"]
+        assert data["by_year"] == {"II_YEAR": [], "III_YEAR": [], "IV_YEAR": [], "OTHER": []}
 
 
 @pytest.mark.asyncio
@@ -159,7 +215,9 @@ async def test_multi_agent_api_synthesize():
         })
         assert resp.status_code == 200
         data = resp.json()
-        assert "votes" in data
+        assert data["status"] == "NO_SOURCE_SCHEDULE"
+        assert data["unanimous_consensus"] is False
+        assert data["votes"] == []
         assert "dialogue_history" in data
-        assert len(data["dialogue_history"]) > 0
+        assert data["dialogue_history"] == []
         assert "summary" in data

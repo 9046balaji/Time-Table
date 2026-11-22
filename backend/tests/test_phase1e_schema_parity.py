@@ -2,11 +2,11 @@
 
 Verifies:
 1. Target database guards: Refuses to run against live production timetable_db or under superuser roles.
-2. Model Completeness: All 41 domain tables in BaseModel.metadata match the 41 public domain tables in PostgreSQL catalog.
+2. Model Completeness: The frozen Phase 1 clone retains its 41 public tables; later P02/P06/P11/P14/P15 additions are explicitly allowlisted in current ORM metadata.
 3. Specific Model Registration: MultiFacultyAssignment, TimetableVersionBackup, TimetableEntryBackup are registered.
 4. Column Nullability Parity: The 15 audited columns in constraint_definitions and timetable backups are NOT NULL in both ORM and catalog.
 5. Column Type & Length Parity: ConstraintDefinition.name (100), Subject.code (30), Faculty.aliases (JSONB).
-6. Frozen Schema Drift: exact reviewed P02 forward delta; migrated current-head zero drift is checked separately.
+6. Frozen Schema Drift: exact reviewed P02/P04/P06 forward delta; migrated current-head zero drift is checked separately.
 7. Adversarial Schema Detection (No Hidden Exclusions): Validates that include_object does NOT mask new tables or columns.
 8. Storage Engine Multi-Tenant Invariants: 40 tenant tables retain relrowsecurity=True, relforcerowsecurity=True.
 9. Composite Foreign Key & Unique Constraint Parity: Validates tenant-composite FKs and unique constraints on solver_runs, clash_reports, etc.
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
+from typing import Any
 import pytest
 import pytest_asyncio
 import asyncpg
@@ -60,14 +61,61 @@ AUDITED_NOT_NULL_COLUMNS = [
 ]
 
 # This fixture is intentionally frozen at the Phase 1 revision. The exact
-# accepted forward additions are reviewed P02 policy objects plus the additive
-# P04 timetable-version session snapshot. Current-head zero drift is checked
-# after migrations in test_p02_policy_postgres.py.
+# accepted forward additions are reviewed P02 policy objects, the additive
+# P04 timetable-version session snapshot, additive P06 solve-job/dispatch
+# state, P11 substitute/outbox, P14 calendar/outbox, and the P15 tenant-scoped
+# workflow/checkpoint ledger.
+# Current-head zero drift is checked after migrations in test_p02_policy_postgres.py.
 P02_POLICY_TABLES = {"academic_policy_versions", "academic_policy_events"}
+P06_SOLVE_JOB_TABLES = {"solve_jobs", "solve_job_events"}
+P11_SUBSTITUTE_TABLES = {"substitute_offers", "substitute_offer_outbox"}
+P14_CALENDAR_TABLES = {
+    "calendar_publication_approvals", "calendar_event_series",
+    "calendar_occurrence_mutations", "calendar_exception_outbox",
+}
+P15_AGENT_WORKFLOW_TABLES = {
+    "agent_workflow_checkpoints", "agent_workflow_candidate_snapshots", "agent_workflow_events",
+}
+
+
+def _expected_frozen_forward_delta() -> list[tuple[Any, ...]]:
+    later_tables = (P02_POLICY_TABLES | P06_SOLVE_JOB_TABLES | P11_SUBSTITUTE_TABLES
+                    | P14_CALENDAR_TABLES | P15_AGENT_WORKFLOW_TABLES)
+    expected = [("add_table", name) for name in later_tables]
+    for name in P02_POLICY_TABLES | P11_SUBSTITUTE_TABLES | P14_CALENDAR_TABLES | P15_AGENT_WORKFLOW_TABLES:
+        for column in ("id", "institution_id"):
+            expected.append(("add_index", name, f"ix_{name}_{column}", (column,)))
+    expected.append(("add_constraint", "UniqueConstraint", "academic_years",
+                     "uq_academic_years_policy_tenant_id", ("institution_id", "id")))
+    expected.append(("add_column", "timetable_versions", "session_contract_snapshot"))
+    expected.append(("add_column", "solver_runs", "solve_job_id"))
+    # `solve_jobs` is a newly introduced table relative to the frozen Phase 1
+    # clone, so Alembic represents its columns/check constraints as part of
+    # `add_table`, not as separate add_column/add_constraint operations.
+    expected.extend([
+        ("add_index", "solve_jobs", "ix_solve_jobs_tenant_status_created",
+         ("institution_id", "status", "created_at")),
+        ("add_index", "solve_jobs", "ix_solve_jobs_dispatch_due",
+         ("status", "dispatch_next_at", "dispatch_lease_expires_at")),
+        ("add_index", "solve_job_events", "ix_solve_job_events_cursor",
+         ("institution_id", "job_id", "sequence")),
+        ("add_index", "agent_workflow_checkpoints", "ix_agent_workflow_checkpoint_session_status",
+         ("institution_id", "session_id", "status")),
+        ("add_index", "agent_workflow_events", "ix_agent_workflow_events_cursor",
+         ("institution_id", "workflow_id", "sequence")),
+    ])
+    expected.extend([
+        ("add_index", "calendar_exception_outbox", "ix_calendar_outbox_ready", ("status", "next_attempt_at")),
+        ("add_index", "substitute_offers", "ix_substitute_offers_ready", ("institution_id", "status", "expires_at")),
+        ("add_index", "substitute_offers", "ix_substitute_offers_entry", ("institution_id", "timetable_entry_id", "status")),
+        ("add_index", "substitute_offers", "ix_substitute_offers_parent", ("institution_id", "parent_offer_id")),
+        ("add_index", "substitute_offer_outbox", "ix_substitute_offer_outbox_ready", ("status", "next_attempt_at")),
+    ])
+    return expected
 
 
 def _assert_frozen_forward_delta(diffs):
-    """Accept precisely reviewed P02 and P04 additions; all other drift fails."""
+    """Accept precisely reviewed P02, P04, P06, and P15 additions; other drift fails."""
     actual = []
     for diff in diffs:
         kind, obj = diff[0], diff[1]
@@ -75,7 +123,7 @@ def _assert_frozen_forward_delta(diffs):
             actual.append((kind, obj.name))
         elif kind == "add_column":
             string_values = [value for value in diff[1:] if isinstance(value, str)]
-            table_name = next((value for value in string_values if value == "timetable_versions"), None)
+            table_name = next((value for value in string_values if value in {"timetable_versions", "solver_runs", "solve_jobs"}), None)
             column_name = next(
                 (getattr(value, "name", None) for value in diff[1:] if getattr(value, "name", None)),
                 None,
@@ -88,13 +136,7 @@ def _assert_frozen_forward_delta(diffs):
                            tuple(c.name for c in obj.columns)))
         else:
             actual.append(("UNEXPECTED", repr(diff)))
-    expected = [("add_table", name) for name in P02_POLICY_TABLES]
-    for name in P02_POLICY_TABLES:
-        for column in ("id", "institution_id"):
-            expected.append(("add_index", name, f"ix_{name}_{column}", (column,)))
-    expected.append(("add_constraint", "UniqueConstraint", "academic_years",
-                     "uq_academic_years_policy_tenant_id", ("institution_id", "id")))
-    expected.append(("add_column", "timetable_versions", "session_contract_snapshot"))
+    expected = _expected_frozen_forward_delta()
     assert Counter(actual) == Counter(expected), f"Unexpected drift from frozen Phase 1 schema: {actual}"
 
 
@@ -156,7 +198,6 @@ async def clone_conn():
         os.getenv("PHASE1E_CLONE_DATABASE_URL")
         or os.getenv("PHASE1C_CLONE_DATABASE_URL")
         or os.getenv("PHASE1A_CLONE_DATABASE_URL")
-        or os.getenv("MIGRATION_DATABASE_URL")
     )
     if not raw_url:
         pytest.skip("No clone database URL configured; skipping staging clone audit")
@@ -174,7 +215,6 @@ async def clone_engine():
         os.getenv("PHASE1E_CLONE_DATABASE_URL")
         or os.getenv("PHASE1C_CLONE_DATABASE_URL")
         or os.getenv("PHASE1A_CLONE_DATABASE_URL")
-        or os.getenv("MIGRATION_DATABASE_URL")
     )
     if not raw_url:
         pytest.skip("No clone database URL configured; skipping staging clone audit")
@@ -207,10 +247,12 @@ async def test_phase1e_model_table_completeness(clone_conn):
     db_tables = {r["table_name"] for r in rows}
     orm_tables = set(BaseModel.metadata.tables.keys())
 
-    assert len(db_tables) == 41, f"Expected 41 domain tables in DB catalog, got {len(db_tables)}"
-    assert len(orm_tables) == 43, f"Expected 41 historical plus 2 P02 tables, got {len(orm_tables)}"
+    assert len(db_tables) == 41, f"Expected 41 frozen domain tables in DB catalog, got {len(db_tables)}"
+    allowed_additions = (P02_POLICY_TABLES | P06_SOLVE_JOB_TABLES | P11_SUBSTITUTE_TABLES
+                         | P14_CALENDAR_TABLES | P15_AGENT_WORKFLOW_TABLES)
+    assert len(orm_tables) == 54, f"Expected 41 frozen plus 13 P02/P06/P11/P14/P15 tables, got {len(orm_tables)}"
     assert db_tables <= orm_tables, f"Historical domain mappings disappeared: {db_tables - orm_tables}"
-    assert orm_tables - db_tables == P02_POLICY_TABLES
+    assert orm_tables - db_tables == allowed_additions
 
 
 def test_phase1e_critical_models_registered():
@@ -221,6 +263,53 @@ def test_phase1e_critical_models_registered():
     assert "institutional_slot_locks" in BaseModel.metadata.tables
     assert "block_transit_costs" in BaseModel.metadata.tables
     assert "system_settings" in BaseModel.metadata.tables
+    assert len(BaseModel.metadata.tables) == 54
+    assert "solve_job_id" in BaseModel.metadata.tables["solver_runs"].columns
+    assert {
+        "dispatch_attempts", "dispatch_next_at", "dispatch_lease_expires_at",
+        "dispatch_sent_at", "dispatch_error",
+    } <= set(BaseModel.metadata.tables["solve_jobs"].columns.keys())
+    assert "ix_solve_jobs_tenant_status_created" in {
+        index.name for index in BaseModel.metadata.tables["solve_jobs"].indexes
+    }
+    assert "ix_solve_jobs_dispatch_due" in {
+        index.name for index in BaseModel.metadata.tables["solve_jobs"].indexes
+    }
+    assert "ix_solve_job_events_cursor" in {
+        index.name for index in BaseModel.metadata.tables["solve_job_events"].indexes
+    }
+    for table in P15_AGENT_WORKFLOW_TABLES:
+        assert f"ix_{table}_id" in {index.name for index in BaseModel.metadata.tables[table].indexes}
+        assert f"ix_{table}_institution_id" in {index.name for index in BaseModel.metadata.tables[table].indexes}
+    assert "ix_agent_workflow_checkpoint_session_status" in {
+        index.name for index in BaseModel.metadata.tables["agent_workflow_checkpoints"].indexes
+    }
+    assert "ix_agent_workflow_events_cursor" in {
+        index.name for index in BaseModel.metadata.tables["agent_workflow_events"].indexes
+    }
+
+
+def test_phase1e_frozen_schema_delta_explicitly_allows_only_reviewed_additions():
+    expected: Counter[tuple[Any, ...]] = Counter(_expected_frozen_forward_delta())
+    assert expected[("add_table", "solve_jobs")] == 1
+    assert expected[("add_table", "solve_job_events")] == 1
+    assert expected[("add_table", "agent_workflow_checkpoints")] == 1
+    assert expected[("add_column", "solver_runs", "solve_job_id")] == 1
+    assert expected[("add_table", "solve_jobs")] == 1
+    assert {
+        "dispatch_attempts", "dispatch_next_at", "dispatch_lease_expires_at",
+        "dispatch_sent_at", "dispatch_error",
+    } <= set(BaseModel.metadata.tables["solve_jobs"].columns.keys())
+    assert expected[("add_index", "solve_jobs", "ix_solve_jobs_tenant_status_created",
+                    ("institution_id", "status", "created_at"))] == 1
+    assert expected[("add_index", "solve_jobs", "ix_solve_jobs_dispatch_due",
+                    ("status", "dispatch_next_at", "dispatch_lease_expires_at"))] == 1
+    assert expected[("add_index", "solve_job_events", "ix_solve_job_events_cursor",
+                    ("institution_id", "job_id", "sequence"))] == 1
+    assert expected[("add_index", "agent_workflow_checkpoints", "ix_agent_workflow_checkpoint_session_status",
+                    ("institution_id", "session_id", "status"))] == 1
+    assert expected[("add_index", "agent_workflow_events", "ix_agent_workflow_events_cursor",
+                    ("institution_id", "workflow_id", "sequence"))] == 1
 
 
 @pytest.mark.asyncio
@@ -276,7 +365,7 @@ async def test_phase1e_column_types_and_lengths(clone_conn):
 
 @pytest.mark.asyncio
 async def test_phase1e_alembic_compare_metadata_exact_forward_delta(clone_engine):
-    """Frozen schema differs only by the exact reviewed P02 forward migration."""
+    """Frozen schema differs only by exact reviewed P02/P04/P06/P11/P14/P15 additions."""
     async with clone_engine.connect() as conn:
         def check(sync_conn):
             mc = MigrationContext.configure(sync_conn, opts={"include_object": include_object})

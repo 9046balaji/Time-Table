@@ -1,0 +1,316 @@
+{
+  "schema": "vfstr.acse.provisional-policy-profile",
+  "schema_version": 1,
+  "profile_version": "2026-11-17.1",
+  "profile_status": "DRAFT/UNAPPROVED",
+  "purpose": "Owner-review and synthetic-scenario configuration only. This artifact is not an approval, active policy, or solver input.",
+  "source_authority_status": "HISTORICAL_EVIDENCE_ONLY_NO_CURRENT_SIGNED_APPROVAL",
+  "scope": {
+    "institution": {
+      "candidate_name": "VFSTR ACSE",
+      "status": "DRAFT/UNAPPROVED",
+      "institution_id": null
+    },
+    "academic_year_id": null,
+    "academic_year_label": null,
+    "effective_from": null,
+    "effective_to": null,
+    "section_ids": null,
+    "program_codes": null,
+    "components": null,
+    "scope_status": "UNSET",
+    "why_unset": "The historical evidence mixes semester/year headings and does not establish the current tenant, academic-year, effective dates, or exact policy section/program scope."
+  },
+  "topics": {
+    "COUNSELLING": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["V7 shows 17 distinct sections with one period each across several days and periods; the database also records a universal Wednesday P5 lock."],
+      "conflict_or_gap": "The curriculum row scope, fixed versus floating time, contact-hour treatment, and resource requirements are unresolved.",
+      "owner_question": "For each section, is counselling required, when may it occur, and is it a teaching/contact period?",
+      "decision_owner": "HoD / Timetable Committee",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A2:I2", "meaning": "Historical observations, conflicting lock, safe interpretation, approval status and owner."}]
+    },
+    "YEAR3_SL": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["V7 records 85 occupied self-learning periods across 10 Year-3 sections; the archived database records 78 raw Year-3 units for 22SL401."],
+      "conflict_or_gap": "Exact sections, weekly duration, supervised status, allowable periods, and faculty/resource obligations are unresolved.",
+      "owner_question": "Which sections require scheduled SL, how many periods, and does it consume teaching/resource capacity?",
+      "decision_owner": "HoD / Curriculum Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A3:I3", "meaning": "Historical V7/database counts and unresolved Year-3 SL decision."}]
+    },
+    "YEAR4_SL": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["V7 has six explicitly marked SL periods in four Year-4 sections; database normalization separately adds 96 P1/P2 periods."],
+      "conflict_or_gap": "Protected free time, independent study, supervised scheduled learning, and credit-only learning are not equivalent; the +96 periods may double-count or manufacture demand.",
+      "owner_question": "For every section, classify P1/P2 and Saturday slots as protected, independent, or supervised activity and define contact accounting.",
+      "decision_owner": "HoD / Academic Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A4:I4", "meaning": "Historical V7 observations, +96 override and unresolved activity meaning."}]
+    },
+    "CREDITS": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["The supplied evidence distinguishes L-T-P-C from L-T-P-SL-C; it notes that a semester internship/project value such as P=24 may not be weekly contact."],
+      "conflict_or_gap": "The 680 component rows lack approved unit semantics; credit-only and semester totals must not be translated into weekly periods by assumption.",
+      "owner_question": "Approve the weekly/semester/credit-only meaning, duration and scheduled occupancy of each of the 680 component records.",
+      "decision_owner": "Curriculum Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A5:I5", "meaning": "Recovered L/T/P/C conventions, counts and unresolved unit semantics."}]
+    },
+    "LIBRARY": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["V7 contains 32 Library periods across 20 sections in multiple years; archived 22LB001 rows total 19 periods; a separate normalization adds 20 Year-2 periods."],
+      "conflict_or_gap": "Existing course demand may already satisfy some or all policy demand; exact per-section counts, eligible windows and supervision are unresolved.",
+      "owner_question": "Set one approved section-wise total after deduplicating 22LB001 from policy-added Library demand; approve window and supervision.",
+      "decision_owner": "Library / Academic Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A6:I6", "meaning": "Historical V7/database counts and double-counting risk."}]
+    },
+    "SAT_P8": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["V7 has 14 occupied Saturday P8 section positions; the rulebook describes an empty P8, while the database separately records room maintenance at Saturday P7/P8."],
+      "conflict_or_gap": "A global student restriction and room-specific maintenance are distinct and the evidence conflicts on a universal ban.",
+      "owner_question": "Decide whether Saturday P8 is allowed globally, restricted by activity, or preferred empty, and separately identify room maintenance.",
+      "decision_owner": "Timetable Committee",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A7:I7", "meaning": "Historical Saturday P8 occupancy and conflicting rule/resource locks."}]
+    },
+    "LAB_SPAN": {
+      "status": "DRAFT/UNAPPROVED",
+      "candidate_parameters": {"max_continuous_periods": 2},
+      "historical_observations": ["The recovered V7 analysis reports 440 practical period positions forming exactly 220 contiguous two-period blocks; IDP examples are also two periods."],
+      "conflict_or_gap": "Observed V7 practice supports two periods for this historical scope, but older rule material allows some three-hour activities. The candidate cannot be generalized to every course or effective term without approval.",
+      "owner_question": "Approve the per-course block lengths, frequencies and any exceptions; explicitly confirm whether two periods is a universal maximum.",
+      "decision_owner": "Lab Coordinator / Curriculum Coordinator",
+      "provenance": [
+        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A8:I8", "meaning": "The evidence pack's V7 block count, conflicting rule descriptions and safe candidate interpretation."},
+        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "DB Constraint 64", "cells": "A1:H65", "meaning": "Historical configured constraint inventory; not current approval."}
+      ]
+    },
+    "WEEKLY_QUOTAS": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["Archived raw demand varies by section: Year 2 20-44, Year 3 25-46 and Year 4 27-31; historical hard-looking constants conflict with the per-section curriculum."],
+      "conflict_or_gap": "Exact section/component weekly demand, protected-activity accounting and hard daily ceilings require approval; fixed year constants are not an evidenced universal quota.",
+      "owner_question": "Approve per-section required weekly periods and separate hard daily/weekly upper bounds, including treatment of protected activities.",
+      "decision_owner": "Academic / Curriculum Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A9:I9", "meaning": "Raw section ranges, historical constants and explicit quota conflict."}]
+    },
+    "MINORS": {
+      "status": "DRAFT/UNAPPROVED",
+      "candidate_parameters": {"applicable": true, "weekdays": ["WED", "THU"], "periods": [7, 8]},
+      "historical_observations": ["V7 shows 20 sections in Wednesday and Thursday P7/P8; the archived database records matching Wed/Thu locks and 20 rows x four periods."],
+      "conflict_or_gap": "Historical constraint parameters instead list Thursday and Monday. Exact participant sections, synchronized cohort, rooms and instructors are unresolved.",
+      "owner_question": "Confirm the participating sections, common course and synchronized Wed/Thu window; resolve the conflicting Monday parameter.",
+      "decision_owner": "Timetable Committee / Minors Coordinator",
+      "provenance": [
+        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A10:I10", "meaning": "Historical pattern and conflicting HC-09 parameter; candidate window only."},
+        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Institutional Locks", "cells": "A1:H23", "meaning": "Historical persisted locks; scope does not itself establish current approval."}
+      ]
+    },
+    "GPU_ROOMS": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["Archived room data marks AFTF-12, AFTF-13, AFTF-14 and AFTF-7E GPU-capable; other historical rules name only the first three and V7 mentions additional GPU-like usage."],
+      "conflict_or_gap": "Equipment/software state, actual seating and eligible courses are unverified; room names or past use are not proof of capability.",
+      "owner_question": "Verify each room's equipment, usable seats and downtime; approve course-to-room eligibility and alternatives.",
+      "decision_owner": "Laboratory / Estates Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A11:I11", "meaning": "Historical room/config evidence and explicit equipment-verification gap."}]
+    },
+    "TAS": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["Historical faculty-allotment sources distinguish teaching assistants, lead/co-faculty assignments and TA limits; database rows do not establish every TA assignment."],
+      "conflict_or_gap": "Applicable ratios, qualified TA identities, subject scope and aggregate load are unresolved.",
+      "owner_question": "Approve attendance-based ratios, eligible subjects, TA identities and weekly/daily caps across all sections.",
+      "decision_owner": "Lab / Faculty Allocation Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A12:I12", "meaning": "Historical TA/co-teaching evidence and missing approved assignment data."}]
+    },
+    "RELIEF": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["The archived master contains 163 faculty with NULL availability for all; four have nonzero relief fields, and rank/admin role limits differ."],
+      "conflict_or_gap": "No complete current availability, administrative role, relief amount, effective date or approved individual cap is available.",
+      "owner_question": "Approve each faculty member's effective weekly/daily limit, admin duty, relief formula and unavailable times.",
+      "decision_owner": "HoD / Faculty Coordinator",
+      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A13:I13", "meaning": "Historical workload evidence and unresolved individual limits/availability."}]
+    },
+    "BELL_TIMES": {
+      "status": "UNSET",
+      "candidate_parameters": null,
+      "historical_observations": ["The recovered slot inventory records six days, eight teaching periods, a 09:55-10:10 tea break, and lunch to 13:40; P7/P8 boundary parameters conflict by five minutes and V7 has different lunch headings."],
+      "conflict_or_gap": "No current effective semester/program calendar, dates, holidays, or authoritative resolution of bell-boundary conflicts is established.",
+      "owner_question": "Approve each program's effective term, working days, time boundaries, breaks, holidays and exception windows.",
+      "decision_owner": "Academic Office",
+      "provenance": [
+        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A14:I14", "meaning": "Historical bell-time description and unresolved boundaries."},
+        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Academic Time Slots", "cells": "A1:H55", "meaning": "Historical database slot coordinates, times, tea breaks and P7/P8 conflict notes."},
+        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Academic Time Slots", "cells": "H9:H10", "meaning": "Exact historical GRID-11/12 P7/P8 boundary-conflict annotations."}
+      ]
+    }
+  },
+  "topic_configurations": {
+    "COUNSELLING": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "V7_OBSERVED_FLOATING", "draft_candidate": {"periods_per_observed_section": 1, "observed_section_count": 17, "time_coordinates": "UNSET_PER_SECTION"}, "source_cells": "A2:I2", "interpretation": "Historical V7 placement across several days/periods; section list and contact/resource semantics are not fixed by this observation."},
+        {"id": "HISTORIC_UNIVERSAL_LOCK", "draft_candidate": {"day": "WED", "period": 5, "scope": "UNSET"}, "source_cells": "A2:I2", "interpretation": "Historical HC-15 lock; its universal scope conflicts with the 17 section-scoped V7 rows."}
+      ],
+      "blocking_placeholder": "Choose the participating sections, period count, allowed coordinates, contact treatment and resource requirement.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; historical observation only.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"applicable": false, "not_applicable_reason": "Synthetic fixture has no counselling component demand."}, "fixture_only": true}
+    },
+    "YEAR3_SL": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "V7_OBSERVED_OCCUPANCY", "draft_candidate": {"observed_period_count": 85, "observed_section_count": 10, "common_periods": [6, 7, 8], "exact_days": "UNSET"}, "source_cells": "A3:I3", "interpretation": "V7 occurrence count is occupancy evidence, not an approved weekly requirement or complete section map."},
+        {"id": "DATABASE_RAW_COMPONENTS", "draft_candidate": {"database_22SL401_raw_year3_periods": 78, "exact_sections": "UNSET"}, "source_cells": "A3:I3", "interpretation": "Archived raw component evidence differs from V7 and includes a separate Year-II row."}
+      ],
+      "blocking_placeholder": "Resolve section identities, weekly count, supervised/independent semantics, days, resource needs and exceptions.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; the 85-versus-78 difference remains unresolved.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"applicable": false, "not_applicable_reason": "Synthetic fixture scope contains no Year-III SL activity."}, "fixture_only": true}
+    },
+    "YEAR4_SL": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "PROTECTED_NONTEACHING", "draft_candidate": {"morning_periods": [1, 2], "days": ["MON", "TUE", "WED", "THU", "FRI", "SAT"], "counts_as_scheduled_demand": false}, "source_cells": "A4:I4", "interpretation": "One interpretation of the historic P1/P2 locks; not an approved student activity."},
+        {"id": "SCHEDULED_SL_OVERRIDE", "draft_candidate": {"normalized_extra_periods": 96, "periods_per_section": 12, "section_count": 8}, "source_cells": "A4:I4", "interpretation": "Historical normalization interpretation; may create demand not explicitly present in V7."},
+        {"id": "V7_EXPLICIT_SL_ONLY", "draft_candidate": {"explicit_v7_periods": 6, "section_count": 4}, "source_cells": "A4:I4", "interpretation": "Explicitly labelled V7 records only; does not explain blank protected periods."}
+      ],
+      "blocking_placeholder": "Classify each lock as protected free time, independent SL or supervised scheduled activity; define contact accounting and Saturday treatment.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; observed cells and normalized override have different meanings.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"applicable": false, "not_applicable_reason": "Synthetic fixture scope contains no Year-IV SL activity."}, "fixture_only": true}
+    },
+    "CREDITS": {
+      "state": "RULE_CANDIDATE_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "WEEKLY_CONTACT_ONLY", "draft_candidate": {"timetable_demand_source": "approved weekly contact components only", "credit_only_and_semester_totals_become_weekly_periods": false}, "source_cells": "A5:I5", "interpretation": "Conservative source-derived rule; each component and unit still needs review."},
+        {"id": "LEGACY_UNIT_CONVERSION", "draft_candidate": {"conversion": "UNSET_PER_COMPONENT"}, "source_cells": "A5:I5", "interpretation": "No general conversion is supported; semester internship/project totals must remain separately typed."}
+      ],
+      "blocking_placeholder": "Provide unit semantics and an approved weekly/semester/credit-only map for every affected curriculum component.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; safe interpretation is a draft rule, not a signed course mapping.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"applicable": false, "not_applicable_reason": "Synthetic fixture supplies explicit period demand and no credit-bearing fields."}, "fixture_only": true}
+    },
+    "LIBRARY": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "RAW_22LB001_ONLY", "draft_candidate": {"raw_database_rows": 13, "raw_weekly_period_total": 19, "policy_addition": 0}, "source_cells": "A6:I6", "interpretation": "Treat existing mapped subject demand as the total unless an owner confirms an additional obligation."},
+        {"id": "YEAR2_POLICY_ADDITION", "draft_candidate": {"additional_year2_periods_reported": 20, "one_per_year2_section_reported": true}, "source_cells": "A6:I6", "interpretation": "Historical HC-14-like addition; may duplicate raw 22LB001 demand."},
+        {"id": "V7_OBSERVED_PLACEMENTS", "draft_candidate": {"observed_periods": 32, "observed_sections": 20, "year_levels": "MULTIPLE"}, "source_cells": "A6:I6", "interpretation": "Historical placements do not establish compulsory per-section demand."}
+      ],
+      "blocking_placeholder": "Supply exact section-wise totals after deduplicating existing curriculum demand; approve days, periods and supervision.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; three historical interpretations are not interchangeable.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::configure_wizard_source_demand", "value": "Add one explicit Library period for each synthetic Year-II target section; create matching canonical source row and quota.", "fixture_only": true}
+    },
+    "SAT_P8": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "RULEBOOK_GLOBAL_BLOCK", "draft_candidate": {"blocked": true, "day": "SAT", "period": 8}, "source_cells": "A7:I7", "interpretation": "Historical rulebook interpretation; directly conflicts with recorded V7 occupancy."},
+        {"id": "V7_GLOBAL_ALLOW", "draft_candidate": {"blocked": false, "observed_occupied_section_positions": 14}, "source_cells": "A7:I7", "interpretation": "Matches historic timetable use but does not establish present availability."},
+        {"id": "RESOURCE_SPECIFIC_MAINTENANCE", "draft_candidate": {"global_student_block": "UNSET", "gpu_room_maintenance": ["SAT P7", "SAT P8"]}, "source_cells": "A7:I7", "interpretation": "Separates room maintenance from student-wide policy; target rooms/dates still need verification."}
+      ],
+      "blocking_placeholder": "Owner must choose the global/activity rule; room-specific maintenance remains a distinct resource input.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; conflicting historic rule and observed use.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"blocked": true, "day": "SAT", "period": 8}, "fixture_only": true}
+    },
+    "LAB_SPAN": {
+      "state": "CANDIDATE_PARAMETER_WITH_EXCEPTION_BLOCKER",
+      "candidate_parameter_ref": "#/topics/LAB_SPAN/candidate_parameters",
+      "candidate_alternatives": [
+        {"id": "V7_TWO_PERIOD_OBSERVED", "draft_candidate": {"max_continuous_periods": 2}, "source_cells": "A8:I8", "interpretation": "Best supported common pattern in V7; draft only."},
+        {"id": "OLDER_RULE_3_PERIOD_EXCEPTION", "draft_candidate": {"max_continuous_periods": 3, "affected_courses": "UNSET"}, "source_cells": "A8:I8", "interpretation": "Older rulebook allows some three-hour practicals; affected course scope is unknown."}
+      ],
+      "blocking_placeholder": "The per-course duration, starts and exception list are not approved; keep the production safety limit fail-closed.",
+      "confidence": "MEDIUM_FOR_HISTORIC_COMMON_PATTERN; LOW_FOR_UNIVERSAL_POLICY.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"max_continuous_periods": 2}, "fixture_only": true}
+    },
+    "WEEKLY_QUOTAS": {
+      "state": "RULE_CANDIDATE_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "FIXED_YEAR_CONSTANTS", "draft_candidate": {"year2": 36, "year3": 45, "year4": 39}, "source_cells": "A9:I9", "interpretation": "Historical HC-12-like constants; not recommended as universal values because per-section source totals vary."},
+        {"id": "APPROVED_COMPONENT_SUM", "draft_candidate": {"formula": "sum approved weekly component demand by section", "periods_by_section": "UNSET_UNTIL_SOURCE_APPROVED"}, "source_cells": "A9:I9", "interpretation": "Source-derived candidate method; still needs approved component units and protected-activity accounting."}
+      ],
+      "blocking_placeholder": "Do not create per-section parameters until all component units and protected events have owner approval.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; evidence directly contradicts fixed constants.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::configure_wizard_source_demand", "value": "Compute quota as the exact sum of the tiny synthetic canonical source rows for each selected section.", "fixture_only": true}
+    },
+    "MINORS": {
+      "state": "CANDIDATE_PARAMETER_WITH_SCOPE_BLOCKER",
+      "candidate_parameter_ref": "#/topics/MINORS/candidate_parameters",
+      "candidate_alternatives": [
+        {"id": "V7_AND_LOCKS_WED_THU", "draft_candidate": {"applicable": true, "weekdays": ["WED", "THU"], "periods": [7, 8], "observed_section_count": 20}, "source_cells": "A10:I10", "interpretation": "Observed pattern and matching institutional locks; exact current section scope remains unset."},
+        {"id": "HC09_MON_THU_PARAMETERS", "draft_candidate": {"applicable": true, "weekdays": ["MON", "THU"], "periods": [7, 8], "observed_section_count": "UNSET"}, "source_cells": "A10:I10", "interpretation": "Historical configured HC-09 values; Monday conflicts with V7 and persisted locks."}
+      ],
+      "blocking_placeholder": "Resolve the Monday conflict and approve participating sections, shared subject, teachers, rooms and joint identity.",
+      "confidence": "MEDIUM_FOR_HISTORIC_WED_THU_PATTERN; LOW_FOR_CURRENT_SCOPE.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"applicable": false, "not_applicable_reason": "No synthetic Minor/Honors demand."}, "alternative_when_present": {"applicable": true, "weekdays": ["WED", "THU"], "periods": [7, 8]}, "fixture_only": true}
+    },
+    "GPU_ROOMS": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "ARCHIVED_GPU_FLAG", "draft_candidate": {"room_codes": ["AFTF-12", "AFTF-13", "AFTF-14", "AFTF-7E"]}, "source_cells": "A11:I11", "interpretation": "Archived database capability flags; not equipment verification."},
+        {"id": "RULE_IMPLEMENTATION_THREE_ROOMS", "draft_candidate": {"room_codes": ["AFTF-12", "AFTF-13", "AFTF-14"]}, "source_cells": "A11:I11", "interpretation": "Historical rule/code scope omits AFTF-7E; source does not establish why."},
+        {"id": "GPU_LIKE_USAGE", "draft_candidate": {"additional_room_mentions": ["AFF-09", "AFF-10"]}, "source_cells": "A11:I11", "interpretation": "Usage labels alone do not establish GPU equipment or eligibility."}
+      ],
+      "blocking_placeholder": "Verify room hardware, software, usable capacity and dates, then approve course-to-room mappings.",
+      "confidence": "LOW_FOR_CAPABILITY; source flags/usage conflict and are stale historical records.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"applicable": false, "not_applicable_reason": "No synthetic GPU-required subject."}, "alternative_when_present": "Supply an explicit synthetic GPU course-to-room map.", "fixture_only": true}
+    },
+    "TAS": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "LAB_ATTENDANCE_THRESHOLD", "draft_candidate": {"lead_plus_ta_when_students_exceed": 40}, "source_cells": "A12:I12", "interpretation": "Historical rulebook claim; ratio and course scope need confirmation."},
+        {"id": "TA_WEEKLY_CAP", "draft_candidate": {"historical_weekly_hours_cap": 20}, "source_cells": "A12:I12", "interpretation": "Historical database cadre limit; does not establish TA allocation or concurrent staffing."}
+      ],
+      "blocking_placeholder": "Supply current TA identities, eligible courses, lead/TA ratios and aggregate workload rules.",
+      "confidence": "LOW_FOR_POLICY_AUTHORITY; requirements and personnel evidence are incomplete.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"required_joint_sessions": [], "not_applicable_reason": "Synthetic fixture has no joint cohort or TA session."}, "fixture_only": true}
+    },
+    "RELIEF": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "FLAT_DATABASE_PERSON_CAP", "draft_candidate": {"max_hours_per_week": 16, "affected_people": "UNSET"}, "source_cells": "A13:I13", "interpretation": "Historical person-level value; ignores conflicting role relief."},
+        {"id": "ROLE_CAP_AFTER_RELIEF", "draft_candidate": {"role_examples": {"Dean": 6, "HoD": 10}, "relief_formula": "UNSET_PER_PERSON"}, "source_cells": "A13:I13", "interpretation": "Historical cadre rules; individual duties, effective dates and actual relief are unavailable."}
+      ],
+      "blocking_placeholder": "Resolve each faculty member's role, effective weekly/daily cap, relief value and availability window.",
+      "confidence": "LOW_FOR_INDIVIDUAL_POLICY; 163 availability values are NULL and role records conflict.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::seed_approved_policy_bundle", "value": {"applicable": false, "not_applicable_reason": "Synthetic fixture has no administrative relief appointments."}, "fixture_only": true}
+    },
+    "BELL_TIMES": {
+      "state": "ALTERNATIVES_BLOCKING",
+      "candidate_parameter_ref": null,
+      "candidate_alternatives": [
+        {"id": "DATABASE_TIME_SLOTS", "draft_candidate": {"working_days": ["MON", "TUE", "WED", "THU", "FRI", "SAT"], "daily_periods": 8, "period_1_start": "08:15", "period_8_end": "16:05", "period_grid": "48_TEACHING_COORDINATES"}, "source_cells": "Academic Time Slots!A1:H55", "interpretation": "Historical grid includes tea-break rows; P7/P8 end times conflict with GRID constraints."},
+        {"id": "HISTORIC_V7_HEADINGS", "draft_candidate": {"lunch_end_variants": ["13:30", "13:40"], "effective_program_scope": "UNSET"}, "source_cells": "A14:I14", "interpretation": "Historical V7 timetable headings vary and mix year labels."},
+        {"id": "GRID_11_12_BOUNDARY", "draft_candidate": {"period_7_end": "15:15"}, "source_cells": "Academic Time Slots!H9:H10", "interpretation": "Historical constraint parameter differs from the slot grid's 15:20 boundary."}
+      ],
+      "blocking_placeholder": "Choose effective program/semester boundaries, tea/lunch and holiday/exception calendar; do not silently normalize the five-minute conflict.",
+      "confidence": "LOW_FOR_CURRENT_CALENDAR; source versions disagree.",
+      "synthetic_test_fallback": {"reference": "backend/tests/wizard_persistence_support.py::ensure_synthetic_calendar", "value": {"working_days": ["MON", "TUE", "WED", "THU", "FRI", "SAT"], "daily_periods": 8, "period_minutes": 50, "synthetic_only": true}, "fixture_only": true}
+    }
+  },
+  "non_authority_guards": [
+    "No profile field represents institutional approval; all source approval fields were blank in the supplied recovery register.",
+    "DRAFT/UNAPPROVED values are historical candidates for owner review only and must not be loaded as an ApprovedAcademicPolicySnapshot.",
+    "Do not fill UNSET values by copying fixed constants from AGENTS.md, code defaults, database constraints, or unapproved historical rules.",
+    "Real approval must be created separately through the authenticated, scoped P02 proposal/review/approval workflow after an authorized owner supplies decisions."
+  ],
+  "sources": [
+    {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "role": "Primary topic evidence, conflicts, decision owner and approval-status register; source rows show UNAPPROVED / OPEN with blank approved values/signatories/dates."},
+    {"file": "ACSE_REMAINING_MISSING_DATA_FROM_TIMETABLES_2026-11-17.xlsx", "sheet": "P02 13 Policies", "role": "Independent duplicate of the 13-topic recovery and open-approval register."},
+    {"file": "ACSE_RECOVERED_ACADEMIC_DATA_AND_HIDDEN_RULES_2026-11-17.md", "role": "Recovery summary; explicitly states historical values are not new University approval."},
+    {"file": "ACSE_REMAINING_DATA_RECOVERY_REPORT_2026-11-17.md", "role": "Follow-up recovery/gap report; explicitly states current approval and several operational inputs remain unobtained."},
+    {"file": "backend/tests/wizard_persistence_support.py", "role": "Synthetic acceptance fallback reference only; it is not an academic source or policy authority."}
+  ]
+}

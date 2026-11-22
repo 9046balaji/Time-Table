@@ -117,6 +117,42 @@ class TestLabStartingPeriodInvariants:
         assert audit["violations_count"] == 0
         assert audit["total_lab_sessions"] == 3
 
+    def test_multiple_contiguous_lab_sessions_for_one_course_are_checked_separately(self):
+        # Two independent two-period sessions may share a day; the physical
+        # room check is scoped to each block rather than the whole course/day.
+        slots = [
+            {"section": "II AIML-A", "day": "WED", "room": room,
+             "subject": "TP202(P)", "subject_type": "P", "period": period,
+             "span_periods": 2}
+            for room, periods in (("LAB-A", (1, 2)), ("LAB-B", (7, 8)))
+            for period in periods
+        ]
+        audit = ConstraintRules.audit_lab_starting_periods(slots)
+        assert audit["is_compliant"] is True, audit["violations"]
+        assert audit["total_lab_sessions"] == 2
+
+    def test_lab_block_shorter_than_declared_span_is_split(self):
+        slots = [
+            {"section": "II AIML-A", "day": "MON", "room": "LAB-A",
+             "subject": "TP202(P)", "subject_type": "P", "period": period,
+             "span_periods": 2}
+            for period in (1, 7)
+        ]
+        audit = ConstraintRules.audit_lab_starting_periods(slots)
+        assert audit["is_compliant"] is False
+        assert any("split across non-consecutive periods" in item["reason"] for item in audit["violations"])
+
+    def test_lab_block_longer_than_two_periods_remains_invalid(self):
+        slots = [
+            {"section": "II AIML-A", "day": "MON", "room": "LAB-A",
+             "subject": "TP202(P)", "subject_type": "P", "period": period,
+             "span_periods": 2}
+            for period in (1, 2, 3)
+        ]
+        audit = ConstraintRules.audit_lab_starting_periods(slots)
+        assert audit["is_compliant"] is False
+        assert any("exceeds maximum limit of 2 periods" in item["reason"] for item in audit["violations"])
+
     def test_audit_rejects_three_continuous_lab_periods(self):
         slots = [
             {"section": "III AIML-A", "day": "WED", "room": "AFTF-12", "subject": "DL LAB", "subject_type": "P", "period": p}
@@ -262,7 +298,7 @@ class TestConflictCheckerExtendedRules:
 
     def test_conflict_checker_clean_extended_rules(self):
         slots = [
-            {"day": "MON", "period": 3, "room": "NB607", "section": "II AIML-A", "subject_code": "DBMS", "faculty": "Dr. D. Venkatesulu"},
+            {"day": "MON", "period": 3, "room": "NB607", "room_type": "classroom", "section": "II AIML-A", "subject_code": "DBMS", "subject_type": "L", "faculty": "Dr. D. Venkatesulu"},
             {"day": "TUE", "period": 6, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
             {"day": "TUE", "period": 7, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
         ]

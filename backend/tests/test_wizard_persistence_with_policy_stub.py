@@ -53,6 +53,8 @@ async def test_wizard_solve_endpoint(wizard_persistence_prerequisites):
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
@@ -93,6 +95,8 @@ async def test_wizard_solve_multi_faculty_lab(wizard_persistence_prerequisites):
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
@@ -150,6 +154,8 @@ async def test_wizard_solve_iii_year_with_minor_honors(wizard_persistence_prereq
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
@@ -197,6 +203,8 @@ async def test_wizard_fresh_generation_database_integrity(wizard_persistence_pre
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()
@@ -268,6 +276,10 @@ async def test_wizard_branch_version_faculty_cloning(wizard_persistence_prerequi
                 }
             ]
         }
+        from wizard_persistence_support import configure_wizard_source_demand
+        await configure_wizard_source_demand(
+            section_names=fresh_payload["sections"], assignments=fresh_payload["assignments"]
+        )
         fresh_resp = client.post("/api/v1/solve/generate-from-wizard", json=fresh_payload)
         assert fresh_resp.status_code == 200
         active_version_id = fresh_resp.json()["version_id"]
@@ -308,6 +320,8 @@ async def test_wizard_branch_version_faculty_cloning(wizard_persistence_prerequi
         ]
     }
 
+    from wizard_persistence_support import configure_wizard_source_demand
+    await configure_wizard_source_demand(section_names=payload["sections"], assignments=payload["assignments"])
     response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
     assert response.status_code == 200
     data = response.json()

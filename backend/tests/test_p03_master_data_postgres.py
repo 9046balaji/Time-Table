@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import uuid
+from typing import Any
 
 import pytest
 from alembic import command
@@ -22,7 +23,11 @@ from app.core.config import settings
 from app.core.redis_cache import RedisCacheManager
 from main import app
 
-pytestmark = [pytest.mark.no_db, pytest.mark.asyncio]
+pytestmark = [
+    pytest.mark.no_db,
+    pytest.mark.asyncio,
+    pytest.mark.skipif(not os.getenv("MASTER_TEST_POSTGRES_URL"), reason="Disposable PostgreSQL test URL not supplied"),
+]
 
 
 def _csv(rows):
@@ -51,7 +56,7 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
     await redis.ping()
     monkeypatch.setattr(RedisCacheManager, "get_client", lambda: redis)
     prefix = f"p03-{uuid.uuid4().hex[:10]}"
-    ids = {}
+    ids: dict[int, dict[str, Any]] = {}
     try:
         async with admin.begin() as conn:
             # The disposable clone can contain stale sequences from historical fixtures.
@@ -99,6 +104,11 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
                      lecture_faculty_id,lab_co_faculty_ids,created_at,updated_at)
                     VALUES (:tenant,:section,:subject,3,0,0,:faculty,'[]'::json,now(),now()) RETURNING id"""),
                     {"tenant": tenant, "section": sec_ids[0], "subject": subject, "faculty": faculty_id})).scalar_one()
+                unassigned_assignment_id = (await conn.execute(text("""INSERT INTO section_subjects
+                    (institution_id,section_id,subject_id,lecture_slots_needed,tutorial_slots_needed,lab_slots_needed,
+                     lecture_faculty_id,lab_co_faculty_ids,created_at,updated_at)
+                    VALUES (:tenant,:section,:subject,2,0,0,NULL,'[]'::json,now(),now()) RETURNING id"""),
+                    {"tenant": tenant, "section": sec_ids[1], "subject": subject})).scalar_one()
                 code = f"COHORT-{prefix}-{index}"
                 await conn.execute(text("""INSERT INTO combined_cohorts
                     (institution_id,code,primary_section_id,primary_section_name,secondary_section_names,subject_code,
@@ -119,12 +129,14 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
                 ids[index] = {"tenant": tenant, "year": year, "department": department, "branch": branch,
                               "subject": subject, "subject_code": f"S{prefix}{index}", "faculty": faculty_id,
                               "room": room_id, "sections": sec_ids, "assignment": assignment_id,
+                              "unassigned_assignment": unassigned_assignment_id,
                               "cohort": code, "users": user_ids}
 
         def auth(member):
             return {"Authorization": "Bearer " + create_access_token({k: v for k, v in member.items() if k != "id"})}
 
-        a, b = ids[0], ids[1]
+        a: dict[str, Any] = ids[0]
+        b: dict[str, Any] = ids[1]
         canonical_key = f"{a['tenant']}:{a['year']}:{a['sections'][0]}:{a['subject']}:{a['assignment']}:L"
         curriculum_row = {
             "canonical_key": canonical_key, "institution_id": str(a["tenant"]), "academic_year_id": str(a["year"]),
@@ -135,6 +147,20 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
             "faculty_id": str(a["faculty"]), "co_faculty_ids": "[]", "recorded_span_override": "1",
             "status": "NEEDS_ACADEMIC_APPROVAL", "source": "synthetic fixture", "owner": "Synthetic owner",
             "acceptance": "Synthetic approval fixture only",
+        }
+        missing_faculty_key = (
+            f"{a['tenant']}:{a['year']}:{a['sections'][1]}:{a['subject']}:{a['unassigned_assignment']}:L"
+        )
+        missing_faculty_row = {
+            **curriculum_row,
+            "canonical_key": missing_faculty_key,
+            "section_id": str(a["sections"][1]),
+            "section_name": f"II {prefix}-0-B",
+            "section_subject_id": str(a["unassigned_assignment"]),
+            "database_requirement_value": "2",
+            "approved_contact_periods": "2",
+            "activity_id": f"{a['unassigned_assignment']}:L",
+            "faculty_id": "",
         }
         cohort_row = {
             "code": a["cohort"], "institution_id": str(a["tenant"]), "subject_code": a["subject_code"],
@@ -154,19 +180,20 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
 
             policy_body = {
                 "academic_year_id": a["year"], "topic": "CREDITS",
-                "scope": {"section_ids": [a["sections"][0]], "components": ["L"]},
+                "scope": {"section_ids": a["sections"], "components": ["L"]},
                 "rule_version": "p03-synthetic-v1", "effective_from": "2099-01-01", "effective_to": "2099-12-31",
-                "parameters": {"component_contact_periods": {canonical_key: 3}},
+                "parameters": {"component_contact_periods": {canonical_key: 3, missing_faculty_key: 2}},
                 "source_authority": "Synthetic approval record; not ACSE authority", "reason": "Exercise P03 snapshot preflight",
             }
             proposed = await client.post("/api/v1/academic-policies", headers=auth(a["users"][0]), json=policy_body)
             assert proposed.status_code == 201, proposed.text
             policy_id = proposed.json()["id"]
             curriculum_row["approval_reference"] = str(policy_id)
+            missing_faculty_row["approval_reference"] = str(policy_id)
             preview_url = "/api/v1/master-data/preview"
             preview_args = {"params": {"academic_year_id": a["year"], "policy_as_of": "2099-06-01"}, "headers": headers}
             pending = await client.post(preview_url, **preview_args,
-                files={"curriculum": ("curriculum.csv", _csv([curriculum_row])), "cohorts": ("cohorts.csv", _csv([cohort_row]))})
+                files={"curriculum": ("curriculum.csv", _csv([curriculum_row, missing_faculty_row])), "cohorts": ("cohorts.csv", _csv([cohort_row]))})
             assert pending.status_code == 200, pending.text
             assert pending.json()["approval_counts"]["approved_contact_period_rows_with_complete_p02_evidence"] == 0
             assert pending.json()["ready_for_solver_input"] is False
@@ -189,19 +216,39 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
                         "academic_policy_versions", "academic_policy_events", "audit_logs")}
             before = await counts()
             accepted = await client.post(preview_url, **preview_args,
-                files={"curriculum": ("curriculum.csv", _csv([curriculum_row])), "cohorts": ("cohorts.csv", _csv([cohort_row]))})
+                files={"curriculum": ("curriculum.csv", _csv([curriculum_row, missing_faculty_row])), "cohorts": ("cohorts.csv", _csv([cohort_row]))})
             assert accepted.status_code == 200, accepted.text
             result = accepted.json()
             assert result["database_reconciliation"]["linked_records_match"] is True
-            assert result["database_reconciliation"]["unverified_role_evidence_count"] == 1
-            assert result["p02_policy_reconciliation"]["matched_approved_contact_period_rows"] == 1
+            assert result["database_reconciliation"]["unverified_role_evidence_count"] == 2
+            assert result["p02_policy_reconciliation"]["matched_approved_contact_period_rows"] == 2
             assert result["ready_for_solver_input"] is False, "P03 is not complete from this synthetic fixture"
+            faculty_diagnostics = result["faculty_assignment_diagnostics"]
+            assert faculty_diagnostics["diagnostic_count"] == 1
+            missing_diagnostic = faculty_diagnostics["items"][0]
+            assert missing_diagnostic["canonical_key"] == missing_faculty_key
+            assert missing_diagnostic["same_subject_component_reference_candidate_ids"] == [a["faculty"]]
+            assert missing_diagnostic["candidate_capacity_signal"] == "SOME_REFERENCE_CANDIDATE_NUMERIC_DIFFERENCE_POSITIVE_UNIT_UNVERIFIED"
+            candidate_cap_evidence = missing_diagnostic["candidate_workload_evidence"][0]
+            assert candidate_cap_evidence["cap_period_unit_compatibility"] == "UNVERIFIED"
+            assert candidate_cap_evidence["numeric_difference_cap_minus_linked_periods_unit_unverified"] == 13
+            assert missing_diagnostic["qualification_status"] == "UNKNOWN_NOT_REPRESENTED_IN_SOURCE_SCHEMA"
+            assert missing_diagnostic["availability_status"] == "UNKNOWN_OR_NOT_COMPARED_WITH_OCCURRENCE_COORDINATES"
+            assert missing_diagnostic["section_or_time_conflict_status"] == "NOT_EVALUATED_NO_SCHEDULE_COORDINATES"
+            assert missing_diagnostic["root_cause_status"] == "UNDETERMINED_FROM_AVAILABLE_EVIDENCE"
+            role_decisions = [item for item in result["owner_decision_queue"]
+                              if item["finding_type"] == "UNVERIFIED_FACULTY_ROLE_EVIDENCE"]
+            assert {item["source_reference"] for item in role_decisions} == {
+                curriculum_row["canonical_key"], missing_faculty_key,
+            }
+            assert all(item["decision_status"] == "UNSET" for item in role_decisions)
+            assert all(item["approved_by"] == "" for item in role_decisions)
 
             # Exercise the documented CLI's optional DB mode with a restricted
             # non-superuser URL and a PostgreSQL READ ONLY transaction.
             curriculum_path = tmp_path / "curriculum.csv"
             cohort_path = tmp_path / "cohorts.csv"
-            curriculum_path.write_bytes(_csv([curriculum_row]))
+            curriculum_path.write_bytes(_csv([curriculum_row, missing_faculty_row]))
             cohort_path.write_bytes(_csv([cohort_row]))
             output_dir = tmp_path / "cli-output"
             cli_command = [
@@ -218,10 +265,12 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
                 stderr=asyncio.subprocess.PIPE, env=env)
             cli_stdout, cli_stderr = await cli_proc.communicate()
             assert cli_proc.returncode == 0, cli_stderr.decode(errors="replace")
-            assert b'"matched_approved_contact_period_rows": 1' in cli_stdout
+            assert b'"matched_approved_contact_period_rows": 2' in cli_stdout
             cli_report = json.loads((output_dir / "preflight.json").read_text(encoding="utf-8"))
             assert cli_report["database_reconciliation"]["transaction_mode"] == "READ ONLY"
             assert cli_report["database_reconciliation"]["linked_records_match"] is True
+            assert (output_dir / "owner_decision_queue.csv").is_file()
+            assert cli_report["owner_decision_queue_count"] == len(cli_report["owner_decision_queue"])
 
             foreign_row = {**curriculum_row, "section_id": str(b["sections"][0]), "section_name": f"II {prefix}-1-A",
                            "subject_id": str(b["subject"]), "subject_code": b["subject_code"],

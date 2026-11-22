@@ -25,7 +25,9 @@ async def test_candidate_clash_is_checked_instead_of_saved_source(stub_source):
         {"section": "II AIML-B", "day": "MON", "period": 3, "subject": "DBMS", "room": "601", "faculty": "Teacher B"},
     ]
     result = await run_multi_agent_audit(version_id=42, payload={"entries": entries}, db=None)
-    validator = next(vote for vote in result["votes"] if vote["agent"] == "ValidatorAgent")
+    votes_list = result.get("votes")
+    assert isinstance(votes_list, list)
+    validator = next(vote for vote in votes_list if isinstance(vote, dict) and vote.get("agent") == "ValidatorAgent")
     assert result["total_slots"] == 2
     assert validator["vote"] == "REJECT"
     assert validator["metrics"]["room_clashes"] > 0
@@ -49,7 +51,7 @@ async def test_saved_version_get_behavior_remains_available(stub_source):
 
 @pytest.mark.asyncio
 async def test_publish_rechecks_complete_candidate_and_blocks_unanimous_failure(monkeypatch):
-    called = False
+    called: bool = False
 
     def reject(_entries):
         return {"unanimous": False, "status": "REJECTED", "votes": [], "hard_violations": 1}
@@ -66,7 +68,7 @@ async def test_publish_rechecks_complete_candidate_and_blocks_unanimous_failure(
             {"version_label": "TEST", "entries": [{"section": "II AIML-A"}]}, db=None
         )
     assert error.value.status_code == 409
-    assert called is False
+    assert not called
 
 
 @pytest.mark.asyncio
@@ -113,4 +115,6 @@ async def test_builder_coverage_rejects_missing_section_slots(monkeypatch):
             ],
         )
     assert error.value.status_code == 409
-    assert error.value.detail["missing_slots_by_section"] == {"II AIML-A": 1}
+    detail_dict = error.value.detail
+    assert isinstance(detail_dict, dict)
+    assert detail_dict["missing_slots_by_section"] == {"II AIML-A": 1}

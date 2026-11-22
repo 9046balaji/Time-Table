@@ -100,10 +100,10 @@ class TestWorkbookGapsRemediationSuite:
         assert "LIB-LAB-1" in labs
         assert "LIB-LAB-2" in labs
 
-    def test_r07_saturday_period_8_hard_block(self):
-        """Rule R-07: Saturday Period 8 is strictly blocked across all rooms."""
-        assert ConstraintRules.is_saturday_period_8_blocked("SAT", 8) is True
-        assert ConstraintRules.is_saturday_period_8_blocked("SATURDAY", 8) is True
+    def test_r07_saturday_period_8_is_policy_controlled(self):
+        """SAT/P8 has no static block; approved SAT_P8 policy controls it."""
+        assert ConstraintRules.is_saturday_period_8_blocked("SAT", 8) is False
+        assert ConstraintRules.is_saturday_period_8_blocked("SATURDAY", 8) is False
         assert ConstraintRules.is_saturday_period_8_blocked("SAT", 7) is False
         assert ConstraintRules.is_saturday_period_8_blocked("FRI", 8) is False
 

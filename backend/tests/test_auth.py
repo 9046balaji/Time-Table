@@ -1,6 +1,7 @@
 import pytest
 import pytest_asyncio
 from datetime import time
+from types import SimpleNamespace
 from fastapi import Depends
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -26,6 +27,112 @@ async def protected_membership_endpoint(current_user=Depends(get_current_user)):
     return {"institution_id": current_user["institution_id"], "username": current_user["sub"]}
 
 TEST_PASSWORD = "TestMembershipSecurePass2026!"
+
+
+@pytest.mark.asyncio
+async def test_postgres_auth_uses_resolver_for_parent_active_check_while_sqlite_keeps_query():
+    from app.core.security import authenticate_membership
+
+    account = {
+        "id": 17,
+        "institution_id": 3,
+        "email": "active@resolver.test",
+        "password_hash": hash_password(TEST_PASSWORD),
+        "role": "ADMIN",
+        "is_active": True,
+    }
+
+    class FakeResult:
+        def mappings(self):
+            return self
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return [SimpleNamespace(**account)]
+
+        def scalar_one_or_none(self):
+            return False
+
+    class FakeSession:
+        def __init__(self, dialect):
+            self.bind = SimpleNamespace(dialect=SimpleNamespace(name=dialect))
+            self.statements = []
+
+        async def execute(self, statement, _params=None):
+            self.statements.append(str(statement))
+            return FakeResult()
+
+    postgres = FakeSession("postgresql")
+    authenticated = await authenticate_membership(postgres, account["email"], TEST_PASSWORD)
+    assert authenticated == {
+        "sub": account["email"],
+        "role": "ADMIN",
+        "dept_id": 1,
+        "institution_id": account["institution_id"],
+    }
+    assert len(postgres.statements) == 1
+    assert "resolve_login_user" in postgres.statements[0]
+
+    sqlite = FakeSession("sqlite")
+    rejected = await authenticate_membership(sqlite, account["email"], TEST_PASSWORD)
+    assert rejected is None
+    assert len(sqlite.statements) == 2
+    assert "resolve_login_user" not in sqlite.statements[0]
+
+
+@pytest.mark.asyncio
+async def test_postgres_profile_uses_resolver_for_parent_active_check_while_sqlite_keeps_query():
+    from fastapi import HTTPException
+    from app.core.auth import _ensure_active_membership
+
+    resolver_row = {
+        "id": 17,
+        "institution_id": 3,
+        "role": "ADMIN",
+        "is_active": True,
+    }
+
+    class FakeResult:
+        def __init__(self, row):
+            self.row = row
+            self.mode = None
+
+        def mappings(self):
+            self.mode = "mappings"
+            return self
+
+        def scalars(self):
+            self.mode = "scalars"
+            return self
+
+        def all(self):
+            return [dict(self.row)] if self.mode == "mappings" else [SimpleNamespace(**self.row)]
+
+        def scalar_one_or_none(self):
+            return False
+
+    class FakeSession:
+        def __init__(self, dialect):
+            self.bind = SimpleNamespace(dialect=SimpleNamespace(name=dialect))
+            self.statements = []
+
+        async def execute(self, statement, _params=None):
+            self.statements.append(str(statement))
+            return FakeResult(resolver_row)
+
+    postgres = FakeSession("postgresql")
+    await _ensure_active_membership(postgres, "active@resolver.test", 3, "ADMIN")
+    assert len(postgres.statements) == 1
+    assert "resolve_login_user" in postgres.statements[0]
+
+    sqlite = FakeSession("sqlite")
+    with pytest.raises(HTTPException) as exc:
+        await _ensure_active_membership(sqlite, "active@resolver.test", 3, "ADMIN")
+    assert exc.value.status_code == 401
+    assert len(sqlite.statements) == 2
+    assert "resolve_login_user" not in sqlite.statements[0]
 
 
 class SharedRedisBackend:

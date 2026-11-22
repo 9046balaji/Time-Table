@@ -1,6 +1,6 @@
 """
 backend/tests/test_agent_workflow_graph.py
-Test suite for LangGraph-inspired durable agent workflow graph with human approval gate and checkpoints.
+Tests for the experimental in-process agent graph and its volatile approval checkpoint.
 """
 
 import pytest
@@ -59,7 +59,8 @@ def test_workflow_auto_solves_low_risk_clash_end_to_end():
     final_state = graph.run(initial_state)
 
     assert final_state.phase == WorkflowPhase.COMPLETED
-    assert final_state.completion_status == "SUCCESS"
+    assert final_state.completion_status == "VALIDATED_NOT_PERSISTED"
+    assert final_state.persistence_status == "NOT_ATTEMPTED"
     assert final_state.hard_violations == 0
     assert not final_state.is_interrupted
     assert len(final_state.repaired_schedule) == 2
@@ -76,7 +77,7 @@ def test_workflow_interrupts_at_approval_gate_for_high_risk_and_resumes():
     """
     Verify Human-in-the-Loop breakpoint:
     High-risk substitution pauses execution at APPROVAL_GATE.
-    Operator approval successfully resumes the workflow to persistence.
+    Operator approval resumes the workflow to final candidate validation.
     """
     graph = TimetableAgentWorkflowGraph()
 
@@ -136,7 +137,8 @@ def test_workflow_interrupts_at_approval_gate_for_high_risk_and_resumes():
     resumed_state = graph.resume_with_human_decision(w_id, "APPROVED")
 
     assert resumed_state.phase == WorkflowPhase.COMPLETED
-    assert resumed_state.completion_status == "SUCCESS"
+    assert resumed_state.completion_status == "VALIDATED_NOT_PERSISTED"
+    assert resumed_state.persistence_status == "NOT_ATTEMPTED"
     assert resumed_state.is_interrupted is False
     assert resumed_state.human_decision == "APPROVED"
     assert resumed_state.hard_violations == 0
@@ -196,3 +198,16 @@ def test_workflow_operator_rejection():
     assert rejected_state.phase == WorkflowPhase.FAILED
     assert rejected_state.completion_status == "REJECTED_BY_OPERATOR"
     assert rejected_state.human_decision == "REJECTED"
+
+
+def test_workflow_rejects_unknown_human_decision():
+    graph = TimetableAgentWorkflowGraph()
+    state = WorkflowState(
+        phase=WorkflowPhase.APPROVAL_GATE,
+        is_interrupted=True,
+        requires_human_approval=True,
+    )
+    graph._save_checkpoint(state)
+
+    with pytest.raises(ValueError, match="exactly APPROVED or REJECTED"):
+        graph.resume_with_human_decision(state.workflow_id, "not sure")

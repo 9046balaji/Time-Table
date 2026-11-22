@@ -1,0 +1,1270 @@
+{
+  "scenario_id": "synthetic-acse-44-source680-operational39-v1",
+  "classification": "SYNTHETIC_TEST_ONLY_NOT_ACADEMIC_APPROVAL",
+  "source_basis": "Historical timetable demand reconciliation rows are retained as source evidence keys and matched to the 44-section wizard assignment shape. All generated database identities, faculty, rooms, cohort records, policy events, and academic-year scope are synthetic.",
+  "academic_year": 2099,
+  "semester": 1,
+  "working_days": [
+    "MON",
+    "TUE",
+    "WED",
+    "THU",
+    "FRI",
+    "SAT"
+  ],
+  "daily_periods": 8,
+  "sections": 44,
+  "solver_timeout_seconds": 420,
+  "route_poll_timeout_seconds": 600,
+  "source_components": 680,
+  "source_periods_candidate": 1618,
+  "source_periods_by_component": {
+    "L": 973,
+    "T": 201,
+    "P": 444
+  },
+  "source_component_to_period_assumption": {
+    "status": "SYNTHETIC_UNAPPROVED",
+    "rule": "one stored weekly slots_needed unit becomes one solver period",
+    "rationale": "Needed to exercise source-shaped generation; the source audit says these units are not yet academically approved contact periods.",
+    "source_semantic_status": "UNAPPROVED_SOURCE_MAPPING"
+  },
+  "normalization_assumptions": {
+    "status": "SYNTHETIC_UNAPPROVED",
+    "library": {
+      "source_code": "22LB001",
+      "candidate_rule": "one weekly Library period for each of 20 Year-2 sections; zero for other years",
+      "source_rows": 13,
+      "source_periods": 19,
+      "first_year_periods_removed": 4,
+      "new_year2_sections_added": 9,
+      "year2_target_periods": 20,
+      "net_period_change": 1,
+      "rationale": "The 19 historical candidate periods include 4 first-year instances and 15 periods in 11 Year-2 sections; this test normalizes the ambiguous source rows to the proposed rule and fills the nine absent Year-2 rows.",
+      "year2_duplicate_periods_removed": 4,
+      "year2_missing_periods_added": 9,
+      "normalization_arithmetic": "19 raw 22LB001 periods - 4 Year-1 periods - 4 duplicate Year-2 periods + 9 missing Year-2 periods = 20 effective Year-2 Library periods; net +1",
+      "normalization_steps": [
+        {
+          "action": "remove",
+          "count": 4,
+          "scope": "Year-1 22LB001 periods",
+          "status": "SYNTHETIC_UNAPPROVED"
+        },
+        {
+          "action": "remove",
+          "count": 4,
+          "scope": "Year-2 duplicate periods; 15 candidate periods normalized to one for each of 11 existing sections",
+          "status": "SYNTHETIC_UNAPPROVED"
+        },
+        {
+          "action": "add",
+          "count": 9,
+          "scope": "missing Year-2 sections to reach 20 total Library periods",
+          "status": "SYNTHETIC_UNAPPROVED"
+        }
+      ],
+      "year2_existing_periods_after_dedup": 11,
+      "year2_existing_rows": 11,
+      "year2_existing_periods": 15
+    },
+    "year4_sl_el": {
+      "candidate_periods_per_section": 12,
+      "section_count": 8,
+      "added_periods": 96,
+      "rationale": "Historical policy proposal; 12 periods per Year-4 section is a software test assumption, not an approval."
+    },
+    "normalized_candidate_periods": 1742,
+    "previous_1734_hypothesis": "NOT_USED: would add 20 Library periods on top of 19 already recorded 22LB001 periods without normalizing those rows.",
+    "counselling": {
+      "source_code": "22CN001",
+      "candidate_rule": "one Wednesday P5 counselling period for every selected section",
+      "source_rows": 17,
+      "source_periods": 17,
+      "new_sections_added": 27,
+      "added_periods": 27,
+      "rationale": "Current execution-coverage bridge requires one counselling component in each selected section; 17 historical rows are retained and the remaining 27 are explicitly synthetic test additions."
+    }
+  },
+  "faculty_strategy": "replace every source faculty identity with an anonymized synthetic pool of 163 faculty; rotate component leads and practical co-instructors through the pool, while combined groups retain the same synthetic shared lead on both sections",
+  "synthetic_faculty_pool": {
+    "status": "SYNTHETIC_UNAPPROVED_SOURCE_CANDIDATE",
+    "pool_size": 163,
+    "cadre_distribution": {
+      "ASSISTANT_PROFESSOR": 163
+    },
+    "availability": "all 48 teaching coordinates; synthetic and identical across pool members",
+    "rationale": "Matches the observed master faculty count for representative solver density, but uses no real faculty names, IDs, availability, workload, or policy. The current checked-in test fixture has no verified live cadre distribution, so all synthetic pool members use one explicit test cadre."
+  },
+  "availability_strategy": "explicit synthetic all-teaching-coordinate availability; not real faculty availability",
+  "cohort_strategy": "synthetic scoped records only for source directives with both sections and subject rows matched; remaining directives are unresolved and not accepted",
+  "capacity_strategy": "SYNTHETIC_UNAPPROVED_OPERATIONAL_SHAPE: exactly 24 classrooms, 12 computer labs, and 3 GPU labs; all capacities and room mappings are synthetic candidates, not verified facilities.",
+  "expected_route_outcome": "Exercise the same full 44-section/680-source-component authenticated wizard/Celery route using an operational-shape inventory of 39 synthetic venues. A pass remains synthetic-only; infeasibility or capacity blockers must be reported without increasing venue count/capacity.",
+  "synthetic_policy_parameters": {
+    "status": "SYNTHETIC_UNAPPROVED",
+    "provenance": "Explicit software-acceptance scenario values for academic year 2099; they do not approve ACSE semester policy or source semantics.",
+    "YEAR3_SL": {
+      "applicable": true,
+      "allowed_slots": [
+        {
+          "day": "MON",
+          "period": 1
+        },
+        {
+          "day": "MON",
+          "period": 2
+        },
+        {
+          "day": "MON",
+          "period": 6
+        },
+        {
+          "day": "MON",
+          "period": 7
+        },
+        {
+          "day": "MON",
+          "period": 8
+        },
+        {
+          "day": "TUE",
+          "period": 1
+        },
+        {
+          "day": "TUE",
+          "period": 2
+        },
+        {
+          "day": "TUE",
+          "period": 6
+        },
+        {
+          "day": "TUE",
+          "period": 7
+        },
+        {
+          "day": "TUE",
+          "period": 8
+        },
+        {
+          "day": "WED",
+          "period": 1
+        },
+        {
+          "day": "WED",
+          "period": 2
+        },
+        {
+          "day": "WED",
+          "period": 6
+        },
+        {
+          "day": "WED",
+          "period": 7
+        },
+        {
+          "day": "WED",
+          "period": 8
+        },
+        {
+          "day": "THU",
+          "period": 1
+        },
+        {
+          "day": "THU",
+          "period": 2
+        },
+        {
+          "day": "THU",
+          "period": 6
+        },
+        {
+          "day": "THU",
+          "period": 7
+        },
+        {
+          "day": "THU",
+          "period": 8
+        },
+        {
+          "day": "FRI",
+          "period": 1
+        },
+        {
+          "day": "FRI",
+          "period": 2
+        },
+        {
+          "day": "FRI",
+          "period": 6
+        },
+        {
+          "day": "FRI",
+          "period": 7
+        },
+        {
+          "day": "FRI",
+          "period": 8
+        },
+        {
+          "day": "SAT",
+          "period": 1
+        },
+        {
+          "day": "SAT",
+          "period": 2
+        },
+        {
+          "day": "SAT",
+          "period": 6
+        },
+        {
+          "day": "SAT",
+          "period": 7
+        },
+        {
+          "day": "SAT",
+          "period": 8
+        }
+      ],
+      "rationale": "Synthetic candidate window retained from the scenario's historical Year-3 SL/EL proposal; configurable and unapproved."
+    },
+    "YEAR4_SL": {
+      "applicable": true,
+      "allowed_slots": [
+        {
+          "day": "MON",
+          "period": 1
+        },
+        {
+          "day": "MON",
+          "period": 2
+        },
+        {
+          "day": "TUE",
+          "period": 1
+        },
+        {
+          "day": "TUE",
+          "period": 2
+        },
+        {
+          "day": "WED",
+          "period": 1
+        },
+        {
+          "day": "WED",
+          "period": 2
+        },
+        {
+          "day": "THU",
+          "period": 1
+        },
+        {
+          "day": "THU",
+          "period": 2
+        },
+        {
+          "day": "FRI",
+          "period": 1
+        },
+        {
+          "day": "FRI",
+          "period": 2
+        },
+        {
+          "day": "SAT",
+          "period": 6
+        },
+        {
+          "day": "SAT",
+          "period": 7
+        },
+        {
+          "day": "SAT",
+          "period": 8
+        }
+      ],
+      "rationale": "Synthetic candidate window follows the source audit's proposed Year-4 split; this test does not establish owner approval."
+    },
+    "CREDITS": {
+      "unit": "weekly_periods",
+      "coverage_scope": "all_selected_components",
+      "component_count": 722,
+      "component_manifest_sha256": "COMPUTED_PER_FIXTURE_RUN_FROM_CANONICAL_PROJECTION",
+      "source_ref": "S44-MANIFEST:<fixture-token>",
+      "components_source": "Generated per selected section/course/component from the normalized fixture ledger using exact weekly_periods; its digest binds the captured solver-facing projection and the sidecar maps each compact ref to canonical source component IDs.",
+      "rationale": "This is exact period-demand reconciliation, not academic credit conversion.",
+      "source_ref_mapping": "verification_artifacts/p08_synthetic_full44_20261117/credits-source-map-<fixture-token>.json"
+    },
+    "RELIEF": {
+      "unit": "weekly_contact_periods",
+      "coverage_scope": "all_solver_eligible_faculty",
+      "faculty_count": 163,
+      "faculty_manifest_sha256": "COMPUTED_PER_FIXTURE_RUN_FROM_CANONICAL_PROJECTION",
+      "limits_by_cadre": {
+        "ASSISTANT_PROFESSOR": {
+          "weekly_limit": 16
+        }
+      },
+      "source_ref": "S44-RELIEF:<fixture-token>",
+      "faculty_source": "Every assignable synthetic faculty ID, exact cadre, and zero-relief period appears in the sidecar manifest; digest computed from the canonical projection.",
+      "rationale": "The 16-period Assistant Professor cap is a configurable source-derived software-test candidate, not approved ACSE policy. Explicit zero relief is read from synthetic fixture rows only; neither value has institutional workload authority."
+    }
+  },
+  "publishable_as_real_timetable": false,
+  "tas_candidate_decisions": {
+    "status": "SYNTHETIC_UNAPPROVED",
+    "required_joint_sessions": [
+      {
+        "group_id": "COMB_02-L",
+        "directive_id": "COMB_02",
+        "section_names": [
+          "II CSBS",
+          "II CS-A"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-01",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:129:405:L|1:1:747:129:343:L;synthetic_transform=synthetic_full44_20261117:COMB_02-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_02-T",
+        "directive_id": "COMB_02",
+        "section_names": [
+          "II CSBS",
+          "II CS-A"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-02",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:129:405:T|1:1:747:129:343:T;synthetic_transform=synthetic_full44_20261117:COMB_02-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_02-P",
+        "directive_id": "COMB_02",
+        "section_names": [
+          "II CSBS",
+          "II CS-A"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-01",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:129:405:P|1:1:747:129:343:P;synthetic_transform=synthetic_full44_20261117:COMB_02-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_03-L",
+        "directive_id": "COMB_03",
+        "section_names": [
+          "II CSBS",
+          "II DS-A"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-03",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:132:416:L|1:1:750:132:397:L;synthetic_transform=synthetic_full44_20261117:COMB_03-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_03-T",
+        "directive_id": "COMB_03",
+        "section_names": [
+          "II CSBS",
+          "II DS-A"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-04",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:132:416:T|1:1:750:132:397:T;synthetic_transform=synthetic_full44_20261117:COMB_03-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_03-P",
+        "directive_id": "COMB_03",
+        "section_names": [
+          "II CSBS",
+          "II DS-A"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-02",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:132:416:P|1:1:750:132:397:P;synthetic_transform=synthetic_full44_20261117:COMB_03-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_04-P",
+        "directive_id": "COMB_04",
+        "section_names": [
+          "II CSBS",
+          "II DS-B"
+        ],
+        "subject_code": "22CS203",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-03",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:140:155:P|1:1:751:140:184:P;synthetic_transform=synthetic_full44_20261117:COMB_04-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_05-L",
+        "directive_id": "COMB_05",
+        "section_names": [
+          "II CSBS",
+          "III BS(DS)"
+        ],
+        "subject_code": "22CS207",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-05",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:141:61:L|1:1:720:141:132:L;synthetic_transform=synthetic_full44_20261117:COMB_05-L;duplicate_directive_alias=COMB_16-L;duplicate_canonical_keys=1:1:720:141:132:L|1:1:749:141:61:L",
+        "faculty_mode": "SHARED_LEAD",
+        "directive_aliases": [
+          "COMB_16-L"
+        ]
+      },
+      {
+        "group_id": "COMB_05-P",
+        "directive_id": "COMB_05",
+        "section_names": [
+          "II CSBS",
+          "III BS(DS)"
+        ],
+        "subject_code": "22CS207",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-04",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:141:61:P|1:1:720:141:132:P;synthetic_transform=synthetic_full44_20261117:COMB_05-P;duplicate_directive_alias=COMB_16-P;duplicate_canonical_keys=1:1:720:141:132:P|1:1:749:141:61:P",
+        "faculty_mode": "SHARED_LEAD",
+        "directive_aliases": [
+          "COMB_16-P"
+        ]
+      },
+      {
+        "group_id": "COMB_06-L",
+        "directive_id": "COMB_06",
+        "section_names": [
+          "II IOT",
+          "II CS-B"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-06",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:129:63:L|1:1:748:129:17:L;synthetic_transform=synthetic_full44_20261117:COMB_06-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_06-T",
+        "directive_id": "COMB_06",
+        "section_names": [
+          "II IOT",
+          "II CS-B"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-07",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:129:63:T|1:1:748:129:17:T;synthetic_transform=synthetic_full44_20261117:COMB_06-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_06-P",
+        "directive_id": "COMB_06",
+        "section_names": [
+          "II IOT",
+          "II CS-B"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-05",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:129:63:P|1:1:748:129:17:P;synthetic_transform=synthetic_full44_20261117:COMB_06-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_07-L",
+        "directive_id": "COMB_07",
+        "section_names": [
+          "II IOT",
+          "II DS-B"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-08",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:132:245:L|1:1:751:132:287:L;synthetic_transform=synthetic_full44_20261117:COMB_07-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_07-T",
+        "directive_id": "COMB_07",
+        "section_names": [
+          "II IOT",
+          "II DS-B"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-09",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:132:245:T|1:1:751:132:287:T;synthetic_transform=synthetic_full44_20261117:COMB_07-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_07-P",
+        "directive_id": "COMB_07",
+        "section_names": [
+          "II IOT",
+          "II DS-B"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-06",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:132:245:P|1:1:751:132:287:P;synthetic_transform=synthetic_full44_20261117:COMB_07-P",
+        "faculty_mode": "SHARED_LEAD"
+      }
+    ],
+    "source_matching_method": "Exact directive section names -> source section IDs; exact base subject code and same positive periods for each L/T/P component.",
+    "unmatched_directives_remain_unresolved": true,
+    "venue_assumption": {
+      "status": "SYNTHETIC_UNAPPROVED_OPERATIONAL_SHAPE",
+      "capacity_per_designated_room": 48,
+      "capacity_provenance": "Synthetic test assumption: two combined sections are seeded at 24 students each; 48 seats is the exact synthetic combined demand, not an observed room capacity.",
+      "room_type_by_component": {
+        "L": "classroom",
+        "T": "classroom",
+        "P": "computer_lab"
+      },
+      "mapping_provenance": "Each TAS L/T group maps to a distinct synthetic classroom; each TAS P group maps to a distinct synthetic computer lab. All mappings are test-only."
+    },
+    "shared_staffing": {
+      "status": "SYNTHETIC_UNAPPROVED",
+      "mode": "SHARED_LEAD",
+      "rule": "Each exact component pair receives the same single synthetic qualified lead on both member sections; this lead is the only candidate for that component in each section. No shared co-instructor contract is asserted because current P02 bridge only supports SHARED_LEAD.",
+      "faculty_availability": "All six days and eight periods, synthetic only."
+    },
+    "source_candidate_evidence": [
+      {
+        "group_id": "COMB_02-L",
+        "directive_id": "COMB_02",
+        "section_names": [
+          "II CSBS",
+          "II CS-A"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-01",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:129:405:L|1:1:747:129:343:L;synthetic_transform=synthetic_full44_20261117:COMB_02-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_02-T",
+        "directive_id": "COMB_02",
+        "section_names": [
+          "II CSBS",
+          "II CS-A"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-02",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:129:405:T|1:1:747:129:343:T;synthetic_transform=synthetic_full44_20261117:COMB_02-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_02-P",
+        "directive_id": "COMB_02",
+        "section_names": [
+          "II CSBS",
+          "II CS-A"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-01",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:129:405:P|1:1:747:129:343:P;synthetic_transform=synthetic_full44_20261117:COMB_02-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_03-L",
+        "directive_id": "COMB_03",
+        "section_names": [
+          "II CSBS",
+          "II DS-A"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-03",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:132:416:L|1:1:750:132:397:L;synthetic_transform=synthetic_full44_20261117:COMB_03-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_03-T",
+        "directive_id": "COMB_03",
+        "section_names": [
+          "II CSBS",
+          "II DS-A"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-04",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:132:416:T|1:1:750:132:397:T;synthetic_transform=synthetic_full44_20261117:COMB_03-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_03-P",
+        "directive_id": "COMB_03",
+        "section_names": [
+          "II CSBS",
+          "II DS-A"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-02",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:132:416:P|1:1:750:132:397:P;synthetic_transform=synthetic_full44_20261117:COMB_03-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_04-P",
+        "directive_id": "COMB_04",
+        "section_names": [
+          "II CSBS",
+          "II DS-B"
+        ],
+        "subject_code": "22CS203",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-03",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:140:155:P|1:1:751:140:184:P;synthetic_transform=synthetic_full44_20261117:COMB_04-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_05-L",
+        "directive_id": "COMB_05",
+        "section_names": [
+          "II CSBS",
+          "III BS(DS)"
+        ],
+        "subject_code": "22CS207",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-05",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:141:61:L|1:1:720:141:132:L;synthetic_transform=synthetic_full44_20261117:COMB_05-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_05-P",
+        "directive_id": "COMB_05",
+        "section_names": [
+          "II CSBS",
+          "III BS(DS)"
+        ],
+        "subject_code": "22CS207",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-04",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:749:141:61:P|1:1:720:141:132:P;synthetic_transform=synthetic_full44_20261117:COMB_05-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_06-L",
+        "directive_id": "COMB_06",
+        "section_names": [
+          "II IOT",
+          "II CS-B"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-06",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:129:63:L|1:1:748:129:17:L;synthetic_transform=synthetic_full44_20261117:COMB_06-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_06-T",
+        "directive_id": "COMB_06",
+        "section_names": [
+          "II IOT",
+          "II CS-B"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-07",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:129:63:T|1:1:748:129:17:T;synthetic_transform=synthetic_full44_20261117:COMB_06-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_06-P",
+        "directive_id": "COMB_06",
+        "section_names": [
+          "II IOT",
+          "II CS-B"
+        ],
+        "subject_code": "22TP202",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-05",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:129:63:P|1:1:748:129:17:P;synthetic_transform=synthetic_full44_20261117:COMB_06-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_07-L",
+        "directive_id": "COMB_07",
+        "section_names": [
+          "II IOT",
+          "II DS-B"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN39-CR-08",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:132:245:L|1:1:751:132:287:L;synthetic_transform=synthetic_full44_20261117:COMB_07-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_07-T",
+        "directive_id": "COMB_07",
+        "section_names": [
+          "II IOT",
+          "II DS-B"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "T",
+        "periods": 2,
+        "room_code": "SYN39-CR-09",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:132:245:T|1:1:751:132:287:T;synthetic_transform=synthetic_full44_20261117:COMB_07-T",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_07-P",
+        "directive_id": "COMB_07",
+        "section_names": [
+          "II IOT",
+          "II DS-B"
+        ],
+        "subject_code": "22CS201",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN39-LAB-06",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:752:132:245:P|1:1:751:132:287:P;synthetic_transform=synthetic_full44_20261117:COMB_07-P",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_16-L",
+        "directive_id": "COMB_16",
+        "section_names": [
+          "III BS(DS)",
+          "II CSBS"
+        ],
+        "subject_code": "22CS207",
+        "component_type": "L",
+        "periods": 2,
+        "room_code": "SYN-COMB_16-L",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:720:141:132:L|1:1:749:141:61:L;synthetic_transform=synthetic_full44_20261117:COMB_16-L",
+        "faculty_mode": "SHARED_LEAD"
+      },
+      {
+        "group_id": "COMB_16-P",
+        "directive_id": "COMB_16",
+        "section_names": [
+          "III BS(DS)",
+          "II CSBS"
+        ],
+        "subject_code": "22CS207",
+        "component_type": "P",
+        "periods": 2,
+        "room_code": "SYN-COMB_16-P",
+        "source_ref": "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv#canonical_keys=1:1:720:141:132:P|1:1:749:141:61:P;synthetic_transform=synthetic_full44_20261117:COMB_16-P",
+        "faculty_mode": "SHARED_LEAD"
+      }
+    ],
+    "deduplication": {
+      "status": "SYNTHETIC_UNAPPROVED",
+      "source_candidate_count": 17,
+      "executable_group_count": 15,
+      "rule": "Collapse exact duplicate directive candidates by section set + subject code + component type + equal periods; retain both directive provenance references. COMB_16-L/P are aliases of COMB_05-L/P because both identify the same one-row-per-section source demand. Owner confirmation is still required for real schedule semantics."
+    }
+  },
+  "historical_pre_p06_quota_trim_observation": {
+    "status": "OBSERVED_PRE_P06_FIX_ON_SYNTHETIC_ROUTE",
+    "source_section_id": 685,
+    "source_section_name": "II AIML-E",
+    "synthetic_section_name": "II SYN-08",
+    "raw_source_periods": 44,
+    "synthetic_library_period_delta": 0,
+    "synthetic_counselling_period_delta": 1,
+    "source_canonical_demand_after_normalization": 45,
+    "approved_synthetic_quota": 45,
+    "current_solver_demand": 43,
+    "periods_trimmed_by_current_code": 2,
+    "code_path": "backend/app/api/v1/wizard_solve.py::_validate_weekly_quota_matches_source_demand; Year-2 sec_quota=43 and prior trim logic removes non-lab demand >3.",
+    "trim_candidates_in_source_order": [
+      {
+        "canonical_key": "1:1:685:129:59:T",
+        "subject_code": "22TP202",
+        "component": "T",
+        "source_periods": 4,
+        "legacy_trim_candidate_periods": 1,
+        "candidate_after_trim": 3
+      },
+      {
+        "canonical_key": "1:1:685:127:197:L",
+        "subject_code": "22ST203",
+        "component": "L",
+        "source_periods": 5,
+        "legacy_trim_candidate_periods": 1,
+        "candidate_after_trim": 4
+      }
+    ],
+    "interpretation": "The exact mismatch is confirmed by the durable worker exception. Component-level attribution is the existing Year-2 trim priority applied to this fixture insertion order; the code raises with aggregate counts and does not emit a per-component trim ledger. Do not add or delete source periods to make this pass."
+  },
+  "expected_after_p06_demand_gate": {
+    "status": "SYNTHETIC_EXPECTED_AFTER_FIX",
+    "source_section_id": 685,
+    "source_section_name": "II AIML-E",
+    "raw_source_periods": 44,
+    "synthetic_library_period_delta": 0,
+    "synthetic_counselling_period_delta": 1,
+    "canonical_demand": 45,
+    "approved_synthetic_quota": 45,
+    "working_solver_demand": 45,
+    "periods_trimmed": 0,
+    "source_rows_unchanged": true
+  },
+  "expected_unwired_topics": [],
+  "expected_connected_policy_topics": [
+    "CREDITS",
+    "YEAR3_SL",
+    "YEAR4_SL",
+    "RELIEF"
+  ],
+  "profile_id": "operational_shape_39_venues",
+  "profile_status": "SYNTHETIC_UNAPPROVED_OPERATIONAL_SHAPE",
+  "operational_venue_profile": {
+    "status": "SYNTHETIC_UNAPPROVED_OPERATIONAL_SHAPE",
+    "inventory_counts": {
+      "classroom": 24,
+      "computer_lab": 12,
+      "gpu_lab": 3
+    },
+    "total_physical_venues": 39,
+    "capacities_by_type": {
+      "classroom": 48,
+      "computer_lab": 48,
+      "gpu_lab": 48
+    },
+    "capacity_provenance": "Every capacity is an explicit configurable synthetic assumption. 48 seats meets the synthetic 24+24 combined cohort demand; no real venue capacity was verified.",
+    "gpu_provenance": "Only the three synthetic GPU rooms are marked GPU-capable; all use 48 seats as an unapproved scenario assumption.",
+    "tas_room_mappings": [
+      {
+        "group_id": "COMB_02-L",
+        "room_code": "SYN39-CR-01",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_02-T",
+        "room_code": "SYN39-CR-02",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_02-P",
+        "room_code": "SYN39-LAB-01",
+        "room_type": "computer_lab",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_03-L",
+        "room_code": "SYN39-CR-03",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_03-T",
+        "room_code": "SYN39-CR-04",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_03-P",
+        "room_code": "SYN39-LAB-02",
+        "room_type": "computer_lab",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_04-P",
+        "room_code": "SYN39-LAB-03",
+        "room_type": "computer_lab",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_05-L",
+        "room_code": "SYN39-CR-05",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_05-P",
+        "room_code": "SYN39-LAB-04",
+        "room_type": "computer_lab",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_06-L",
+        "room_code": "SYN39-CR-06",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_06-T",
+        "room_code": "SYN39-CR-07",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_06-P",
+        "room_code": "SYN39-LAB-05",
+        "room_type": "computer_lab",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_07-L",
+        "room_code": "SYN39-CR-08",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_07-T",
+        "room_code": "SYN39-CR-09",
+        "room_type": "classroom",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "group_id": "COMB_07-P",
+        "room_code": "SYN39-LAB-06",
+        "room_type": "computer_lab",
+        "synthetic_capacity": 48,
+        "required_combined_capacity": 48,
+        "mapping_status": "SYNTHETIC_UNAPPROVED"
+      }
+    ],
+    "room_manifest": [
+      {
+        "code": "SYN39-CR-01",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-02",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-03",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-04",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-05",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-06",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-07",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-08",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-09",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-10",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-11",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-12",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-13",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-14",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-15",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-16",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-17",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-18",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-19",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-20",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-21",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-22",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-23",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-CR-24",
+        "room_type": "classroom",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-01",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-02",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-03",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-04",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-05",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-06",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-07",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-08",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-09",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-10",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-11",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-LAB-12",
+        "room_type": "computer_lab",
+        "capacity": 48,
+        "gpu_capable": false,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-GPU-01",
+        "room_type": "gpu_lab",
+        "capacity": 48,
+        "gpu_capable": true,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-GPU-02",
+        "room_type": "gpu_lab",
+        "capacity": 48,
+        "gpu_capable": true,
+        "status": "SYNTHETIC_UNAPPROVED"
+      },
+      {
+        "code": "SYN39-GPU-03",
+        "room_type": "gpu_lab",
+        "capacity": 48,
+        "gpu_capable": true,
+        "status": "SYNTHETIC_UNAPPROVED"
+      }
+    ]
+  }
+}

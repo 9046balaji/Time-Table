@@ -1,16 +1,30 @@
 import sys
 import os
 
-# Add backend directory to sys.path
-backend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if backend_path not in sys.path:
-    sys.path.insert(0, backend_path)
+# In Linux containers the app checkout is rooted at /app and /app/backend is
+# a compatibility symlink. Do not add / as the repo root there: /app itself
+# has an __init__.py and would shadow the actual /app/app package.
+resolved_test_file = os.path.abspath(__file__)
+if os.path.isdir("/app/tests") and resolved_test_file.startswith("/app/"):
+    backend_path = repo_root = "/app"
+else:
+    backend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    repo_root = os.path.abspath(os.path.join(backend_path, ".."))
 
-# Add the repository root so the `backend.*` absolute imports used across the
-# solver, parser and agent modules resolve when tests run from the host.
-repo_root = os.path.abspath(os.path.join(backend_path, ".."))
-if repo_root not in sys.path:
-    sys.path.insert(0, repo_root)
+for import_root in (repo_root, backend_path):
+    while import_root in sys.path:
+        sys.path.remove(import_root)
+    sys.path.insert(0, import_root)
+
+expected_app_init = os.path.abspath(os.path.join(backend_path, "app", "__init__.py"))
+loaded_app_init = getattr(sys.modules.get("app"), "__file__", None)
+if loaded_app_init and os.path.abspath(loaded_app_init) != expected_app_init:
+    # Pytest/plugin startup can import the backend root package named `app`
+    # from /app/__init__.py before this conftest runs. Drop that wrong package
+    # so imports resolve to the application package at /app/app instead.
+    for module_name in tuple(sys.modules):
+        if module_name == "app" or module_name.startswith("app."):
+            sys.modules.pop(module_name, None)
 
 import pytest
 import pytest_asyncio
@@ -51,7 +65,9 @@ def _reset_app_rate_limiters():
         layer = application.middleware_stack
         while layer is not None:
             if type(layer).__name__ in {"SolverRateLimiterMiddleware", "AuthRateLimiterMiddleware"}:
-                layer.reset()
+                reset_fn = getattr(layer, "reset", None)
+                if callable(reset_fn):
+                    reset_fn()
             layer = getattr(layer, "app", None)
 
 

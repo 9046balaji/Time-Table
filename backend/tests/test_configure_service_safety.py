@@ -130,9 +130,9 @@ async def test_delete_section_blocks_timetable_and_curriculum_cascades():
 @pytest.mark.asyncio
 @pytest.mark.no_db
 async def test_create_section_respects_explicit_branch_and_year():
-    service, _ = _service_with_db()
-    service.db.get.return_value = SimpleNamespace(id=1)
-    service.db.execute.return_value = _QueryResult(scalar_one_or_none_value=None)
+    service, db = _service_with_db()
+    db.get.return_value = SimpleNamespace(id=1)
+    db.execute.return_value = _QueryResult(scalar_one_or_none_value=None)
     service.section_repo.get_by_name = AsyncMock(return_value=None)
     created = Section(
         id=9,
@@ -157,6 +157,7 @@ async def test_create_section_respects_explicit_branch_and_year():
     )
     await service.create_section(payload)
 
+    assert service.section_repo.create.await_args is not None
     submitted = service.section_repo.create.await_args.args[0]
     assert submitted["branch_id"] == 2
     assert submitted["year_level"] == 4
@@ -165,8 +166,8 @@ async def test_create_section_respects_explicit_branch_and_year():
 @pytest.mark.asyncio
 @pytest.mark.no_db
 async def test_failed_settings_write_does_not_update_process_cache(monkeypatch):
-    initial_cache = deepcopy(ConfigureService._SETTINGS_CACHE)
-    monkeypatch.setattr(ConfigureService, "_SETTINGS_CACHE", deepcopy(initial_cache))
+    initial_cache = deepcopy(ConfigureService._SETTINGS_CACHE_BY_TENANT)
+    monkeypatch.setattr(ConfigureService, "_SETTINGS_CACHE_BY_TENANT", deepcopy(initial_cache))
     service, db = _service_with_db()
     db.execute.return_value = _QueryResult()
     db.commit.side_effect = RuntimeError("commit failed")
@@ -174,8 +175,22 @@ async def test_failed_settings_write_does_not_update_process_cache(monkeypatch):
     with pytest.raises(RuntimeError, match="commit failed"):
         await service.save_system_settings({"academic_policies": {"max_asst_prof_hours": 19}})
 
-    assert ConfigureService._SETTINGS_CACHE == initial_cache
+    assert ConfigureService._SETTINGS_CACHE_BY_TENANT == initial_cache
     db.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_system_settings_fail_closed_without_authenticated_tenant(monkeypatch):
+    service, db = _service_with_db()
+    monkeypatch.setattr("app.services.configure_service.current_institution_id", lambda: None)
+
+    with pytest.raises(ValueError, match="authenticated institution context"):
+        await service.get_system_settings()
+    with pytest.raises(ValueError, match="authenticated institution context"):
+        await service.save_system_settings({"theme": {"theme_mode": "dark"}})
+    db.execute.assert_not_awaited()
+    db.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -372,7 +387,7 @@ async def test_assignment_delete_api_uses_the_registered_configuration_route(asy
 @pytest.mark.no_db
 def test_configuration_routes_cover_institutional_crud_and_bulk_preview():
     route_methods = {
-        (route.path, method)
+        (getattr(route, "path", ""), method)
         for route in configure_router.routes
         for method in getattr(route, "methods", set())
     }
@@ -399,21 +414,31 @@ def test_configuration_routes_cover_institutional_crud_and_bulk_preview():
 @pytest.mark.asyncio
 @pytest.mark.no_db
 async def test_timetable_referenced_slot_cannot_be_moved_to_break_period():
+    from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
+
+    existing_slot = SimpleNamespace(
+        id=17,
+        day="MON",
+        period=1,
+        slot_label="P1",
+        start_time="08:15",
+        end_time="09:05",
+        is_blocked=False,
+    )
     service = InstitutionalConfigureService(SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(
-            id=17,
-            day="MON",
-            period=1,
-            slot_label="P1",
-            start_time="08:15",
-            end_time="09:05",
-            is_blocked=False,
-        )),
-        execute=AsyncMock(return_value=_QueryResult(scalar_value=2)),
+        info={"institution_id": 17},
+        execute=AsyncMock(side_effect=[
+            _QueryResult(scalar_one_or_none_value=existing_slot),
+            _QueryResult(scalar_value=2),
+        ]),
     ))
 
-    with pytest.raises(ConflictException, match="used by 2 timetable entries"):
-        await service.update_time_slot(17, TimeSlotUpdate(period=None))
+    tenant_token = set_current_institution_id(17)
+    try:
+        with pytest.raises(ConflictException, match="used by 2 timetable entries"):
+            await service.update_time_slot(17, TimeSlotUpdate(period=None))
+    finally:
+        reset_current_institution_id(tenant_token)
 
 
 @pytest.mark.no_db
@@ -458,19 +483,26 @@ def test_period_zero_time_slot_must_be_a_labeled_blocked_interval():
 @pytest.mark.asyncio
 @pytest.mark.no_db
 async def test_period_zero_break_rows_are_unique_per_day():
+    from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
+
     service = InstitutionalConfigureService(SimpleNamespace(
+        info={"institution_id": 17},
         execute=AsyncMock(return_value=_QueryResult(scalar_one_or_none_value=4)),
     ))
 
-    with pytest.raises(ConflictException, match="blocked interval row already exists"):
-        await service._validate_time_slot({
-            "day": "MON",
-            "period": 0,
-            "slot_label": "TEA BREAK",
-            "start_time": time(9, 55),
-            "end_time": time(10, 10),
-            "is_blocked": True,
-        })
+    tenant_token = set_current_institution_id(17)
+    try:
+        with pytest.raises(ConflictException, match="blocked interval row already exists"):
+            await service._validate_time_slot({
+                "day": "MON",
+                "period": 0,
+                "slot_label": "TEA BREAK",
+                "start_time": time(9, 55),
+                "end_time": time(10, 10),
+                "is_blocked": True,
+            })
+    finally:
+        reset_current_institution_id(tenant_token)
 
 
 @pytest.mark.no_db

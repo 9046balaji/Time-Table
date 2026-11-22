@@ -9,7 +9,7 @@ from main import app
 
 
 @pytest.mark.asyncio
-async def test_phase5_mission_simulator_multicycle_scenarios():
+async def test_phase5_mission_simulator_multicycle_scenarios(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Create session
         res = await client.post(
@@ -29,8 +29,12 @@ async def test_phase5_mission_simulator_multicycle_scenarios():
         assert gpu_data["scenario"] == "gpu_lab_failure"
         assert gpu_data["iteration"] >= 2
 
-        import asyncio
-        await asyncio.sleep(1.1)
+        # Expire only this test session's cooldown. Mutating the per-session
+        # timestamp avoids a wall-clock sleep under parallel test load while
+        # leaving production timing and unrelated sessions untouched.
+        import time
+        from app.api.v1 import agent as agent_api
+        agent_api._last_simulation_times[session_id] = time.time() - 1.05
 
         # Cycle 2: Trigger Faculty Absence scenario sequentially on same session
         fac_res = await client.post(

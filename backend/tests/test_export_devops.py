@@ -13,11 +13,8 @@ from main import app
 async def test_ical_export_endpoint():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as ac:
         res = await ac.get("/api/v1/export/ical/faculty/1")
-        assert res.status_code == 200
-        assert "text/calendar" in res.headers["content-type"]
-        text = res.text
-        assert "BEGIN:VCALENDAR" in text
-        assert "END:VCALENDAR" in text
+        assert res.status_code == 409
+        assert "verified canonical session snapshot" in res.json()["detail"]
 
 
 @pytest.mark.asyncio

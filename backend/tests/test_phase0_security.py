@@ -544,6 +544,10 @@ def test_proxy_ip_extraction_and_robustness():
         assert "proxy_set_header X-Real-IP $remote_addr;" in active
         assert "proxy_set_header X-Forwarded-For $remote_addr;" in active
         assert "$proxy_add_x_forwarded_for" not in active
+        assert "location = /ready {" in active
+        assert "proxy_pass $target_backend/ready;" in active
+        assert "location = /ready/jobs {" in active
+        assert "proxy_pass $target_backend/ready/jobs;" in active
 
     # Compose exposes the backend only to its private network, not on a host port.
     for name in ("docker-compose.yml", "docker-compose.prod.yml"):

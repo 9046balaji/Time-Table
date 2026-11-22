@@ -235,7 +235,8 @@ async def test_published_timetable_immutability_during_partial_solve(async_db_se
     await session.flush()
 
     sub = Subject(code="DS", full_name="Data Structures", slot_type="L", dept_id=dept.id)
-    session.add(sub)
+    library = Subject(code="LIBRARY", full_name="Library", slot_type="LIBRARY", dept_id=dept.id)
+    session.add_all([sub, library])
     await session.flush()
 
     fac = Faculty(name="Dr. S. Srikantha Reddy", designation="Associate Professor", dept_id=dept.id)
@@ -425,11 +426,28 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
     await session.flush()
 
     sub = Subject(code="DS", full_name="Data Structures", slot_type="L", dept_id=dept.id)
-    session.add(sub)
+    library = Subject(code="LIBRARY", full_name="Library", slot_type="LIBRARY", dept_id=dept.id)
+    session.add_all([sub, library])
     await session.flush()
 
     fac = Faculty(name="Dr. S. Srikantha Reddy", designation="Associate Professor", dept_id=dept.id)
     session.add(fac)
+    await session.flush()
+
+    # Each requested one-period DS assignment has matching canonical source
+    # demand; the deliberately clashing solver result must reach the hard gate.
+    from app.models.section_subject import SectionSubject
+    session.add_all([
+        SectionSubject(institution_id=1, section_id=section.id, subject_id=sub.id,
+                       lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0,
+                       lecture_faculty_id=fac.id)
+        for section in (sec_a, sec_b)
+    ])
+    session.add_all([
+        SectionSubject(institution_id=1, section_id=section.id, subject_id=library.id,
+                       lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0)
+        for section in (sec_a, sec_b)
+    ])
     await session.flush()
 
     r1 = Room(code="601", room_type="classroom", capacity=recorded_capacity, block="Block-VI")
@@ -440,6 +458,21 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
         for p in range(1, 9):
             ts = TimeSlot(day=d, period=p, slot_label=f"P{p}", start_time=time(8 + p, 0), end_time=time(8 + p, 50), is_blocked=False)
             session.add(ts)
+    from wizard_persistence_support import ensure_synthetic_calendar, seed_approved_policy_bundle
+    await ensure_synthetic_calendar(session, institution_id=1, academic_year_id=ay.id)
+    await seed_approved_policy_bundle(
+        session,
+        institution_id=1,
+        academic_year_id=ay.id,
+        section_ids={int(sec_a.id), int(sec_b.id)},
+        year_levels={2},
+        quota_by_section={int(sec_a.id): 2, int(sec_b.id): 2},
+        policy_overrides={"LIBRARY": {
+            "required_periods_by_section": {str(sec_a.id): 1, str(sec_b.id): 1},
+            "allowed_days": ["WED"],
+            "allowed_periods": [3, 4, 5],
+        }},
+    )
     await session.commit()
 
     # Mock solver to return an unauthorized room collision (II AIML-A and II AIML-B both in NB601 on MON P1)
@@ -450,6 +483,26 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
             "hard_violations": 0,
             "soft_violations": 0,
             "entries": [
+                {
+                    "section": "II AIML-A",
+                    "day": "WED",
+                    "period": 3,
+                    "room": "VIRTUAL_LIBRARY",
+                    "subject": "LIBRARY",
+                    "faculty": "",
+                    "entry_type": "LIBRARY",
+                    "span_periods": 1
+                },
+                {
+                    "section": "II AIML-B",
+                    "day": "WED",
+                    "period": 3,
+                    "room": "VIRTUAL_LIBRARY",
+                    "subject": "LIBRARY",
+                    "faculty": "",
+                    "entry_type": "LIBRARY",
+                    "span_periods": 1
+                },
                 {
                     "section": "II AIML-A",
                     "day": "MON",
@@ -509,6 +562,14 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
                 faculty_name="Dr. S. Srikantha Reddy",
                 weekly_hours=1,
                 continuous_slots=1
+            ),
+            CourseAssignmentInput(
+                subject_code="LIBRARY",
+                subject_name="Library",
+                subject_type="LIBRARY",
+                faculty_name="",
+                weekly_hours=1,
+                continuous_slots=1
             )
         ]
     )
@@ -519,7 +580,7 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
     assert resp.publication_status == "FAILED"
     assert resp.version_id is None
     assert resp.entries_count == 0
-    assert "Validation Rejected" in resp.message
+    assert "validation rejected" in resp.message.lower()
     assert (2 if recorded_capacity == 30 else 0) in capacity_findings
 
     # Verify database was NOT touched (0 entries committed)

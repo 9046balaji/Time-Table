@@ -68,6 +68,7 @@ def test_docker_session_logger_naming(tmp_path):
     from audit_test_support import require_asset
     source = require_asset("start.py")
     spec = importlib.util.spec_from_file_location("timetable_launcher_under_test", source)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     UnifiedSessionLogger = module.UnifiedSessionLogger

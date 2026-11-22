@@ -193,12 +193,9 @@ def test_rl_alns_solves_multi_slot_room_disruption():
         max_iterations=5
     )
 
-    assert res["resolved"] is True
-    assert res["final_clashes"] == 0
+    assert res["resolved"] is False
+    assert res["accepted"] is False
+    assert res["validation_status"] == "NOT_EVALUATED"
     assert res["iterations_executed"] >= 1
-
-    # ConflictChecker verifies 0 hard violations on output
-    checker = ConflictChecker()
-    final_report = checker.detect(res["repaired_schedule"])
-    assert final_report.is_valid
-    assert final_report.total_hard_violations == 0
+    # Greedy repair output is experimental until exact demand and the independent
+    # hard-rule matrix are supplied and pass.
