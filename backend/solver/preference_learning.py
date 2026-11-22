@@ -145,6 +145,11 @@ class DynamicPreferenceEngine:
 
         self.model: Optional[Any] = None
         self.optimizer: Optional[Any] = None
+        self.model_status = "untrained_model_pending" if TORCH_AVAILABLE else "unavailable_torch_missing"
+        # Entity registration only creates randomly initialized weights. They
+        # must never influence an allocation until an interaction-log training
+        # pass has actually completed.
+        self._has_trained_interactions = False
 
     def register_entities(
         self,
@@ -171,9 +176,19 @@ class DynamicPreferenceEngine:
 
     def _init_neural_model(self) -> None:
         """Initializes or expands the NeuMF PyTorch model."""
+        model_class = globals().get("NeuMFCore")
+        if not TORCH_AVAILABLE or not callable(model_class):
+            # TORCH_AVAILABLE is normally fixed when this module is imported,
+            # but optional-dependency probes and tests can change it later.
+            # Do not let a stale/overridden capability flag turn into a
+            # NameError; remain on the explicit-prior fallback and expose why.
+            self.model = None
+            self.optimizer = None
+            self.model_status = "unavailable_neumf_model_class"
+            return
         num_f = max(1, len(self.faculty_to_idx))
         num_c = max(1, len(self.course_to_idx))
-        self.model = NeuMFCore(
+        self.model = model_class(
             num_faculty=num_f,
             num_courses=num_c,
             num_slots=49,
@@ -182,6 +197,8 @@ class DynamicPreferenceEngine:
         )
         self.model.eval()
         self.optimizer = optim.Adam(self.model.parameters(), lr=0.01)
+        self._has_trained_interactions = False
+        self.model_status = "untrained_random_initialization"
 
     def set_explicit_prior(
         self,
@@ -212,6 +229,29 @@ class DynamicPreferenceEngine:
         """
         if not logs:
             return {"loss": 0.0, "samples": 0}
+
+        # Reject malformed supervision before registering entities or touching
+        # model state. In particular, NaN/inf targets can poison every model
+        # parameter while still making ``n_batches > 0`` and marking the model
+        # trained; downstream affinity clamping can then turn NaN into a
+        # confident-looking score. Ratings are probabilities/affinities and
+        # must be finite values in [0, 1].
+        for index, entry in enumerate(logs):
+            if not isinstance(entry, dict):
+                raise ValueError(f"Interaction log at index {index} must be a mapping")
+            if "rating" not in entry:
+                continue
+            raw_rating = entry["rating"]
+            if isinstance(raw_rating, bool):
+                raise ValueError(f"Interaction rating at index {index} must be a finite number in [0, 1]")
+            try:
+                rating_value = float(raw_rating)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(
+                    f"Interaction rating at index {index} must be a finite number in [0, 1]"
+                ) from exc
+            if not math.isfinite(rating_value) or not 0.0 <= rating_value <= 1.0:
+                raise ValueError(f"Interaction rating at index {index} must be a finite number in [0, 1]")
 
         # Update entity indices if new names appear
         f_names = [e["faculty"] for e in logs if "faculty" in e]
@@ -249,6 +289,9 @@ class DynamicPreferenceEngine:
                 self.explicit_priors[(fk, ck)] = r
             return {"loss": 0.0, "samples": len(samples)}
 
+        if epochs <= 0 or batch_size <= 0:
+            return {"loss": 0.0, "samples": 0}
+
         self.model.train()
         criterion = nn.MSELoss()
 
@@ -274,6 +317,9 @@ class DynamicPreferenceEngine:
 
         self.model.eval()
         avg_loss = total_loss / max(1, n_batches)
+        self._has_trained_interactions = n_batches > 0
+        if self._has_trained_interactions:
+            self.model_status = "trained_interactions"
         return {"loss": round(avg_loss, 4), "samples": len(samples)}
 
     def get_affinity(
@@ -291,8 +337,10 @@ class DynamicPreferenceEngine:
 
         prior = self.explicit_priors.get((f_key, c_key), 0.5)
 
-        # If PyTorch model is unavailable or entities are unregistered, return smoothed prior
-        if not (TORCH_AVAILABLE and self.model is not None):
+        # A newly registered NeuMF is random initialization, not a learned
+        # preference signal. Keep deterministic domain/questionnaire priors in
+        # control until interaction-log training has completed.
+        if not (TORCH_AVAILABLE and self.model is not None and self._has_trained_interactions):
             return prior
 
         if f_key not in self.faculty_to_idx or c_key not in self.course_to_idx:

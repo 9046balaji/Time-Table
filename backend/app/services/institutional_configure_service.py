@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictException, ResourceNotFoundException
+from app.core.tenant_context import current_institution_id
 from app.models.academic_year import AcademicYear
 from app.models.branch import Branch
 from app.models.combined_cohort import CombinedCohort
@@ -50,6 +51,17 @@ class InstitutionalConfigureService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    def _tenant_id(self) -> int:
+        """Return the authenticated tenant for calendar reads and mutations."""
+        session_tenant = self.db.info.get("institution_id")
+        context_tenant = current_institution_id()
+        if session_tenant is not None and context_tenant is not None and session_tenant != context_tenant:
+            raise ConflictException("Authenticated institution context does not match the database session.")
+        tenant_id = session_tenant if session_tenant is not None else context_tenant
+        if type(tenant_id) is not int or tenant_id < 1:
+            raise ConflictException("An authenticated institution is required to manage time slots.")
+        return tenant_id
 
     async def _commit(self, entity_type: str) -> None:
         try:
@@ -264,7 +276,9 @@ class InstitutionalConfigureService:
             for candidate in candidates.scalars().all():
                 if candidate.id == row_id or not candidate.is_active or candidate.subject_code.upper() != values["subject_code"].upper():
                     continue
-                candidate_members = {candidate.primary_section_name, *(candidate.secondary_section_names or [])}
+                raw_sec_names = getattr(candidate, "secondary_section_names", None)
+                sec_names: list[Any] = list(raw_sec_names) if isinstance(raw_sec_names, list) else []
+                candidate_members = {candidate.primary_section_name, *sec_names}
                 overlap = member_set & candidate_members
                 if overlap:
                     raise ConflictException(f"Active combined cohort {candidate.code} already groups {', '.join(sorted(overlap))} for {values['subject_code']}.")
@@ -360,7 +374,11 @@ class InstitutionalConfigureService:
         await self._commit("institutional_slot_locks")
 
     async def list_time_slots(self) -> List[TimeSlotResponse]:
-        return [TimeSlotResponse.model_validate(row) for row in await self._list(TimeSlot)]
+        tenant_id = self._tenant_id()
+        rows = (await self.db.execute(select(TimeSlot).where(
+            TimeSlot.institution_id == tenant_id,
+        ).order_by(TimeSlot.id.asc()))).scalars().all()
+        return [TimeSlotResponse.model_validate(row) for row in rows]
 
     async def export_master_data(self) -> Dict[str, List[Dict[str, Any]]]:
         models = {
@@ -386,6 +404,7 @@ class InstitutionalConfigureService:
         return export
 
     async def _validate_time_slot(self, values: Dict[str, Any], row_id: int | None = None) -> Dict[str, Any]:
+        tenant_id = self._tenant_id()
         start = values.get("start_time")
         end = values.get("end_time")
         if start is None or end is None or end <= start:
@@ -395,18 +414,21 @@ class InstitutionalConfigureService:
             raise ConflictException("Break rows (period 0 or no period) require a label and must be marked blocked.")
         if period not in (None, 0):
             duplicate = await self.db.execute(select(TimeSlot.id).where(
+                TimeSlot.institution_id == tenant_id,
                 TimeSlot.day == values["day"], TimeSlot.period == period, TimeSlot.id != (row_id or -1)
             ))
             if duplicate.scalar_one_or_none() is not None:
                 raise ConflictException(f"A time slot already exists for {values['day']} period {period}.")
         elif period == 0:
             duplicate = await self.db.execute(select(TimeSlot.id).where(
+                TimeSlot.institution_id == tenant_id,
                 TimeSlot.day == values["day"], TimeSlot.period == 0, TimeSlot.id != (row_id or -1)
             ))
             if duplicate.scalar_one_or_none() is not None:
                 raise ConflictException(f"A blocked interval row already exists for {values['day']}.")
         else:
             duplicate_break = await self.db.execute(select(TimeSlot.id).where(
+                TimeSlot.institution_id == tenant_id,
                 TimeSlot.day == values["day"], TimeSlot.period.is_(None),
                 TimeSlot.slot_label == values.get("slot_label"), TimeSlot.id != (row_id or -1)
             ))
@@ -417,6 +439,7 @@ class InstitutionalConfigureService:
                 if start < break_end and end > break_start:
                     raise ConflictException("Teaching periods cannot overlap the institutional tea break or lunch.")
         neighboring_slots = (await self.db.execute(select(TimeSlot).where(
+            TimeSlot.institution_id == tenant_id,
             TimeSlot.day == values["day"], TimeSlot.id != (row_id or -1)
         ))).scalars().all()
         for neighbor in neighboring_slots:
@@ -432,10 +455,18 @@ class InstitutionalConfigureService:
         return TimeSlotResponse.model_validate(row)
 
     async def update_time_slot(self, row_id: int, payload: TimeSlotUpdate) -> TimeSlotResponse:
-        row = await self._get(TimeSlot, row_id, "Time slot")
+        tenant_id = self._tenant_id()
+        row = (await self.db.execute(select(TimeSlot).where(
+            TimeSlot.id == row_id,
+            TimeSlot.institution_id == tenant_id,
+        ).with_for_update())).scalar_one_or_none()
+        if row is None:
+            raise ResourceNotFoundException("Time slot", row_id)
         values = {key: getattr(row, key) for key in TimeSlotCreate.model_fields}
         values.update(payload.model_dump(exclude_unset=True))
-        timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.time_slot_id == row_id))).scalar() or 0
+        timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(
+            TimetableEntry.institution_id == tenant_id, TimetableEntry.time_slot_id == row_id,
+        ))).scalar() or 0
         schedule_changed = any(values[key] != getattr(row, key) for key in ("day", "period", "start_time", "end_time", "is_blocked"))
         if timetable_count and schedule_changed:
             raise ConflictException(f"Time slot is used by {timetable_count} timetable entr{'y' if timetable_count == 1 else 'ies'}; schedule it for a later version before changing its day, time, period, or availability.")
@@ -447,9 +478,18 @@ class InstitutionalConfigureService:
         return TimeSlotResponse.model_validate(row)
 
     async def delete_time_slot(self, row_id: int) -> None:
-        row = await self._get(TimeSlot, row_id, "Time slot")
-        timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.time_slot_id == row_id))).scalar() or 0
+        tenant_id = self._tenant_id()
+        row = (await self.db.execute(select(TimeSlot).where(
+            TimeSlot.id == row_id,
+            TimeSlot.institution_id == tenant_id,
+        ).with_for_update())).scalar_one_or_none()
+        if row is None:
+            raise ResourceNotFoundException("Time slot", row_id)
+        timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(
+            TimetableEntry.institution_id == tenant_id, TimetableEntry.time_slot_id == row_id,
+        ))).scalar() or 0
         lock_count = (await self.db.execute(select(func.count()).select_from(InstitutionalSlotLock).where(
+            InstitutionalSlotLock.institution_id == tenant_id,
             InstitutionalSlotLock.day == row.day, InstitutionalSlotLock.period == row.period
         ))).scalar() or 0
         if timetable_count or lock_count:

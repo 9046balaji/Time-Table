@@ -251,7 +251,9 @@ class ReActTimetableAgent:
             )
 
             status = lns_res.get("status", "FAILED")
-            if status in ("OPTIMAL", "FEASIBLE"):
+            if (status in ("OPTIMAL", "FEASIBLE")
+                    and lns_res.get("accepted") is True
+                    and lns_res.get("validation_status") == "VALIDATED"):
                 candidate_entries = lns_res.get("entries", working_schedule)
                 lns_check = self.checker.detect(candidate_entries)
                 if lns_check.total_hard_violations == 0:
@@ -301,13 +303,24 @@ class ReActTimetableAgent:
                         rule="When LNS leaves residual violations, widen candidate room availability or expand unfrozen cohort.",
                     )
             else:
-                critique_text = f"CP-SAT LNS returned {status}. Local constraints are over-constrained."
+                if status in ("OPTIMAL", "FEASIBLE"):
+                    validation_status = lns_res.get("validation_status", "NOT_EVALUATED")
+                    reason = lns_res.get("acceptance_reason") or "Independent acceptance evidence was not provided."
+                    critique_text = (
+                        f"CP-SAT produced a {status} candidate, but it was not accepted "
+                        f"(validation={validation_status}): {reason}"
+                    )
+                else:
+                    critique_text = f"CP-SAT LNS returned {status}. No feasible local candidate was established."
                 trace.steps.append(ReActStep(
                     step_number=current_step_num,
-                    thought="LNS solver was unable to find feasible local assignment.",
+                    thought="Bounded LNS did not produce an independently accepted repair.",
                     action=ReActActionType.EXECUTE_BOUNDED_LNS,
-                    action_input={"status": status},
-                    observation=f"CP-SAT returned {status}.",
+                    action_input={
+                        "status": status,
+                        "validation_status": lns_res.get("validation_status", "NOT_EVALUATED"),
+                    },
+                    observation=critique_text,
                     verbal_critique=critique_text,
                 ))
                 self._persist_reflexion(

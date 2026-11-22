@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete
 from fastapi import HTTPException, status
 from backend.solver.custom_rules import parse_custom_rule
+from app.services.constraint_context_service import NON_RELAXABLE_HARD_CONSTRAINT_CODES
 
 from app.models.constraint_definition import ConstraintDefinition
 from app.schemas.constraint import (
@@ -798,6 +799,24 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
 ]
 
 
+def _reject_nonrelaxable_hard_constraint_deactivation(
+    code: str, requested_active: Optional[bool], requested_type: Optional[str] = None,
+) -> None:
+    """Prevent API updates from relaxing a built-in hard invariant, even with lock override."""
+    normalized_code = (code or "").strip().upper()
+    # The canonical HC identifier, not mutable database flags, determines
+    # whether this is an invariant. This also protects legacy rows whose
+    # ``is_custom`` or ``type`` value was corrupted.
+    if normalized_code in NON_RELAXABLE_HARD_CONSTRAINT_CODES and (
+        requested_active is False
+        or (requested_type is not None and requested_type.strip().upper() != "HARD")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Constraint '{normalized_code}' is a non-relaxable hard invariant and cannot be disabled or changed from HARD type.",
+        )
+
+
 # ---------------------------------------------------------------------------
 # Columns safe to select across Phase 1C and Phase 1D schemas
 # ---------------------------------------------------------------------------
@@ -1047,6 +1066,10 @@ class ConstraintService:
         if not r:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Constraint '{code}' not found.")
 
+        _reject_nonrelaxable_hard_constraint_deactivation(
+            r.code, payload.is_active, payload.type,
+        )
+
         # Enforcement of Lock Mechanism:
         if r.is_locked and not payload.override_lock:
             raise HTTPException(
@@ -1056,10 +1079,14 @@ class ConstraintService:
             )
 
         if r.is_custom and (payload.is_active if payload.is_active is not None else r.is_active):
+            try:
+                effective_parameters = payload.parameters if payload.parameters is not None else json.loads(r.parameters or "{}")
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(status_code=422, detail="Stored custom-rule parameters are invalid; supply a supported rule or deactivate it") from exc
             self.validate_custom_rule(
                 payload.type if payload.type is not None else r.type,
                 payload.weight if payload.weight is not None else r.weight,
-                payload.parameters if payload.parameters is not None else json.loads(r.parameters or "{}"),
+                effective_parameters,
             )
 
         update_vals: Dict[str, Any] = {}

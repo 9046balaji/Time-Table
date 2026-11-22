@@ -93,9 +93,13 @@ class RLAdaptiveLNS:
     REWARD_ACCEPT: float = 1.0
     REWARD_REJECT: float = -2.0
 
-    def __init__(self, checker: Optional[ConflictChecker] = None):
+    def __init__(self, checker: Optional[ConflictChecker] = None, seed: int = 0):
         self.checker = checker or ConflictChecker()
         self.quickxplain = QuickXplain(checker=self.checker)
+        # Seeded per instance so roulette exploration is repeatable for a given
+        # seed and call sequence. The default seed is 0; callers may pass a
+        # run-specific seed when independent reproducible traces are needed.
+        self._rng = random.Random(seed)
 
         # Multi-Armed Bandit weights
         self.destroy_weights: Dict[DestroyOperatorType, float] = {
@@ -113,16 +117,29 @@ class RLAdaptiveLNS:
         }
         self.history: List[ALNSIterationRecord] = []
 
-        # NeuLNS Deep RL Policy Network (Technique 2)
+        # Keep the actor/critic architecture available for future experiments,
+        # but do not initialize random weights into the live operator-selection
+        # path. No verified checkpoint or training provenance is configured.
+        # The online MAB remains the active state-based adaptive selector until
+        # a separately evaluated neural policy is available.
         self.policy_net: Optional[Any] = None
         self.optimizer: Optional[Any] = None
-        if HAS_TORCH:
-            try:
-                self.policy_net = NeuLNSPolicyNetwork(in_features=16, num_actions=len(DestroyOperatorType))
-                self.optimizer = torch.optim.Adam(self.policy_net.parameters(), lr=1e-3)
-            except Exception as exc:
-                logger.warning("RLAdaptiveLNS: Policy network init skipped (%s)", exc)
-                self.policy_net = None
+
+    @property
+    def policy_status(self) -> Dict[str, Any]:
+        """Truthful status for the experimental neural policy path."""
+        if not HAS_TORCH:
+            return {
+                "status": "unavailable_torch_missing",
+                "available": False,
+                "fallback": "adaptive_multi_armed_bandit",
+            }
+        return {
+            "status": "disabled_untrained",
+            "available": False,
+            "fallback": "adaptive_multi_armed_bandit",
+            "reason": "No verified policy checkpoint or training provenance is configured.",
+        }
 
     @classmethod
     def extract_state_features(cls, clash_report: ClashReport, schedule: List[Dict[str, Any]]) -> List[float]:
@@ -161,25 +178,12 @@ class RLAdaptiveLNS:
         schedule: Optional[List[Dict[str, Any]]] = None,
     ) -> DestroyOperatorType:
         """
-        Contextual DRL-guided operator selection (NeuLNS) when clash state is provided,
-        with seamless fallback to MAB roulette-wheel selection.
+        Adaptive MAB operator selection. The untrained neural policy architecture is
+        intentionally excluded until a verified checkpoint and evaluation exist.
         """
-        if self.policy_net is not None and clash_report is not None and schedule is not None and HAS_TORCH:
-            try:
-                state_vec = self.extract_state_features(clash_report, schedule)
-                s_t = torch.tensor(state_vec, dtype=torch.float32).unsqueeze(0)
-                with torch.no_grad():
-                    logits, _ = self.policy_net(s_t)
-                    action_idx = int(torch.argmax(logits, dim=-1).item())
-                operators = list(DestroyOperatorType)
-                if 0 <= action_idx < len(operators):
-                    return operators[action_idx]
-            except Exception as exc:
-                logger.debug("NeuLNS policy forward pass failed (%s), falling back to MAB.", exc)
-
-        # MAB roulette-wheel selection fallback
+        # MAB roulette-wheel selection
         total = sum(self.destroy_weights.values())
-        r = random.uniform(0, total)
+        r = self._rng.uniform(0, total)
         cum = 0.0
         for op, weight in self.destroy_weights.items():
             cum += weight
@@ -190,7 +194,7 @@ class RLAdaptiveLNS:
     def select_repair_operator(self) -> RepairOperatorType:
         """Roulette-wheel selection of repair operator."""
         total = sum(self.repair_weights.values())
-        r = random.uniform(0, total)
+        r = self._rng.uniform(0, total)
         cum = 0.0
         for op, weight in self.repair_weights.items():
             cum += weight
@@ -340,7 +344,7 @@ class RLAdaptiveLNS:
         reward: float,
         state_vector: Optional[List[float]] = None,
     ) -> None:
-        """RL Credit Assignment: updates weights via exponential moving average decay and DRL gradient update."""
+        """Updates adaptive MAB weights using exponential moving average rewards."""
         self.operator_call_counts[destroy_op.value] += 1
         self.operator_call_counts[repair_op.value] += 1
 
@@ -358,34 +362,29 @@ class RLAdaptiveLNS:
         new_rw = max(self.MIN_WEIGHT, self.DECAY_LAMBDA * old_rw + (1.0 - self.DECAY_LAMBDA) * (old_rw + reward))
         self.repair_weights[repair_op] = new_rw
 
-        # NeuLNS Deep RL Actor-Critic Policy Gradient Update
-        if self.policy_net is not None and self.optimizer is not None and state_vector is not None and HAS_TORCH:
-            try:
-                s_t = torch.tensor(state_vector, dtype=torch.float32).unsqueeze(0)
-                logits, value = self.policy_net(s_t)
-                action_idx = list(DestroyOperatorType).index(destroy_op)
-                log_probs = F.log_softmax(logits, dim=-1)
-                actor_loss = -log_probs[0, action_idx] * float(reward)
-                critic_loss = F.mse_loss(value.squeeze(), torch.tensor(float(reward), dtype=torch.float32))
-                loss = actor_loss + 0.5 * critic_loss
-
-                self.optimizer.zero_grad()
-                loss.backward()
-                self.optimizer.step()
-            except Exception as exc:
-                logger.debug("NeuLNS gradient step skipped (%s)", exc)
+        # Neural actor/critic training is intentionally not performed here.
+        # Online reward updates alone are not sufficient training provenance or
+        # held-out evidence to make a randomly initialized model safe to use.
 
     def optimize_schedule(
         self,
         initial_schedule: List[Dict[str, Any]],
         available_rooms: List[Dict[str, Any]],
         max_iterations: int = 10,
+        *,
+        required_demand: Optional[Dict[Any, Any]] = None,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        acceptance_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Executes RL-ALNS optimization loop until 0 clashes or max_iterations reached.
+        Executes experimental RL-ALNS search.
+
+        A candidate is accepted only when exact demand and the independent hard-rule
+        matrix both pass. Without those authoritative inputs, candidates remain
+        NOT_EVALUATED and the original schedule is returned unchanged.
         """
         current_schedule = [dict(e) for e in initial_schedule]
-        best_schedule = list(current_schedule)
+        best_schedule = [dict(e) for e in initial_schedule]
 
         initial_report = self.checker.detect(current_schedule)
         current_clashes = initial_report.total_hard_violations
@@ -406,23 +405,34 @@ class RLAdaptiveLNS:
                 repair_op, current_schedule, unfrozen, available_rooms
             )
 
-            cand_report = self.checker.detect(candidate_schedule)
-            cand_clashes = cand_report.total_hard_violations
+            try:
+                cand_report = self.checker.detect(candidate_schedule)
+                cand_clashes = cand_report.total_hard_violations
+            except Exception:
+                logger.exception("ALNS candidate clash evaluation failed")
+                cand_clashes = None
+
+            validation = self._validate_candidate(
+                candidate_schedule,
+                required_demand=required_demand,
+                time_slots=time_slots,
+                acceptance_context=acceptance_context,
+            )
 
             # Determine reward & acceptance
-            if cand_clashes < best_clashes:
+            if validation["status"] == "VALIDATED" and cand_clashes == 0 and cand_clashes < best_clashes:
                 reward = self.REWARD_NEW_BEST
                 best_clashes = cand_clashes
                 best_schedule = list(candidate_schedule)
                 current_schedule = list(candidate_schedule)
                 current_clashes = cand_clashes
                 accepted = True
-            elif cand_clashes < current_clashes:
+            elif validation["status"] == "VALIDATED" and cand_clashes == 0 and cand_clashes < current_clashes:
                 reward = self.REWARD_IMPROVEMENT
                 current_schedule = list(candidate_schedule)
                 current_clashes = cand_clashes
                 accepted = True
-            elif cand_clashes == current_clashes:
+            elif validation["status"] == "VALIDATED" and cand_clashes == 0 and cand_clashes == current_clashes:
                 reward = self.REWARD_ACCEPT
                 accepted = True
             else:
@@ -438,18 +448,40 @@ class RLAdaptiveLNS:
                 selected_repair=repair_op.value,
                 unfrozen_slots=list(unfrozen),
                 clashes_before=current_clashes,
-                clashes_after=cand_clashes,
+                clashes_after=cand_clashes if cand_clashes is not None else -1,
                 reward_assigned=reward,
                 accepted=accepted
             )
             self.history.append(record)
 
-        final_report = self.checker.detect(best_schedule)
+        try:
+            final_report = self.checker.detect(best_schedule)
+            final_clashes = final_report.total_hard_violations
+        except Exception:
+            logger.exception("ALNS final schedule evaluation failed")
+            final_clashes = None
+
+        final_validation = self._validate_candidate(
+            best_schedule,
+            required_demand=required_demand,
+            time_slots=time_slots,
+            acceptance_context=acceptance_context,
+        )
+        accepted = final_validation["status"] == "VALIDATED" and final_clashes == 0
+        final_status = final_validation["status"]
+        final_reason = final_validation["reason"]
+        if final_status == "VALIDATED" and final_clashes != 0:
+            final_status = "REJECTED"
+            final_reason = "ConflictChecker reports hard violations in the returned schedule"
 
         return {
-            "resolved": final_report.total_hard_violations == 0,
+            "resolved": accepted,
+            "status": "VALIDATED_EXPERIMENTAL" if accepted else final_status,
+            "accepted": accepted,
+            "validation_status": final_status,
+            "acceptance_reason": final_reason,
             "initial_clashes": initial_report.total_hard_violations,
-            "final_clashes": final_report.total_hard_violations,
+            "final_clashes": final_clashes,
             "iterations_executed": len(self.history),
             "repaired_schedule": best_schedule,
             "destroy_weights": {k.value: round(v, 2) for k, v in self.destroy_weights.items()},
@@ -457,3 +489,75 @@ class RLAdaptiveLNS:
             "operator_call_counts": self.operator_call_counts,
             "operator_success_counts": self.operator_success_counts,
         }
+
+    def _validate_candidate(
+        self,
+        schedule: List[Dict[str, Any]],
+        *,
+        required_demand: Optional[Dict[Any, Any]],
+        time_slots: Optional[List[Dict[str, Any]]],
+        acceptance_context: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Fail-closed exact-demand and independent hard-rule acceptance gate."""
+        if not required_demand or not time_slots or not acceptance_context:
+            return {"status": "NOT_EVALUATED", "reason": "Exact demand, tenant time-slot calendar, and independent hard-rule context are required"}
+        try:
+            expected = LearnedLNSRepairSolver._expected_demand(required_demand)
+            actual = LearnedLNSRepairSolver._actual_demand(schedule)
+            if expected is None:
+                return {"status": "NOT_EVALUATED", "reason": "Exact required demand is malformed"}
+            if actual != expected:
+                return {"status": "REJECTED", "reason": "Candidate does not match exact section/subject/component demand"}
+
+            calendar, calendar_error = LearnedLNSRepairSolver._calendar(time_slots)
+            if calendar_error:
+                return {"status": "NOT_EVALUATED", "reason": calendar_error}
+            for entry in schedule:
+                day = LearnedLNSRepairSolver._day(entry.get("day"))
+                period = entry.get("period")
+                span = LearnedLNSRepairSolver._span(entry)
+                if day not in LearnedLNSRepairSolver.DAYS or type(period) is not int or span is None:
+                    return {"status": "REJECTED", "reason": "Candidate contains an invalid calendar coordinate or session span"}
+                for occupied_period in range(period, period + span):
+                    if (day, occupied_period) not in calendar:
+                        return {
+                            "status": "REJECTED",
+                            "reason": (
+                                "Candidate occupies a period absent from or blocked by the supplied tenant calendar: "
+                                f"{day} P{occupied_period}"
+                            ),
+                        }
+
+            expanded = LearnedLNSRepairSolver._expanded_for_audit(schedule)
+            if not expanded:
+                return {"status": "NOT_EVALUATED", "reason": "Candidate sessions could not be expanded for independent audit"}
+            demand_total = sum(expected.values())
+            ledger = {
+                "total_unscheduled_periods": 0,
+                "overall_completion_rate": 100.0,
+                "total_normalized_demand": demand_total,
+                "total_assigned_periods": demand_total,
+                "total_required_periods": demand_total,
+                "total_scheduled_periods": demand_total,
+                "total_excess_periods": 0,
+                "total_unmapped_periods": 0,
+                "total_duplicate_periods": 0,
+                "is_complete": True,
+            }
+            matrix = self.checker.generate_constraint_satisfaction_matrix(
+                expanded,
+                demand_ledger=ledger,
+                context={**acceptance_context, "time_slots": time_slots},
+            )
+            rules = [rule for rule in matrix.get("rules", {}).values() if rule.get("category") == "HARD"]
+            summary = matrix.get("hard_rules_summary", {})
+            if not matrix.get("is_valid") or not rules or any(
+                rule.get("status") not in {"PASS", "NOT_APPLICABLE"} for rule in rules
+            ):
+                unknown = summary.get("not_evaluated", 0) or summary.get("partial", 0)
+                status = "NOT_EVALUATED" if unknown and not summary.get("failed", 0) else "REJECTED"
+                return {"status": status, "reason": "Independent hard-rule matrix did not pass every applicable rule"}
+            return {"status": "VALIDATED", "reason": "Exact demand matched and every applicable independent hard rule passed"}
+        except Exception:
+            logger.exception("ALNS candidate acceptance evaluation failed")
+            return {"status": "NOT_EVALUATED", "reason": "Candidate acceptance evaluator failed"}

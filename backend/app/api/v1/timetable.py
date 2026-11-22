@@ -274,6 +274,48 @@ async def delete_timetable_version(
     return await VersionLifecycleService.archive_version(db, version_id)
 
 
+@router.get("/versions/{version_id}/physical-rooms/audit")
+async def audit_version_physical_rooms(
+    version_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """
+    Audits and computes optimal physical room allocations for a timetable version (P20).
+    Uses Hopcroft-Karp maximum bipartite matching, enforcing:
+    - HC-01 Room Exclusivity
+    - HC-05 Venue Capacity Fit
+    - HC-06 Venue Type Compatibility
+    - HC-08 2-Hour Practical Continuity
+    - SC-05/SC-07 Anchor Room Locality
+    """
+    from app.services.physical_room_allocator import PhysicalRoomAllocator
+
+    institution_id = user.get("institution_id")
+    if not isinstance(institution_id, int) or institution_id <= 0:
+        raise HTTPException(status_code=403, detail="Institution context is required")
+    try:
+        result = await PhysicalRoomAllocator.allocate_rooms_for_version(
+            db, version_id=version_id, institution_id=institution_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "version_id": version_id,
+        "total_entries": result.total_entries,
+        "allocated_count": result.allocated_count,
+        "unallocated_count": result.unallocated_count,
+        "excluded_count": result.excluded_count,
+        "room_utilization": result.room_utilization,
+        "unallocated_bottlenecks": result.unallocated_bottlenecks,
+        "concurrency_by_slot": {
+            f"{day}_{slot}": counts
+            for (day, slot), counts in result.concurrency_by_slot.items()
+        },
+    }
+
+
+
 @router.get("", response_model=Dict[str, Any])
 @router.get("/", response_model=Dict[str, Any])
 @router.get("/version/{version_id}", response_model=Dict[str, Any])
@@ -632,8 +674,10 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
     from sqlalchemy import text
     import json
 
+    active_tenant_id: Optional[int] = None
     try:
-        institution_id = _current_tenant_id(db)
+        active_tenant_id = _current_tenant_id(db)
+        institution_id = active_tenant_id
         lock_clause = " FOR UPDATE" if db.get_bind().dialect.name == "postgresql" else ""
         change_sets_have_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
         versions_have_tenant_column = await _table_has_tenant_column(db, "timetable_versions")
@@ -714,8 +758,8 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
                 else ""
             )
             failure_parameters = {"id": change_set_id, "err": str(exc)[:2000]}
-            if change_sets_have_tenant_column or versions_have_tenant_column:
-                failure_parameters["institution_id"] = institution_id
+            if (change_sets_have_tenant_column or versions_have_tenant_column) and active_tenant_id is not None:
+                failure_parameters["institution_id"] = active_tenant_id
             await db.execute(
                 text(
                     "UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = CURRENT_TIMESTAMP "

@@ -9,7 +9,7 @@ class FacultyBase(BaseModel):
     cadre: Optional[str] = Field(None, json_schema_extra={"example": "CADRE_REGULAR_ASST_PROF"})
     admin_role: Optional[str] = Field(None, json_schema_extra={"example": "Dean / HoD"})
     relief_hours: int = Field(0, ge=0, le=20)
-    max_hours_per_week: int = Field(16, ge=1, le=30)
+    max_hours_per_week: int = Field(16, ge=1, le=60)
     is_external: bool = False
     availability: Optional[Dict[str, Any]] = None
 
@@ -24,8 +24,8 @@ class FacultyUpdate(BaseModel):
     designation: Optional[str] = None
     cadre: Optional[str] = None
     admin_role: Optional[str] = None
-    relief_hours: Optional[int] = None
-    max_hours_per_week: Optional[int] = None
+    relief_hours: Optional[int] = Field(None, ge=0, le=20)
+    max_hours_per_week: Optional[int] = Field(None, ge=1, le=60)
     is_external: Optional[bool] = None
     availability: Optional[Dict[str, Any]] = None
 

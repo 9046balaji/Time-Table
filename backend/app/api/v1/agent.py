@@ -4,9 +4,10 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 import httpx
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Response, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Response, Request, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from pydantic import BaseModel, Field, StrictInt
 
 from app.core.database import get_db, get_webhook_db, tenant_session
 from app.core.auth import require_roles
@@ -14,6 +15,37 @@ from app.services.agent_service import AgentService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+class SubstituteDispatchRequest(BaseModel):
+    entry_id: StrictInt = Field(gt=0)
+    substitute_faculty_id: StrictInt = Field(gt=0)
+    session_id: StrictInt = Field(gt=0)
+    expected_version_token: StrictInt = Field(gt=0)
+    expected_version_id: Optional[StrictInt] = Field(default=None, gt=0)
+    original_faculty_name: Optional[str] = None
+    reason: str = "Emergency absence reassignment"
+
+
+class AssignFacultyRequest(BaseModel):
+    entry_id: StrictInt = Field(gt=0)
+    faculty_ids: List[StrictInt] = Field(min_length=1)
+    expected_version_token: StrictInt = Field(gt=0)
+
+
+class DurableWorkflowDecisionRequest(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    rationale: str = Field(min_length=1, max_length=2000)
+    expected_revision: StrictInt = Field(gt=0)
+
+
+class DurableWorkflowResumeRequest(BaseModel):
+    expected_revision: StrictInt = Field(gt=0)
+
+
+class SubstituteOutboxRetryRequest(BaseModel):
+    confirmed_not_delivered: bool
+    reason: str = Field(min_length=8, max_length=2000)
 
 
 @router.post("/sessions", response_model=Dict[str, Any])
@@ -38,6 +70,74 @@ async def get_agent_session(session_id: int, db: AsyncSession = Depends(get_db))
         message = str(exc)
         status = 404 if "not found" in message.lower() else 409 if "validation" in message.lower() or "source timetable version" in message.lower() else 400
         raise HTTPException(status_code=status, detail=message) from exc
+
+
+@router.post("/sessions/{session_id}/workflow-checkpoints", response_model=Dict[str, Any], status_code=201)
+async def create_durable_workflow_checkpoint(
+    session_id: int,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    """Snapshot the tenant's pending repair candidate for restart-safe approval."""
+    from app.services.agent_workflow_store import create_checkpoint
+    return await create_checkpoint(db, session_id=session_id, actor=actor, idempotency_key=idempotency_key)
+
+
+@router.get("/sessions/{session_id}/workflow-checkpoints/{workflow_id}", response_model=Dict[str, Any])
+async def read_durable_workflow_checkpoint(
+    session_id: int,
+    workflow_id: str,
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    """Read a tenant-scoped checkpoint and its append-only decision history."""
+    from app.services.agent_workflow_store import get_checkpoint
+    return await get_checkpoint(db, session_id=session_id, workflow_id=workflow_id)
+
+
+@router.post("/sessions/{session_id}/workflow-checkpoints/{workflow_id}/decision", response_model=Dict[str, Any])
+async def decide_durable_workflow_checkpoint(
+    session_id: int,
+    workflow_id: str,
+    payload: DurableWorkflowDecisionRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    """Approve/reject the exact immutable candidate under revision and tenant guards."""
+    from app.services.agent_workflow_store import decide_checkpoint
+    return await decide_checkpoint(
+        db,
+        session_id=session_id,
+        workflow_id=workflow_id,
+        actor=actor,
+        decision=payload.decision,
+        rationale=payload.rationale,
+        expected_revision=payload.expected_revision,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post("/sessions/{session_id}/workflow-checkpoints/{workflow_id}/resume", response_model=Dict[str, Any])
+async def resume_durable_workflow_checkpoint(
+    session_id: int,
+    workflow_id: str,
+    payload: DurableWorkflowResumeRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    """Resume an approved checkpoint and atomically apply its validated repair."""
+    from app.services.agent_workflow_store import resume_checkpoint
+    return await resume_checkpoint(
+        db,
+        session_id=session_id,
+        workflow_id=workflow_id,
+        actor=actor,
+        expected_revision=payload.expected_revision,
+        idempotency_key=idempotency_key,
+    )
 
 
 _last_simulation_times: Dict[int, float] = {}
@@ -293,20 +393,16 @@ async def publish_agent_schedule(
 @router.post("/sessions/{session_id}/assign-faculty", response_model=Dict[str, Any])
 async def assign_faculty(
     session_id: int,
-    payload: Dict[str, Any],
+    payload: AssignFacultyRequest,
     db: AsyncSession = Depends(get_db),
 ):
     """Assign instructors to one timetable entry, refusing double-bookings."""
-    entry_id = payload.get("entry_id")
-    faculty_ids = payload.get("faculty_ids") or []
-    if not entry_id or not faculty_ids:
-        raise HTTPException(status_code=400, detail="entry_id and faculty_ids are required")
-
     from app.services.tool_registry import ToolRegistry
     try:
         return await ToolRegistry.assign_faculty_to_entry(
-            db, session_id=session_id, entry_id=int(entry_id),
-            faculty_ids=[int(f) for f in faculty_ids],
+            db, session_id=session_id, entry_id=payload.entry_id,
+            faculty_ids=payload.faculty_ids,
+            expected_version_token=payload.expected_version_token,
         )
     except ValueError as exc:
         message = str(exc)
@@ -519,8 +615,8 @@ async def get_multi_agent_sections(
 ):
     """Returns unique academic sections and branches for targeted agent scheduling."""
     from app.services.timetable_service import TimetableService
-    vid = version_id or 12
-    tt = await TimetableService.get_version_timetable(db, version_id=vid, section_name="ALL")
+    vid = await TimetableService._resolve_version_id(db, version_id)
+    tt = await TimetableService.get_version_timetable(db, version_id=vid, section_name="ALL") if vid is not None else {"entries": []}
     slots = tt.get("entries", [])
     sections_set = set()
     for s in slots:
@@ -643,8 +739,8 @@ async def run_multi_agent_audit(
     """Instant 7-agent audit across curriculum, faculty, venue/blocks, temporal flow, student welfare, lab infra, and validator."""
     from app.services.timetable_service import TimetableService
     resolved_vid = await TimetableService._resolve_version_id(db, version_id)
-    vid = resolved_vid if resolved_vid is not None else 12
-    tt = await TimetableService.get_version_timetable(db, version_id=vid, section_name="ALL")
+    vid = resolved_vid
+    tt = await TimetableService.get_version_timetable(db, version_id=vid, section_name="ALL") if vid is not None else {"entries": []}
     # POST can audit an unsaved UI draft with the same seven integrity checks.
     # GET retains the existing saved-version behavior; this never persists entries.
     slots = payload["entries"] if payload is not None and "entries" in payload else tt.get("entries", [])
@@ -707,7 +803,8 @@ async def find_substitute_candidates(
     period: Optional[int] = Query(None),
     subject: Optional[str] = Query(None),
     version_id: Optional[int] = Query(None),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     """Identifies and ranks eligible substitute faculty adhering to AICTE hours and daily fatigue limits."""
     pl = payload or {}
@@ -733,7 +830,8 @@ async def find_substitute_candidates(
 async def get_faculty_scheduled_slots(
     faculty_name: str = Query(..., description="Faculty member full name"),
     version_id: Optional[int] = Query(None, description="Timetable version ID"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     """Retrieves all scheduled classes, subjects, sections, and venues for a teacher to enable one-click substitution."""
     from app.services.substitute_dispatcher import SubstituteDispatcher
@@ -746,26 +844,22 @@ async def get_faculty_scheduled_slots(
 
 @router.post("/substitute/dispatch", response_model=Dict[str, Any])
 async def dispatch_substitute_faculty(
-    payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db)
+    payload: SubstituteDispatchRequest,
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     """Executes safe substitute assignment with pre-snapshot rollback guard and ground-truth validation."""
-    entry_id = payload.get("entry_id")
-    substitute_id = payload.get("substitute_faculty_id")
-    session_id = payload.get("session_id")
-
-    if not entry_id or not substitute_id or not session_id:
-        raise HTTPException(status_code=400, detail="entry_id, substitute_faculty_id, and session_id are required")
-
     from app.services.substitute_dispatcher import SubstituteDispatcher
     try:
         return await SubstituteDispatcher.dispatch_substitute(
             db=db,
-            session_id=int(session_id),
-            entry_id=int(entry_id),
-            substitute_faculty_id=int(substitute_id),
-            original_faculty_name=payload.get("original_faculty_name"),
-            reason=str(payload.get("reason") or "Emergency absence reassignment")
+            session_id=payload.session_id,
+            entry_id=payload.entry_id,
+            substitute_faculty_id=payload.substitute_faculty_id,
+            original_faculty_name=payload.original_faculty_name,
+            reason=payload.reason,
+            expected_version_id=payload.expected_version_id,
+            expected_version_token=payload.expected_version_token,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -774,7 +868,9 @@ async def dispatch_substitute_faculty(
 @router.post("/substitute/request-whatsapp", response_model=Dict[str, Any])
 async def request_substitute_whatsapp(
     payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     """Dispatches interactive WhatsApp substitute request via NotificationGatewayPort (ADR-0005)."""
     entry_id = payload.get("entry_id")
@@ -791,7 +887,8 @@ async def request_substitute_whatsapp(
             substitute_faculty_id=int(payload["substitute_faculty_id"]) if payload.get("substitute_faculty_id") else None,
             phone_number=payload.get("phone_number") or payload.get("phone"),
             original_faculty_name=payload.get("original_faculty_name"),
-            reason=str(payload.get("reason") or "Faculty medical / emergency leave")
+            reason=str(payload.get("reason") or "Faculty medical / emergency leave"),
+            idempotency_key=idempotency_key,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -838,15 +935,141 @@ async def confirm_substitute_whatsapp(
 
 
 @router.get("/substitute/pending-requests", response_model=Dict[str, Any])
-async def get_pending_substitute_requests():
-    """Returns active in-flight WhatsApp substitute dispatch requests."""
-    from app.services.substitute_dispatcher import SubstituteDispatcher
-    reqs = SubstituteDispatcher.get_pending_requests()
-    return {
-        "total_pending": sum(r.get("status") == "PENDING" for r in reqs),
-        "total_requests": len(reqs),
-        "requests": reqs
-    }
+async def get_pending_substitute_requests(
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
+    """Returns durable, tenant-scoped offers without exposing callback secrets."""
+    try:
+        from app.services.substitute_offer_service import list_offers
+        from app.models.substitute_offer import SubstituteOfferOutbox
+        institution_id = int(actor["institution_id"])
+        offers = await list_offers(db, institution_id)
+        outbox_rows = (await db.execute(select(SubstituteOfferOutbox).where(
+            SubstituteOfferOutbox.institution_id == institution_id,
+            SubstituteOfferOutbox.offer_id.in_([int(row.id) for row in offers] or [-1]),
+        ).order_by(SubstituteOfferOutbox.id.asc()))).scalars().all()
+        latest_delivery = {}
+        for row in outbox_rows:
+            latest_delivery[int(row.offer_id)] = row.status
+        reqs = [{
+            "offer_id": int(offer.id),
+            # Compatibility identifier only; never return the provider callback token.
+            "token": f"offer-{int(offer.id)}",
+            "created_at": offer.created_at.timestamp() if offer.created_at else None,
+            "substitute_name": offer.candidate_name,
+            "phone_number": "Registered phone",
+            "status": offer.status,
+            "entry_id": int(offer.timetable_entry_id),
+            "dispatch_record": {"status": latest_delivery.get(int(offer.id), "UNKNOWN")},
+        } for offer in offers]
+        return {
+            "total_pending": sum(r.get("status") in {"PENDING", "PENDING_SEND", "RESPONSE_QUEUED"} for r in reqs),
+            "total_requests": len(reqs),
+            "requests": reqs
+        }
+    except Exception as exc:
+        if "does not exist" in str(exc) or "UndefinedTable" in type(exc).__name__:
+            logger.warning("Substitute offer tables not yet provisioned in tenant DB: %s", exc)
+            return {
+                "total_pending": 0,
+                "total_requests": 0,
+                "requests": []
+            }
+        raise
+
+
+@router.post("/substitute/outbox/{outbox_id}/retry", response_model=Dict[str, Any], status_code=202)
+async def retry_ambiguous_substitute_delivery(
+    outbox_id: int,
+    payload: SubstituteOutboxRetryRequest,
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    """Retry an ambiguous provider send only after an administrator verifies non-delivery."""
+    from app.models.agent import AgentEvent
+    from app.models.substitute_offer import SubstituteOfferOutbox
+    from app.services.substitute_offer_service import authorize_retry
+
+    institution_id = int(actor["institution_id"])
+    try:
+        row = await authorize_retry(
+            db,
+            institution_id,
+            outbox_id,
+            confirmed_not_delivered=payload.confirmed_not_delivered,
+            reason=payload.reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    current = (await db.execute(select(SubstituteOfferOutbox).where(
+        SubstituteOfferOutbox.institution_id == institution_id,
+        SubstituteOfferOutbox.id == outbox_id,
+    ))).scalar_one()
+    from app.models.substitute_offer import SubstituteOffer
+    offer = (await db.execute(select(SubstituteOffer).where(
+        SubstituteOffer.institution_id == institution_id,
+        SubstituteOffer.id == current.offer_id,
+    ))).scalar_one()
+    db.add(AgentEvent(
+        institution_id=institution_id,
+        session_id=int(offer.session_id),
+        event_type="SUBSTITUTE_OUTBOX_RETRY_AUTHORIZED",
+        source="administrator",
+        severity="medium",
+        summary=f"An administrator authorized retry for substitute outbox #{outbox_id}.",
+        payload={"outbox_id": outbox_id, "offer_id": int(offer.id), "actor": str(actor.get("sub") or ""), "reason": payload.reason[:2000]},
+    ))
+    await db.commit()
+    enqueue_status = "QUEUED"
+    try:
+        from backend.tasks.substitute_offer_tasks import deliver_substitute_offer_outbox
+        deliver_substitute_offer_outbox.delay(
+            institution_id,
+            int(offer.id),
+            str(current.message_kind),
+            int(current.id),
+        )
+    except Exception as exc:
+        enqueue_status = f"PENDING_RECONCILIATION:{type(exc).__name__}"
+    return {"status": "RETRY_QUEUED", "outbox_id": int(row.id), "offer_id": int(offer.id), "enqueue_status": enqueue_status}
+
+
+@router.post("/substitute/offers/{offer_id}/resume-response", response_model=Dict[str, Any], status_code=202)
+async def resume_queued_substitute_response(
+    offer_id: int,
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    """Re-enqueue a verified callback whose worker publish was interrupted."""
+    from app.models.agent import AgentEvent
+    from app.models.substitute_offer import SubstituteOffer
+
+    institution_id = int(actor["institution_id"])
+    offer = (await db.execute(select(SubstituteOffer).where(
+        SubstituteOffer.institution_id == institution_id,
+        SubstituteOffer.id == offer_id,
+    ).with_for_update())).scalar_one_or_none()
+    if offer is None:
+        raise HTTPException(status_code=404, detail="Substitute offer was not found")
+    if offer.status != "RESPONSE_QUEUED" or offer.response_action not in {"ACCEPT", "REJECT"}:
+        raise HTTPException(status_code=409, detail="Only a verified queued response can be resumed")
+    db.add(AgentEvent(
+        institution_id=institution_id,
+        session_id=int(offer.session_id),
+        event_type="SUBSTITUTE_RESPONSE_RESUME_REQUESTED",
+        source="administrator",
+        severity="medium",
+        summary=f"An administrator re-enqueued callback processing for offer #{offer_id}.",
+        payload={"offer_id": offer_id, "actor": str(actor.get("sub") or "")},
+    ))
+    await db.commit()
+    try:
+        from backend.tasks.substitute_offer_tasks import process_substitute_offer_response
+        process_substitute_offer_response.delay(institution_id, offer_id)
+    except Exception as exc:
+        return {"status": "RESPONSE_QUEUED", "offer_id": offer_id, "enqueue_status": f"PENDING_RECONCILIATION:{type(exc).__name__}"}
+    return {"status": "RESPONSE_QUEUED", "offer_id": offer_id, "enqueue_status": "QUEUED"}
 
 
 @router.get("/exam/overview", response_model=Dict[str, Any])
@@ -868,6 +1091,7 @@ async def get_exam_overview_metadata(
 @router.post("/exam/jobs", response_model=Dict[str, Any])
 async def generate_exam_schedule(
     payload: Optional[Dict[str, Any]] = None,
+    db: AsyncSession = Depends(get_db),
     coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     """Validate and enqueue; optimization never runs in the API event loop."""
@@ -882,9 +1106,26 @@ async def generate_exam_schedule(
         raise HTTPException(status_code=422, detail=str(exc))
     from uuid import uuid4
     job_id = str(uuid4())
+    from datetime import datetime, timezone
+    from app.models.solver_run import SolverRun
+    owner_run = SolverRun(
+        institution_id=p["institution_id"],
+        started_at=datetime.now(timezone.utc),
+        algorithm="CP-SAT-EXAM",
+        status="pending",
+        celery_job_id=job_id,
+        config={k: v for k, v in p.items() if k != "exam_inputs"},
+        scope_json={"sections": p.get("target_sections", [])},
+    )
+    db.add(owner_run)
+    await db.commit()
     try:
         run_exam_task.apply_async(args=[p], task_id=job_id)
     except Exception as exc:
+        owner_run.status = "failed"
+        owner_run.completed_at = datetime.now(timezone.utc)
+        owner_run.error_message = "The examination job could not be queued."
+        await db.commit()
         logger.warning("Failed to enqueue exam job (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=503,
@@ -901,23 +1142,38 @@ async def get_exam_job(
     coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     from uuid import UUID
-    from backend.tasks.celery_app import celery_app
-    from celery.result import AsyncResult
     try:
         UUID(job_id)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid exam job ID")
+    institution_id = coordinator.get("institution_id") if isinstance(coordinator, dict) else None
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=403, detail="Authenticated institution scope is required")
     from sqlalchemy import select
     from app.models.solver_run import SolverRun
-    saved_run = (await db.execute(select(SolverRun).where(SolverRun.celery_job_id == job_id))).scalar_one_or_none()
+    saved_run = (await db.execute(select(SolverRun).where(
+        SolverRun.institution_id == institution_id,
+        SolverRun.algorithm == "CP-SAT-EXAM",
+        SolverRun.celery_job_id == job_id,
+    ))).scalar_one_or_none()
+    if saved_run is None:
+        # Never query global Celery state until a tenant-owned run proves that
+        # this job ID belongs to the caller's institution.
+        raise HTTPException(status_code=404, detail="Examination job not found")
     if saved_run and saved_run.result_json is not None:
         return {"status": "SUCCESS", "result": saved_run.result_json}
     if saved_run and saved_run.status == "failed":
         return {"status": "FAILURE", "error": saved_run.error_message or "Examination planning failed."}
+    if saved_run and saved_run.status == "cancelled":
+        return {"status": "REVOKED", "error": saved_run.error_message or "Examination planning was cancelled."}
     try:
+        from backend.tasks.celery_app import celery_app
+        from celery.result import AsyncResult
         job = AsyncResult(job_id, app=celery_app)
         if job.successful():
-            return {"status": "SUCCESS", "result": job.result}
+            # The task's result can briefly precede its database commit. Expose
+            # only the result_json persisted on the tenant-owned run above.
+            return {"status": "SUCCESS"}
         if job.failed():
             return {"status": "FAILURE", "error": "Exam generation failed. Check selected curriculum and resource availability."}
         return {"status": job.state}
@@ -930,6 +1186,81 @@ async def get_exam_job(
         ) from exc
 
 
+@router.post("/exam/jobs/{job_id}/cancel", response_model=Dict[str, Any])
+async def cancel_exam_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    coordinator=Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
+    """Cancel a queued exam solve, preserving the durable tenant-owned run.
+
+    The row lock serializes this state change with the worker's pending-to-
+    running claim. Celery revoke is best-effort; the worker checks this durable
+    state before invoking the solver, so a delayed delivery cannot start work.
+    """
+    from datetime import datetime, timezone
+    from uuid import UUID
+    from sqlalchemy import select
+    from app.models.audit_log import AuditLog
+    from app.models.solver_run import SolverRun
+
+    try:
+        UUID(job_id)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid exam job ID")
+    institution_id = coordinator.get("institution_id") if isinstance(coordinator, dict) else None
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=403, detail="Authenticated institution scope is required")
+
+    run = (await db.execute(select(SolverRun).where(
+        SolverRun.institution_id == institution_id,
+        SolverRun.algorithm == "CP-SAT-EXAM",
+        SolverRun.celery_job_id == job_id,
+    ).with_for_update())).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Examination job not found")
+    if str(run.status) not in {"pending", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Only a queued examination job can be cancelled")
+
+    if str(run.status) == "pending":
+        now = datetime.now(timezone.utc)
+        run.status = "cancelled"
+        run.completed_at = now
+        run.error_message = "Cancelled by an authorized coordinator before exam solving started."
+        db.add(AuditLog(
+            institution_id=institution_id,
+            user_id=str(coordinator.get("sub") or "")[:50] or None,
+            action="CANCEL_EXAM_JOB",
+            entity_type="solver_run",
+            entity_id=str(run.id),
+            old_values={"status": "pending", "celery_job_id": job_id},
+            new_values={"status": "cancelled", "cancelled_at": now.isoformat()},
+        ))
+        await db.commit()
+
+    # Repeated requests re-try revoke if the prior broker call was unavailable.
+    # The database state remains authoritative in either case.
+    revoke_requested = False
+    try:
+        from backend.tasks.celery_app import celery_app
+        celery_app.control.revoke(job_id, terminate=False)
+        revoke_requested = True
+    except Exception as exc:
+        logger.warning("Failed to revoke cancelled exam job (%s)", type(exc).__name__)
+    return {"status": "CANCELLED", "job_id": job_id, "revoke_requested": revoke_requested}
+
+
+def _exam_run_metrics_fields(run) -> Dict[str, Any]:
+    result = run.result_json or {}
+    metrics_status = result.get("metrics_status")
+    if metrics_status is None:
+        metrics_status = "MEASURED" if result.get("status") == "COMPLETED" else "NOT_MEASURED"
+    return {
+        "hard_violations": run.hard_violations if metrics_status == "MEASURED" else None,
+        "metrics_status": metrics_status,
+    }
+
+
 @router.get("/exam/runs", response_model=Dict[str, Any])
 async def list_exam_runs(
     limit: int = Query(25, ge=1, le=100),
@@ -940,7 +1271,10 @@ async def list_exam_runs(
     from sqlalchemy import select
     from app.models.solver_run import SolverRun
     rows = (await db.execute(
-        select(SolverRun).where(SolverRun.algorithm == "CP-SAT-EXAM")
+        select(SolverRun).where(
+            SolverRun.institution_id == coordinator["institution_id"],
+            SolverRun.algorithm == "CP-SAT-EXAM",
+        )
         .order_by(SolverRun.started_at.desc(), SolverRun.id.desc()).limit(limit)
     )).scalars().all()
     return {"runs": [{
@@ -951,7 +1285,7 @@ async def list_exam_runs(
         "status": row.status,
         "algorithm": row.algorithm,
         "config": row.config or {},
-        "hard_violations": row.hard_violations,
+        **_exam_run_metrics_fields(row),
         "runtime_seconds": row.runtime_seconds,
         "error_message": row.error_message,
         "has_result": row.result_json is not None,
@@ -966,14 +1300,22 @@ async def get_exam_run(
 ):
     """Loads a persisted exam result, including student tickets when imported."""
     from app.models.solver_run import SolverRun
-    row = await db.get(SolverRun, run_id)
+    institution_id = coordinator.get("institution_id") if isinstance(coordinator, dict) else None
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=403, detail="Authenticated institution scope is required")
+    row = (await db.execute(select(SolverRun).where(
+        SolverRun.id == run_id,
+        SolverRun.institution_id == institution_id,
+        SolverRun.algorithm == "CP-SAT-EXAM",
+    ))).scalar_one_or_none()
     if not row or row.algorithm != "CP-SAT-EXAM":
         raise HTTPException(status_code=404, detail="Examination run not found")
     return {
         "id": row.id, "job_id": row.celery_job_id, "status": row.status,
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "completed_at": row.completed_at.isoformat() if row.completed_at else None,
-        "config": row.config or {}, "hard_violations": row.hard_violations,
+        "config": row.config or {},
+        **_exam_run_metrics_fields(row),
         "runtime_seconds": row.runtime_seconds, "error_message": row.error_message,
         "result": row.result_json,
     }
@@ -1115,12 +1457,18 @@ async def audit_enhanced_maintenance(payload: Dict[str, Any]):
     return agent.audit_hardware_availability(payload.get("entries", []))
 
 
-@router.post("/enhanced/proof-certificate", response_model=Dict[str, Any])
-async def generate_enhanced_proof_certificate(payload: Dict[str, Any]):
-    """Produces mathematical proof certificates with Merkle SHA-256 digests for accreditation."""
+@router.post("/enhanced/candidate-conflict-summary", response_model=Dict[str, Any])
+async def summarize_enhanced_candidate_conflicts(payload: Dict[str, Any]):
+    """Returns a bounded conflict scan and content digest, not timetable acceptance."""
     from app.services.enhanced_agent_blueprints import EnhancedValidatorAgent
     agent = EnhancedValidatorAgent()
-    return agent.generate_formal_proof_certificate(payload.get("entries", []))
+    return agent.summarize_candidate_conflicts(payload.get("entries", []))
+
+
+@router.post("/enhanced/proof-certificate", response_model=Dict[str, Any], deprecated=True)
+async def generate_enhanced_proof_certificate(payload: Dict[str, Any]):
+    """Deprecated compatibility route; returns only a bounded conflict summary."""
+    return await summarize_enhanced_candidate_conflicts(payload)
 
 
 @router.post("/enhanced/consensus-ballots", response_model=Dict[str, Any])
@@ -1166,15 +1514,30 @@ async def run_contract_net_auction(payload: Dict[str, Any]):
 
 
 @router.post("/mcp/rpc", response_model=Dict[str, Any])
-async def handle_mcp_rpc(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
-    """Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for external AI agents."""
+async def handle_mcp_rpc(payload: Any = Body(...), db: AsyncSession = Depends(get_db)):
+    """Authenticated JSON-RPC 2.0 HTTP route for bounded agent timetable tools."""
     from app.services.mcp_timetable_server import MCPTimetableServer, MCPRequest
-    req = MCPRequest(
-        jsonrpc=payload.get("jsonrpc", "2.0"),
-        id=str(payload.get("id", "req-1")),
-        method=payload.get("method", "tools/list"),
-        params=payload.get("params") or {}
+    from pydantic import ValidationError
+
+    if not isinstance(payload, dict):
+        return MCPTimetableServer.invalid_request()
+    request_id = payload.get("id")
+    valid_request_id = (
+        type(request_id) is int
+        or (isinstance(request_id, str) and bool(request_id.strip()))
     )
+    notification = "id" not in payload
+    if not notification and not valid_request_id:
+        return MCPTimetableServer.invalid_request()
+    try:
+        req = MCPRequest.model_validate(payload)
+    except ValidationError:
+        return MCPTimetableServer.invalid_request(request_id if valid_request_id else None)
+    if req.jsonrpc != "2.0" or not req.method.strip():
+        return MCPTimetableServer.invalid_request(request_id if valid_request_id else None)
+    if notification:
+        await MCPTimetableServer.process_rpc_request(req, db=db)
+        return Response(status_code=204)
     return await MCPTimetableServer.process_rpc_request(req, db=db)
 
 
@@ -1221,7 +1584,9 @@ list_pending_substitute_requests = get_pending_substitute_requests
 
 
 @router.get("/whatsapp/status", response_model=Dict[str, Any])
-async def get_whatsapp_gateway_status():
+async def get_whatsapp_gateway_status(
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
     """Returns WAHA connection status, paired phone number, and engine info."""
     from app.services.notification_gateway import get_notification_gateway, WAHAWhatsAppAdapter
     gw = get_notification_gateway()
@@ -1240,7 +1605,9 @@ async def get_whatsapp_gateway_status():
 
 
 @router.get("/whatsapp/qr")
-async def get_whatsapp_pairing_qr():
+async def get_whatsapp_pairing_qr(
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
     """Proxies the pairing QR code PNG stream directly from WAHA to the frontend."""
     waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
     session = os.getenv("WAHA_SESSION", "default")
@@ -1307,7 +1674,9 @@ async def get_whatsapp_pairing_qr():
 
 
 @router.post("/whatsapp/restart", response_model=Dict[str, Any])
-async def restart_whatsapp_session():
+async def restart_whatsapp_session(
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
     """Restarts or unlinks the WAHA default session."""
     waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
     session = os.getenv("WAHA_SESSION", "default")
@@ -1321,7 +1690,10 @@ async def restart_whatsapp_session():
 
 
 @router.post("/whatsapp/mode", response_model=Dict[str, Any])
-async def set_whatsapp_gateway_mode(payload: Dict[str, Any]):
+async def set_whatsapp_gateway_mode(
+    payload: Dict[str, Any],
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
     """Dynamically sets gateway mode ('waha' or 'console')."""
     from app.services.notification_gateway import set_gateway_mode
     mode = str(payload.get("mode") or "waha").strip().lower()
@@ -1336,7 +1708,10 @@ async def set_whatsapp_gateway_mode(payload: Dict[str, Any]):
 
 
 @router.post("/whatsapp/test-message", response_model=Dict[str, Any])
-async def send_test_whatsapp_message(payload: Dict[str, Any]):
+async def send_test_whatsapp_message(
+    payload: Dict[str, Any],
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
     """Dispatches a test ping message through the active notification gateway."""
     from app.services.notification_gateway import get_notification_gateway, WAHAWhatsAppAdapter
     to_phone = str(payload.get("phone") or "").strip()
@@ -1380,7 +1755,8 @@ async def send_test_whatsapp_message(payload: Dict[str, Any]):
 @router.post("/whatsapp/dispatch-timetable-pdf", response_model=Dict[str, Any])
 async def dispatch_timetable_pdfs(
     payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
 ):
     """
     Triggers TargetedTimetableNotificationAgent to dispatch individual timetable files (PDF, XLSX, or both) via WhatsApp:
@@ -1426,7 +1802,8 @@ async def dispatch_timetable_pdfs(
 @router.post("/whatsapp/send-test-file", response_model=Dict[str, Any])
 async def send_whatsapp_test_file(
     payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
 ):
     """
     Directly dispatches a test file (PDF, XLSX, or PNG image) to verify WhatsApp file delivery.
@@ -1527,7 +1904,10 @@ from app.core.auth import require_roles as _studio_roles
 
 
 @router.get("/substitute/qualifications")
-async def get_studio_qualifications(db: AsyncSession = Depends(get_db)):
+async def get_studio_qualifications(
+    db: AsyncSession = Depends(get_db),
+    _actor=Depends(_studio_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
     from app.services.studio_qualifications import read_qualifications
     return {"records": await read_qualifications(db)}
 
@@ -1536,7 +1916,7 @@ async def get_studio_qualifications(db: AsyncSession = Depends(get_db)):
 async def put_studio_qualifications(
     payload: Dict[str, Any],
     db: AsyncSession = Depends(get_db),
-    coordinator=Depends(_studio_roles(["DEPT_COORDINATOR", "ADMIN"])),
+    coordinator=Depends(_studio_roles(["ADMIN"])),
 ):
     from app.services.studio_qualifications import save_qualifications
     try:

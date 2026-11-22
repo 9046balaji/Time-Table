@@ -48,20 +48,43 @@ class ProcessRewardModel:
             R = 1.0 - alpha * TransitPenalty - beta * FatiguePenalty - gamma * CapacityPenalty
         """
         # 1. Structural Pre-Checks (HC-08 Lab Lunch Guard & Period bounds)
-        is_lab = bool(candidate_slot.get("is_lab") or "LAB" in str(candidate_slot.get("subject", "")).upper())
-        duration = int(candidate_slot.get("duration") or (3 if is_lab else 1))
-        period = int(candidate_slot.get("period", 1))
+        subject_type = str(candidate_slot.get("subject_type") or candidate_slot.get("entry_type") or candidate_slot.get("type") or "").upper()
+        is_lab = bool(
+            candidate_slot.get("is_lab")
+            or subject_type in {"P", "LAB", "PRACTICAL"}
+            or "LAB" in str(candidate_slot.get("subject", "")).upper()
+        )
+        raw_duration = candidate_slot.get(
+            "duration",
+            candidate_slot.get("span_periods", candidate_slot.get("spanPeriods", 2 if is_lab else 1)),
+        )
+        raw_period = candidate_slot.get("period", 1)
+        try:
+            duration = int(raw_duration)
+            period = int(raw_period)
+        except (TypeError, ValueError):
+            duration, period = 0, 0
 
-        if is_lab and duration == 3:
-            # 3-hour labs may ONLY start at Period 3 (10:10) or Period 6 (13:40)
-            if period not in (3, 6):
-                return PRMEvaluationResult(
-                    is_valid=False,
-                    reward=0.0,
-                    rationale=f"VIOLATES HC-08 LAB LUNCH GUARD: 3-hour lab placed at Period {period}. Must strictly start at Period 3 or Period 6.",
-                    hard_violations=1,
-                    penalties={"HC-08": 1.0}
-                )
+        # The institutional HC-08 contract allows practical blocks of at most
+        # two periods, beginning only at these starts. A missing duration on a
+        # lab means the standard two-period block; three-period labs are never
+        # made valid by selecting a particular start time.
+        if is_lab and (
+            duration < 1
+            or duration > 2
+            or period not in (1, 3, 4, 6, 7)
+            or period + duration - 1 > 8
+        ):
+            return PRMEvaluationResult(
+                is_valid=False,
+                reward=0.0,
+                rationale=(
+                    "VIOLATES HC-08 LAB CONTINUITY: practical sessions must use 1–2 periods, "
+                    "start at Periods 1, 3, 4, 6, or 7, and finish by Period 8."
+                ),
+                hard_violations=1,
+                penalties={"HC-08": 1.0},
+            )
 
         # 2. Hard Constraint Check via ConflictChecker
         augmented = [dict(e) for e in current_schedule]
@@ -169,6 +192,7 @@ class MCTSLookaheadScheduler:
         available_rooms: List[Dict[str, Any]],
         iterations: int = 30,
         exploration_c: float = 1.414,
+        allow_period_moves: bool = True,
     ) -> Dict[str, Any]:
         """
         Executes MCTS with dense PRM guidance over candidate schedule slot repairs.
@@ -205,7 +229,7 @@ class MCTSLookaheadScheduler:
                     candidate_actions.append(act)
 
             # Generate period candidates
-            if not target_slot.get("is_lab"):
+            if allow_period_moves and not target_slot.get("is_lab"):
                 for p in (1, 2, 3, 5, 6):
                     act = dict(target_slot)
                     act["period"] = p

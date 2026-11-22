@@ -67,7 +67,7 @@ def get_official_combined_groups() -> List[Dict[str, Any]]:
     Transforms the official combined cohort directives into solver-ready combined_groups.
     Each group specifies:
       - section_ids: [primary_sec, secondary_sec_1, ...]
-      - subject_ids: [sub_code, ...]
+      - subject_ids: directive subject code and title only
       - room_id: designated_room (canonicalized)
     """
     from solver.constraints import ConstraintRules
@@ -79,10 +79,16 @@ def get_official_combined_groups() -> List[Dict[str, Any]]:
         canon_room = ConstraintRules.canonical_room_code(raw_room) if raw_room else None
         sub_code = d.get("subject_code", "")
         sub_name = d.get("subject_name", "")
+
+        gid = d.get("id") or ""
+        all_sub_ids = [sub_code]
+        if sub_name:
+            all_sub_ids.append(sub_name)
+
         groups.append({
-            "group_id": d["id"],
+            "group_id": gid,
             "section_ids": sec_ids,
-            "subject_ids": [sub_code, sub_name] if sub_name else [sub_code],
+            "subject_ids": all_sub_ids,
             "room_id": canon_room,
             "capacity_needed": d.get("room_capacity_needed", 72),
         })
@@ -114,7 +120,7 @@ def is_authorized_combined_cohort(
         return True  # Same section is not a cross-section collision
 
     canon_room = ConstraintRules.canonical_room_code(room) if room else None
-    if canon_room in ConstraintRules.IGNORED_ROOM_CODES or (canon_room and "VIRTUAL" in str(canon_room).upper()):
+    if canon_room in ConstraintRules.IGNORED_ROOM_CODES or (canon_room and "VIRTUAL" in canon_room.upper()):
         return True  # Virtual spaces (e.g. VIRTUAL_LIBRARY) are not physical rooms
 
     clean_a = _clean_alnum(
@@ -135,6 +141,8 @@ def is_authorized_combined_cohort(
     # Expand clean_a and clean_b with synonyms
     syns_a = SUBJECT_SYNONYMS.get(clean_a, {clean_a}) if clean_a else set()
     syns_b = SUBJECT_SYNONYMS.get(clean_b, {clean_b}) if clean_b else set()
+    if not clean_a or not clean_b:
+        return False  # Membership alone cannot authorize an unknown course.
 
     groups = get_official_combined_groups()
     for g in groups:
@@ -152,11 +160,11 @@ def is_authorized_combined_cohort(
             }
             sub_matches = True
             if clean_a:
-                matched_a = any(sa in g_subs or any(gs in sa or sa in gs for gs in g_subs) for sa in syns_a)
+                matched_a = bool(syns_a & g_subs)
                 if not matched_a:
                     sub_matches = False
             if clean_b:
-                matched_b = any(sb in g_subs or any(gs in sb or sb in gs for gs in g_subs) for sb in syns_b)
+                matched_b = bool(syns_b & g_subs)
                 if not matched_b:
                     sub_matches = False
 

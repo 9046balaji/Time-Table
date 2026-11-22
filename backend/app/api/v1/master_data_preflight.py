@@ -18,6 +18,13 @@ router = APIRouter()
 MAX_UPLOAD_BYTES = 2_000_000
 
 
+def _required_institution(user: Dict[str, Any]) -> int:
+    institution_id = user.get("institution_id")
+    if isinstance(institution_id, bool) or not isinstance(institution_id, int) or institution_id <= 0:
+        raise HTTPException(status_code=403, detail="An authenticated institution is required.")
+    return institution_id
+
+
 @router.post("/preview")
 async def preview_master_data_snapshot(
     curriculum: UploadFile = File(...),
@@ -59,3 +66,51 @@ async def preview_master_data_snapshot(
             },
         )
     return report
+
+
+@router.get("/cohort-parity-diagnostics")
+async def get_cohort_parity_diagnostics(
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Audits combined cohort directives against live section curriculum alignments (OG-02)."""
+    from app.services.cohort_parity_reconciler import CohortParityReconciler
+
+    institution_id = _required_institution(user)
+    return await CohortParityReconciler.reconcile_cohort_directives(db, institution_id=institution_id)
+
+
+@router.get("/workload-equity-rebalance")
+async def get_workload_equity_rebalance(
+    version_id: int | None = Query(None, gt=0),
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Return read-only, review-required transfer proposals for an explicit placement version."""
+    from app.services.faculty_workload_rebalancer import FacultyWorkloadRebalancer
+
+    institution_id = _required_institution(user)
+    try:
+        return await FacultyWorkloadRebalancer.analyze_and_rebalance(db, institution_id=institution_id, version_id=version_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Version placement evidence is unavailable or invalid for this institution.") from exc
+
+
+@router.get("/faculty-shortage-diagnostics")
+async def get_faculty_shortage_diagnostics(
+    version_id: int | None = Query(None, gt=0),
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Return exact-course/component candidates and explicit checked/unverified constraints.
+
+    No course is exempted from staffing based on its code. An explicit version
+    with verified source placements is required for fixed-coordinate feasibility.
+    """
+    from app.services.faculty_shortage_diagnostics import FacultyShortageDiagnostics
+
+    institution_id = _required_institution(user)
+    try:
+        return await FacultyShortageDiagnostics.diagnose_all_missing_mappings(db, institution_id=institution_id, version_id=version_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Version placement evidence is unavailable or invalid for this institution.") from exc

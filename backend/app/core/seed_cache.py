@@ -46,9 +46,9 @@ def get_seed_data() -> Dict[str, Any]:
     raw_data = load_demo_timetable_seed()
 
     if not raw_data:
-        from parser.excel_parser import ExcelTimetableParser, resolve_v5_path
+        from parser.excel_parser import ExcelTimetableParser, resolve_version_path
         try:
-            parsed = ExcelTimetableParser().parse_file(resolve_v5_path())
+            parsed = ExcelTimetableParser().parse_file(resolve_version_path("V7"))
             raw_data = {
                 "sections": [{"id": idx + 1, "name": sname} for idx, sname in enumerate(parsed.sections.keys())],
                 "rooms": [{"id": idx + 1, "code": r} for idx, r in enumerate(parsed.raw_entries if hasattr(parsed, 'raw_entries') else [])],

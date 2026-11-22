@@ -32,7 +32,7 @@ class ExportService:
                 if has_real_db_names:
                     timetable_data["sections"] = [{"name": s.name} for s in sections_db]
                 else:
-                    v_label = "V3" if version_id == 3 else "V5"
+                    v_label = "V7"
                     parsed_res = ExcelTimetableParser().parse_file(resolve_version_path(v_label))
                     timetable_data["sections"] = [{"name": sname} for sname in parsed_res.sections.keys()]
 
@@ -181,28 +181,11 @@ class ExportService:
                 import logging
                 logging.getLogger(__name__).exception("[SectionPDF DB Error] %s", ex)
 
-        # Fallback to direct Excel dataset parsing if DB data empty
-        if not section_names or not slots_list:
-            parser = ExcelTimetableParser()
-            try:
-                v_label = "V3" if version_id == 3 else "V5"
-                parsed_data = parser.parse_file(resolve_version_path(v_label))
-                section_names = list(parsed_data.sections.keys())
-                slots_list = [
-                    {
-                        "section": s.section,
-                        "day": s.day,
-                        "period": s.period,
-                        "subject": s.subject_code,
-                        "room": s.room or "",
-                        "faculty": ", ".join(s.faculty_list) if s.faculty_list else ""
-                    }
-                    for s in parsed_data.raw_entries
-                ]
-            except Exception as ex:
-                print(f"[SectionPDF File Fallback Error] {ex}")
-                section_names = []
-                slots_list = []
+        # Do not fall back to a process-wide workbook when the authenticated
+        # tenant/version has no entries: that could export another source's
+        # timetable and bypass tenant isolation.
+        if not slots_list:
+            elements.append(Paragraph("No timetable entries are available for this version.", styles["Normal"]))
 
         if target_sections:
             norm_targets = [t.strip().upper() for t in target_sections if t.strip()]
@@ -730,78 +713,32 @@ class ExportService:
         full_timetable = await TimetableService.get_version_timetable(
             db, version_id=version_id, section_name="ALL"
         )
-        canonical_snapshot = full_timetable.get("session_contract_snapshot")
-        if canonical_snapshot is not None:
-            from app.services.session_compatibility_bridge import SessionContractSnapshot
-            from app.services.calendar_sync_service import CalendarSyncService
+        from app.services.session_compatibility_bridge import SessionContractSnapshot
+        from app.services.calendar_sync_service import CalendarSyncService, CanonicalCalendarUnavailable
 
-            snapshot = SessionContractSnapshot.model_validate(canonical_snapshot)
-            faculty_names = {
-                item.faculty_id: item.faculty_name
-                for item in snapshot.entity_bindings.faculty
-            }
-            allowed = {
-                session.teaching_session_id
-                for session in snapshot.sessions
-                if any(assignment.faculty_id == faculty_id for assignment in session.faculty)
-            }
-            faculty_label = faculty_names.get(faculty_id, f"Faculty_{faculty_id}")
-            return CalendarSyncService._build_session_contract_ical(
-                f"{faculty_label} Teaching Schedule", canonical_snapshot, allowed
+        if full_timetable.get("session_contract_status") != "VERIFIED":
+            raise CanonicalCalendarUnavailable(
+                "Calendar export requires a verified canonical session snapshot with explicit validity and recurrence."
             )
-
-        tt_res = await TimetableService.get_faculty_timetable(db, faculty_id=faculty_id, version_id=version_id)
-        fac_name = tt_res.get("faculty_name", f"Faculty_{faculty_id}")
-        entries = tt_res.get("entries", [])
-
-        day_offsets = {"MON": 0, "TUE": 1, "WED": 2, "THU": 3, "FRI": 4, "SAT": 5}
-        period_times = {
-            1: ("081500", "090500"),
-            2: ("090500", "095500"),
-            3: ("101000", "110000"),
-            4: ("110000", "115000"),
-            5: ("115000", "124000"),
-            6: ("134000", "143000"),
-            7: ("143000", "152000"),
-            8: ("152000", "160500"),
+        canonical_snapshot = full_timetable.get("session_contract_snapshot")
+        if canonical_snapshot is None:
+            raise CanonicalCalendarUnavailable(
+                "Calendar export requires a verified canonical session snapshot with explicit validity and recurrence."
+            )
+        snapshot = SessionContractSnapshot.model_validate(canonical_snapshot)
+        faculty_names = {
+            item.faculty_id: item.faculty_name
+            for item in snapshot.entity_bindings.faculty
         }
-
-        ics_lines = [
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "PRODID:-//VFSTR ACSE//Timetable Scheduler//EN",
-            "CALSCALE:GREGORIAN",
-            "METHOD:PUBLISH",
-            f"X-WR-CALNAME:{fac_name} Teaching Schedule",
-            "X-WR-TIMEZONE:Asia/Kolkata"
-        ]
-
-        base_date = "20260810"  # Monday start date reference
-
-        for idx, e in enumerate(entries, start=1):
-            day = str(e.get("day", "MON")).upper()
-            period = int(e.get("period", 1))
-            subj = e.get("subject", "Class")
-            sec = e.get("section", "")
-            rm = e.get("room", "")
-
-            offset = day_offsets.get(day, 0)
-            day_str = f"202608{10 + offset:02d}"
-            start_t, end_t = period_times.get(period, ("081500", "090500"))
-
-            ics_lines.extend([
-                "BEGIN:VEVENT",
-                f"UID:vfstr-fac-{faculty_id}-slot-{idx}@vfstr.ac.in",
-                f"SUMMARY:{subj} - {sec} ({rm})",
-                f"DESCRIPTION:VFSTR Teaching Slot: {subj} for Section {sec} at Room {rm}",
-                f"LOCATION:Room {rm}",
-                f"DTSTART;TZID=Asia/Kolkata:{day_str}T{start_t}",
-                f"DTEND;TZID=Asia/Kolkata:{day_str}T{end_t}",
-                "END:VEVENT"
-            ])
-
-        ics_lines.append("END:VCALENDAR")
-        return "\n".join(ics_lines)
+        allowed = {
+            session.teaching_session_id
+            for session in snapshot.sessions
+            if any(assignment.faculty_id == faculty_id for assignment in session.faculty)
+        }
+        faculty_label = faculty_names.get(faculty_id, f"Faculty_{faculty_id}")
+        return CalendarSyncService._build_session_contract_ical(
+            f"{faculty_label} Teaching Schedule", canonical_snapshot, allowed
+        )
 
     @staticmethod
     async def generate_single_section_excel(db: Any = None, section_id: Any = 1, version_id: int = 5) -> bytes:
@@ -841,7 +778,7 @@ class ExportService:
 
         if not slots:
             from parser.excel_parser import ExcelTimetableParser, resolve_version_path
-            v_label = "V3" if version_id == 3 else "V5"
+            v_label = "V7"
             parsed = ExcelTimetableParser().parse_file(resolve_version_path(v_label))
             slots = [
                 {
@@ -910,7 +847,7 @@ class ExportService:
         target_sections = sorted(list(sections_set))
         if not target_sections:
             from parser.excel_parser import ExcelTimetableParser, resolve_version_path
-            v_label = "V3" if version_id == 3 else "V5"
+            v_label = "V7"
             parsed = ExcelTimetableParser().parse_file(resolve_version_path(v_label))
             target_sections = sorted([s for s in parsed.sections.keys() if prefix in s])
             slots = [

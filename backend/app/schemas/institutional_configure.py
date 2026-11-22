@@ -142,7 +142,7 @@ class CombinedCohortCreate(BaseModel):
     subject_name: Optional[str] = Field(default=None, max_length=100)
     designated_room_id: Optional[int] = None
     designated_room_code: Optional[str] = Field(default=None, max_length=20)
-    room_capacity_needed: int = Field(default=72, ge=1, le=500)
+    room_capacity_needed: int = Field(default=72, ge=1, le=5000)
     is_active: bool = True
 
     @field_validator("code", "subject_code")
@@ -169,7 +169,7 @@ class CombinedCohortUpdate(InstitutionalPatch):
     subject_name: Optional[str] = Field(default=None, max_length=100)
     designated_room_id: Optional[int] = None
     designated_room_code: Optional[str] = Field(default=None, max_length=20)
-    room_capacity_needed: Optional[int] = Field(default=None, ge=1, le=500)
+    room_capacity_needed: Optional[int] = Field(default=None, ge=1, le=5000)
     is_active: Optional[bool] = None
 
     @field_validator("code", "subject_code")

@@ -7,6 +7,7 @@ from sqlalchemy import func, select, text
 from app.models.academic_policy import AcademicPolicyVersion as Version, AcademicPolicyEvent as Event
 from app.models.academic_year import AcademicYear
 from app.models.section import Section
+from app.models.branch import Branch
 from app.models.user import User
 from app.schemas.academic_policy import PolicyTopic
 
@@ -25,11 +26,36 @@ class AcademicPolicyService:
 
     async def actor(self, allowed=EDITORS):
         """Bind every operation to current membership, even outside HTTP callers."""
-        member = (await self.db.execute(select(User).where(
-            User.institution_id == self.tenant,
-            func.lower(User.email) == self.user["sub"].strip().lower(),
-            User.is_active.is_(True),
-        ))).scalar_one_or_none()
+        if self.db.bind.dialect.name == "sqlite":
+            member = (await self.db.execute(select(User).where(
+                User.institution_id == self.tenant,
+                func.lower(User.email) == self.user["sub"].strip().lower(),
+                User.is_active.is_(True),
+            ))).scalar_one_or_none()
+        else:
+            # Resolve the current active parent membership through the
+            # SECURITY DEFINER function. This works with restricted application
+            # roles without requiring broader direct users-table privileges.
+            rows = (await self.db.execute(
+                text(
+                    "SELECT id, institution_id, email, role, is_active "
+                    "FROM public.resolve_login_user(:email)"
+                ),
+                {"email": self.user["sub"].strip().lower()},
+            )).mappings().all()
+            memberships = [row for row in rows
+                           if int(row["institution_id"]) == self.tenant and bool(row["is_active"])]
+            if len(memberships) == 1:
+                from types import SimpleNamespace
+
+                row = memberships[0]
+                member = SimpleNamespace(
+                    id=int(row["id"]),
+                    email=str(row["email"]),
+                    role=str(row["role"]),
+                )
+            else:
+                member = None
         if member is None or member.role != self.user["role"]:
             raise HTTPException(403, "Active institution membership is required")
         if member.role not in allowed:
@@ -203,7 +229,85 @@ class AcademicPolicyService:
                     active.append(version)
         by_topic = {v["topic"]: {"version_id": v["id"], "revision": v["revision"], "content_hash": v["content_hash"]} for v in active}
         missing = [topic.value for topic in PolicyTopic if topic.value not in by_topic]
+        compiler_ready = False
+        compiler_error = None
+        blocking_reasons = ["MISSING_APPROVED_POLICIES"] if missing else []
+        if not missing:
+            # Approval-record presence is not sufficient: run the same typed,
+            # scope-aware compiler used by generation and persistence. Resolve
+            # an empty request scope to the concrete sections in this tenant
+            # and academic year so readiness cannot be claimed for an empty or
+            # foreign scope.
+            from app.services.academic_policy_compiler import (
+                IncompleteAcademicPolicy,
+                compile_approved_policy_snapshot,
+            )
+
+            section_query = select(Section, Branch.code).join(
+                Branch,
+                (Branch.id == Section.branch_id) & (Branch.institution_id == Section.institution_id),
+            ).where(
+                Section.institution_id == self.tenant,
+                Section.academic_year_id == year_id,
+                Section.is_active.is_(True),
+            )
+            section_rows = (await self.db.execute(section_query)).all()
+            requested = scope.model_dump(mode="json")
+            requested_programs = {str(code).strip().upper() for code in requested["program_codes"]}
+            selected = [
+                (section, code)
+                for section, code in section_rows
+                if (not requested["section_ids"] or section.id in requested["section_ids"])
+                and (not requested["cohort_years"] or section.year_level in requested["cohort_years"])
+                and (not requested_programs or str(code).strip().upper() in requested_programs)
+            ]
+            section_ids = {int(section.id) for section, _ in selected}
+            year_levels = {int(section.year_level) for section, _ in selected}
+            if requested["section_ids"] and section_ids != set(requested["section_ids"]):
+                compiler_error = "Policy scope contains section IDs outside this tenant or academic year"
+            elif not selected:
+                compiler_error = "Policy scope does not select any active sections in this academic year"
+            else:
+                try:
+                    from app.services.academic_policy_compiler import resolve_policy_scope_dimensions
+
+                    program_codes, components = await resolve_policy_scope_dimensions(
+                        self.db, [section for section, _ in selected]
+                    )
+                    if requested_programs and not requested_programs.issubset(program_codes):
+                        raise IncompleteAcademicPolicy(
+                            "Policy scope contains program codes outside the selected tenant/year sections"
+                        )
+                    resolved_components = {
+                        component.strip().upper() for component in components
+                    }
+                    if requested["components"]:
+                        if not set(requested["components"]).issubset(resolved_components):
+                            raise IncompleteAcademicPolicy(
+                                "Policy scope contains components absent from the selected curriculum"
+                            )
+                        resolved_components = set(requested["components"])
+                    await compile_approved_policy_snapshot(
+                        self.db,
+                        institution_id=self.tenant,
+                        academic_year_id=year_id,
+                        as_of=on_date,
+                        section_ids=section_ids,
+                        year_levels=year_levels,
+                        program_codes=program_codes,
+                        components=resolved_components,
+                    )
+                    compiler_ready = True
+                except IncompleteAcademicPolicy as exc:
+                    compiler_error = str(exc)
+            if not compiler_ready:
+                blocking_reasons.append("POLICY_SNAPSHOT_NOT_COMPILABLE")
+        # Compilation proves a complete typed snapshot, but the current
+        # implementation does not yet prove every topic is enforced by every
+        # generation/publication route. Keep the final acceptance gates closed.
+        blocking_reasons.append("POLICY_EXECUTION_COVERAGE_INCOMPLETE_P05")
         return {"institution_id": self.tenant, "academic_year_id": year_id, "scope": scope.model_dump(),
                 "on_date": on_date, "approved_topics": by_topic, "missing_topics": missing,
-                "approval_records_complete": not missing, "solver_effective": False,
-                "publication_ready": False, "blocking_reasons": (["MISSING_APPROVED_POLICIES"] if missing else []) + ["POLICY_COMPILER_INTEGRATION_PENDING_P05"]}
+                "approval_records_complete": not missing, "compiler_ready": compiler_ready,
+                "compiler_error": compiler_error, "solver_effective": False,
+                "publication_ready": False, "blocking_reasons": blocking_reasons}

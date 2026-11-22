@@ -86,11 +86,11 @@ class LegacySessionRow(BridgeModel):
     subject_id: int
     subject: str
     subject_code: str
-    room_id: int
-    room: str
-    faculty_ids: tuple[int, ...]
-    faculty: tuple[str, ...]
-    faculty_roles: tuple[str, ...]
+    room_id: int | None = None
+    room: str | None = None
+    faculty_ids: tuple[int, ...] = ()
+    faculty: tuple[str, ...] = ()
+    faculty_roles: tuple[str, ...] = ()
     day: Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
     period: int = Field(gt=0)
     time_slot_id: int = Field(gt=0)
@@ -112,6 +112,8 @@ class LegacySessionRow(BridgeModel):
         data["subject"] = self.subject_code
         data["room_code"] = self.room
         data["roomCode"] = self.room
+        data["room_id"] = self.room_id
+        data["roomId"] = self.room_id
         data["sectionName"] = self.section
         data["type"] = self.subject_type
         return data
@@ -135,7 +137,7 @@ class SessionContractSnapshot(BridgeModel):
     cryptographic claim about who authorized the snapshot.
     """
 
-    bridge_version: Literal["1.0"] = BRIDGE_VERSION
+    bridge_version: Literal["1.0", "1.1"] = BRIDGE_VERSION
     calendar: CalendarDefinition
     sessions: tuple[TeachingSession, ...] = Field(min_length=1)
     period_bindings: tuple[LegacyPeriodBinding, ...] = Field(min_length=1)
@@ -173,7 +175,7 @@ async def assert_legacy_mutation_supported(db, version_id: int) -> None:
     from app.models.timetable import TimetableVersion
 
     result = await db.execute(
-        select(TimetableVersion.session_contract_snapshot).where(TimetableVersion.id == int(version_id))
+        select(TimetableVersion.session_contract_snapshot).where(TimetableVersion.id == version_id)
     )
     snapshot = result.scalar_one_or_none()
     if snapshot is not None:
@@ -227,7 +229,7 @@ def build_session_contract_snapshot(
     subject_names = _unique_map(entity_bindings.subjects, "subject_id", "subject_name", "subject")
     venue_codes = _unique_map(entity_bindings.venues, "venue_id", "room_code", "venue")
     faculty_names = _unique_map(entity_bindings.faculty, "faculty_id", "faculty_name", "faculty")
-    entry_types = {str(key).upper(): value for key, value in entity_bindings.entry_type_by_activity.items()}
+    entry_types = {key.upper(): value for key, value in entity_bindings.entry_type_by_activity.items()}
     if len(entry_types) != len(entity_bindings.entry_type_by_activity) or any(not value for value in entry_types.values()):
         raise ValueError("legacy activity entry-type mappings must be unique, non-empty values")
 
@@ -240,14 +242,22 @@ def build_session_contract_snapshot(
         missing_sections = set(session.participating_section_ids) - set(section_names)
         if missing_sections:
             raise ValueError(f"session {session.teaching_session_id} has unmapped section IDs: {sorted(missing_sections)}")
-        if session.activity_kind == "TEACHING":
+        if session.activity_kind in {"TEACHING", "TEACHING_ROOM_PENDING"}:
             if session.subject_id not in subject_bindings_by_id:
                 raise ValueError(f"session {session.teaching_session_id} has no legacy subject binding")
-            if session.venue_id not in venue_codes:
-                raise ValueError(f"session {session.teaching_session_id} has no legacy venue binding")
-            missing_faculty = {assignment.faculty_id for assignment in session.faculty} - set(faculty_names)
-            if missing_faculty:
-                raise ValueError(f"session {session.teaching_session_id} has unmapped faculty IDs: {sorted(missing_faculty)}")
+            if session.activity_kind == "TEACHING":
+                if session.venue_id not in venue_codes:
+                    raise ValueError(f"session {session.teaching_session_id} has no legacy venue binding")
+                missing_faculty = {assignment.faculty_id for assignment in session.faculty} - set(faculty_names)
+                if missing_faculty:
+                    raise ValueError(f"session {session.teaching_session_id} has unmapped faculty IDs: {sorted(missing_faculty)}")
+            elif session.activity_kind == "TEACHING_ROOM_PENDING":
+                if session.venue_id is not None:
+                    raise ValueError(f"roomless session {session.teaching_session_id} must not have a venue_id")
+                if session.faculty:
+                    missing_faculty = {assignment.faculty_id for assignment in session.faculty} - set(faculty_names)
+                    if missing_faculty:
+                        raise ValueError(f"session {session.teaching_session_id} has unmapped faculty IDs: {sorted(missing_faculty)}")
             if session.activity_type.upper() not in entry_types:
                 raise ValueError(f"session {session.teaching_session_id} has no legacy entry_type binding")
 
@@ -256,7 +266,7 @@ def build_session_contract_snapshot(
     protected = [s for s in sessions if s.activity_kind == "PROTECTED_NON_TEACHING"]
     for event in protected:
         protected_periods = set(event.occupied_period_ids)
-        for teaching in (s for s in sessions if s.activity_kind == "TEACHING"):
+        for teaching in (s for s in sessions if s.activity_kind in {"TEACHING", "TEACHING_ROOM_PENDING"}):
             common_sections = (
                 not event.participating_section_ids
                 or bool(set(event.participating_section_ids) & set(teaching.participating_section_ids))
@@ -278,11 +288,12 @@ def build_session_contract_snapshot(
         # Protected activities remain canonical-only sidecar records. The
         # legacy teaching writer has no authority/reason fields and the
         # curriculum-demand gate must not interpret them as teaching demand.
-        if session.activity_kind != "TEACHING":
+        if session.activity_kind not in {"TEACHING", "TEACHING_ROOM_PENDING"}:
             continue
         faculty_ids = tuple(assignment.faculty_id for assignment in session.faculty)
         faculty_roles = tuple(assignment.role.upper() for assignment in session.faculty)
         faculty_labels = tuple(faculty_names[fid] for fid in faculty_ids)
+        venue_code = venue_codes[session.venue_id] if session.venue_id is not None else None
         for ordinal, period_id in enumerate(session.occupied_period_ids):
             period_binding = period_by_id[period_id]
             for section_id in session.participating_section_ids:
@@ -299,10 +310,10 @@ def build_session_contract_snapshot(
                     section_id=section_id,
                     section=section_names[section_id],
                     subject_id=session.subject_id,
-                    subject=subject_names[session.subject_id],
-                    subject_code=subject_bindings_by_id[session.subject_id],
+                    subject=subject_names.get(session.subject_id) if session.subject_id is not None else None,
+                    subject_code=subject_bindings_by_id.get(session.subject_id) if session.subject_id is not None else None,
                     room_id=session.venue_id,
-                    room=venue_codes[session.venue_id],
+                    room=venue_code,
                     faculty_ids=faculty_ids,
                     faculty=faculty_labels,
                     faculty_roles=faculty_roles,
@@ -330,11 +341,14 @@ def build_session_contract_snapshot(
     # exactly. Other roles remain valid canonical data but cannot be persisted
     # by that legacy path without losing role semantics.
     for session in sessions:
-        if session.activity_kind != "TEACHING":
-            continue
-        roles = [assignment.role.upper() for assignment in session.faculty]
-        if not roles or roles[0] != "LEAD" or any(role != "CO_INSTRUCTOR" for role in roles[1:]):
-            raise ValueError(f"legacy writer cannot preserve faculty role semantics for {session.teaching_session_id}")
+        if session.activity_kind == "TEACHING":
+            roles = [assignment.role.upper() for assignment in session.faculty]
+            if not roles or roles[0] != "LEAD" or any(role != "CO_INSTRUCTOR" for role in roles[1:]):
+                raise ValueError(f"legacy writer cannot preserve faculty role semantics for {session.teaching_session_id}")
+        elif session.activity_kind == "TEACHING_ROOM_PENDING" and session.faculty:
+            roles = [assignment.role.upper() for assignment in session.faculty]
+            if roles[0] != "LEAD" or any(role != "CO_INSTRUCTOR" for role in roles[1:]):
+                raise ValueError(f"legacy writer cannot preserve faculty role semantics for {session.teaching_session_id}")
 
     snapshot = SessionContractSnapshot(
         calendar=calendar,
@@ -355,7 +369,7 @@ def validate_write_entries_against_snapshot(
     expected = {row.legacy_row_key: row for row in snapshot.legacy_rows}
     actual: dict[str, dict[str, Any]] = {}
     sections = {binding.section_id: binding.section_name for binding in snapshot.entity_bindings.sections}
-    period_by_pair = {(binding.day, binding.period): binding for binding in snapshot.period_bindings}
+    period_by_pair: dict[tuple[str, int], LegacyPeriodBinding] = {(str(binding.day), int(binding.period)): binding for binding in snapshot.period_bindings}
     for entry in entries:
         try:
             section_id = int(entry["section_id"])
@@ -404,8 +418,13 @@ def validate_write_entries_against_snapshot(
             raise ValueError(f"legacy write row {row_key} section display identity differs from snapshot")
         if str(entry.get("subject_code") or entry.get("subjectCode") or "") != expected_row.subject_code:
             raise ValueError(f"legacy write row {row_key} subject code differs from snapshot")
-        if str(entry.get("room") or entry.get("roomCode") or "") != expected_row.room:
-            raise ValueError(f"legacy write row {row_key} venue code differs from snapshot")
+        actual_room = entry.get("room") or entry.get("roomCode")
+        if expected_row.room is not None:
+            if str(actual_room or "") != expected_row.room:
+                raise ValueError(f"legacy write row {row_key} venue code differs from snapshot")
+        else:
+            if actual_room is not None and str(actual_room).strip() != "":
+                raise ValueError(f"legacy write row {row_key} venue code differs from snapshot; expected None")
 
 
 def bind_persisted_entry_ids(
@@ -430,6 +449,30 @@ def bind_persisted_entry_ids(
     return bound.model_copy(update={"content_sha256": snapshot_digest(bound)})
 
 
+def _read_persisted_faculty_ids(entry: dict[str, Any], row: LegacySessionRow) -> tuple[int, ...]:
+    if not row.faculty_ids:
+        raw_ids = entry.get("faculty_ids")
+        if raw_ids is None or raw_ids == [] or raw_ids == ():
+            return ()
+    if "faculty_ids" not in entry or entry.get("faculty_ids") is None:
+        raise ValueError(f"legacy read row {row.legacy_row_key} is missing persisted field faculty_ids")
+    raw_ids = entry["faculty_ids"]
+    if not isinstance(raw_ids, (list, tuple)):
+        raise ValueError(f"legacy read row {row.legacy_row_key} has invalid faculty identity")
+    parsed_ids = []
+    for raw_id in raw_ids:
+        if isinstance(raw_id, bool):
+            raise ValueError(f"legacy read row {row.legacy_row_key} has invalid faculty identity")
+        try:
+            faculty_id = int(raw_id)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"legacy read row {row.legacy_row_key} has invalid faculty identity") from exc
+        if faculty_id < 1 or str(raw_id).strip() != str(faculty_id):
+            raise ValueError(f"legacy read row {row.legacy_row_key} has invalid faculty identity")
+        parsed_ids.append(faculty_id)
+    return tuple(parsed_ids)
+
+
 def restore_sessions_from_legacy_read(
     snapshot_data: dict[str, Any] | SessionContractSnapshot,
     legacy_read_entries: list[dict[str, Any]],
@@ -441,7 +484,7 @@ def restore_sessions_from_legacy_read(
     by_section_slot = {(row.section_id, row.time_slot_id): row for row in snapshot.legacy_rows}
     if len(by_section_slot) != len(snapshot.legacy_rows):
         raise ValueError("snapshot contains ambiguous section/time_slot row mappings")
-    bindings = {(binding.day, binding.period): binding for binding in snapshot.period_bindings}
+    bindings: dict[tuple[str, int], LegacyPeriodBinding] = {(str(binding.day), int(binding.period)): binding for binding in snapshot.period_bindings}
     seen: set[str] = set()
     for entry in legacy_read_entries:
         try:
@@ -471,9 +514,14 @@ def restore_sessions_from_legacy_read(
             "is_global_sync": row.is_global_sync,
         }
         for name, expected in checked.items():
+            if name == "room_id" and expected is None:
+                if entry.get("room_id") is not None:
+                    raise ValueError(f"legacy read row {row.legacy_row_key} changed room_id; expected None")
+                continue
             if name not in entry or entry.get(name) is None:
                 raise ValueError(f"legacy read row {row.legacy_row_key} is missing persisted field {name}")
-            if (int(entry[name]) if name in {"institution_id", "section_id", "period", "time_slot_id", "subject_id", "room_id", "span_periods"} else entry[name]) != expected:
+            actual_val = int(entry[name]) if name in {"institution_id", "section_id", "period", "time_slot_id", "subject_id", "room_id", "span_periods"} else entry[name]
+            if actual_val != expected:
                 raise ValueError(f"legacy read row {row.legacy_row_key} changed {name}")
         if entry.get("id") is not None and row.entry_id is not None and int(entry["id"]) != row.entry_id:
             raise ValueError(f"legacy read row {row.legacy_row_key} changed persisted entry identity")
@@ -481,9 +529,13 @@ def restore_sessions_from_legacy_read(
         if actual_subject_code is not None and str(actual_subject_code).upper().removesuffix("(P)").removesuffix("(T)").removesuffix("(L)") != row.subject_code.upper():
             raise ValueError(f"legacy read row {row.legacy_row_key} changed subject identity")
         actual_room = entry.get("room") or entry.get("roomCode")
-        if actual_room is not None and str(actual_room) != row.room:
-            raise ValueError(f"legacy read row {row.legacy_row_key} changed venue identity")
-        if entry.get("faculty_ids") is not None and tuple(int(fid) for fid in entry["faculty_ids"]) != row.faculty_ids:
+        if row.room is not None:
+            if str(actual_room or "") != row.room:
+                raise ValueError(f"legacy read row {row.legacy_row_key} changed venue identity")
+        else:
+            if actual_room is not None and str(actual_room).strip() != "":
+                raise ValueError(f"legacy read row {row.legacy_row_key} changed venue identity; expected None")
+        if _read_persisted_faculty_ids(entry, row) != row.faculty_ids:
             raise ValueError(f"legacy read row {row.legacy_row_key} changed faculty identity/order")
     expected_keys = {row.legacy_row_key for row in snapshot.legacy_rows}
     if seen != expected_keys:

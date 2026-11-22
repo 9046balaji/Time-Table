@@ -1,6 +1,7 @@
 import time
 import hashlib
 import hmac
+import json
 import secrets
 import re
 from typing import List, Dict, Any, Optional, Tuple, Set
@@ -511,12 +512,30 @@ class SubstituteDispatcher:
         reason: str = "Faculty medical / emergency leave",
         expected_version_id: Optional[int] = None,
         expected_version_token: Optional[int] = None,
+        commit: bool = True,
     ) -> Dict[str, Any]:
         """
         Executes safe, auditable substitute dispatching for a specific timetable entry.
         Validates non-clash before committing and logs complete audit trace in Agent tables.
         """
         start_time = time.time()
+
+        from app.core.tenant_context import current_institution_id
+        institution_id = current_institution_id()
+        if type(institution_id) is not int or institution_id < 1:
+            raise ValueError("Substitute dispatch requires the authenticated institution's timetable entry")
+        # Take the version-wide lock before locking the entry row. All schedule
+        # mutations use this order so a repair cannot deadlock with substitution.
+        version_id = (await db.execute(
+            select(TimetableEntry.timetable_version_id).where(
+                TimetableEntry.id == entry_id,
+                TimetableEntry.institution_id == institution_id,
+            )
+        )).scalar_one_or_none()
+        if version_id is None:
+            raise ValueError(f"Timetable entry ID {entry_id} not found")
+        from app.services.advisory_lock_manager import AdvisoryLockManager
+        await AdvisoryLockManager.acquire_version_lock_now(db, version_id)
 
         # 1. Fetch target entry with eager relationships
         stmt = (
@@ -528,26 +547,31 @@ class SubstituteDispatcher:
                 selectinload(TimetableEntry.section),
                 selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
             )
-            .where(TimetableEntry.id == entry_id)
+            .where(
+                TimetableEntry.id == entry_id,
+                TimetableEntry.institution_id == institution_id,
+                TimetableEntry.timetable_version_id == version_id,
+            )
             .with_for_update()
         )
         res = await db.execute(stmt)
         entry = res.scalar_one_or_none()
         if not entry:
             raise ValueError(f"Timetable entry ID {entry_id} not found")
-        from app.core.tenant_context import current_institution_id
-        institution_id = current_institution_id()
-        if type(institution_id) is not int or entry.institution_id != institution_id:
-            raise ValueError("Substitute dispatch requires the authenticated institution's timetable entry")
         from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
         await assert_legacy_mutation_supported(db, int(entry.timetable_version_id))
         if expected_version_id is not None and entry.timetable_version_id != expected_version_id:
             raise ValueError("The timetable version changed after this offer was sent. Request a new substitution offer.")
-        if expected_version_token is not None and entry.version_token != expected_version_token:
+        if expected_version_token is None:
+            raise ValueError("Substitute dispatch requires the exact source entry version token.")
+        if type(expected_version_token) is not int or entry.version_token != expected_version_token:
             raise ValueError("This timetable entry changed after the offer was sent. Request a new substitution offer.")
 
         # 2. Fetch substitute faculty
-        sub_res = await db.execute(select(Faculty).where(Faculty.id == substitute_faculty_id))
+        sub_res = await db.execute(select(Faculty).where(
+            Faculty.institution_id == institution_id,
+            Faculty.id == substitute_faculty_id,
+        ))
         substitute = sub_res.scalar_one_or_none()
         if not substitute:
             raise ValueError(f"Substitute faculty ID {substitute_faculty_id} not found")
@@ -585,6 +609,12 @@ class SubstituteDispatcher:
         tt_res = await TimetableService.get_version_timetable(db, version_id=entry.timetable_version_id, section_name="ALL")
         all_entries = tt_res.get("entries", [])
         before_report = ConflictChecker().detect(all_entries)
+        from app.services.write_tools import _validate_repair_acceptance
+        try:
+            await _validate_repair_acceptance(db, int(entry.timetable_version_id), all_entries)
+        except Exception as exc:
+            await db.rollback()
+            raise ValueError(f"Substitute dispatch rejected: source timetable is not independently acceptable: {exc}") from exc
         await ToolRegistry.save_schedule_snapshot(
             db, session_id, all_entries, label="pre_substitution",
             version_id=entry.timetable_version_id, commit=False
@@ -639,14 +669,17 @@ class SubstituteDispatcher:
         await db.flush()
 
         # 6. Post-verification: ConflictChecker audit
-        await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
         verify_res = await TimetableService.get_version_timetable(db, version_id=entry.timetable_version_id, section_name="ALL", bypass_cache=True)
         checker = ConflictChecker()
         report = checker.detect(verify_res.get("entries", []))
 
-        if report.total_hard_violations > before_report.total_hard_violations:
+        try:
+            await _validate_repair_acceptance(
+                db, int(entry.timetable_version_id), verify_res.get("entries", [])
+            )
+        except Exception as exc:
             await db.rollback()
-            raise ValueError("Dispatch aborted because it increased hard constraint violations.")
+            raise ValueError(f"Dispatch aborted because full independent acceptance failed: {exc}") from exc
 
         # 7. Persist Agent Event & Decision
         # Ensure session exists to avoid FK constraint failure
@@ -684,8 +717,25 @@ class SubstituteDispatcher:
             payload={"entry_id": entry_id, "substitute_name": substitute.name}
         )
         db.add(decision)
-        await db.commit()
-        await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
+        from app.models.notification import TimetableChangeSet
+        change_set = TimetableChangeSet(
+            institution_id=institution_id,
+            version_id=int(entry.timetable_version_id),
+            trigger_source="substitute_dispatch",
+            before_entries=all_entries,
+            after_entries=verify_res.get("entries", []),
+            status="PENDING",
+        )
+        db.add(change_set)
+        await db.flush()
+        change_set_id = int(change_set.id)
+        cache_warnings = []
+        if commit:
+            await db.commit()
+            try:
+                await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
+            except Exception:
+                cache_warnings.append("Substitution committed; cache invalidation failed and needs retry.")
 
         elapsed_ms = int((time.time() - start_time) * 1000)
         return {
@@ -696,7 +746,11 @@ class SubstituteDispatcher:
             "substitute_faculty_name": substitute.name,
             "summary": summary,
             "total_hard_violations_after": report.total_hard_violations,
-            "execution_time_ms": elapsed_ms
+            "execution_time_ms": elapsed_ms,
+            "change_set_id": change_set_id,
+            "notification_status": "PENDING",
+            "warnings": cache_warnings,
+            "commit_deferred": not commit,
         }
 
     @classmethod
@@ -708,13 +762,30 @@ class SubstituteDispatcher:
         substitute_faculty_id: Optional[int] = None,
         phone_number: Optional[str] = None,
         original_faculty_name: Optional[str] = None,
-        reason: str = "Faculty medical / emergency leave"
+        reason: str = "Faculty medical / emergency leave",
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Dispatches an interactive WhatsApp confirmation request to a candidate substitute instructor
         via NotificationGatewayPort. Preserves a fallback queue of qualified substitutes for automatic
         cascading if declined.
         """
+        from app.core.tenant_context import current_institution_id
+        institution_id = db.info.get("institution_id") or current_institution_id()
+        if type(institution_id) is not int or institution_id < 1:
+            raise ValueError("A verified institution is required to create a substitute offer.")
+        db.info["institution_id"] = institution_id
+        # Serialize offer creation with timetable mutations and reload the
+        # source entry under the authenticated tenant before capturing OCC.
+        version_id = (await db.execute(select(TimetableEntry.timetable_version_id).where(
+            TimetableEntry.id == entry_id,
+            TimetableEntry.institution_id == institution_id,
+        ))).scalar_one_or_none()
+        if version_id is None:
+            raise ValueError(f"Timetable entry ID {entry_id} not found")
+        from app.services.advisory_lock_manager import AdvisoryLockManager
+        await AdvisoryLockManager.acquire_version_lock_now(db, version_id)
+
         # 1. Fetch entry to be substituted with eager relationships
         stmt = (
             select(TimetableEntry)
@@ -725,7 +796,12 @@ class SubstituteDispatcher:
                 selectinload(TimetableEntry.section),
                 selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
             )
-            .where(TimetableEntry.id == entry_id)
+            .where(
+                TimetableEntry.id == entry_id,
+                TimetableEntry.institution_id == institution_id,
+                TimetableEntry.timetable_version_id == version_id,
+            )
+            .with_for_update()
         )
         res = await db.execute(stmt)
         entry = res.scalar_one_or_none()
@@ -791,85 +867,349 @@ class SubstituteDispatcher:
         if not substitute:
             raise ValueError(f"Substitute faculty ID {substitute_faculty_id} not found")
 
-        # Determine target phone number
-        target_phone = phone_number or substitute.phone
-        if not target_phone or len(re.sub(r"\D", "", target_phone)) < 10:
-            raise ValueError("No registered phone number for this faculty; provide a verified recipient number")
-        if substitute.phone and not hmac.compare_digest(
-            cls._phone_key(target_phone), cls._phone_key(substitute.phone)
+        # Only a phone stored on the faculty record is a verified recipient.
+        # A caller-supplied number can confirm that record, but cannot replace it.
+        registered_phone = str(substitute.phone or "").strip()
+        if not registered_phone or not 10 <= len(re.sub(r"\D", "", registered_phone)) <= 15:
+            raise ValueError("No verified registered phone number for this faculty")
+        target_phone = registered_phone
+        if phone_number and not hmac.compare_digest(
+            cls._phone_key(phone_number), cls._phone_key(registered_phone)
         ):
             raise ValueError("The recipient number must match the substitute faculty member's registered phone")
 
-        # 3. Generate secure verification token
-        token = secrets.token_hex(32).upper()
-
-        # 4. Dispatch via NotificationGatewayPort
-        gateway = get_notification_gateway()
-        dispatch_record = await gateway.send_substitute_request(
-            to_phone=target_phone,
-            faculty_name=substitute.name,
-            slot_info=slot_info,
-            callback_token=token
-        )
-        if dispatch_record.get("status") != "DISPATCHED_WAHA":
-            raise ValueError("The notification provider did not confirm delivery; no pending offer was created.")
-
-        # 5. Store pending request state
-        request_data = {
-            "token": token,
-            "session_id": session_id,
-            "entry_id": entry_id,
-            "institution_id": getattr(entry, "institution_id", None),
-            "version_id": entry.timetable_version_id,
-            "entry_version_token": entry.version_token,
-            "substitute_faculty_id": substitute.id,
-            "substitute_name": substitute.name,
-            "phone_number": target_phone,
-            "original_faculty_name": original_faculty_name,
-            "reason": reason,
-            "slot_info": slot_info,
-            "candidate_queue": candidate_queue,
-            "status": "PENDING",
-            "created_at": time.time(),
-            "dispatch_record": dispatch_record
-        }
-        # 6. Log Agent Event
-        sess_check = (await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))).scalar_one_or_none()
+        # 3. Create durable offer/outbox and audit intent before provider I/O.
+        sess_check = (await db.execute(select(AgentSession.id).where(
+            AgentSession.institution_id == institution_id,
+            AgentSession.id == session_id,
+        ))).scalar_one_or_none()
         if not sess_check:
-            fallback_sess = AgentSession(goal="WhatsApp Substitute Dispatch", status="active")
+            fallback_sess = AgentSession(institution_id=institution_id, goal="WhatsApp Substitute Dispatch", status="active")
             db.add(fallback_sess)
             await db.flush()
             session_id = fallback_sess.id
-
+        source_snapshot = {
+            "institution_id": institution_id,
+            "version_id": int(entry.timetable_version_id),
+            "entry_id": int(entry.id),
+            "section_id": int(entry.section_id),
+            "subject_id": int(entry.subject_id) if entry.subject_id is not None else None,
+            "room_id": int(entry.room_id) if entry.room_id is not None else None,
+            "time_slot_id": int(entry.time_slot_id),
+            "faculty_ids": list(entry.faculty_ids or []),
+            "span_periods": int(entry.span_periods or 1),
+            "version_token": int(entry.version_token or 1),
+        }
+        source_digest = hashlib.sha256(json.dumps(
+            source_snapshot, sort_keys=True, separators=(",", ":"), default=str
+        ).encode("utf-8")).hexdigest()
+        from app.services.substitute_offer_service import create_offer
+        offer, outbox, _callback_token = await create_offer(
+            db,
+            institution_id=institution_id,
+            version_id=int(entry.timetable_version_id),
+            entry_id=int(entry.id),
+            session_id=session_id,
+            original_faculty_id=next((int(a.faculty_id) for a in entry.faculty_assignments
+                                      if a.faculty and original_faculty_name
+                                      and faculty_identity_key(a.faculty.name) == faculty_identity_key(original_faculty_name)), None),
+            candidate_faculty_id=int(substitute.id),
+            recipient_phone=target_phone,
+            original_faculty_name=original_faculty_name,
+            candidate_name=substitute.name,
+            reason=reason,
+            slot_snapshot=slot_info,
+            candidate_queue=candidate_queue,
+            source_version_token=int(entry.version_token or 1),
+            source_snapshot_sha256=source_digest,
+            idempotency_key=idempotency_key,
+        )
         event = AgentEvent(
             session_id=session_id,
-            event_type="WHATSAPP_REQUEST_SENT",
+            event_type="SUBSTITUTE_OFFER_QUEUED",
             source="substitute_dispatcher",
             severity="low",
-            summary=f"WhatsApp substitute request sent to {substitute.name} for Entry #{entry_id} (Token: {token})",
+            summary=f"A substitute offer was queued for Entry #{entry_id}.",
             payload={
-                "token": token,
+                "offer_id": int(offer.id),
+                "outbox_id": int(outbox.id),
                 "entry_id": entry_id,
                 "substitute_faculty_id": substitute.id,
-                "substitute_faculty_name": substitute.name,
-                "phone": target_phone,
-                "slot_info": slot_info
+                "status": "PENDING_SEND",
+                "source_snapshot_sha256": source_digest,
             }
         )
         db.add(event)
         await db.commit()
-        cls._pending_requests[token] = request_data
 
+        # Enqueue only after the offer/outbox transaction has committed. The
+        # callback secret is derived inside the worker and sent to the provider.
+        dispatch_record = {"status": "PENDING", "outbox_id": int(outbox.id)}
+        try:
+            from backend.tasks.substitute_offer_tasks import deliver_substitute_offer_outbox
+            deliver_substitute_offer_outbox.delay(institution_id, int(offer.id), "OFFER", int(outbox.id))
+        except Exception as exc:
+            dispatch_record["enqueue_status"] = "PENDING_RECONCILIATION"
+            dispatch_record["enqueue_error_type"] = type(exc).__name__
+        await db.refresh(offer)
         return {
-            "status": "REQUEST_SENT",
-            "token": token,
+            "status": "REQUEST_QUEUED",
+            "offer_id": int(offer.id),
+            "outbox_id": int(outbox.id),
+            # Stable compatibility identifier; the signed callback token is
+            # sent only to the notification provider and is not returned or
+            # retained in this process.
+            "token": f"offer-{int(offer.id)}",
             "substitute_faculty_id": substitute.id,
             "substitute_faculty_name": substitute.name,
-            "phone": target_phone,
             "slot_info": slot_info,
             "queued_fallbacks_count": len(candidate_queue),
-            "dispatch_record": dispatch_record
+            "dispatch_record": dispatch_record,
         }
+
+    @classmethod
+    async def process_durable_offer_response(
+        cls, db: AsyncSession, institution_id: int, offer_id: int
+    ) -> Dict[str, Any]:
+        """Apply a previously verified callback from a tenant-scoped worker task."""
+        from datetime import datetime, timezone
+        from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
+        from app.services.substitute_offer_service import (
+            create_offer,
+            create_send_outbox,
+        )
+        from app.models.substitute_offer import SubstituteOffer
+
+        if type(institution_id) is not int or institution_id < 1 or type(offer_id) is not int or offer_id < 1:
+            raise ValueError("Valid tenant and offer IDs are required for response processing")
+        context_token = set_current_institution_id(institution_id)
+        db.info["institution_id"] = institution_id
+        try:
+            offer = (await db.execute(select(SubstituteOffer).where(
+                SubstituteOffer.institution_id == institution_id,
+                SubstituteOffer.id == offer_id,
+            ).with_for_update())).scalar_one_or_none()
+            if offer is None or str(offer.response_action) not in {"ACCEPT", "REJECT"}:
+                return {"status": "NOT_FOUND", "offer_id": offer_id}
+            if str(offer.status) != "RESPONSE_QUEUED":
+                return {"status": "ALREADY_PROCESSED", "offer_id": offer_id, "current_status": str(offer.status)}
+            action = str(offer.response_action)
+            sender_key = cls._phone_key(offer.response_sender)
+            if not sender_key or not hmac.compare_digest(sender_key, cls._phone_key(offer.recipient_phone)):
+                offer.status = "RESPONSE_FAILED"
+                offer.response_result = {"status": "RESPONSE_FAILED", "reason": "SENDER_MISMATCH"}
+                await db.commit()
+                return {"status": "RESPONSE_FAILED", "offer_id": offer_id}
+            now = datetime.now(timezone.utc)
+            expiry = offer.expires_at.replace(tzinfo=timezone.utc) if offer.expires_at.tzinfo is None else offer.expires_at.astimezone(timezone.utc)
+            if expiry <= now:
+                offer.status = "EXPIRED"
+                offer.decided_at = now
+                offer.response_result = {"status": "EXPIRED", "offer_id": int(offer.id)}
+                await db.commit()
+                return {"status": "EXPIRED", "offer_id": int(offer.id)}
+            offer.status = "PROCESSING"
+
+            # Match the normal mutation order: version advisory lock before any
+            # timetable-entry row lock. The called dispatcher re-acquires this
+            # transaction lock, which is safe and keeps its standalone contract.
+            from app.services.advisory_lock_manager import AdvisoryLockManager
+            await AdvisoryLockManager.acquire_version_lock_now(db, int(offer.version_id))
+            current_entry = (await db.execute(select(TimetableEntry).where(
+                TimetableEntry.institution_id == institution_id,
+                TimetableEntry.timetable_version_id == int(offer.version_id),
+                TimetableEntry.id == int(offer.timetable_entry_id),
+            ).with_for_update())).scalar_one_or_none()
+            source_snapshot = None if current_entry is None else {
+                "institution_id": institution_id,
+                "version_id": int(current_entry.timetable_version_id),
+                "entry_id": int(current_entry.id),
+                "section_id": int(current_entry.section_id),
+                "subject_id": int(current_entry.subject_id) if current_entry.subject_id is not None else None,
+                "room_id": int(current_entry.room_id) if current_entry.room_id is not None else None,
+                "time_slot_id": int(current_entry.time_slot_id),
+                "faculty_ids": list(current_entry.faculty_ids or []),
+                "span_periods": int(current_entry.span_periods or 1),
+                "version_token": int(current_entry.version_token or 1),
+            }
+            actual_digest = hashlib.sha256(json.dumps(
+                source_snapshot, sort_keys=True, separators=(",", ":"), default=str
+            ).encode("utf-8")).hexdigest() if source_snapshot else None
+            if current_entry is None or int(current_entry.version_token or 1) != int(offer.source_version_token) or not hmac.compare_digest(actual_digest or "", str(offer.source_snapshot_sha256)):
+                offer.status = "RESPONSE_FAILED"
+                offer.decided_at = now
+                offer.response_result = {"status": "RESPONSE_FAILED", "reason": "SOURCE_VERSION_CHANGED"}
+                await db.commit()
+                return {"status": "RESPONSE_FAILED", "offer_id": int(offer.id), "reason": "SOURCE_VERSION_CHANGED"}
+
+            if action == "ACCEPT":
+                try:
+                    dispatch_result = await cls.dispatch_substitute(
+                        db=db,
+                        session_id=int(offer.session_id),
+                        entry_id=int(offer.timetable_entry_id),
+                        substitute_faculty_id=int(offer.candidate_faculty_id),
+                        original_faculty_name=offer.original_faculty_name,
+                        reason=f"Accepted durable substitute offer {offer.id}",
+                        expected_version_id=int(offer.version_id),
+                        expected_version_token=int(offer.source_version_token),
+                        commit=False,
+                    )
+                except Exception as exc:
+                    await db.rollback()
+                    from app.services.substitute_offer_service import (
+                        RetryableSubstituteResponseError,
+                        is_retryable_transaction_error,
+                    )
+                    if is_retryable_transaction_error(exc):
+                        # Keep the callback queued and let Celery retry. A
+                        # transient database conflict must not consume it.
+                        raise RetryableSubstituteResponseError(
+                            "Transient database conflict while applying substitute acceptance"
+                        ) from exc
+                    failed = (await db.execute(select(SubstituteOffer).where(
+                        SubstituteOffer.institution_id == institution_id,
+                        SubstituteOffer.id == offer.id,
+                    ).with_for_update())).scalar_one()
+                    failed.response_action = action
+                    failed.response_sender = sender_key
+                    # Callback evidence was committed before task enqueue and is immutable.
+                    failed.status = "RESPONSE_FAILED"
+                    failed.decided_at = now
+                    failed.response_result = {"status": "RESPONSE_FAILED", "error": str(exc)[:1000]}
+                    await db.commit()
+                    return {"status": "RESPONSE_FAILED", "offer_id": int(failed.id), "message": str(exc)}
+
+                offer.status = "ACCEPTED"
+                offer.decided_at = now
+                outcome = {
+                    "status": "CONFIRMED",
+                    "action": "ACCEPT",
+                    "offer_id": int(offer.id),
+                    "substitute_faculty_id": int(offer.candidate_faculty_id),
+                    "substitute_name": offer.candidate_name,
+                    "entry_id": int(offer.timetable_entry_id),
+                    "dispatch_result": dispatch_result,
+                }
+                offer.response_result = outcome
+                confirmation_outbox = await create_send_outbox(db, offer, "CONFIRMATION", sequence=1)
+                await db.commit()
+                try:
+                    await RedisCacheManager.invalidate_version_cache(int(offer.version_id))
+                except Exception:
+                    outcome["warnings"] = ["Substitution committed; cache invalidation failed and needs retry."]
+                try:
+                    from backend.tasks.substitute_offer_tasks import deliver_substitute_offer_outbox
+                    deliver_substitute_offer_outbox.delay(
+                        institution_id, int(offer.id), "CONFIRMATION", int(confirmation_outbox.id)
+                    )
+                except Exception:
+                    outcome["confirmation_delivery"] = "QUEUED_FOR_RECONCILIATION"
+                return outcome
+
+            # A rejection is durable before any cascade is created. The next
+            # offer inherits the exact source version/OCC snapshot and is only
+            # eligible if a fresh ranking still includes that candidate.
+            offer.status = "REJECTED"
+            offer.decided_at = now
+            rejection_outbox = await create_send_outbox(db, offer, "REJECTION", sequence=1)
+            next_offer_result: Optional[Dict[str, Any]] = None
+            queue = list(offer.candidate_queue or [])
+            if queue:
+                entry_res = await db.execute(select(TimetableEntry).where(
+                    TimetableEntry.institution_id == institution_id,
+                    TimetableEntry.timetable_version_id == int(offer.version_id),
+                    TimetableEntry.id == int(offer.timetable_entry_id),
+                ).with_for_update())
+                entry = entry_res.scalar_one_or_none()
+                if entry is not None and int(entry.version_token or 1) == int(offer.source_version_token):
+                    fresh = await cls.find_candidate_substitutes(
+                        db,
+                        offer.original_faculty_name or "Unknown Faculty",
+                        str((offer.slot_snapshot or {}).get("day") or "MON"),
+                        int((offer.slot_snapshot or {}).get("period") or 1),
+                        str((offer.slot_snapshot or {}).get("subject") or "Theory"),
+                        int(offer.version_id),
+                    )
+                    fresh_ids = {int(item["id"]): item for item in fresh.get("candidates", []) if item.get("id") and item.get("is_eligible")}
+                    for candidate in queue:
+                        candidate_id = int(candidate.get("id") or 0)
+                        if not candidate_id or candidate_id not in fresh_ids or candidate_id == int(offer.candidate_faculty_id):
+                            continue
+                        faculty = (await db.execute(select(Faculty).where(
+                            Faculty.institution_id == institution_id,
+                            Faculty.id == candidate_id,
+                        ))).scalar_one_or_none()
+                        if not faculty or not faculty.phone or len(re.sub(r"\D", "", faculty.phone)) < 10:
+                            continue
+                        remaining = [row for row in queue if int(row.get("id") or 0) != candidate_id]
+                        next_offer, next_outbox, _next_callback_token = await create_offer(
+                            db,
+                            institution_id=institution_id,
+                            version_id=int(offer.version_id),
+                            entry_id=int(offer.timetable_entry_id),
+                            session_id=int(offer.session_id),
+                            original_faculty_id=offer.original_faculty_id,
+                            candidate_faculty_id=candidate_id,
+                            recipient_phone=faculty.phone,
+                            original_faculty_name=offer.original_faculty_name,
+                            candidate_name=faculty.name,
+                            reason=offer.reason,
+                            slot_snapshot=dict(offer.slot_snapshot or {}),
+                            candidate_queue=remaining,
+                            source_version_token=int(offer.source_version_token),
+                            source_snapshot_sha256=offer.source_snapshot_sha256,
+                            idempotency_key=f"cascade:{offer.id}:candidate:{candidate_id}",
+                            parent_offer_id=int(offer.id),
+                        )
+                        offer.status = "CASCADED"
+                        next_offer_result = {
+                            "offer_id": int(next_offer.id),
+                            "outbox_id": int(next_outbox.id),
+                            "candidate_faculty_id": candidate_id,
+                            "candidate_name": faculty.name,
+                            "remaining_fallbacks": len(remaining),
+                        }
+                        break
+            outcome = {
+                "status": "CASCADED" if next_offer_result else "REJECTED_EXHAUSTED",
+                "action": "REJECT",
+                "offer_id": int(offer.id),
+                "rejected_by": offer.candidate_name,
+                "next_offer": next_offer_result,
+            }
+            offer.response_result = outcome
+            db.add(AgentEvent(
+                institution_id=institution_id,
+                session_id=int(offer.session_id),
+                event_type="SUBSTITUTE_OFFER_REJECTED",
+                source="whatsapp_webhook",
+                severity="low",
+                summary=f"A substitute offer was rejected for Entry #{offer.timetable_entry_id}.",
+                payload={"offer_id": int(offer.id), "action": "REJECT", "cascade_offer_id": (next_offer_result or {}).get("offer_id")},
+            ))
+            await db.commit()
+            try:
+                from backend.tasks.substitute_offer_tasks import deliver_substitute_offer_outbox
+                deliver_substitute_offer_outbox.delay(
+                    institution_id, int(offer.id), "REJECTION", int(rejection_outbox.id)
+                )
+            except Exception:
+                outcome["rejection_delivery"] = "QUEUED_FOR_RECONCILIATION"
+            if next_offer_result:
+                try:
+                    from backend.tasks.substitute_offer_tasks import deliver_substitute_offer_outbox
+                    deliver_substitute_offer_outbox.delay(
+                        institution_id,
+                        int(next_offer_result["offer_id"]),
+                        "OFFER",
+                        int(next_offer_result["outbox_id"]),
+                    )
+                except Exception:
+                    next_offer_result["delivery_status"] = "QUEUED_FOR_RECONCILIATION"
+            return outcome
+        finally:
+            reset_current_institution_id(context_token)
 
     @classmethod
     async def handle_whatsapp_webhook(
@@ -883,6 +1223,7 @@ class SubstituteDispatcher:
         mutation on acceptance, or automatically cascades to the next qualified candidate on rejection.
         """
         # Check for WAHA Event Payload (event: message, nested inside payload)
+        waha_inner: Dict[str, Any] = {}
         is_waha_event = (
             "event" in payload
             and "payload" in payload
@@ -996,6 +1337,32 @@ class SubstituteDispatcher:
                     "reason": "WAHA event does not contain a substitute response",
                 }
             raise ValueError("Unrecognized WhatsApp response action")
+
+        if not direct_token:
+            token_match = re.search(
+                r"\bV1\.[A-Z0-9_-]{1,32}\.\d+\.\d+\.[A-F0-9]{64}\.[A-F0-9]{64}\b",
+                raw_body,
+            )
+            if token_match:
+                direct_token = token_match.group(0)
+
+        # New offers are resolved from durable tenant-scoped state, never the
+        # process cache. Legacy in-memory requests remain accepted only for
+        # compatibility with already-issued pre-migration test/development tokens.
+        if direct_token.upper().startswith("V1."):
+            from app.services.substitute_offer_service import queue_callback_response
+            queued = await queue_callback_response(
+                db, token=direct_token.upper(), sender_phone=raw_from, action=action,
+            )
+            if queued.get("status") == "RESPONSE_QUEUED":
+                try:
+                    from backend.tasks.substitute_offer_tasks import process_substitute_offer_response
+                    process_substitute_offer_response.delay(int(queued["institution_id"]), int(queued["offer_id"]))
+                except Exception:
+                    # The database intent remains durable for operator/task
+                    # reconciliation; do not fail the provider's quick ack.
+                    pass
+            return queued
 
         # 2. Match Target Pending Request
         target_token: Optional[str] = None

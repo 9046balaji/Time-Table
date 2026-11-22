@@ -51,7 +51,7 @@ class CalendarBreak(ContractModel):
 
 
 class CalendarDefinition(ContractModel):
-    contract_version: Literal["1.0"] = CONTRACT_VERSION
+    contract_version: Literal["1.0", "1.1"] = CONTRACT_VERSION
     calendar_id: str = Field(min_length=1, max_length=100)
     calendar_version: str = Field(min_length=1, max_length=60)
     institution_id: int = Field(gt=0)
@@ -146,7 +146,7 @@ class SessionRecurrence(ContractModel):
 
 
 class TeachingSession(ContractModel):
-    contract_version: Literal["1.0"] = CONTRACT_VERSION
+    contract_version: Literal["1.0", "1.1"] = CONTRACT_VERSION
     teaching_session_id: str = Field(min_length=1, max_length=120)
     institution_id: int = Field(gt=0)
     academic_year_id: int = Field(gt=0)
@@ -154,7 +154,7 @@ class TeachingSession(ContractModel):
     calendar_version: str = Field(min_length=1, max_length=60)
     policy_version: str = Field(min_length=1, max_length=100)
     data_version: str = Field(min_length=1, max_length=100)
-    activity_kind: Literal["TEACHING", "PROTECTED_NON_TEACHING"]
+    activity_kind: Literal["TEACHING", "TEACHING_ROOM_PENDING", "PROTECTED_NON_TEACHING"]
     activity_type: str = Field(min_length=1, max_length=40)
     subject_id: int | None = Field(default=None, gt=0)
     component_id: str | None = Field(default=None, min_length=1, max_length=120)
@@ -172,7 +172,7 @@ class TeachingSession(ContractModel):
 
     @model_validator(mode="after")
     def valid_session_shape(self) -> "TeachingSession":
-        if not self.participating_section_ids and self.activity_kind == "TEACHING":
+        if not self.participating_section_ids and self.activity_kind in {"TEACHING", "TEACHING_ROOM_PENDING"}:
             raise ValueError("teaching sessions require at least one participating section")
         if len(set(self.participating_section_ids)) != len(self.participating_section_ids):
             raise ValueError("participating_section_ids must be unique")
@@ -187,15 +187,19 @@ class TeachingSession(ContractModel):
             raise ValueError("session ends_at must be timezone-aware")
         if self.starts_at.astimezone(timezone.utc) >= self.ends_at.astimezone(timezone.utc):
             raise ValueError("session starts_at instant must be earlier than ends_at instant")
-        if self.activity_kind == "TEACHING":
+        if self.activity_kind in {"TEACHING", "TEACHING_ROOM_PENDING"}:
             if self.subject_id is None or self.component_id is None:
                 raise ValueError("teaching sessions require subject_id and component_id")
-            if not self.faculty:
-                raise ValueError("teaching sessions require explicit faculty assignments")
-            if self.venue_id is None:
-                raise ValueError("teaching sessions require an explicit venue_id (use a declared virtual venue)")
             if self.protected_authority or self.protected_reason:
                 raise ValueError("teaching sessions cannot carry protected-activity authority")
+            if self.activity_kind == "TEACHING":
+                if not self.faculty:
+                    raise ValueError("teaching sessions require explicit faculty assignments")
+                if self.venue_id is None:
+                    raise ValueError("teaching sessions require an explicit venue_id (use a declared virtual venue)")
+            else:
+                if self.venue_id is not None:
+                    raise ValueError("roomless teaching sessions require venue_id to be None")
         else:
             if not self.protected_authority or not self.protected_reason:
                 raise ValueError("protected non-teaching activity requires authority and reason")

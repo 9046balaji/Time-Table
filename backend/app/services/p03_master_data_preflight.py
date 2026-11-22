@@ -8,7 +8,9 @@ changes capacities, or writes to application tables.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
+from collections import defaultdict
 from datetime import date
 from collections import Counter
 from pathlib import Path
@@ -265,7 +267,7 @@ def audit_master_data(
 
     blocking_count = (len(demand_unresolved) + len(faculty_unresolved) + len(capacity_unresolved)
                       + len(cohort_identity_unresolved) + len(invalid_rows))
-    return {
+    report = {
         "schema_version": "p03-master-data-preflight-v1",
         "mode": "READ_ONLY_EVIDENCE_PREFLIGHT",
         "ready_for_solver_input": blocking_count == 0,
@@ -305,6 +307,379 @@ def audit_master_data(
             "Room equipment, suitability, travel time and joint-session authorization require source-linked evidence not present in these ledgers.",
             "A row with complete approval-shaped fields is evidence-present only; the authority and approval signature still require independent verification.",
         ],
+    }
+    report["owner_decision_queue"] = build_owner_decision_queue(
+        report, curriculum_rows=curriculum, cohort_rows=cohorts,
+    )
+    report["owner_decision_queue_count"] = len(report["owner_decision_queue"])
+    return report
+
+
+def build_owner_decision_queue(
+    report: dict[str, Any],
+    *,
+    curriculum_rows: Iterable[dict[str, Any]],
+    cohort_rows: Iterable[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build a unified, editable queue without proposing or applying values.
+
+    Each row has stable source and database references. Approval fields are
+    deliberately blank and status is always UNSET; consuming this CSV does not
+    make it authoritative or solver eligible.
+    """
+    curriculum_by_key = {str(row.get("canonical_key", "")): dict(row) for row in curriculum_rows}
+    cohorts_by_code = {str(row.get("code", "")): dict(row) for row in cohort_rows}
+    queue: list[dict[str, Any]] = []
+
+    def curriculum_db_key(row: dict[str, Any]) -> str:
+        return ";".join(
+            f"{name}={row.get(name, '')}"
+            for name in ("institution_id", "academic_year_id", "section_id", "subject_id", "section_subject_id", "component")
+        )
+
+    def add(kind: str, reference: str, source: str, owner: str, reason: str, *, db_key: str = "", details: Any = None) -> None:
+        payload = f"{kind}\0{reference}\0{reason}"
+        decision_id = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+        queue.append({
+            "decision_id": f"P03-{decision_id}",
+            "finding_type": kind,
+            "source_reference": reference,
+            "source_provenance": source,
+            "database_key": db_key or reference,
+            "owner": owner or "UNASSIGNED_OWNER",
+            "reason": reason,
+            "required_action": "Owner must verify source evidence and enter an authorized decision; do not infer or import a value.",
+            "resolution_status": "OPEN",
+            "decision_status": "UNSET",
+            "approved_value": "",
+            "approval_reference": "",
+            "approved_by": "",
+            "approved_at": "",
+            "details_json": json.dumps(details, ensure_ascii=False, sort_keys=True, default=str) if details is not None else "{}",
+        })
+
+    category_specs = (
+        ("unresolved_demand", "UNRESOLVED_COMPONENT_DEMAND"),
+        ("unresolved_faculty", "UNRESOLVED_FACULTY_ASSIGNMENT"),
+        ("unresolved_capacity", "UNRESOLVED_VENUE_CAPACITY"),
+        ("unresolved_cohort_identity", "UNRESOLVED_COHORT_IDENTITY"),
+        ("invalid_rows", "INVALID_SOURCE_ROW"),
+    )
+    for field, kind in category_specs:
+        for finding in report.get(field, []):
+            reference = str(finding.get("canonical_key", finding.get("code", "")))
+            source_row = curriculum_by_key.get(reference) or cohorts_by_code.get(reference) or {}
+            source = str(finding.get("source", source_row.get("source", "")))
+            owner = str(finding.get("owner", source_row.get("owner", "")))
+            reason = str(finding.get("reason", finding.get("issues", "Source needs correction/owner review.")))
+            db_key = curriculum_db_key(source_row) if source_row and "canonical_key" in source_row else (
+                f"institution_id={source_row.get('institution_id', '')};combined_cohorts.code={reference}"
+                if source_row else reference
+            )
+            add(kind, reference, source, owner, reason, db_key=db_key, details=finding)
+
+    # Database-link, qualification and policy findings are separate decisions
+    # because they can coexist with the source-ledger finding for the same row.
+    reconciliation = report.get("database_reconciliation") or {}
+    for finding in reconciliation.get("issues", []):
+        reference = str(finding.get("reference", ""))
+        source_row = curriculum_by_key.get(reference) or cohorts_by_code.get(reference) or {}
+        source_kind = "curriculum" if reference in curriculum_by_key else "combined_cohort" if reference in cohorts_by_code else "unknown"
+        add(
+            "DATABASE_REFERENCE_REQUIRES_RECONCILIATION",
+            reference,
+            str(source_row.get("source", f"{source_kind} ledger; source row not resolved")),
+            str(source_row.get("owner", "Data steward")),
+            str(finding.get("message", finding.get("code", "Database link requires review."))),
+            db_key=curriculum_db_key(source_row) if source_kind == "curriculum" else f"institution_id={source_row.get('institution_id', '')};combined_cohorts.code={reference}",
+            details=finding,
+        )
+    for finding in reconciliation.get("unverified_role_evidence", []):
+        reference = str(finding.get("canonical_key", ""))
+        source_row = curriculum_by_key.get(reference, {})
+        add(
+            "UNVERIFIED_FACULTY_ROLE_EVIDENCE", reference, str(source_row.get("source", "curriculum ledger")),
+            str(source_row.get("owner", "Faculty data steward")), str(finding.get("reason", "Faculty role evidence is unresolved.")),
+            db_key=curriculum_db_key(source_row), details=finding,
+        )
+    for finding in (report.get("p02_policy_reconciliation") or {}).get("evidence", []):
+        if finding.get("status") == "APPROVED_MATCH":
+            continue
+        reference = str(finding.get("canonical_key", ""))
+        source_row = curriculum_by_key.get(reference, {})
+        add(
+            "UNRESOLVED_POLICY_APPROVAL", reference, str(source_row.get("source", "curriculum ledger")),
+            str(source_row.get("owner", "Academic policy owner")), str(finding.get("reason", "P02 policy decision is unresolved.")),
+            db_key=curriculum_db_key(source_row), details=finding,
+        )
+    # Stable order makes diffs and owner updates reproducible.
+    queue.sort(key=lambda row: (row["finding_type"], row["source_reference"], row["decision_id"]))
+    return queue
+
+
+def diagnose_missing_faculty_references(
+    curriculum_rows: Iterable[dict[str, Any]],
+    assignments: Iterable[Any],
+    *,
+    faculty_by_id: dict[int, Any],
+    subjects_by_id: dict[int, Any],
+) -> dict[str, Any]:
+    """Explain what the current records can and cannot say about blank faculty.
+
+    Same-subject/component links are reported only as candidate clues. This
+    function does not treat them as qualifications or approved assignments,
+    and never claims a cap, availability, or section/time conflict is the cause
+    without the required evidence.
+    """
+    component_fields = {
+        "L": ("lecture_slots_needed", "lecture_faculty_id"),
+        "T": ("tutorial_slots_needed", "tutorial_faculty_id"),
+        "P": ("lab_slots_needed", "lab_lead_faculty_id"),
+    }
+    candidates_by_subject_component: dict[tuple[int, str], set[int]] = defaultdict(set)
+    candidates_by_subject: dict[int, set[int]] = defaultdict(set)
+    selected_year_linked_load: Counter[int] = Counter()
+    section_source_periods: dict[int, Counter[str]] = defaultdict(Counter)
+    section_source_assignment_count: Counter[int] = Counter()
+    section_source_invalid_count: Counter[int] = Counter()
+
+    for assignment in assignments:
+        subject_id = getattr(assignment, "subject_id", None)
+        section_id = getattr(assignment, "section_id", None)
+        if type(section_id) is int and section_id > 0:
+            section_source_assignment_count[section_id] += 1
+            section_load_valid = True
+            for component, (period_field, _faculty_field) in component_fields.items():
+                try:
+                    periods = int(getattr(assignment, period_field, 0) or 0)
+                    if periods < 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    section_load_valid = False
+                    continue
+                section_source_periods[section_id][component] += periods
+            if not section_load_valid:
+                section_source_invalid_count[section_id] += 1
+        if type(subject_id) is not int:
+            continue
+        for component, (period_field, faculty_field) in component_fields.items():
+            try:
+                periods = max(0, int(getattr(assignment, period_field, 0) or 0))
+            except (TypeError, ValueError):
+                periods = 0
+            faculty_id = getattr(assignment, faculty_field, None)
+            if type(faculty_id) is int and faculty_id in faculty_by_id:
+                candidates_by_subject_component[(subject_id, component)].add(faculty_id)
+                candidates_by_subject[subject_id].add(faculty_id)
+                selected_year_linked_load[faculty_id] += periods
+            if component == "P":
+                cofaculty_ids = getattr(assignment, "lab_co_faculty_ids", None) or []
+                if isinstance(cofaculty_ids, list):
+                    for cofaculty_id in cofaculty_ids:
+                        if type(cofaculty_id) is int and cofaculty_id in faculty_by_id:
+                            candidates_by_subject_component[(subject_id, component)].add(cofaculty_id)
+                            candidates_by_subject[subject_id].add(cofaculty_id)
+                            selected_year_linked_load[cofaculty_id] += periods
+
+    diagnostics: list[dict[str, Any]] = []
+    self_directed_types = {
+        "LIBRARY", "COUNSELLING", "COUNSELING", "MINORS", "HONORS",
+        "MINORS/HONORS", "M_H", "SL_EL", "IIC",
+    }
+    for row in curriculum_rows:
+        if str(row.get("faculty_id", "")).strip():
+            continue
+        if (
+            str(row.get("faculty_state", "")).strip().upper() == "APPROVED_EXEMPTION"
+            and str(row.get("faculty_exemption_id", "")).strip()
+            and str(row.get("faculty_exemption_approval", "")).strip()
+        ):
+            continue
+        component = str(row.get("component", "")).strip().upper()
+        try:
+            subject_id = int(row.get("subject_id"))
+        except (TypeError, ValueError):
+            subject_id = 0
+        subject = subjects_by_id.get(subject_id)
+        subject_code = str(row.get("subject_code", getattr(subject, "code", ""))).strip()
+        subject_type = str(getattr(subject, "slot_type", "")).strip().upper()
+        activity = str(row.get("activity_id", "")).strip().upper()
+        is_potential_self_directed = (
+            subject_type in self_directed_types
+            or any(token in subject_code.upper() for token in ("LIBRARY", "COUNSELL", "MINOR", "HONOR", "22MH", "22SL", "22LB", "22CN"))
+            or activity in self_directed_types
+        )
+        role_candidates = sorted(candidates_by_subject_component.get((subject_id, component), set()))
+        other_component_candidates = sorted(candidates_by_subject.get(subject_id, set()) - set(role_candidates))
+        candidate_evidence = []
+        for candidate_id in role_candidates:
+            candidate = faculty_by_id[candidate_id]
+            stored_cap = getattr(candidate, "max_hours_per_week", None)
+            try:
+                stored_cap = int(stored_cap) if stored_cap is not None else None
+            except (TypeError, ValueError):
+                stored_cap = None
+            linked_load = selected_year_linked_load[candidate_id]
+            candidate_evidence.append({
+                "faculty_id": candidate_id,
+                "selected_year_linked_periods": linked_load,
+                "stored_weekly_cap_value": stored_cap,
+                "numeric_difference_cap_minus_linked_periods_unit_unverified": (
+                    stored_cap - linked_load if stored_cap is not None else None
+                ),
+                "cap_period_unit_compatibility": "UNVERIFIED",
+                "availability_status": (
+                    "UNKNOWN_NULL" if getattr(candidate, "availability", None) is None
+                    else "RECORDED_NOT_COMPARED_WITH_OCCURRENCE"
+                ),
+            })
+        numeric_differences: list[int] = [
+            int(item["numeric_difference_cap_minus_linked_periods_unit_unverified"])
+            for item in candidate_evidence
+            if item["numeric_difference_cap_minus_linked_periods_unit_unverified"] is not None
+        ]
+        if not role_candidates:
+            capacity_signal = "NO_SAME_SUBJECT_COMPONENT_REFERENCE_FOUND"
+        elif numeric_differences and all(int(value) <= 0 for value in numeric_differences):
+            capacity_signal = "ALL_REFERENCE_CANDIDATES_NUMERICALLY_AT_OR_ABOVE_STORED_CAP_UNIT_UNVERIFIED"
+        elif any(int(value) > 0 for value in numeric_differences):
+            capacity_signal = "SOME_REFERENCE_CANDIDATE_NUMERIC_DIFFERENCE_POSITIVE_UNIT_UNVERIFIED"
+        else:
+            capacity_signal = "STORED_CAPACITY_DATA_UNAVAILABLE"
+        recorded_caps = [
+            item["stored_weekly_cap_value"]
+            for item in candidate_evidence
+            if item["stored_weekly_cap_value"] is not None
+        ]
+        try:
+            row_section_id = int(row.get("section_id"))
+            if row_section_id < 1:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            row_section_id = None
+        section_assignment_count = section_source_assignment_count.get(row_section_id, 0) if row_section_id else 0
+        section_source_demand = {
+            "section_id": row_section_id,
+            "status": (
+                "RECORDED_SOURCE_PERIODS_LIMIT_UNVERIFIED"
+                if section_assignment_count and not section_source_invalid_count.get(row_section_id, 0)
+                else "PARTIAL_SOURCE_PERIODS_INVALID_VALUES"
+                if section_assignment_count and section_source_invalid_count.get(row_section_id, 0)
+                else "NO_SECTION_ID_OR_ASSIGNMENT_ROWS_IN_DIAGNOSTIC_INPUT"
+            ),
+            "assignment_row_count": section_assignment_count,
+            "recorded_periods_by_component": {
+                component: section_source_periods.get(row_section_id, {}).get(component, 0)
+                for component in ("L", "T", "P")
+            } if row_section_id else None,
+            "recorded_total_periods": (
+                int(sum(section_source_periods[row_section_id].values())) if row_section_id else None
+            ),
+            "source_unit_status": "RAW_SECTION_SUBJECT_PERIOD_VALUES_NOT_APPROVED",
+            "limit_status": "UNKNOWN_NO_APPROVED_PER_SECTION_LIMIT",
+            "schedule_occupancy_status": "UNKNOWN_NO_SCHEDULE_COORDINATES",
+        }
+        source_state = str(row.get("faculty_state", "")).strip().upper() or "UNSPECIFIED"
+        diagnostics.append({
+            "canonical_key": str(row.get("canonical_key", "")),
+            "section_name": str(row.get("section_name", "")),
+            "subject_id": subject_id or None,
+            "subject_code": subject_code,
+            "component": component,
+            "classification": (
+                "POTENTIAL_SELF_DIRECTED_REQUIRES_OWNER_CONFIRMATION"
+                if is_potential_self_directed else "INSTRUCTIONAL_ASSIGNMENT_UNRESOLVED"
+            ),
+            "same_subject_component_reference_candidate_ids": role_candidates,
+            "same_subject_other_component_reference_ids": other_component_candidates,
+            "candidate_workload_evidence": candidate_evidence,
+            "candidate_capacity_signal": capacity_signal,
+            "section_source_demand_evidence": section_source_demand,
+            "qualification_status": "UNKNOWN_NOT_REPRESENTED_IN_SOURCE_SCHEMA",
+            "availability_status": "UNKNOWN_OR_NOT_COMPARED_WITH_OCCURRENCE_COORDINATES",
+            "section_or_time_conflict_status": "NOT_EVALUATED_NO_SCHEDULE_COORDINATES",
+            "root_cause_status": "UNDETERMINED_FROM_AVAILABLE_EVIDENCE",
+            "cause_assessment": {
+                "source_assignment": {
+                    "status": "COMPONENT_FACULTY_REFERENCE_BLANK",
+                    "source_state": source_state,
+                    "meaning": "The source row has no faculty ID; this alone does not mean no eligible faculty exists.",
+                },
+                "weekly_workload_limit": {
+                    "status": (
+                        "NUMERIC_SIGNAL_ONLY_UNITS_AND_FULL_LOAD_UNVERIFIED"
+                        if recorded_caps else "NOT_ASSESSABLE_CAP_DATA_MISSING"
+                    ),
+                    "candidate_ids": role_candidates,
+                    "required_to_confirm": [
+                        "approved faculty workload limits and relief",
+                        "normalized contact-hour-to-period conversion",
+                        "all effective-semester teaching loads, including cross-section loads",
+                    ],
+                },
+                "section_teaching_limit": {
+                    "status": (
+                        "SOURCE_DEMAND_RECORDED_LIMIT_AND_SCHEDULE_OCCUPANCY_UNKNOWN"
+                        if section_source_demand["status"] == "RECORDED_SOURCE_PERIODS_LIMIT_UNVERIFIED"
+                        else "PARTIAL_SOURCE_DEMAND_LIMIT_AND_SCHEDULE_OCCUPANCY_UNKNOWN"
+                        if section_source_demand["status"] == "PARTIAL_SOURCE_PERIODS_INVALID_VALUES"
+                        else "NOT_ASSESSABLE_LIMIT_AND_SECTION_LOAD_MISSING"
+                    ),
+                    "source_demand_evidence": section_source_demand,
+                    "required_to_confirm": [
+                        "approved per-section teaching limits",
+                        "all scheduled or reserved teaching periods for the affected section",
+                    ],
+                },
+                "subject_eligibility": {
+                    "status": "NOT_ASSESSABLE_QUALIFICATION_MAP_MISSING",
+                    "required_to_confirm": [
+                        "owner-approved faculty-to-subject/component qualification mapping",
+                    ],
+                },
+                "faculty_availability": {
+                    "status": "NOT_ASSESSABLE_EFFECTIVE_AVAILABILITY_OR_OCCURRENCES_MISSING",
+                    "required_to_confirm": [
+                        "effective-semester availability for candidate faculty",
+                        "candidate timetable coordinates to compare with availability",
+                    ],
+                },
+                "no_eligible_faculty": {
+                    "status": "NOT_ESTABLISHED",
+                    "meaning": "No eligible faculty can be concluded until qualification, workload, section-limit, and availability evidence are complete.",
+                },
+            },
+            "notes": (
+                "Same-subject references and stored weekly caps are diagnostic clues only. "
+                "Stored caps are hours while linked assignment demand is periods; their units are not "
+                "normalized here. These values do not establish qualification, approval, availability, "
+                "relief-adjusted capacity, or the cause of the blank assignment."
+            ),
+        })
+
+    classification_counts = Counter(row["classification"] for row in diagnostics)
+    capacity_signal_counts = Counter(row["candidate_capacity_signal"] for row in diagnostics)
+    candidate_ids = {
+        candidate_id
+        for row in diagnostics
+        for candidate_id in row["same_subject_component_reference_candidate_ids"]
+    }
+    availability_recorded_candidate_count = sum(
+        getattr(faculty_by_id.get(candidate_id), "availability", None) is not None
+        for candidate_id in candidate_ids
+    )
+    return {
+        "evidence_scope": "Selected institution/year SectionSubject references only",
+        "diagnostic_count": len(diagnostics),
+        "classification_counts": dict(sorted(classification_counts.items())),
+        "candidate_capacity_signal_counts": dict(sorted(capacity_signal_counts.items())),
+        "qualification_data_available": False,
+        "availability_candidate_count": len(candidate_ids),
+        "availability_recorded_candidate_count": availability_recorded_candidate_count,
+        "availability_unknown_candidate_count": len(candidate_ids) - availability_recorded_candidate_count,
+        "availability_complete": bool(candidate_ids) and availability_recorded_candidate_count == len(candidate_ids),
+        "conclusion": "Blank faculty references are not assigned a single cause; eligibility and cause require owner-approved qualification, availability, cap/relief and schedule inputs.",
+        "items": diagnostics,
     }
 
 
@@ -532,6 +907,12 @@ async def compare_snapshot_with_database(
         })
 
     base_report = audit_master_data(curriculum_rows, cohort_rows)
+    base_report["faculty_assignment_diagnostics"] = diagnose_missing_faculty_references(
+        curriculum_rows,
+        assignments,
+        faculty_by_id=faculty_by_id,
+        subjects_by_id=subjects_by_id,
+    )
     base_report["database_reconciliation"] = {
         "institution_id": institution_id,
         "academic_year_id": academic_year_id,
@@ -570,6 +951,10 @@ async def compare_snapshot_with_database(
         "Database comparisons validate referenced IDs and recorded values only; they do not establish faculty qualification, availability, workload eligibility, room equipment/GPU capability, travel feasibility or approved attendance.",
         "A matched P02 policy record is approval evidence only. P05 compilation and independent rule enforcement are not implemented by this preflight.",
     ])
+    base_report["owner_decision_queue"] = build_owner_decision_queue(
+        base_report, curriculum_rows=curriculum_rows, cohort_rows=cohort_rows,
+    )
+    base_report["owner_decision_queue_count"] = len(base_report["owner_decision_queue"])
     return base_report
 
 
@@ -592,3 +977,13 @@ def write_report(report: dict[str, Any], output_dir: str | Path) -> None:
             writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
+    queue_rows = report.get("owner_decision_queue", [])
+    queue_fields = [
+        "decision_id", "finding_type", "source_reference", "source_provenance", "database_key",
+        "owner", "reason", "required_action", "resolution_status", "decision_status",
+        "approved_value", "approval_reference", "approved_by", "approved_at", "details_json",
+    ]
+    with (target / "owner_decision_queue.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=queue_fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(queue_rows)

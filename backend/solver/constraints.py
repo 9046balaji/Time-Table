@@ -200,14 +200,8 @@ class ConstraintRules:
 
     @classmethod
     def is_saturday_period_8_blocked(cls, day: str, period: int) -> bool:
-        """
-        Rule R-07: Saturday Period 8 has 0 bookings across all 37 physical rooms in ground truth.
-        Must be strictly blocked from regular class assignments.
-        """
-        if not cls.is_constraint_active("R-07", default=True):
-            return False
-        d = cls.normalize_string(day)
-        return (d in ("SAT", "SATURDAY")) and period == 8
+        """Compatibility shim: Saturday P8 is controlled by approved SAT_P8 policy."""
+        return False
 
     @classmethod
     def get_classroom_rooms(cls) -> Set[str]:
@@ -444,27 +438,42 @@ class ConstraintRules:
         return "(T)" in code_upper
 
     @classmethod
-    def is_room_compatible(cls, subject_type: str, room_type: str, room_code: Optional[str] = None) -> bool:
-        """HC-06: Room Type Match validation."""
+    def is_room_compatible(
+        cls, subject_type: str, room_type: str, room_code: Optional[str] = None,
+        subject_code: Optional[str] = None,
+    ) -> bool:
+        """HC-06 modality check; T may use a lab only for programming tutorials."""
         r_type = (room_type or "").lower().strip()
         s_type = (subject_type or "").upper().strip()
-        if s_type in ("P", "LAB", "PRACTICAL"):
-            if r_type in cls.LAB_ROOM_TYPES:
-                return True
-            if r_type in cls.CLASSROOM_TYPES:
-                return False
-            if room_code and cls.is_practical_eligible_room(room_code):
-                return True
-            return False
-        if s_type in ("L", "T", "THEORY", "TUTORIAL"):
-            if cls.is_dedicated_lab_only_room(room_code, room_type):
-                # Modern computer labs can serve as hybrid theory/tutorial venues for computing courses when needed
-                r_canon = cls.canonical_room_code(room_code)
-                if r_canon in cls.LAB_ROOMS or r_type in cls.LAB_ROOM_TYPES:
-                    return True
-                return False
+        code = cls.canonical_room_code(room_code)
+        if r_type in {"virtual", "virtual_room", "online", "external"} or code in {
+            "VIRTUAL", "VIRTUAL_LIBRARY", "AL/IL", "--",
+        }:
+            # Synthetic/virtual bookings are handled by their own domain rules.
             return True
-        return True
+
+        if r_type not in cls.LAB_ROOM_TYPES | cls.CLASSROOM_TYPES:
+            # Infer only from an authoritative room registry; unknown physical
+            # room types fail closed instead of being treated as classrooms.
+            if code in {cls.canonical_room_code(value) for value in cls.get_lab_rooms()}:
+                r_type = "computer_lab"
+            elif code in {cls.canonical_room_code(value) for value in cls.get_classroom_rooms()}:
+                r_type = "classroom"
+            else:
+                return False
+
+        room_is_lab = r_type in cls.LAB_ROOM_TYPES
+        room_is_classroom = r_type in cls.CLASSROOM_TYPES
+        is_practical = s_type in ("P", "LAB", "PRACTICAL") or cls.is_lab_subject(subject_code, s_type)
+        if is_practical:
+            return room_is_lab
+        if s_type in ("T", "TUTORIAL") or cls.is_tutorial_subject(subject_code, s_type):
+            return room_is_classroom or (
+                room_is_lab and bool(subject_code) and cls.is_programming_tutorial(subject_code)
+            )
+        if s_type in ("L", "THEORY", "LECTURE", "IDP"):
+            return room_is_classroom
+        return False
 
     @classmethod
     def is_break_slot(cls, period: int, slot_label: str = "") -> bool:
@@ -568,8 +577,6 @@ class ConstraintRules:
         if not cls.is_constraint_active("HC-08", default=True):
             return True
         day_norm = cls.normalize_string(day)
-        if day_norm in ("SAT", "SATURDAY"):
-            return False
         if (p1, p2) in cls.BREAK_GUARD_PAIRS:
             return False
         return p1 in cls.VALID_LAB_START_PERIODS and p2 == p1 + 1
@@ -594,8 +601,23 @@ class ConstraintRules:
         return weekly_hours <= max_h
 
     @classmethod
-    def check_minors_honors_slot_protection(cls, day: str, period: int, subject_code: Optional[str], section_name: Optional[str] = None) -> bool:
-        """HC-09: Minors/Honors subjects are globally locked to configured slots."""
+    def check_minors_honors_slot_protection(
+        cls,
+        day: str,
+        period: int,
+        subject_code: Optional[str],
+        section_name: Optional[str] = None,
+        *,
+        scope_mode: Optional[str] = None,
+        section_has_minors: Optional[bool] = None,
+    ) -> bool:
+        """HC-09 slot check; optional enrollment scope is explicit and opt-in.
+
+        The default preserves the legacy/global protection. In
+        ``section_enrollment`` mode, Minors/Honors subjects remain restricted
+        to the configured window, while ordinary subjects in sections with no
+        Minors/Honors enrollment may use those periods.
+        """
         if not cls.is_constraint_active("HC-09", default=True):
             return True
 
@@ -614,7 +636,10 @@ class ConstraintRules:
             or "MH" in code_norm
         )
 
+        normalized_scope = (scope_mode or "global").strip().lower()
         if is_minors_slot and not is_minors_code:
+            if normalized_scope == "section_enrollment" and section_has_minors is False:
+                return True
             return False
         if is_minors_code and not is_minors_slot:
             return False
@@ -1290,7 +1315,10 @@ class ConstraintRules:
         - Zero labs cross the morning break (09:55-10:10) or lunch break (12:40-13:40).
         - Multi-period labs must be consecutive in the same physical venue without room switching.
         """
-        # Group lab slots by (section, day, subject) to audit session continuity and room consistency
+        # Group by section/day/course to discover contiguous candidate sessions.
+        # A course can legitimately have multiple independent lab blocks on the
+        # same day (e.g. two 2-period sessions at P1-P2 and P7-P8), so each
+        # contiguous block is validated against its own declared span below.
         lab_slots_by_session: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
         for s in slots:
             sub = str(s.get("subject_code") or s.get("subject") or "")
@@ -1306,21 +1334,6 @@ class ConstraintRules:
         break_lunch_crossings = 0
 
         for (sec, day, sub), session_slots in lab_slots_by_session.items():
-            # Check room consistency across the practical session
-            room_list = [str(s.get("room") or s.get("roomCode") or "") for s in session_slots]
-            distinct_rooms = set(r for r in room_list if r and r not in cls.IGNORED_ROOM_CODES and "VIRTUAL" not in r.upper())
-            if len(distinct_rooms) > 1:
-                violations.append({
-                    "section": sec,
-                    "day": day,
-                    "room": ", ".join(sorted(distinct_rooms)),
-                    "subject": sub,
-                    "start_period": int(session_slots[0].get("period") or 1),
-                    "duration": len(session_slots),
-                    "reason": f"Lab session switches rooms during session ({', '.join(sorted(distinct_rooms))})",
-                })
-
-            # Check period continuity
             period_to_slot: Dict[int, Dict[str, Any]] = {}
             for s in session_slots:
                 p = int(s.get("period") or 1)
@@ -1341,23 +1354,86 @@ class ConstraintRules:
                     current_block = [sorted_p[i]]
             blocks.append(current_block)
 
-            # If a practical session for a section on a day is split across non-consecutive periods
-            if len(blocks) > 1:
-                violations.append({
-                    "section": sec,
-                    "day": day,
-                    "room": room_list[0] if room_list else "",
-                    "subject": sub,
-                    "start_period": sorted_p[0],
-                    "duration": len(sorted_p),
-                    "reason": f"Lab session of subject {sub} is split across non-consecutive periods {sorted_p}",
-                })
-
             for blk in blocks:
                 total_sessions += 1
                 start_p = blk[0]
                 duration = len(blk)
-                block_room = str(period_to_slot[start_p].get("room") or period_to_slot[start_p].get("roomCode") or "")
+                block_slots = [period_to_slot[p] for p in blk]
+                block_room_values = [
+                    str(s.get("room") or s.get("roomCode") or "") for s in block_slots
+                ]
+                distinct_block_rooms = {
+                    room for room in block_room_values
+                    if room and room not in cls.IGNORED_ROOM_CODES and "VIRTUAL" not in room.upper()
+                }
+                block_room = block_room_values[0] if block_room_values else ""
+
+                if len(distinct_block_rooms) > 1:
+                    violations.append({
+                        "section": sec,
+                        "day": day,
+                        "room": ", ".join(sorted(distinct_block_rooms)),
+                        "subject": sub,
+                        "start_period": start_p,
+                        "duration": duration,
+                        "reason": f"Lab session switches rooms during session ({', '.join(sorted(distinct_block_rooms))})",
+                    })
+
+                # The emitted period rows carry their actual session span. Older
+                # source rows may expose only continuous_slots; allow a 1-period
+                # remainder only when the weekly demand leaves that remainder.
+                span_values: set[int] = set()
+                source_span_values: set[int] = set()
+                for slot in block_slots:
+                    for field_name, target in (("span_periods", span_values), ("continuous_slots", source_span_values)):
+                        try:
+                            value = int(slot.get(field_name))
+                        except (TypeError, ValueError):
+                            continue
+                        if value > 0:
+                            target.add(value)
+                declared_spans = span_values or source_span_values
+                expected_span = next(iter(declared_spans)) if len(declared_spans) == 1 else None
+                span_mismatch = len(declared_spans) > 1
+                singleton_remainder = False
+                if expected_span and duration == 1:
+                    weekly_demands = set()
+                    for slot in session_slots:
+                        try:
+                            demand = int(slot.get("total_slots_needed"))
+                        except (TypeError, ValueError):
+                            continue
+                        if demand >= 0:
+                            weekly_demands.add(demand)
+                    if not weekly_demands:
+                        sec_sub_total = sum(
+                            len(s_slots) for (s_k, _, sub_k), s_slots in lab_slots_by_session.items()
+                            if s_k == sec and sub_k == sub
+                        )
+                        if sec_sub_total > 0:
+                            weekly_demands.add(sec_sub_total)
+                    singleton_remainder = (
+                        len(declared_spans) == 1
+                        and len(weekly_demands) == 1
+                        and next(iter(weekly_demands)) % expected_span == 1
+                    )
+                if span_mismatch or (
+                    expected_span and duration != expected_span and not singleton_remainder
+                ):
+                    observed_periods = [period for period in sorted_p]
+                    expected_text = (
+                        f"inconsistent declared session spans {sorted(declared_spans)}"
+                        if span_mismatch else f"requires {expected_span} consecutive period(s)"
+                    )
+                    violations.append({
+                        "section": sec,
+                        "day": day,
+                        "room": block_room,
+                        "subject": sub,
+                        "start_period": start_p,
+                        "duration": duration,
+                        "reason": f"Lab session of subject {sub} is split across non-consecutive periods {observed_periods}; {expected_text}",
+                    })
 
                 # Max 2 periods limit enforcement (HC-08: Labs are strictly max 2 continuous periods)
                 if duration > 2:

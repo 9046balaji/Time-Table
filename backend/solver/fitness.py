@@ -17,9 +17,11 @@ class FitnessEvaluator:
         Calculates fitness score for a given timetable candidate variant.
         Returns a dict containing overall fitness score, hard violation counts, and soft penalty details.
         """
-        # 1. Audit hard violations using ConflictChecker
+        # 1. Audit hard violations using ConflictChecker and HC-08 lab continuity
         clash_report = cls._checker.detect(timetable_entries)
-        hard_violations = clash_report.total_hard_violations
+        lab_audit = ConstraintRules.audit_lab_starting_periods(timetable_entries)
+        lab_violations = len(lab_audit.get("violations", []))
+        hard_violations = clash_report.total_hard_violations + lab_violations
         soft_penalties = 0
 
         # 2. Track Soft Constraints (SC-01, SC-02, SC-03)

@@ -2,11 +2,12 @@
 from io import BytesIO
 from xml.sax.saxutils import escape
 from openpyxl import Workbook
+from openpyxl.utils import get_column_letter
 from openpyxl.styles import Font, PatternFill, Alignment, Color
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A3, landscape
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+from reportlab.lib import colors  # type: ignore
+from reportlab.lib.pagesizes import A3, landscape  # type: ignore
+from reportlab.lib.styles import getSampleStyleSheet  # type: ignore
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer  # type: ignore
 
 
 def safe_cell(value):
@@ -25,6 +26,8 @@ def render_report(title, headers, rows, format):
     if format == "xlsx":
         workbook = Workbook()
         sheet = workbook.active
+        if sheet is None:
+            sheet = workbook.create_sheet("Results")
         sheet.title = "Results"
         sheet.append([safe_cell(c) for c in headers])
         for row in rows:
@@ -34,8 +37,8 @@ def render_report(title, headers, rows, format):
             cell.fill = PatternFill("solid", fgColor=Color(theme=4))
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
-        for column in sheet.columns:
-            letter = column[0].column_letter
+        for idx, column in enumerate(sheet.columns, start=1):
+            letter = get_column_letter(idx)
             sheet.column_dimensions[letter].width = min(55, max(14, max(len(str(c.value or "")) for c in column) + 2))
             for cell in column:
                 cell.alignment = Alignment(vertical="top", wrap_text=True)

@@ -1,4 +1,5 @@
 import json
+import inspect
 import logging
 import os
 import time
@@ -10,6 +11,157 @@ from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from backend.solver.genetic_algorithm import GeneticAlgorithmOptimizer
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_genetic_algorithm_result(raw_result: Any, expected_entries: int) -> Dict[str, Any]:
+    """Adapt GA's legacy candidate key to the worker's common acceptance contract."""
+    result = dict(raw_result) if isinstance(raw_result, dict) else {}
+    if result.get("status") is not None:
+        result.setdefault("solver_status", result["status"])
+    candidate = result.get("optimized_entries")
+    if not isinstance(candidate, list) or any(not isinstance(entry, dict) for entry in candidate):
+        try:
+            prior_violations = max(0, int(result.get("hard_violations", 0) or 0))
+        except (TypeError, ValueError):
+            prior_violations = 0
+        result.update({
+            "entries": [],
+            "entries_count": 0,
+            "status": "INVALID_OUTPUT",
+            "is_validated": False,
+            "candidate_output_error": "Genetic Algorithm returned a malformed candidate entry list.",
+            "hard_violations": prior_violations + 1,
+        })
+        return result
+
+    entries = [dict(entry) for entry in candidate]
+    result["entries"] = entries
+    result["entries_count"] = len(entries)
+    if len(entries) != expected_entries:
+        result.update({
+            "status": "PARTIAL",
+            "is_complete": False,
+            "candidate_output_error": (
+                f"Genetic Algorithm returned {len(entries)} entries for {expected_entries} requested slots."
+            ),
+        })
+    elif not result.get("status"):
+        result["status"] = "FEASIBLE" if result.get("is_validated") is True else "CANDIDATE"
+    return result
+
+
+def _calendar_candidate_errors(entries: Any, time_slots: Any) -> list[str]:
+    """Check every candidate period against the explicit legacy tenant grid."""
+    try:
+        from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+    except ImportError:
+        from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+    try:
+        from backend.solver.constraints import ConstraintRules
+    except ImportError:
+        from solver.constraints import ConstraintRules
+    try:
+        available = validate_legacy_solver_time_slots(time_slots)
+    except (TypeError, ValueError) as exc:
+        return [str(exc)]
+    # Solver-specific global exclusions are stricter than calendar availability.
+    aliases = {
+        "MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
+        "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT",
+    }
+    row_by_coordinate = {}
+    for row in time_slots:
+        if not isinstance(row, dict) or row.get("period") in (None, 0):
+            continue
+        raw_day = str(row.get("day") or "").strip().upper()
+        day = aliases.get(raw_day, raw_day[:3])
+        period = int(row["period"])
+        row_by_coordinate[(day, period)] = row
+    available = {
+        (day, period) for day, period in available
+        if not ConstraintRules.is_break_slot(
+            period,
+            str(row_by_coordinate[(day, period)].get("slot_name")
+                or row_by_coordinate[(day, period)].get("slot_label") or ""),
+        )
+        and not ConstraintRules.is_saturday_period_8_blocked(day, period)
+    }
+    if not isinstance(entries, list):
+        return ["Candidate entries are not a list"]
+    errors: list[str] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            errors.append(f"candidate row {index} is not a mapping")
+            continue
+        raw_day = str(entry.get("day") or "").strip().upper()
+        day = aliases.get(raw_day, raw_day[:3])
+        raw_period = entry.get("period")
+        if isinstance(raw_period, bool):
+            errors.append(f"candidate row {index} has an invalid period")
+            continue
+        try:
+            period = int(raw_period)
+            span = int(entry.get("span_periods", entry.get("duration_periods", 1)) or 1)
+        except (TypeError, ValueError):
+            errors.append(f"candidate row {index} has an invalid period or span")
+            continue
+        if str(raw_period).strip() not in {str(period), f"{period}.0"} or span < 1 or span > 8:
+            errors.append(f"candidate row {index} has an invalid period or span")
+            continue
+        missing = [(day, p) for p in range(period, period + span) if (day, p) not in available]
+        if missing:
+            errors.append(f"candidate row {index} occupies unavailable coordinates {missing}")
+    return errors
+
+
+def _ga_available_coordinates(time_slots: Any) -> list[tuple[str, int]]:
+    """Return only tenant calendar coordinates the GA may assign to genes."""
+    try:
+        from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+    except ImportError:
+        from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+    try:
+        from backend.solver.constraints import ConstraintRules
+    except ImportError:
+        from solver.constraints import ConstraintRules
+    available = validate_legacy_solver_time_slots(time_slots)
+    row_by_coordinate = {}
+    aliases = {
+        "MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
+        "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT",
+    }
+    for row in time_slots:
+        if not isinstance(row, dict) or row.get("period") in (None, 0):
+            continue
+        raw_day = str(row.get("day") or "").strip().upper()
+        day = aliases.get(raw_day, raw_day[:3])
+        row_by_coordinate[(day, int(row["period"]))] = row
+    return sorted(
+        coordinate for coordinate in available
+        if not ConstraintRules.is_break_slot(
+            coordinate[1],
+            str(row_by_coordinate[coordinate].get("slot_name")
+                or row_by_coordinate[coordinate].get("slot_label") or ""),
+        )
+        and not ConstraintRules.is_saturday_period_8_blocked(*coordinate)
+    )
+
+
+def _optimize_ga_candidate(optimizer: Any, entries: list[dict], time_slots: Any,
+                          *, output_roomless: bool) -> Any:
+    """Pass calendar/class-only controls to the production GA, preserving legacy adapters."""
+    try:
+        parameters = inspect.signature(optimizer.optimize).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    accepts_kwargs = any(parameter.kind == inspect.Parameter.VAR_KEYWORD
+                         for parameter in parameters.values())
+    options: dict[str, Any] = {}
+    if accepts_kwargs or "available_coordinates" in parameters:
+        options["available_coordinates"] = _ga_available_coordinates(time_slots)
+    if accepts_kwargs or "output_roomless" in parameters:
+        options["output_roomless"] = output_roomless
+    return optimizer.optimize(entries, **options)
 
 
 def _tenant_scoped_task(fn):
@@ -38,9 +190,9 @@ _redis_pool = redis.ConnectionPool.from_url(REDIS_URL)
 def _hydrate_constraints(institution_id: int) -> None:
     """Ensure worker has the latest active constraints from DB."""
     try:
-        import asyncio
         from app.core.database import AsyncSessionLocal
         from app.services.constraint_context_service import ConstraintContextService
+        from backend.tasks.worker_runtime import run_worker_async
 
         async def _do_refresh():
             async with AsyncSessionLocal() as db:
@@ -49,13 +201,13 @@ def _hydrate_constraints(institution_id: int) -> None:
                 db.info["institution_id"] = institution_id
                 await ConstraintContextService.refresh_if_needed(db, force=True)
 
-        asyncio.run(_do_refresh())
+        run_worker_async(_do_refresh)
     except Exception as exc:  # noqa: BLE001 - worker startup must remain available
         logger.exception("Constraint refresh failed; refusing to run an unscoped solver", exc_info=exc)
         raise RuntimeError("Could not load tenant-scoped solver constraints") from exc
 
 
-@celery_app.task(bind=True, name="run_solver_task")
+@celery_app.task(bind=True, name="run_solver_task", acks_late=True, reject_on_worker_lost=True)
 @_tenant_scoped_task
 def run_solver_task(
     self,
@@ -112,25 +264,44 @@ def run_solver_task(
 
     from app.services.constraint_context_service import ConstraintContextService
 
-    if algorithm == "GeneticAlgorithm" and not ConstraintContextService.get_active_custom_rules():
+    use_genetic_algorithm_adapter = (
+        algorithm == "GeneticAlgorithm"
+        and not ConstraintContextService.get_active_custom_rules()
+    )
+    if use_genetic_algorithm_adapter:
         # Build initial seed entries from section_subjects for GA optimization
         initial_entries = []
+        class_coverage_only = bool(config_dict.get("class_coverage_only", False))
         for sec in sections:
             s_id = sec["id"]
             sec_subjs = [ss for ss in section_subjects if ss.get("section_id") == s_id]
             for ss in sec_subjs:
                 sub_id = ss.get("subject_id")
                 needed = ss.get("total_slots_needed", 3)
+                subject_code = str(ss.get("subject_code") or ss.get("subject") or sub_id)
+                subject_type = str(ss.get("subject_type") or ss.get("type") or "L")
+                faculty = ss.get("faculty_name") or ss.get("faculty") or ""
+                faculty_list = faculty if isinstance(faculty, list) else [
+                    name.strip() for name in str(faculty).split(",") if name.strip()
+                ]
                 for _ in range(needed):
+                    first_room = rooms[0] if rooms else {}
+                    room_code = (f"__CLASS_ONLY__:{s_id}" if class_coverage_only else
+                                 str(first_room.get("code") or first_room.get("id") or "601"))
                     initial_entries.append({
                         "section_id": s_id,
                         "section": sec.get("name", str(s_id)),
                         "subject_id": sub_id,
-                        "subject": ss.get("subject_code", str(sub_id)),
-                        "room": rooms[0]["code"] if rooms else "601",
+                        "subject": subject_code,
+                        "subject_code": subject_code,
+                        "subject_type": subject_type,
+                        "entry_type": subject_type,
+                        "room": room_code,
+                        "room_code": room_code,
                         "day": "MON",
                         "period": 1,
-                        "faculty": ss.get("faculty_name", "")
+                        "faculty": faculty,
+                        "faculty_list": faculty_list,
                     })
 
         ga = GeneticAlgorithmOptimizer(
@@ -138,7 +309,11 @@ def run_solver_task(
             generations=config_dict.get("generations", 200),
             mutation_rate=config_dict.get("mutation_rate", 0.05)
         )
-        result = ga.optimize(initial_entries)
+        result = _normalize_genetic_algorithm_result(
+            _optimize_ga_candidate(ga, initial_entries, time_slots,
+                                   output_roomless=class_coverage_only),
+            expected_entries=len(initial_entries),
+        )
     else:
         cfg = SolverConfig(algorithm=algorithm, timeout_seconds=timeout)
         solver = CPSATSolver(cfg)
@@ -152,6 +327,18 @@ def run_solver_task(
         )
 
     raw_solver_status = result.get("status")
+    calendar_errors = _calendar_candidate_errors(result.get("entries", []), time_slots)
+    if calendar_errors:
+        # A complete curriculum ledger does not prove the assignment is on this
+        # tenant's calendar. Keep it as an unaccepted candidate.
+        result["calendar_validation_status"] = "REJECTED"
+        result["calendar_validation_errors"] = calendar_errors
+        result["is_complete"] = False
+        result["hard_violations"] = int(result.get("hard_violations", 0) or 0) + len(calendar_errors)
+        result["status"] = "INVALID_CALENDAR"
+    else:
+        result["calendar_validation_status"] = "PASSED"
+        result["calendar_validation_errors"] = []
     # The worker is an independent entry point, so it applies the same exact
     # demand acceptance gate even when the selected optimizer is GA or a
     # future solver implementation.
@@ -161,7 +348,15 @@ def run_solver_task(
             sections=sections,
             section_subjects=section_subjects,
             institution_id=institution_id,
-            inject_institutional_slots=bool(len(sections) >= 30),
+            # The GA adapter creates exactly one candidate entry per supplied
+            # component period. Do not compare it to CP-SAT's separate policy
+            # normalization/institutional-injection profile: that invents
+            # Year-2 library / Year-4 SL-EL demand or rewrites supplied values,
+            # causing an otherwise exact alternative candidate to fail.
+            inject_institutional_slots=(
+                (len(sections) >= 30) and not use_genetic_algorithm_adapter
+            ),
+            apply_academic_normalizations=not use_genetic_algorithm_adapter,
         ).reconcile_solution(result.get("entries", []))
         result.update({
             "demand_report": demand.to_dict(),
@@ -175,7 +370,7 @@ def run_solver_task(
             "duplicate_assignment_periods": demand.total_duplicate_periods,
         })
         integrity = (demand.total_unscheduled_periods + demand.total_excess_periods
-                     + demand.total_unmapped_periods + demand.total_duplicate_periods)
+                     + demand.total_unmapped_periods + demand.total_duplicate_periods + len(calendar_errors))
         if integrity:
             result["hard_violations"] = int(result.get("hard_violations", 0)) + integrity
             if result.get("status") in ("OPTIMAL", "FEASIBLE"):
@@ -191,7 +386,7 @@ def run_solver_task(
         # This task generates candidates; no persistence path is executed here.
         "version_id": None,
         "solver_status": raw_solver_status,
-        "validation_status": "DEMAND_VALIDATED" if result.get("is_complete") else "REJECTED",
+        "validation_status": "DEMAND_VALIDATED" if result.get("is_complete") and not calendar_errors else "REJECTED",
         "persistence_status": "NOT_ATTEMPTED",
         "publication_status": "NOT_APPLICABLE",
         "metrics_status": "MEASURED",
@@ -209,6 +404,12 @@ def run_solver_task(
     result.update({
         "solver_status": raw_solver_status, "version_id": None,
         "validation_status": complete_msg["validation_status"],
+        # This legacy task has no approved acceptance context and does not run
+        # the full independent hard-rule matrix. A GA-local ConflictChecker
+        # flag must never be surfaced as authoritative schedule validation.
+        "is_validated": False,
+        "accepted": False,
+        "hard_rule_validation_status": "NOT_EVALUATED",
         "persistence_status": "NOT_ATTEMPTED", "publication_status": "NOT_APPLICABLE",
         "persisted_entry_count": 0,
     })
@@ -217,7 +418,7 @@ def run_solver_task(
     return result
 
 
-@celery_app.task(bind=True, name="run_async_local_repair")
+@celery_app.task(bind=True, name="run_async_local_repair", acks_late=True, reject_on_worker_lost=True)
 @_tenant_scoped_task
 def run_async_local_repair(
     self,
@@ -241,7 +442,7 @@ def run_async_local_repair(
     )
 
 
-@celery_app.task(bind=True, name="dispatch_substitute_whatsapp_task")
+@celery_app.task(bind=True, name="dispatch_substitute_whatsapp_task", acks_late=True, reject_on_worker_lost=True)
 @_tenant_scoped_task
 def dispatch_substitute_whatsapp_task(
     self,
@@ -254,9 +455,9 @@ def dispatch_substitute_whatsapp_task(
     reason: str = "Faculty medical / emergency leave",
 ) -> Dict[str, Any]:
     """Celery task to dispatch interactive WhatsApp substitute notifications asynchronously."""
-    import asyncio
     from app.core.database import AsyncSessionLocal
     from app.services.substitute_dispatcher import SubstituteDispatcher
+    from backend.tasks.worker_runtime import run_worker_async
 
     if not isinstance(institution_id, int) or institution_id < 1:
         raise ValueError("Substitute task requires an authenticated institution membership")
@@ -274,6 +475,6 @@ def dispatch_substitute_whatsapp_task(
                 reason=reason,
             )
 
-    return asyncio.run(_run())
+    return run_worker_async(_run)
 
 

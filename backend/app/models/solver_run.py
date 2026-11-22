@@ -20,6 +20,8 @@ class SolverRun(BaseModel):
     scope_json = Column(JSON, nullable=True)  # Section IDs or Scope string
     config = Column(JSON, nullable=True)
     celery_job_id = Column(String(36), nullable=True)
+    # Logical P06 request identity; Celery task IDs are delivery-attempt IDs.
+    solve_job_id = Column(String(36), nullable=True)
     result_json = Column(JSON, nullable=True)
     error_message = Column(Text, nullable=True)
 

@@ -197,14 +197,18 @@ async def authenticate_membership(db, username: str, password: str) -> Optional[
         email = membership.email if hasattr(membership, "email") else membership["email"]
         institution_id = membership.institution_id if hasattr(membership, "institution_id") else membership["institution_id"]
         if is_active and verify_password(password, password_hash):
-            # Defense-in-depth: Verify parent institution is active before authentication
-            if db is not None and institution_id:
+            # PostgreSQL's SECURITY DEFINER resolver already joins the parent
+            # institution and filters on i.is_active. The runtime app role has
+            # no direct SELECT privilege on institutions, so do not repeat that
+            # lookup outside the function. SQLite has no resolver and retains
+            # the explicit parent-status check for local/unit-test auth.
+            if (db is not None and institution_id
+                    and db.bind is not None and db.bind.dialect.name == "sqlite"):
                 try:
-                    if db.bind is not None and db.bind.dialect.name == "sqlite":
-                        from app.models.institution import Institution
-                        inst_active = (await db.execute(select(Institution.is_active).where(Institution.id == institution_id))).scalar_one_or_none()
-                    else:
-                        inst_active = (await db.execute(text("SELECT is_active FROM public.institutions WHERE id = :id"), {"id": institution_id})).scalar_one_or_none()
+                    from app.models.institution import Institution
+                    inst_active = (await db.execute(
+                        select(Institution.is_active).where(Institution.id == institution_id)
+                    )).scalar_one_or_none()
                     if inst_active is not True:
                         logger.warning("[Security Auth] Inactive institution login rejected: inst_id=%s, email=%s", institution_id, email)
                         verify_dummy_constant_time()

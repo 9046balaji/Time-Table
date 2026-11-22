@@ -33,11 +33,15 @@ try:
     from app.models.multi_faculty_assignment import MultiFacultyAssignment
     from app.models.timetable_backup import TimetableVersionBackup, TimetableEntryBackup
     from app.models.solver_run import SolverRun
+    from app.models.solve_job import SolveJob, SolveJobEvent
     from app.models.clash_report import ClashReport
     from app.models.audit_log import AuditLog
     from app.models.constraint_definition import ConstraintDefinition
     from app.models.agent import AgentSession, AgentEvent, AgentAction, AgentDecision, ApprovalRequest, AgentRun
+    from app.models.agent_workflow import AgentWorkflowCheckpoint, AgentWorkflowCandidateSnapshot, AgentWorkflowEvent
     from app.models.notification import NotificationDispatch, NotificationRecipient, VenueStaffAssignment, TimetableChangeSet
+    from app.models.calendar_exception import CalendarPublicationApproval, CalendarEventSeries, CalendarOccurrenceMutation, CalendarExceptionOutbox
+    from app.models.substitute_offer import SubstituteOffer, SubstituteOfferOutbox
     from app.models.combined_cohort import CombinedCohort
     from app.models.block_transit_cost import BlockTransitCost
     from app.models.institutional_slot_lock import InstitutionalSlotLock
@@ -50,10 +54,13 @@ except ImportError:
     Subject = SectionSubject = Room = TimeSlot = None  # type: ignore[assignment,misc]
     TimetableVersion = TimetableEntry = TimetableEntryFaculty = MultiFacultyAssignment = None  # type: ignore[assignment,misc]
     TimetableVersionBackup = TimetableEntryBackup = None  # type: ignore[assignment,misc]
-    SolverRun = ClashReport = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
+    SolverRun = SolveJob = SolveJobEvent = ClashReport = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
     AgentSession = AgentEvent = AgentAction = AgentDecision = None  # type: ignore[assignment,misc]
     ApprovalRequest = AgentRun = None  # type: ignore[assignment,misc]
+    AgentWorkflowCheckpoint = AgentWorkflowCandidateSnapshot = AgentWorkflowEvent = None  # type: ignore[assignment,misc]
     NotificationDispatch = NotificationRecipient = VenueStaffAssignment = TimetableChangeSet = None  # type: ignore[assignment,misc]
+    CalendarPublicationApproval = CalendarEventSeries = CalendarOccurrenceMutation = CalendarExceptionOutbox = None  # type: ignore[assignment,misc]
+    SubstituteOffer = SubstituteOfferOutbox = None  # type: ignore[assignment,misc]
     CombinedCohort = BlockTransitCost = InstitutionalSlotLock = SystemSetting = None  # type: ignore[assignment,misc]
 
 __all__ = [
@@ -84,6 +91,8 @@ __all__ = [
     "TimetableVersionBackup",
     "TimetableEntryBackup",
     "SolverRun",
+    "SolveJob",
+    "SolveJobEvent",
     "ClashReport",
     "AuditLog",
     "ConstraintDefinition",
@@ -93,10 +102,19 @@ __all__ = [
     "AgentDecision",
     "ApprovalRequest",
     "AgentRun",
+    "AgentWorkflowCheckpoint",
+    "AgentWorkflowCandidateSnapshot",
+    "AgentWorkflowEvent",
     "NotificationDispatch",
     "NotificationRecipient",
     "VenueStaffAssignment",
     "TimetableChangeSet",
+    "CalendarPublicationApproval",
+    "CalendarEventSeries",
+    "CalendarOccurrenceMutation",
+    "CalendarExceptionOutbox",
+    "SubstituteOffer",
+    "SubstituteOfferOutbox",
     "CombinedCohort",
     "BlockTransitCost",
     "InstitutionalSlotLock",

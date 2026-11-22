@@ -287,7 +287,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
     @staticmethod
     def format_chat_id(phone: str) -> str:
         """Preserve explicit WAHA contact/group JIDs; normalize plain phone numbers to contact JIDs."""
-        supplied_id = str(phone or "").strip()
+        supplied_id = (phone or "").strip()
         if supplied_id.endswith(("@c.us", "@g.us")):
             return supplied_id
         digits = re.sub(r"[^0-9]", "", phone)

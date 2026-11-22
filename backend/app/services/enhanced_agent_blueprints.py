@@ -441,22 +441,25 @@ class EnhancedLabTechInfraAgent:
 
 
 # ============================================================================
-# Agent 7: EnhancedValidatorAgent (Formal SMT / Merkle Proof Certificate)
+# Agent 7: EnhancedValidatorAgent (bounded conflict summary)
 # ============================================================================
 
 class EnhancedValidatorAgent:
     """
-    Enhanced Validator Agent:
-    Produces formal mathematical proof certificates, Merkle SHA-256 digests,
-    and NBA/NAAC accreditation-ready statutory verification.
+    Produces a bounded room/faculty conflict summary and a SHA-256 content digest.
+
+    This is not an SMT/SAT proof, a Merkle tree, a complete hard-rule audit, or
+    an accreditation certificate. The explicit status and scope fields prevent
+    callers from treating this partial check as timetable acceptance.
     """
 
-    def generate_formal_proof_certificate(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def summarize_candidate_conflicts(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
         sorted_entries = sorted(entries, key=lambda e: (str(e.get("day")), int(e.get("period", 0)), str(e.get("room"))))
         digest = hashlib.sha256(json.dumps(sorted_entries, sort_keys=True).encode()).hexdigest()
 
         room_time_map: Dict[Tuple[str, int, str], str] = {}
         faculty_time_map: Dict[Tuple[str, int, str], str] = {}
+        section_time_map: Dict[Tuple[str, int, str], str] = {}
         clashes = []
 
         for e in entries:
@@ -465,6 +468,15 @@ class EnhancedValidatorAgent:
             r = str(e.get("room") or "").upper()
             sec = str(e.get("section") or "")
             fac = str(e.get("faculty") or e.get("faculty_name") or "")
+
+            section_key = (d, p, sec)
+            if sec and section_key in section_time_map:
+                clashes.append({
+                    "type": "SECTION_CLASH", "coordinate": section_key,
+                    "sec1": sec, "sec2": sec,
+                })
+            elif sec:
+                section_time_map[section_key] = sec
 
             if r and r not in ("VIRTUAL", "NONE", "TBD"):
                 r_key = (d, p, r)
@@ -478,15 +490,33 @@ class EnhancedValidatorAgent:
                     clashes.append({"type": "FACULTY_CLASH", "coordinate": f_key, "sec1": faculty_time_map[f_key], "sec2": sec})
                 faculty_time_map[f_key] = sec
 
-        proof_valid = len(clashes) == 0
+        conflict_free = len(clashes) == 0
         return {
             "agent": "ValidatorAgent",
-            "mathematical_proof_status": "SAT_CERTIFIED" if proof_valid else "UNSAT_VIOLATION",
+            "evidence_type": "BOUNDED_CONFLICT_SCAN",
+            "validation_status": "NO_CHECKED_CONFLICTS" if conflict_free else "CONFLICTS_FOUND",
+            "is_conflict_free": conflict_free,
+            "checked_entry_count": len(entries),
+            "validation_scope": ["room_conflicts", "faculty_conflicts", "section_conflicts"],
             "clash_count": len(clashes),
             "clashes": clashes,
-            "merkle_digest": digest,
-            "accreditation_ready": proof_valid
+            "content_sha256": digest,
+            "formal_proof_generated": False,
+            "accreditation_ready": False,
+            "limitations": [
+                "This result checks only room, faculty, and section coordinate conflicts.",
+                "It does not evaluate all hard constraints, approved academic policy, demand completeness, or publication gates.",
+                "The SHA-256 value is a content digest, not a Merkle root or proof certificate.",
+            ],
         }
+
+    def validate_candidate_conflicts(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Compatibility name for the bounded conflict summary; not timetable acceptance."""
+        return self.summarize_candidate_conflicts(entries)
+
+    def generate_formal_proof_certificate(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Deprecated legacy alias; returns a bounded scan, never a formal proof."""
+        return self.summarize_candidate_conflicts(entries)
 
 
 # ============================================================================

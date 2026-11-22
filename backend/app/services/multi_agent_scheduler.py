@@ -113,56 +113,55 @@ class SectionCurriculumAgent:
 
     AGENT_NAME = "SectionCurriculumAgent"
 
-    # Structural policy deficit: 3rd-year sections require 45h/week but only 43 usable
-    # periods exist after Wednesday P5 (Counselling/HC-15) and Wed/Thu P7-P8 (Minors/HC-09)
-    # are locked.  A shortfall of exactly 1-2 periods for a "III " section is therefore a
-    # proven institutional policy constraint, not a solver failure.  Downgrade to SOFT_PENALTY
-    # so the draft can be inspected by administrators rather than silently rolled back.
-    _JUNIOR_STRUCTURAL_POLICY_MAX_DEFICIT = 2   # periods provably unavailable per Jr section
+    # Preserve the existing severity treatment for small third-year deficits,
+    # but do not claim that timetable locks prove a 45-period requirement impossible.
+    _JUNIOR_SMALL_DEFICIT_MAX = 2
     _JUNIOR_SECTION_PREFIX = "III "
 
     @classmethod
-    def _is_structural_policy_deficit(cls, sec: str, diff: int) -> bool:
-        """Return True when the quota shortfall is caused by immovable institutional locks.
-
-        Junior (3rd-year) sections need 45 contact hours/week but have only 43 usable
-        periods once HC-15 (Wed P5 Counselling) and HC-09 (Wed/Thu P7-P8 Minors/Honors)
-        are enforced.  A deficit of 1-2 periods for such sections is structurally
-        unavoidable and must NOT trigger a HARD_VETO.
-        """
-        if cls._JUNIOR_SECTION_PREFIX in sec and (-cls._JUNIOR_STRUCTURAL_POLICY_MAX_DEFICIT <= diff < 0):
+    def _is_small_junior_deficit(cls, sec: str, diff: int) -> bool:
+        """Identify the existing small-deficit severity case without inferring cause."""
+        if cls._JUNIOR_SECTION_PREFIX in sec and (-cls._JUNIOR_SMALL_DEFICIT_MAX <= diff < 0):
             return True
         return False
 
     @classmethod
-    def audit(cls, slots: List[Dict[str, Any]]) -> List[AgentCritique]:
+    def audit(
+        cls,
+        slots: List[Dict[str, Any]],
+        *,
+        minors_honors_scope_mode: Optional[str] = None,
+        minors_honors_participating_sections: Optional[List[str] | Set[str]] = None,
+    ) -> List[AgentCritique]:
         critiques = []
+        scope_mode = (minors_honors_scope_mode or "global").strip().lower()
+        participating_sections = {
+            ConstraintRules.normalize_string(value)
+            for value in (minors_honors_participating_sections or [])
+            if value is not None
+        }
         # Macro weekly section quota and library allocation audits apply to full schedules (>= 20 slots),
         # not localized disruption or repair candidate slices.
         if len(slots) >= 20:
             quotas = ConstraintRules.validate_section_weekly_quotas(slots)
             if not quotas["is_compliant"]:
                 for sec, dev in quotas["deviations"].items():
-                    # Determine severity: structural policy deficits (proven unavoidable due to
-                    # institutional lock constraints) are downgraded to SOFT_PENALTY so valid
-                    # drafts are not discarded; true overloads remain HARD_VETO.
-                    is_structural = cls._is_structural_policy_deficit(sec, dev["diff"])
-                    if is_structural:
+                    # Keep the existing severity threshold, while reporting only
+                    # measured candidate-versus-quota values and not speculating
+                    # that the deficit is caused by institutional locks.
+                    is_small_junior_deficit = cls._is_small_junior_deficit(sec, dev["diff"])
+                    if is_small_junior_deficit:
                         severity = "SOFT_PENALTY"
-                        note = " [Structural policy lock: Wed P5 HC-15 + Wed/Thu P7-P8 HC-09 reduce usable slots from 48 to 43 for 3rd-year sections requiring 45h/wk.]"
                     elif abs(dev["diff"]) >= 5:
                         severity = "HARD_VETO"
-                        note = ""
                     else:
                         severity = "SOFT_PENALTY"
-                        note = ""
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
                         rule_id="SECTION_QUOTA",
                         severity=severity,
-                        message=f"Section {sec} has {dev['actual']} teaching slots (Expected: {dev['expected']}, deviation: {dev['diff']}).{note}",
-                        suggested_action="Adjust slots to match official academic curriculum requirements." if not is_structural else
-                            "Acknowledge unavoidable 1-2 period deficit caused by Wed P5 Counselling (HC-15) + Wed/Thu P7-P8 Minors lock (HC-09). No solver action required."
+                        message=f"Section {sec} has {dev['actual']} teaching slots (Expected: {dev['expected']}, deviation: {dev['diff']}).",
+                        suggested_action="Reconcile the measured section quota deficit with the approved academic policy and candidate schedule."
                     ))
 
             lib_report = ConstraintRules.validate_library_allocation(slots)
@@ -184,7 +183,18 @@ class SectionCurriculumAgent:
             is_4th = "IV " in sec
 
             # Minors/Honors check (Fix F02: pass section_name to prevent false-positives on 1st/2nd yr & non-BTech)
-            if not ConstraintRules.check_minors_honors_slot_protection(day, period, code, section_name=sec):
+            section_has_minors = (
+                ConstraintRules.normalize_string(sec) in participating_sections
+                if scope_mode == "section_enrollment" else None
+            )
+            if not ConstraintRules.check_minors_honors_slot_protection(
+                day,
+                period,
+                code,
+                section_name=sec,
+                scope_mode=scope_mode,
+                section_has_minors=section_has_minors,
+            ):
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="HC-09_MINORS_HONORS",
@@ -292,10 +302,23 @@ class SectionCurriculumAgent:
         return critiques
 
     @classmethod
-    def cast_vote(cls, slots: List[Dict[str, Any]]) -> AgentVote:
-        critiques = cls.audit(slots)
+    def cast_vote(
+        cls,
+        slots: List[Dict[str, Any]],
+        *,
+        minors_honors_scope_mode: Optional[str] = None,
+        minors_honors_participating_sections: Optional[List[str] | Set[str]] = None,
+    ) -> AgentVote:
+        critiques = cls.audit(
+            slots,
+            minors_honors_scope_mode=minors_honors_scope_mode,
+            minors_honors_participating_sections=minors_honors_participating_sections,
+        )
         hard_critiques = [c for c in critiques if c.severity == "HARD_VETO"]
         passed = len(hard_critiques) == 0
+        finding_counts_by_rule_id: Dict[str, int] = {}
+        for critique in critiques:
+            finding_counts_by_rule_id[critique.rule_id] = finding_counts_by_rule_id.get(critique.rule_id, 0) + 1
         return AgentVote(
             agent_name=cls.AGENT_NAME,
             vote="APPROVE" if passed else "REJECT",
@@ -305,6 +328,7 @@ class SectionCurriculumAgent:
             metrics={
                 "total_critiques": len(critiques),
                 "hard_vetoes": len(hard_critiques),
+                "finding_counts_by_rule_id": finding_counts_by_rule_id,
                 "sample_issues": [c.message for c in critiques[:3]]
             }
         )
@@ -320,11 +344,16 @@ class FacultyWorkloadAgent:
         cls,
         slots: List[Dict[str, Any]],
         faculty_rank_map: Optional[Dict[str, str]] = None,
-        faculty_admin_relief_map: Optional[Dict[str, int]] = None
+        faculty_admin_relief_map: Optional[Dict[str, int]] = None,
+        approved_hard_daily_caps: Optional[Dict[str, int]] = None,
     ) -> List[AgentCritique]:
         critiques = []
         rank_map = {faculty_identity_key(k) or k: v for k, v in (faculty_rank_map or {}).items()}
         admin_relief_map = {faculty_identity_key(k) or k: v for k, v in (faculty_admin_relief_map or {}).items()}
+        hard_daily_cap_map = {
+            faculty_identity_key(k) or k: v
+            for k, v in (approved_hard_daily_caps or {}).items()
+        }
 
         # 1. Weekly teaching hours & Daily hours per faculty
         faculty_weekly_hours: Dict[str, int] = {}
@@ -411,19 +440,20 @@ class FacultyWorkloadAgent:
                         suggested_action="Re-assign one section to an alternate time or co-faculty."
                     ))
 
-        # Audit Daily Teaching Cap (HC-09 / SC-02: dynamically configured)
-        daily_cap = ConstraintRules.get_faculty_daily_cap()
+        # SC-02 daily limits are preferences. Only an explicitly supplied,
+        # approved per-faculty hard cap may produce a hard veto here.
         fatigue_threshold = ConstraintRules.get_faculty_fatigue_threshold()
         for (f_key, day), d_hours in faculty_daily_hours.items():
-            if d_hours > daily_cap:
+            approved_hard_cap = hard_daily_cap_map.get(f_key)
+            if approved_hard_cap is not None and d_hours > approved_hard_cap:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
-                    rule_id="HC-09_DAILY_CAP",
+                    rule_id="APPROVED_FACULTY_DAILY_HARD_CAP",
                     severity="HARD_VETO",
-                    message=f"Faculty {f_key} exceeds hard daily teaching cap ({d_hours} hours on {day} > {daily_cap}h max).",
+                    message=f"Faculty {f_key} exceeds approved hard daily teaching cap ({d_hours} hours on {day} > {approved_hard_cap}h max).",
                     suggested_action="Shift one lecture to a lighter day."
                 ))
-            elif d_hours > fatigue_threshold:
+            if d_hours > fatigue_threshold:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="SC-02_DAILY_FATIGUE",
@@ -577,9 +607,12 @@ class FacultyWorkloadAgent:
         cls,
         slots: List[Dict[str, Any]],
         faculty_rank_map: Optional[Dict[str, str]] = None,
-        faculty_admin_relief_map: Optional[Dict[str, int]] = None
+        faculty_admin_relief_map: Optional[Dict[str, int]] = None,
+        approved_hard_daily_caps: Optional[Dict[str, int]] = None,
     ) -> AgentVote:
-        critiques = cls.audit(slots, faculty_rank_map, faculty_admin_relief_map)
+        critiques = cls.audit(
+            slots, faculty_rank_map, faculty_admin_relief_map, approved_hard_daily_caps
+        )
         hard_critiques = [c for c in critiques if c.severity == "HARD_VETO"]
         passed = len(hard_critiques) == 0
         return AgentVote(
@@ -587,10 +620,15 @@ class FacultyWorkloadAgent:
             vote="APPROVE" if passed else "REJECT",
             has_veto_power=True,
             violations_detected=len(hard_critiques),
-            rationale="Zero faculty double-bookings and all daily/weekly workload caps respected." if passed else f"Rejected: {len(hard_critiques)} faculty workload/fatigue violations.",
+            rationale="Zero faculty double-bookings and all supplied hard workload caps respected." if passed else f"Rejected: {len(hard_critiques)} faculty hard workload violations.",
             metrics={
                 "total_critiques": len(critiques),
                 "hard_vetoes": len(hard_critiques),
+                "daily_hard_cap_evaluation": (
+                    "NOT_EVALUATED_NO_APPROVED_CAP"
+                    if not approved_hard_daily_caps
+                    else "EVALUATED_FOR_SUPPLIED_FACULTY_ONLY"
+                ),
                 "sample_issues": [c.message for c in critiques[:3]]
             }
         )
@@ -943,7 +981,11 @@ class ValidatorAgent:
                 agent_name=cls.AGENT_NAME,
                 rule_id="HC-00_MATHEMATICAL_INTEGRITY",
                 severity="HARD_VETO",
-                message=f"ConflictChecker detected {report.total_hard_violations} hard clashes ({report.room_clashes} room, {report.faculty_clashes} faculty, {report.student_clashes} section).",
+                message=(
+                    f"ConflictChecker detected {report.total_hard_violations} hard clashes "
+                    f"({report.physical_room_clashes} physical room, {report.faculty_clashes} faculty, "
+                    f"{report.student_clashes} section; {report.room_clashes} total room-overlap pairs)."
+                ),
                 suggested_action="Execute bounded CP-SAT local repair to eliminate all physical clashes.",
                 affected_slot=None
             ))
@@ -961,6 +1003,10 @@ class ValidatorAgent:
             violations_detected=report.total_hard_violations,
             rationale=f"Ground truth verified: {report.total_hard_violations} hard clashes." if passed else f"VETO: {report.total_hard_violations} hard clashes detected.",
             metrics={
+                "room_overlap_pairs": report.room_clashes,
+                "physical_room_clashes": report.physical_room_clashes,
+                # Keep the legacy field for existing consumers; its semantics
+                # remain all overlap pairs, including authorized joint sections.
                 "room_clashes": report.room_clashes,
                 "faculty_clashes": report.faculty_clashes,
                 "student_clashes": report.student_clashes
@@ -1047,6 +1093,21 @@ class MasterArbiterAgent:
                 candidate_entries = all_entries
         else:
             candidate_entries = all_entries
+
+        if not candidate_entries:
+            # No source schedule means there is nothing the peer agents can
+            # audit or synthesize.  Avoid recording an empty consensus trace
+            # that could be mistaken for approval of a timetable.
+            return {
+                "status": "NO_SOURCE_SCHEDULE",
+                "unanimous_consensus": False,
+                "runtime_seconds": round(time.time() - start_time, 2),
+                "total_slots": 0,
+                "votes": [],
+                "dialogue_history": [],
+                "summary": "Synthesis was not run because no timetable entries are available for this tenant/version.",
+                "candidate_entries": [],
+            }
 
         self._log_event("SectionCurriculumAgent", self.AGENT_NAME, "PROPOSAL", f"Loaded {len(candidate_entries)} entries for active scope. Anchoring Minors/Honors and SL/EL blocks.")
 

@@ -7,7 +7,7 @@ class RoomBase(BaseModel):
     code: str = Field(..., min_length=1, max_length=20, json_schema_extra={"example": "604"})
     room_type: str = Field("classroom", json_schema_extra={"example": "computer_lab"})
     type: Optional[str] = Field(None, json_schema_extra={"example": "computer_lab"})
-    capacity: int = Field(60, ge=1, le=500)
+    capacity: int = Field(60, ge=1, le=5000)
     floor: Optional[Union[str, int]] = Field("6", json_schema_extra={"example": "6"})
     block: str = Field("U-Block", min_length=1, max_length=30, json_schema_extra={"example": "U-Block"})
     gpu_capable: bool = Field(False, json_schema_extra={"example": False})
@@ -61,7 +61,7 @@ class RoomUpdate(BaseModel):
     code: Optional[str] = Field(None, min_length=1, max_length=20)
     room_type: Optional[str] = None
     type: Optional[str] = None
-    capacity: Optional[int] = Field(None, ge=1, le=500)
+    capacity: Optional[int] = Field(None, ge=1, le=5000)
     floor: Optional[Union[str, int]] = None
     block: Optional[str] = Field(None, min_length=1, max_length=30)
     gpu_capable: Optional[bool] = None

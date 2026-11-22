@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from typing import Dict, Any, Optional, List
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -68,16 +69,19 @@ class SolveService:
             context={"scope": config.scope or "ALL"},
         )
         db.add(agent_session)
-        db.add(SolverRun(
+        solver_run_record = SolverRun(
             institution_id=institution_id,
             scope_json=config.scope or "ALL",
             algorithm=config.algorithm,
             config=config.model_dump(),
             status="RUNNING",
-        ))
+        )
+        db.add(solver_run_record)
         try:
             await db.flush()
             agent_session_id = int(agent_session.id)
+            solver_run_record_id = int(solver_run_record.id)
+            cls._solver_runs_memory[run_id]["solver_run_record_id"] = solver_run_record_id
             await db.commit()
         except Exception:
             cls._solver_runs_memory.pop(run_id, None)
@@ -85,7 +89,10 @@ class SolveService:
             raise
 
         asyncio.create_task(
-            cls._execute_solver_async(run_id, config, institution_id, agent_session_id)
+            cls._execute_solver_async(
+                run_id, config, institution_id, agent_session_id,
+                solver_run_record_id=solver_run_record_id,
+            )
         )
 
         return {
@@ -96,7 +103,8 @@ class SolveService:
 
     @classmethod
     async def _execute_solver_async(
-        cls, run_id: str, config: SolverConfig, institution_id: int, agent_session_id: int
+        cls, run_id: str, config: SolverConfig, institution_id: int, agent_session_id: int,
+        solver_run_record_id: Optional[int] = None,
     ):
         try:
             sections_raw = []
@@ -104,6 +112,8 @@ class SolveService:
             section_subjects = []
             faculty_map: Dict[str, List[str]] = {}
             allow_seed_fallback = False
+            time_slots = None
+            from app.services.solver_calendar_inputs import InvalidSolverCalendar
 
             try:
                 from app.core.database import AsyncSessionLocal
@@ -117,6 +127,28 @@ class SolveService:
                     session.info["institution_id"] = institution_id
                     bind = session.get_bind()
                     allow_seed_fallback = getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
+                    from app.services.solver_calendar_inputs import (
+                        build_synthetic_solver_time_slots,
+                        load_tenant_solver_calendar,
+                    )
+
+                    try:
+                        time_slots = await load_tenant_solver_calendar(session, institution_id)
+                    except InvalidSolverCalendar:
+                        # The old seed fallback is isolated to tenantless
+                        # SQLite development/tests. A configured tenant with
+                        # missing/invalid calendar data must never inherit it.
+                        if not allow_seed_fallback:
+                            raise
+                        from app.models.institution import Institution
+                        configured_institution = (await session.execute(select(Institution).where(
+                            Institution.id == institution_id,
+                            Institution.is_active.is_(True),
+                        ))).scalar_one_or_none()
+                        if configured_institution is None:
+                            time_slots = build_synthetic_solver_time_slots()
+                        else:
+                            raise
                     from app.services.constraint_context_service import ConstraintContextService
 
                     await ConstraintContextService.refresh_if_needed(session, force=True)
@@ -127,7 +159,10 @@ class SolveService:
                             await session.execute(text("SELECT pg_advisory_xact_lock(847291);"))
                     except Exception:
                         pass
-                    sec_q = await session.execute(select(Section).where(Section.is_active == True))
+                    sec_q = await session.execute(select(Section).where(
+                        Section.institution_id == institution_id,
+                        Section.is_active.is_(True),
+                    ))
                     db_secs = sec_q.scalars().all()
                     if db_secs:
                         sections_raw = [
@@ -140,7 +175,10 @@ class SolveService:
                             for s in db_secs
                         ]
 
-                    r_q = await session.execute(select(Room).where(Room.is_available == True))
+                    r_q = await session.execute(select(Room).where(
+                        Room.institution_id == institution_id,
+                        Room.is_available.is_(True),
+                    ))
                     db_rms = r_q.scalars().all()
                     if db_rms:
                         rooms_to_solve = [
@@ -162,7 +200,7 @@ class SolveService:
                             selectinload(SectionSubject.lecture_faculty),
                             selectinload(SectionSubject.tutorial_faculty),
                             selectinload(SectionSubject.lab_lead_faculty),
-                        )
+                        ).where(SectionSubject.institution_id == institution_id)
                     )
                     db_ss = ss_q.scalars().all()
                     if db_ss:
@@ -231,7 +269,7 @@ class SolveService:
             except Exception as ex:
                 import logging
                 logging.getLogger(__name__).warning("[SolveService DB Load Warning] %s", ex)
-                if not allow_seed_fallback:
+                if not allow_seed_fallback or isinstance(ex, InvalidSolverCalendar):
                     raise
 
             # Seed and synthetic data exist only for the isolated SQLite
@@ -273,15 +311,11 @@ class SolveService:
             if allow_seed_fallback and not rooms_to_solve:
                 rooms_to_solve = [{"id": f"60{i}", "capacity": 60, "room_type": "classroom"} for i in range(1, 10)]
 
-            time_slots = []
-            for day in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]:
-                for p in range(1, 9):
-                    time_slots.append({
-                        "id": f"{day}_{p}",
-                        "day": day,
-                        "period": p,
-                        "is_blocked": False
-                    })
+            if time_slots is None:
+                if not allow_seed_fallback:
+                    raise ValueError("Tenant solver calendar was not loaded; scheduling was stopped.")
+                from app.services.solver_calendar_inputs import build_synthetic_solver_time_slots
+                time_slots = build_synthetic_solver_time_slots()
 
             if allow_seed_fallback and not section_subjects:
                 section_subjects = []
@@ -392,8 +426,12 @@ class SolveService:
                                 db=session,
                                 session_id=agent_session_id,
                                 entries=entries_list,
-                                version_label=f"SOLVER-{run_id.upper()}",
-                                notes=f"Auto-generated via {config.algorithm} engine"
+                                # The DB column is varchar(20); run IDs can be
+                                # longer and are separately persisted on the
+                                # version, so use a stable bounded label.
+                                version_label=f"SOLVER-{hashlib.sha256(run_id.encode('utf-8')).hexdigest()[:13].upper()}",
+                                notes=f"Auto-generated via {config.algorithm} engine",
+                                solver_run_id=solver_run_record_id,
                             )
                             if (saved.get("persistence_status") != "COMMITTED"
                                     or saved.get("status") not in {"published", "draft"}
@@ -527,10 +565,8 @@ class SolveService:
                 })
 
         rooms = [{"id": f"r_{i}", "capacity": 60, "room_type": "gpu_lab" if i > 25 else "classroom"} for i in range(1, 36)]
-        time_slots = []
-        for day in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]:
-            for p in range(1, 9):
-                time_slots.append({"id": f"{day}_{p}", "day": day, "period": p, "is_blocked": False})
+        from app.services.solver_calendar_inputs import build_synthetic_solver_time_slots
+        time_slots = build_synthetic_solver_time_slots()
 
         config = SolverConfig(algorithm="CP-SAT", timeout_seconds=10, use_hierarchical=False)
         solver = CPSATSolver(config)

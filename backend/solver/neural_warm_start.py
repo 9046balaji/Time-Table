@@ -117,8 +117,11 @@ if HAS_TORCH:
 
 class HeterogeneousGNNWarmStarter:
     """
-    High-Performance Graph Neural Network Warm-Start Hint Generator.
-    Builds the heterogeneous conflict graph from academic metadata and queries the GNN.
+    Experimental GNN warm-start generator, disabled until a verified checkpoint exists.
+
+    The repository has no trained GNN checkpoint or provenance manifest. Creating
+    a randomly initialized model and calling ``eval()`` is not valid inference, so
+    this class currently emits deterministic rule-based hints only.
     """
 
     SLOT_COUNT: int = 48
@@ -137,13 +140,13 @@ class HeterogeneousGNNWarmStarter:
     def __init__(self, hidden_dim: int = 32):
         self.hidden_dim = hidden_dim
         self.model: Optional[Any] = None
-        if HAS_TORCH:
-            try:
-                self.model = BipartiteGraphMessagePassing(in_dim=16, hidden_dim=hidden_dim, num_slots=self.SLOT_COUNT)
-                self.model.eval()  # Deterministic inference mode
-            except Exception as exc:
-                logger.warning("HeterogeneousGNNWarmStarter: Failed to initialize PyTorch GNN (%s)", exc)
-                self.model = None
+        self._inference_enabled = False
+        self.policy_status: Dict[str, Any] = {
+            "available": False,
+            "status": "disabled_untrained" if HAS_TORCH else "unavailable_torch_missing",
+            "reason": "No verified GNN checkpoint or training provenance is configured.",
+            "fallback": "deterministic_rule_based",
+        }
 
     @classmethod
     def slot_idx_to_day_period(cls, idx: int) -> Tuple[str, int]:
@@ -265,9 +268,13 @@ class HeterogeneousGNNWarmStarter:
         if not sections or not section_subjects or not rooms:
             return hints
 
-        # Fallback if PyTorch is not available
-        if not HAS_TORCH or self.model is None:
-            logger.info("HeterogeneousGNNWarmStarter: Torch unavailable, returning rule-based priors.")
+        # Never allow random or externally assigned weights to generate hints.
+        # Enabling this path requires an explicit verified checkpoint lifecycle.
+        if not self._inference_enabled or not HAS_TORCH or self.model is None:
+            logger.info(
+                "HeterogeneousGNNWarmStarter: policy status=%s; returning deterministic rule-based priors.",
+                self.policy_status["status"],
+            )
             return self._generate_rule_based_fallback(sections, section_subjects, rooms, time_slots)
 
         try:

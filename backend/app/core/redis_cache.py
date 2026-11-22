@@ -383,3 +383,14 @@ class RedisCacheManager:
         """Helper for unit tests."""
         cls._in_memory_cache.clear()
         cls._redis_available = None
+
+    @classmethod
+    async def close_client(cls) -> None:
+        """Close and forget the async Redis pool for Celery loop teardown."""
+        client, cls._redis = cls._redis, None
+        if client is not None:
+            close = getattr(client, "aclose", None) or getattr(client, "close", None)
+            if close is not None:
+                result = close()
+                if hasattr(result, "__await__"):
+                    await result

@@ -10,8 +10,13 @@ from app.models.section import Section
 from app.models.branch import Branch
 
 
+from typing import Any, Dict
+
+
 async def master_data_impact(db, entity_type, entity_id):
-    models = {model.__tablename__: model for model in MODELS.values()}
+    models: Dict[str, Any] = {}
+    for m in MODELS.values():
+        models[str(m.__tablename__)] = m
     models["section_subjects"] = SectionSubject
     model = models.get(entity_type)
     if model is None:

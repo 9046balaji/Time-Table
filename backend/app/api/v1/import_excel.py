@@ -231,6 +231,11 @@ async def import_excel_timetable(file: UploadFile = File(...)):
             "total_rooms": len(rooms_report),
             "total_subjects": len(subjects_report),
             "faculty_mappings": len(parsed_res.faculty_mappings),
+            "import_fidelity": {
+                "status": parsed_res.import_fidelity_status,
+                "roundtrip_metadata_present": parsed_res.roundtrip_metadata_present,
+                "warnings": list(parsed_res.import_fidelity_warnings),
+            },
             "hard_violations": report.total_hard_violations,
             "room_clashes": report.room_clashes,
             # room_clashes counts every overlap; only physical ones are violations.

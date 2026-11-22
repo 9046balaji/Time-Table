@@ -1,6 +1,7 @@
 import openpyxl  # type: ignore
 import re
 import os
+import hashlib
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional, Any, Set
 
@@ -13,55 +14,84 @@ from backend.parser.normalizer import (
     SUBJECT_TITLE_TO_CODE,
 )
 
-V7_FILE_PATH = "data/findings/ACSE_TIMETABLE_V7.xlsx"
-V5_FILE_PATH = "time_table/VFSTR_ACSE_Timetable_V52.xlsx"
-V3_FILE_PATH = "data/findings/ACSE_TIMETABLE_V7.xlsx"
+V7_FILE_PATH = "data/ACSE_TIMETABLE_V7.xlsx"
+CANONICAL_V7_PRIMARY_PATH = "data/ACSE_TIMETABLE_V7.xlsx"
+ROUNDTRIP_METADATA_SHEET = "_TT_ROUNDTRIP"
+ROUNDTRIP_METADATA_MARKER = "VFSTR_TIMETABLE_EXPORT"
+ROUNDTRIP_METADATA_VERSION = 1
+ROUNDTRIP_METADATA_HEADERS = (
+    "section", "subject_code", "subject", "subject_type", "room",
+    "faculty_names_json", "day", "period", "span_periods", "entry_type",
+    "session_id",
+)
 
 
-def resolve_v5_path(v_name: str = "V7") -> str:
-    return resolve_version_path(v_name)
+def _supported_v7_candidates() -> Tuple[str, ...]:
+    """Return only explicitly supported locations for the V7 source workbook."""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    relative_paths = (
+        os.path.join("data", "ACSE_TIMETABLE_V7.xlsx"),
+        "ACSE_TIMETABLE_V7.xlsx",
+        os.path.join("data", "findings", "ACSE_TIMETABLE_V7.xlsx"),
+        os.path.join("time_table", "ACSE_TIMETABLE_V7.xlsx"),
+    )
+    candidates = [os.path.join(repo_root, path) for path in relative_paths]
+    candidates.extend(
+        os.path.join("/app", path.replace(os.sep, "/")) for path in relative_paths
+    )
+    return tuple(candidates)
+
+
+def _canonical_v7_primary_path() -> str:
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    return os.path.realpath(os.path.join(repo_root, CANONICAL_V7_PRIMARY_PATH))
 
 
 def resolve_version_path(v_name: str = "V7") -> str:
-    norm = (v_name or "").upper().strip()
-    common_fallbacks = [
-        "ACSE_TIMETABLE_V7.xlsx",
-        "/app/ACSE_TIMETABLE_V7.xlsx",
-        "data/findings/ACSE_TIMETABLE_V7.xlsx",
-        "../data/findings/ACSE_TIMETABLE_V7.xlsx",
-        "/app/data/findings/ACSE_TIMETABLE_V7.xlsx",
-        "data/ACSE_TIMETABLE_V7.xlsx",
-        "/app/data/ACSE_TIMETABLE_V7.xlsx",
-        "time_table/ACSE_TIMETABLE_V7.xlsx",
-        "/app/time_table/ACSE_TIMETABLE_V7.xlsx",
-        "time_table/VFSTR_ACSE_Timetable_V52.xlsx",
-        "../time_table/VFSTR_ACSE_Timetable_V52.xlsx",
-        "/app/time_table/VFSTR_ACSE_Timetable_V52.xlsx",
-        "time_table/VFSTR_ACSE_Timetable_V53.xlsx",
-        "../time_table/VFSTR_ACSE_Timetable_V53.xlsx",
-        "/app/time_table/VFSTR_ACSE_Timetable_V53.xlsx",
-        "time_table/VFSTR_ACSE_TIMETABLE_GENERATED.xlsx",
-        "../time_table/VFSTR_ACSE_TIMETABLE_GENERATED.xlsx",
-        "/app/time_table/VFSTR_ACSE_TIMETABLE_GENERATED.xlsx",
-        "data/ACSE_TIMETABLE_V5.xlsx",
-        "/app/data/ACSE_TIMETABLE_V5.xlsx",
-    ]
+    requested = (v_name or "").strip().upper()
+    if requested != "V7":
+        raise ValueError(
+            f"Unsupported workbook source {v_name!r}; only the explicit V7 source is supported"
+        )
 
-    candidates = common_fallbacks
-    for c in candidates:
-        if os.path.isfile(c):
-            return c
-            
-    # Try looking in known directory roots
-    for folder in ["data/findings", "../data/findings", "/app/data/findings", "time_table", "../time_table", "/app/time_table"]:
-        if os.path.exists(folder):
-            for fn in os.listdir(folder):
-                if fn.endswith(".xlsx"):
-                    candidate_p = os.path.join(folder, fn)
-                    if os.path.isfile(candidate_p):
-                        return candidate_p
+    existing_by_realpath: Dict[str, str] = {}
+    checked = _supported_v7_candidates()
+    for candidate in checked:
+        if os.path.isfile(candidate):
+            real_path = os.path.realpath(candidate)
+            existing_by_realpath.setdefault(real_path, candidate)
 
-    return candidates[0]
+    if not existing_by_realpath:
+        raise FileNotFoundError(
+            "Supported V7 workbook ACSE_TIMETABLE_V7.xlsx was not found. Checked only: "
+            + ", ".join(checked)
+        )
+    if len(existing_by_realpath) == 1:
+        return next(iter(existing_by_realpath.values()))
+
+    # Multiple repository locations may be mounted copies of the same approved
+    # workbook. Hash them to collapse exact duplicates while retaining a hard
+    # ambiguity failure if their actual contents differ.
+    paths_by_digest: Dict[str, List[str]] = {}
+    for path in existing_by_realpath.values():
+        digest = hashlib.sha256()
+        with open(path, "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        paths_by_digest.setdefault(digest.hexdigest(), []).append(path)
+
+    if len(paths_by_digest) > 1:
+        raise ValueError(
+            "Ambiguous V7 workbook source; multiple supported files exist: "
+            + ", ".join(path for paths in paths_by_digest.values() for path in paths)
+        )
+
+    identical_paths = next(iter(paths_by_digest.values()))
+    canonical = _canonical_v7_primary_path()
+    return next(
+        (path for path in identical_paths if os.path.realpath(path) == canonical),
+        identical_paths[0],
+    )
 
 
 
@@ -83,6 +113,9 @@ class ParsedSlot:
     sheet_name: str = ""
     time_window: str = ""
     class_teacher: str = ""
+    session_start_period: int = 0
+    session_span_periods: int = 1
+    teaching_session_id: str = ""
 
     def __init__(
         self,
@@ -98,6 +131,9 @@ class ParsedSlot:
         sheet_name: str = "",
         time_window: str = "",
         class_teacher: str = "",
+        session_start_period: Optional[int] = None,
+        session_span_periods: int = 1,
+        teaching_session_id: str = "",
     ):
         self.section = section
         self.day = day
@@ -111,6 +147,9 @@ class ParsedSlot:
         self.sheet_name = sheet_name
         self.time_window = time_window
         self.class_teacher = class_teacher
+        self.session_start_period = period if session_start_period is None else session_start_period
+        self.session_span_periods = session_span_periods
+        self.teaching_session_id = teaching_session_id
 
 
 @dataclass
@@ -122,6 +161,12 @@ class ParsedResult:
     raw_entries: List[ParsedSlot] = field(default_factory=list)
     teaching_assistants: List[Dict[str, Any]] = field(default_factory=list)
     anomalies: List[str] = field(default_factory=list)
+    # A display-sheet workbook can be inspected for clashes, but it does not
+    # carry the stable session identity/span/co-faculty contract emitted by our
+    # exporter. Keep that distinction explicit for every parser consumer.
+    import_fidelity_status: str = "LEGACY_DISPLAY_ONLY"
+    roundtrip_metadata_present: bool = False
+    import_fidelity_warnings: List[str] = field(default_factory=list)
 
 
 class ExcelTimetableParser:
@@ -162,7 +207,15 @@ class ExcelTimetableParser:
 
     def parse_file(self, file_path: str, max_sections: Optional[int] = None) -> ParsedResult:
         wb = openpyxl.load_workbook(file_path, data_only=True)
-        result = ParsedResult()
+        if ROUNDTRIP_METADATA_SHEET in wb.sheetnames:
+            return self._parse_roundtrip_metadata(wb[ROUNDTRIP_METADATA_SHEET], max_sections=max_sections)
+        result = ParsedResult(
+            import_fidelity_status="LEGACY_DISPLAY_ONLY",
+            roundtrip_metadata_present=False,
+            import_fidelity_warnings=[
+                f"Workbook has no {ROUNDTRIP_METADATA_SHEET} sheet. The display-sheet parser can inspect visible timetable content, but stable session IDs and declared multi-period spans cannot be recovered, and faculty/co-faculty detail may be incomplete. This import is not a lossless round-trip."
+            ],
+        )
 
         all_slots: List[ParsedSlot] = []
         sections_dict: Dict[str, List[ParsedSlot]] = {}
@@ -210,6 +263,90 @@ class ExcelTimetableParser:
         # GAP 15: Heuristic preflight anomaly detection for ingested schedules
         result.anomalies = self.detect_ingestion_anomalies(sections_dict)
 
+        return result
+
+    def _parse_roundtrip_metadata(self, sheet: Any, max_sections: Optional[int] = None) -> ParsedResult:
+        """Parse the canonical, hidden export contract instead of duplicate display views."""
+        marker = sheet.cell(1, 1).value
+        version = sheet.cell(1, 2).value
+        if marker != ROUNDTRIP_METADATA_MARKER or version != ROUNDTRIP_METADATA_VERSION:
+            raise ValueError("Unsupported or malformed timetable round-trip metadata contract")
+
+        headers = tuple(sheet.cell(3, col).value for col in range(1, len(ROUNDTRIP_METADATA_HEADERS) + 1))
+        if headers != ROUNDTRIP_METADATA_HEADERS:
+            raise ValueError("Timetable round-trip metadata headers do not match schema version 1")
+
+        result = ParsedResult(
+            import_fidelity_status="CANONICAL_ROUNDTRIP",
+            roundtrip_metadata_present=True,
+        )
+        all_slots: List[ParsedSlot] = []
+        faculty_map: Dict[str, Dict[str, List[str]]] = {}
+        for row_idx in range(4, sheet.max_row + 1):
+            values = [sheet.cell(row_idx, col).value for col in range(1, len(ROUNDTRIP_METADATA_HEADERS) + 1)]
+            if not any(value is not None for value in values):
+                continue
+            record = dict(zip(ROUNDTRIP_METADATA_HEADERS, values))
+            section = str(record.get("section") or "").strip()
+            subject_code = str(record.get("subject_code") or record.get("subject") or "").strip()
+            subject = str(record.get("subject") or subject_code).strip()
+            raw_day = str(record.get("day") or "").strip().upper()
+            day = self.DAY_NORM_MAP.get(raw_day)
+            try:
+                period = int(record.get("period"))
+                span = int(record.get("span_periods") or 1)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid period/span in timetable metadata row {row_idx}") from exc
+            if not section or not subject_code or not day or not (1 <= period <= 8) or not (1 <= span <= 8) or period + span - 1 > 8:
+                raise ValueError(f"Invalid section, subject, day, or period span in timetable metadata row {row_idx}")
+            try:
+                import json
+                faculty_names = json.loads(str(record.get("faculty_names_json") or "[]"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid faculty list in timetable metadata row {row_idx}") from exc
+            if not isinstance(faculty_names, list) or any(not isinstance(name, str) for name in faculty_names):
+                raise ValueError(f"Invalid faculty list in timetable metadata row {row_idx}")
+
+            room = str(record.get("room") or "").strip()
+            subject_type = str(record.get("subject_type") or "L").strip().upper()
+            teaching_session_id = str(record.get("session_id") or "").strip()
+            faculty_map.setdefault(section, {})[subject_code] = list(faculty_names)
+            for offset in range(span):
+                occupied_period = period + offset
+                all_slots.append(ParsedSlot(
+                    section=section,
+                    day=day,
+                    period=occupied_period,
+                    subject_code=subject_code,
+                    room=room,
+                    subject_type=subject_type,
+                    faculty_list=list(faculty_names),
+                    faculty_candidates=list(faculty_names),
+                    raw_cell=subject,
+                    sheet_name=ROUNDTRIP_METADATA_SHEET,
+                    session_start_period=period,
+                    session_span_periods=span,
+                    teaching_session_id=teaching_session_id,
+                ))
+
+        sections_dict: Dict[str, List[ParsedSlot]] = {}
+        for slot in all_slots:
+            sections_dict.setdefault(slot.section, []).append(slot)
+        for section_slots in sections_dict.values():
+            section_slots.sort(key=lambda item: (item.day, item.period, item.subject_code, item.room))
+
+        if max_sections and max_sections > 0:
+            target_sections = list(sections_dict)[:max_sections]
+            sections_dict = {name: sections_dict[name] for name in target_sections}
+            all_slots = [slot for slot in all_slots if slot.section in sections_dict]
+            faculty_map = {name: faculty_map[name] for name in target_sections if name in faculty_map}
+
+        result.raw_entries = all_slots
+        result.sections = sections_dict
+        result.total_sections = len(sections_dict)
+        result.total_slots = len(all_slots)
+        result.faculty_mappings = faculty_map
+        result.anomalies = self.detect_ingestion_anomalies(sections_dict)
         return result
 
     @classmethod

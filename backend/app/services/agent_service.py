@@ -711,13 +711,13 @@ class AgentService:
         source_version = await db.get(TimetableVersion, version_id) if version_id is not None else None
         persisted_count = 0
         if source_version is not None:
-            persisted_count = int(
-                (await db.execute(
+            persisted_count = (
+                await db.execute(
                     select(func.count(TimetableEntry.id)).where(
                         TimetableEntry.timetable_version_id == source_version.id
                     )
-                )).scalar_one()
-            )
+                )
+            ).scalar_one()
         has_restorable_source = (
             source_version is not None
             and persisted_count > 0

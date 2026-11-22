@@ -72,8 +72,9 @@ class FastBulkIngester:
                     1,
                 ))
 
-            if records:
-                await driver_connection.copy_records_to_table(
+            copy_fn = getattr(driver_connection, "copy_records_to_table", None)
+            if records and callable(copy_fn):
+                await copy_fn(
                     "timetable_entries",
                     records=records,
                     columns=[

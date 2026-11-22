@@ -1,0 +1,188 @@
+"""Celery entry point for P06 durable wizard solve jobs."""
+import asyncio
+import logging
+
+from backend.tasks.celery_app import celery_app
+from backend.tasks.solver_tasks import _tenant_scoped_task
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_error(exc: Exception) -> tuple[str, str]:
+    name = type(exc).__name__
+    if name == "UnsupportedCustomRuleError":
+        return "UNSUPPORTED_ACTIVE_RULE", "An active hard rule could not be compiled; timetable generation was blocked."
+    if name == "HTTPException":
+        return "SOURCE_OR_REQUEST_REJECTED", "The solve request could not be executed against its captured tenant inputs."
+    return "SOLVE_EXECUTION_FAILED", "The solve worker failed before confirming a committed timetable version."
+
+
+async def _load_job(institution_id: int, job_id: str):
+    from app.core.database import AsyncSessionLocal
+    from app.models.solve_job import SolveJob
+    from sqlalchemy import select
+
+    async with AsyncSessionLocal() as db:
+        db.info["institution_id"] = institution_id
+        return (await db.execute(select(SolveJob).where(
+            SolveJob.id == job_id, SolveJob.institution_id == institution_id,
+        ))).scalar_one_or_none()
+
+
+async def _heartbeat(institution_id: int, job_id: str, attempt_count: int, stop: asyncio.Event):
+    from app.core.database import AsyncSessionLocal
+    from app.services.durable_solve_jobs import renew_job_lease
+
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=30)
+            break
+        except asyncio.TimeoutError:
+            pass
+        try:
+            async with AsyncSessionLocal() as db:
+                db.info["institution_id"] = institution_id
+                if not await renew_job_lease(db, institution_id, job_id, attempt_count):
+                    return
+        except Exception:
+            logger.exception("Could not renew durable solve lease for %s", job_id)
+
+
+async def _execute(institution_id: int, job_id: str) -> dict:
+    from app.core.database import AsyncSessionLocal
+    from app.services.durable_solve_jobs import (
+        claim_job, transition_job, verify_source_fingerprint,
+    )
+
+    async with AsyncSessionLocal() as db:
+        db.info["institution_id"] = institution_id
+        job = await claim_job(db, institution_id, job_id)
+        if job is None:
+            current = await _load_job(institution_id, job_id)
+            return {"run_id": job_id, "status": current.status if current else "NOT_FOUND",
+                    "duplicate_delivery": True}
+        attempt_count = int(job.attempt_count)
+        if job.cancel_requested:
+            await transition_job(db, institution_id, job_id, "cancelled", payload={"cancelled_before_start": True},
+                                 expected_attempt_count=attempt_count)
+            return {"run_id": job_id, "status": "cancelled"}
+        try:
+            await verify_source_fingerprint(db, job)
+        except Exception as exc:
+            code, message = _safe_error(exc)
+            await transition_job(db, institution_id, job_id, "failed", event_type="failed",
+                                 error_code=code, error_message=message, payload={"code": code},
+                                 expected_attempt_count=attempt_count)
+            return {"run_id": job_id, "status": "failed", "error_code": code}
+        request_kind = job.request_kind
+        request_snapshot = dict(job.request_snapshot)
+        # Store only safe lifecycle data in Celery state; the database is the replay log.
+
+    from app.services.solve_job_context import set_solve_job_id, reset_solve_job_id
+    token = set_solve_job_id(job_id, attempt_count)
+    stop = asyncio.Event()
+    heartbeat = asyncio.create_task(_heartbeat(institution_id, job_id, attempt_count, stop))
+    try:
+        if request_kind == "wizard":
+            from app.schemas.wizard import TimetableGenerationRequest
+            from app.api.v1.wizard_solve import execute_wizard_generation
+            req = TimetableGenerationRequest.model_validate(request_snapshot)
+            result = await execute_wizard_generation(req)
+            result_data = result.model_dump(mode="json") if hasattr(result, "model_dump") else dict(result)
+        elif request_kind == "solve_config":
+            from backend.solver.csat_solver import SolverConfig
+            from app.models.agent import AgentSession
+            from app.models.solver_run import SolverRun
+            from app.models.solve_job import SolveJob
+            from sqlalchemy import select
+            from app.services.solve_service import SolveService
+            config = SolverConfig.model_validate(request_snapshot)
+            async with AsyncSessionLocal() as db:
+                db.info["institution_id"] = institution_id
+                agent_session = AgentSession(
+                    institution_id=institution_id, goal=f"Generate timetable ({config.algorithm})",
+                    status="active", current_step="solve", priority=[],
+                    summary="Durable solve job worker", context={"scope": config.scope or "ALL"},
+                )
+                run = SolverRun(
+                    institution_id=institution_id, solve_job_id=job_id,
+                    scope_json=config.scope or "ALL", algorithm=config.algorithm,
+                    config=config.model_dump(mode="json"), status="running",
+                )
+                db.add_all([agent_session, run])
+                await db.flush()
+                agent_session_id = int(agent_session.id)
+                current_job = (await db.execute(select(SolveJob).where(
+                    SolveJob.id == job_id, SolveJob.institution_id == institution_id,
+                ).with_for_update())).scalar_one_or_none()
+                if (current_job is None or int(current_job.attempt_count) != attempt_count
+                        or str(current_job.status) not in {"running", "candidate", "validating"}):
+                    raise RuntimeError("Stale solve worker attempt")
+                current_job.solver_run_id = int(run.id)
+                await db.commit()
+            SolveService._solver_runs_memory[job_id] = {
+                "run_id": job_id, "institution_id": institution_id, "status": "RUNNING",
+                "algorithm": config.algorithm, "generation": 0,
+                "hard_violations": None, "soft_violations": None,
+                "metrics_status": "NOT_MEASURED", "persistence_status": "NOT_ATTEMPTED",
+            }
+            await SolveService._execute_solver_async(job_id, config, institution_id, agent_session_id)
+            result_data = dict(SolveService.get_run_status(job_id, institution_id) or {})
+        else:
+            raise ValueError("Unsupported durable solve request kind")
+        async with AsyncSessionLocal() as db:
+            db.info["institution_id"] = institution_id
+            current = await _load_job(institution_id, job_id)
+            if current is None or current.status in {"draft", "published", "failed", "cancelled"}:
+                return {"run_id": job_id, "status": current.status if current else "NOT_FOUND"}
+            if result_data.get("persistence_status") == "COMMITTED" and result_data.get("version_id"):
+                final_status = "published" if result_data.get("publication_status") == "PUBLISHED" else "draft"
+                await transition_job(db, institution_id, job_id, final_status,
+                                     event_type=final_status, outcome=result_data,
+                                     committed_version_id=int(result_data["version_id"]),
+                                     payload={"version_id": result_data["version_id"]},
+                                     expected_attempt_count=attempt_count)
+            elif result_data.get("status") == "CANCELLED":
+                await transition_job(db, institution_id, job_id, "cancelled", outcome=result_data,
+                                     expected_attempt_count=attempt_count)
+            else:
+                await transition_job(db, institution_id, job_id, "failed", event_type="failed",
+                                     outcome=result_data, error_code="CANDIDATE_REJECTED",
+                                     error_message="Candidate did not pass the timetable acceptance and persistence gates.",
+                                     payload={"validation_status": result_data.get("validation_status")},
+                                     expected_attempt_count=attempt_count)
+        return {"run_id": job_id, "status": result_data.get("status"),
+                "version_id": result_data.get("version_id")}
+    except Exception as exc:
+        logger.exception("Durable wizard solve failed for %s", job_id)
+        code, message = _safe_error(exc)
+        async with AsyncSessionLocal() as db:
+            db.info["institution_id"] = institution_id
+            current = await _load_job(institution_id, job_id)
+            # If the wizard's DB transaction committed just before its ACK was lost,
+            # its same-transaction terminal job state wins over this exception path.
+            if current is not None and current.status not in {"draft", "published", "failed", "cancelled"}:
+                if current.cancel_requested:
+                    await transition_job(db, institution_id, job_id, "cancelled", event_type="cancelled",
+                                         payload={"cancelled_before_commit": True},
+                                         expected_attempt_count=attempt_count)
+                    return {"run_id": job_id, "status": "cancelled"}
+                await transition_job(db, institution_id, job_id, "failed", event_type="failed",
+                                     error_code=code, error_message=message, payload={"code": code},
+                                     expected_attempt_count=attempt_count)
+        return {"run_id": job_id, "status": "failed", "error_code": code}
+    finally:
+        stop.set()
+        await heartbeat
+        reset_solve_job_id(token)
+
+
+@celery_app.task(bind=True, name="execute_durable_solve_job", acks_late=True, reject_on_worker_lost=True)
+@_tenant_scoped_task
+def execute_durable_solve_job(self, institution_id: int, job_id: str) -> dict:
+    """Run one tenant-scoped durable job; DB claims make duplicate delivery a no-op."""
+    if type(institution_id) is not int or institution_id < 1:
+        raise ValueError("Solve job requires authenticated institution membership context")
+    from backend.tasks.worker_runtime import run_worker_async
+
+    return run_worker_async(lambda: _execute(institution_id, job_id))

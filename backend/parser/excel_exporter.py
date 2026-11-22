@@ -5,7 +5,14 @@ import openpyxl  # type: ignore
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
 from typing import List, Dict, Any, Optional
 
-from .excel_parser import ExcelTimetableParser, resolve_v5_path
+from .excel_parser import (
+    ROUNDTRIP_METADATA_HEADERS,
+    ROUNDTRIP_METADATA_MARKER,
+    ROUNDTRIP_METADATA_SHEET,
+    ROUNDTRIP_METADATA_VERSION,
+    ExcelTimetableParser,
+    resolve_version_path,
+)
 from .normalizer import get_subject_full_name
 
 
@@ -179,8 +186,11 @@ class ExcelTimetableExporter:
                         or m.get("entry_type") == "IDP"
                         or m.get("subject_type") == "IDP"
                     )
+                    explicit_span = int(m.get("span_periods") or m.get("spanPeriods") or 1)
                     span = 1
-                    if is_lab_session and p_num not in (2, 5, 8):
+                    if explicit_span > 1 and p_num not in (2, 5, 8):
+                        span = min(explicit_span, 2)
+                    elif is_lab_session and p_num not in (2, 5, 8):
                         for test_offset in (1, 2):
                             if p_idx + test_offset < len(period_mapping):
                                 chk_p, _ = period_mapping[p_idx + test_offset]
@@ -191,7 +201,8 @@ class ExcelTimetableExporter:
                                     chk_m = chk_matching[0]
                                     chk_subj = chk_m.get("subject") or chk_m.get("subjectCode") or chk_m.get("subject_code") or ""
                                     chk_room = chk_m.get("room") or chk_m.get("roomCode") or chk_m.get("room_id") or ""
-                                    if subj and chk_subj == subj and room and chk_room == room:
+                                    room_match = (str(room or "").strip() == str(chk_room or "").strip())
+                                    if subj and chk_subj == subj and room_match:
                                         span = test_offset + 1
                                     else:
                                         break
@@ -326,6 +337,60 @@ class ExcelTimetableExporter:
             return cand
         return clean
 
+    @staticmethod
+    def _names_as_strings(value: Any) -> List[str]:
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple, set)):
+            return [str(item).strip() for item in value if item is not None and str(item).strip()]
+        text = str(value).strip()
+        if not text:
+            return []
+        return [item.strip() for item in text.split(",") if item.strip()]
+
+    @classmethod
+    def _write_roundtrip_metadata(cls, wb: Any, slots: List[Dict[str, Any]]) -> None:
+        """Add canonical slot/session rows so import ignores duplicated display views."""
+        import json
+
+        ws = wb.create_sheet(title=ROUNDTRIP_METADATA_SHEET)
+        ws.sheet_state = "veryHidden"
+        ws.cell(1, 1, ROUNDTRIP_METADATA_MARKER)
+        ws.cell(1, 2, ROUNDTRIP_METADATA_VERSION)
+        for col, header in enumerate(ROUNDTRIP_METADATA_HEADERS, start=1):
+            ws.cell(3, col, header)
+
+        for row_idx, source in enumerate(slots, start=4):
+            section = source.get("section") or source.get("section_id") or ""
+            subject = source.get("subject") or source.get("subjectCode") or source.get("subject_code") or ""
+            subject_code = source.get("subject_code") or source.get("subjectCode") or subject
+            room = source.get("room") or source.get("roomCode") or source.get("room_id") or ""
+            faculty = source.get("facultyNames") or source.get("faculty_names")
+            if not faculty:
+                faculty = cls._names_as_strings(source.get("faculty") or source.get("facultyName") or source.get("faculty_name"))
+            else:
+                faculty = cls._names_as_strings(faculty)
+            co_faculty = source.get("co_faculty") or source.get("coFaculty") or source.get("co_faculty_names")
+            faculty.extend(name for name in cls._names_as_strings(co_faculty) if name not in faculty)
+            span_value = source.get("spanPeriods") or source.get("continuous_slots") or 1
+            try:
+                span = int(span_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid session span for export row {row_idx - 3}") from exc
+            if span < 1 or span > 8:
+                raise ValueError(f"Session span must be between 1 and 8 for export row {row_idx - 3}")
+            values = (
+                str(section).strip(), str(subject_code).strip(), str(subject).strip(),
+                str(source.get("subject_type") or source.get("entry_type") or "L").strip(),
+                str(room).strip(), json.dumps(faculty, ensure_ascii=False),
+                str(source.get("day") or "").strip().upper()[:3],
+                source.get("period"), span,
+                str(source.get("entry_type") or "").strip(),
+                str(source.get("teaching_session_id") or source.get("session_id") or "").strip(),
+            )
+            for col, value in enumerate(values, start=1):
+                ws.cell(row_idx, col, value)
+
     def export_timetable(self, timetable_data: Optional[Dict[str, Any]] = None) -> bytes:
         timetable_data = timetable_data or {}
         wb = openpyxl.Workbook()
@@ -370,6 +435,8 @@ class ExcelTimetableExporter:
             ws = wb.create_sheet(title=sheet_title)
             self._write_section_block(ws, 2, sec_name, slots)
 
+        self._write_roundtrip_metadata(wb, slots)
+
         buffer = io.BytesIO()
         wb.save(buffer)
         return buffer.getvalue()
@@ -391,8 +458,8 @@ class ExcelTimetableExporter:
         if not slots:
             parser = ExcelTimetableParser()
             try:
-                v5_path = resolve_v5_path()
-                parsed_res = parser.parse_file(v5_path)
+                v7_path = resolve_version_path("V7")
+                parsed_res = parser.parse_file(v7_path)
                 slots = [
                     {
                         "section": s.section,
@@ -417,6 +484,12 @@ class ExcelTimetableExporter:
         for sec_name in target_sections:
             ws = wb.create_sheet(title=self._sanitize_sheet_title(sec_name, wb.sheetnames))
             self._write_section_block(ws, 2, sec_name, slots)
+
+        target_slots = [
+            slot for slot in slots
+            if (slot.get("section") or slot.get("section_id")) in target_sections
+        ]
+        self._write_roundtrip_metadata(wb, target_slots)
 
         buffer = io.BytesIO()
         wb.save(buffer)

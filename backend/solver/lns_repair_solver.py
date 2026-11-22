@@ -1,38 +1,185 @@
-"""
-backend/solver/lns_repair_solver.py
-Learned Large Neighborhood Search (LNS) Minimal-Displacement Repair Solver.
+"""Fail-closed bounded CP-SAT repair for timetable entries.
 
-Synthesized from Upgrade 3 of OR_Tools_CPSAT_Enterprise_Optimization_And_Upgrade_Blueprint.md:
-- Solves local repair with exact displacement bounds to eliminate change cascades.
-- Freezes 95%+ unaffected timetable cells into an immutable background reservation grid.
-- Focuses CP-SAT exclusively on the unassigned or clashing active entries.
-- Minimizes a multi-objective displacement penalty function:
-    min sum [ Delta_day(e) * 50 + Delta_period(e) * 10 + Delta_room(e) * 15 ]
-- Guarantees that local repairs do not create ripples affecting distant student cohorts.
+This solver creates a candidate only from an explicitly supplied institution
+calendar. It does not claim an accepted repair unless the caller also supplies
+an exact curriculum-demand map and an acceptance context that lets the
+independent conflict matrix evaluate every hard rule.
 """
+
+from __future__ import annotations
 
 import time
-from typing import List, Dict, Any, Tuple, Optional, Set
+from collections import Counter
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
+
 from ortools.sat.python import cp_model
 
 try:
     from backend.solver.constraints import ConstraintRules
+    from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
 except ImportError:
     from solver.constraints import ConstraintRules
+    from solver.conflict_checker import ConflictChecker, faculty_identity_key
 
 
 class LearnedLNSRepairSolver:
-    """
-    Exact Minimal-Displacement Large Neighborhood Search (LNS) Solver for CP-SAT.
-    """
+    """Bounded displacement repair with independent, fail-closed acceptance."""
 
     DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
-    PERIODS = tuple(range(1, 9))
+    WEIGHT_DAY_SHIFT = 50
+    WEIGHT_PERIOD_DELTA = 10
+    WEIGHT_ROOM_CHANGE = 15
+    PRACTICAL_TYPES = {"P", "LAB", "PRACTICAL"}
+    _DAY_ALIASES = {
+        "MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
+        "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT",
+    }
 
-    # Displacement penalty weights
-    WEIGHT_DAY_SHIFT: int = 50
-    WEIGHT_PERIOD_DELTA: int = 10
-    WEIGHT_ROOM_CHANGE: int = 15
+    @classmethod
+    def _day(cls, value: Any) -> str:
+        raw = str(value or "").strip().upper()
+        return cls._DAY_ALIASES.get(raw, raw[:3])
+
+    @classmethod
+    def _calendar(cls, time_slots: Any) -> tuple[dict[tuple[str, int], dict[str, Any]], str | None]:
+        if not isinstance(time_slots, list) or not time_slots:
+            return {}, "An explicit tenant time-slot calendar is required for local repair"
+        available: dict[tuple[str, int], dict[str, Any]] = {}
+        seen: set[tuple[str, int]] = set()
+        for index, slot in enumerate(time_slots):
+            if not isinstance(slot, dict):
+                return {}, f"Calendar row {index} is not a mapping"
+            day = cls._day(slot.get("day"))
+            raw_period = slot.get("period")
+            if type(raw_period) is not int:
+                return {}, f"Calendar row {index} has no integer period"
+            period = raw_period
+            if day not in cls.DAYS or period < 1 or period > 8:
+                return {}, f"Calendar row {index} has an unsupported day/period coordinate"
+            coordinate = (day, period)
+            if coordinate in seen:
+                return {}, f"Calendar contains duplicate coordinate {day} P{period}"
+            seen.add(coordinate)
+            label = str(slot.get("slot_label") or slot.get("label") or slot.get("name") or "")
+            blocked = (
+                slot.get("is_blocked") is True
+                or slot.get("blocked") is True
+                or slot.get("is_available") is False
+                or str(slot.get("status", "")).strip().upper() in {"BLOCKED", "UNAVAILABLE"}
+                or ConstraintRules.is_break_slot(period, label)
+            )
+            if not blocked:
+                available[coordinate] = dict(slot)
+        if not available:
+            return {}, "Tenant calendar has no available teaching periods"
+        return available, None
+
+    @classmethod
+    def _span(cls, entry: Mapping[str, Any]) -> int | None:
+        raw_value = entry.get("span_periods", entry.get("duration_periods"))
+        practical = str(entry.get("type") or entry.get("subject_type") or entry.get("subjectType") or "L").upper() in cls.PRACTICAL_TYPES
+        if raw_value is None and practical:
+            return None
+        value = 1 if raw_value is None else raw_value
+        if type(value) is not int or value < 1 or value > 8:
+            return None
+        if practical and value > 2:
+            return None
+        return value
+
+    @classmethod
+    def _section_key(cls, entry: Mapping[str, Any]) -> str:
+        value = entry.get("section_id", entry.get("section") or entry.get("sectionName"))
+        return str(value or "").strip()
+
+    @classmethod
+    def _faculty_keys(cls, entry: Mapping[str, Any]) -> set[str]:
+        values: list[Any] = []
+        for key in ("faculty_id", "facultyId", "faculty", "faculty_name", "facultyName"):
+            value = entry.get(key)
+            if value not in (None, ""):
+                values.append(value)
+        for key in ("faculty_ids", "facultyIds", "facultyNames"):
+            extra = entry.get(key, [])
+            if isinstance(extra, (list, tuple, set)):
+                values.extend(value for value in extra if value not in (None, ""))
+        normalized = {faculty_identity_key(value) for value in values}
+        return {key for key in normalized if key}
+
+    @classmethod
+    def _entry_room(cls, entry: Mapping[str, Any]) -> str:
+        return ConstraintRules.canonical_room_code(str(entry.get("room") or entry.get("roomCode") or entry.get("room_code") or ""))
+
+    @classmethod
+    def _demand_key(cls, entry: Mapping[str, Any]) -> tuple[str, str, str] | None:
+        section = cls._section_key(entry)
+        subject = str(entry.get("subject_id", entry.get("subject_code") or entry.get("subjectCode") or entry.get("subject") or "")).strip()
+        component = str(entry.get("component_type") or entry.get("component") or entry.get("subject_type") or entry.get("subjectType") or entry.get("type") or "").strip().upper()
+        if not section or not subject or not component:
+            return None
+        return section.casefold(), subject.casefold(), component
+
+    @classmethod
+    def _actual_demand(cls, entries: list[dict[str, Any]]) -> Counter:
+        demand: Counter = Counter()
+        for entry in entries:
+            key = cls._demand_key(entry)
+            span = cls._span(entry)
+            if key is None or span is None:
+                return Counter()
+            demand[key] += span
+        return demand
+
+    @classmethod
+    def _expected_demand(cls, required_demand: Any) -> Counter | None:
+        if not isinstance(required_demand, Mapping) or not required_demand:
+            return None
+        expected: Counter = Counter()
+        for key, value in required_demand.items():
+            if not isinstance(key, (tuple, list)) or len(key) != 3 or type(value) is not int or value < 0:
+                return None
+            normalized = tuple(str(part).strip().casefold() if index < 2 else str(part).strip().upper()
+                               for index, part in enumerate(key))
+            if any(not part for part in normalized):
+                return None
+            expected[normalized] += value
+        return expected
+
+    @classmethod
+    def _expanded_for_audit(cls, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        expanded: list[dict[str, Any]] = []
+        for entry in entries:
+            span = cls._span(entry)
+            if span is None:
+                return []
+            try:
+                start = int(entry.get("period"))
+            except (TypeError, ValueError):
+                return []
+            for offset in range(span):
+                row = dict(entry)
+                row["period"] = start + offset
+                row["span_periods"] = 1
+                occupied_slot_ids = entry.get("occupied_time_slot_ids")
+                if isinstance(occupied_slot_ids, list) and len(occupied_slot_ids) == span:
+                    row["time_slot_id"] = occupied_slot_ids[offset]
+                row["_repair_source_id"] = str(entry.get("id", ""))
+                expanded.append(row)
+        return expanded
+
+    @classmethod
+    def _rejected(cls, status: str, reason: str, all_entries: list[dict[str, Any]], runtime: float = 0.0) -> dict[str, Any]:
+        return {
+            "status": status,
+            "accepted": False,
+            "validation_status": "NOT_EVALUATED" if status == "NOT_EVALUATED" else "REJECTED",
+            "persistence_status": "NOT_ATTEMPTED",
+            "acceptance_reason": reason,
+            "runtime_seconds": round(runtime, 3),
+            "moved_count": 0,
+            "total_entries": len(all_entries),
+            "entries": [dict(entry) for entry in all_entries],
+        }
 
     @classmethod
     def solve_bounded_local_repair(
@@ -42,221 +189,300 @@ class LearnedLNSRepairSolver:
         available_rooms: List[Dict[str, Any]],
         timeout_seconds: float = 5.0,
         max_displacement_radius: int = 4,
+        *,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        required_demand: Optional[Mapping[tuple[str, str, str], int]] = None,
+        acceptance_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        """Build a repair candidate and accept it only after independent gates.
+
+        `time_slots` must be the selected tenant's authoritative teaching grid.
+        `required_demand` is an exact mapping of (section, subject, component)
+        to required teaching periods. `acceptance_context` is passed to the
+        independent hard-rule matrix and must contain its approved policy and
+        source evidence. Without all three inputs, a solver-feasible result is
+        returned only as an unaccepted candidate.
         """
-        Executes bounded Large Neighborhood Search on unfrozen slots while freezing the rest.
-        """
-        start_time = time.time()
-        model = cp_model.CpModel()
-
-        # 1. Partition entries into frozen vs active (unfrozen)
-        frozen_entries: List[Dict[str, Any]] = []
-        active_entries: List[Dict[str, Any]] = []
-
-        unfrozen_set = {str(uid).strip() for uid in unfrozen_slot_ids}
-
-        for idx, e in enumerate(all_entries):
-            e_id = str(e.get("id") or f"entry_{idx}").strip()
-            if e_id in unfrozen_set:
-                active_entries.append(dict(e))
+        started = time.time()
+        if not isinstance(all_entries, list) or any(not isinstance(entry, dict) for entry in all_entries):
+            safe_entries = [dict(entry) for entry in all_entries if isinstance(entry, dict)] if isinstance(all_entries, list) else []
+            return cls._rejected("NOT_EVALUATED", "Repair entries must be a list of mappings", safe_entries)
+        entries = [dict(entry) for entry in all_entries]
+        if type(max_displacement_radius) is not int or max_displacement_radius < 0:
+            return cls._rejected("NOT_EVALUATED", "Displacement radius must be a non-negative integer", entries)
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 < float(timeout_seconds) < float("inf"):
+            return cls._rejected("NOT_EVALUATED", "Repair timeout must be a finite positive number", entries)
+        unfrozen = {str(value).strip() for value in unfrozen_slot_ids}
+        active: list[dict[str, Any]] = []
+        frozen: list[dict[str, Any]] = []
+        for index, entry in enumerate(entries):
+            entry_id = str(entry.get("id") or f"entry_{index}").strip()
+            if entry_id in unfrozen:
+                row = dict(entry)
+                row["_repair_id"] = entry_id
+                active.append(row)
             else:
-                frozen_entries.append(dict(e))
-
-        # If no active entries, return unmodified schedule
-        if not active_entries:
+                frozen.append(entry)
+        if not active:
             return {
-                "status": "NOOP",
-                "runtime_seconds": 0.0,
-                "moved_count": 0,
-                "total_entries": len(all_entries),
-                "entries": all_entries,
+                "status": "NOOP", "accepted": False, "validation_status": "NOT_EVALUATED",
+                "persistence_status": "NOT_ATTEMPTED", "acceptance_reason": "No entries were selected for repair",
+                "runtime_seconds": 0.0, "moved_count": 0, "total_entries": len(entries), "entries": entries,
             }
 
-        # 2. Build immutable occupancy index from frozen entries
-        blocked_room_slots: Set[Tuple[str, int, str]] = set()
-        blocked_fac_slots: Set[Tuple[str, int, str]] = set()
-        blocked_sec_slots: Set[Tuple[str, int, str]] = set()
+        calendar, calendar_error = cls._calendar(time_slots)
+        if calendar_error:
+            return cls._rejected("NOT_EVALUATED", calendar_error, entries, time.time() - started)
 
-        for e in frozen_entries:
-            d = str(e.get("day", "")).upper()
-            p = int(e.get("period", 1))
-            r = ConstraintRules.canonical_room_code(str(e.get("room") or e.get("roomCode") or ""))
-            sec = str(e.get("section") or e.get("sectionName") or "")
-            fac = str(e.get("faculty") or e.get("facultyName") or "").strip()
+        spans: dict[str, int] = {}
+        seen_entry_ids: set[str] = set()
+        for entry in entries:
+            entry_id = str(entry.get("id") or "").strip()
+            if not entry_id or entry_id in seen_entry_ids:
+                return cls._rejected("NOT_EVALUATED", "Every repair entry needs a unique stable ID", entries, time.time() - started)
+            seen_entry_ids.add(entry_id)
+            span = cls._span(entry)
+            if span is None:
+                return cls._rejected("REJECTED", f"Entry {entry_id or '<unknown>'} has invalid or over-limit session span", entries, time.time() - started)
+            spans[entry_id] = span
 
-            if d and p and r:
-                blocked_room_slots.add((d, p, r))
-            if d and p and sec:
-                blocked_sec_slots.add((d, p, sec))
-            if d and p and fac:
-                blocked_fac_slots.add((d, p, fac))
-            for f_extra in e.get("facultyNames", []):
-                if f_extra and str(f_extra).strip():
-                    blocked_fac_slots.add((d, p, str(f_extra).strip()))
+        expected_demand = cls._expected_demand(required_demand)
+        if expected_demand is None:
+            acceptance_inputs_missing = "An authoritative exact required_demand map is required for repair acceptance"
+        elif cls._actual_demand(entries) != expected_demand:
+            return cls._rejected("REJECTED", "Input schedule does not match the supplied exact required_demand map", entries, time.time() - started)
+        else:
+            acceptance_inputs_missing = None
 
-        # Dynamically read displacement weights from constraint configuration
-        weight_day_shift = ConstraintRules.get_constraint_weight("SC-04", default=cls.WEIGHT_DAY_SHIFT)
-        weight_period_delta = ConstraintRules.get_constraint_weight("SC-10", default=cls.WEIGHT_PERIOD_DELTA)
-        weight_room_change = ConstraintRules.get_constraint_weight("SC-05", default=cls.WEIGHT_ROOM_CHANGE)
+        # Occupancy uses every period consumed by a session, including co-faculty.
+        blocked_room: set[tuple[str, int, str]] = set()
+        blocked_section: set[tuple[str, int, str]] = set()
+        blocked_faculty: set[tuple[str, int, str]] = set()
+        for entry in frozen:
+            day = cls._day(entry.get("day"))
+            try:
+                start_period = int(entry.get("period"))
+            except (TypeError, ValueError):
+                return cls._rejected("NOT_EVALUATED", "Frozen entry has no valid period", entries, time.time() - started)
+            section = cls._section_key(entry)
+            room = cls._entry_room(entry)
+            faculty = cls._faculty_keys(entry)
+            span = spans.get(str(entry.get("id") or ""), 1)
+            for period in range(start_period, start_period + span):
+                coordinate = (day, period)
+                if coordinate not in calendar:
+                    return cls._rejected("REJECTED", f"Frozen session occupies absent or blocked tenant calendar period {day} P{period}", entries, time.time() - started)
+                if room:
+                    blocked_room.add((day, period, room))
+                if section:
+                    blocked_section.add((day, period, section.casefold()))
+                blocked_faculty.update((day, period, fkey) for fkey in faculty)
 
-        # 3. Decision variables for active entries
-        displacement_penalties = []
-        assignment_vars: Dict[Tuple[str, str, int, str], cp_model.IntVar] = {}
+        model = cp_model.CpModel()
+        weight_day = ConstraintRules.get_constraint_weight("SC-04", default=cls.WEIGHT_DAY_SHIFT)
+        weight_period = ConstraintRules.get_constraint_weight("SC-10", default=cls.WEIGHT_PERIOD_DELTA)
+        weight_room = ConstraintRules.get_constraint_weight("SC-05", default=cls.WEIGHT_ROOM_CHANGE)
+        assignment_vars: dict[tuple[str, str, int, str], cp_model.IntVar] = {}
+        active_room: dict[tuple[str, int, str], list[cp_model.IntVar]] = {}
+        active_section: dict[tuple[str, int, str], list[cp_model.IntVar]] = {}
+        active_faculty: dict[tuple[str, int, str], list[cp_model.IntVar]] = {}
+        objective = []
 
-        # Room/Fac/Sec conflict tracking within active entries
-        active_room_vars: Dict[Tuple[str, int, str], List[cp_model.IntVar]] = {}
-        active_fac_vars: Dict[Tuple[str, int, str], List[cp_model.IntVar]] = {}
-        active_sec_vars: Dict[Tuple[str, int, str], List[cp_model.IntVar]] = {}
+        room_records = []
+        seen_room_codes: set[str] = set()
+        for room in available_rooms:
+            if not isinstance(room, dict):
+                continue
+            code = ConstraintRules.canonical_room_code(str(room.get("code") or room.get("roomCode") or room.get("id") or ""))
+            if code:
+                if code in seen_room_codes:
+                    return cls._rejected("NOT_EVALUATED", f"Room inventory contains duplicate canonical code {code}", entries, time.time() - started)
+                seen_room_codes.add(code)
+                room_records.append((code, room))
+        if not room_records:
+            return cls._rejected("NOT_EVALUATED", "No usable room inventory was supplied", entries, time.time() - started)
 
-        for idx, e in enumerate(active_entries):
-            e_id = str(e.get("id") or f"active_{idx}").strip()
-            orig_d = str(e.get("day", "MON")).upper()
-            orig_p = int(e.get("period", 1))
-            orig_r = ConstraintRules.canonical_room_code(str(e.get("room") or e.get("roomCode") or ""))
-            sec = str(e.get("section") or e.get("sectionName") or "")
-            fac = str(e.get("faculty") or e.get("facultyName") or "").strip()
-            sub_type = str(e.get("type") or e.get("subjectType") or "L").upper()
-            is_lab = sub_type in ("P", "LAB")
+        for index, entry in enumerate(active):
+            entry_id = entry["_repair_id"]
+            try:
+                orig_period = int(entry.get("period"))
+            except (TypeError, ValueError):
+                return cls._rejected("NOT_EVALUATED", f"Active entry {entry_id} has no valid start period", entries, time.time() - started)
+            orig_day = cls._day(entry.get("day"))
+            orig_room = cls._entry_room(entry)
+            section = cls._section_key(entry)
+            fac_keys = cls._faculty_keys(entry)
+            span = spans.get(str(entry.get("id") or ""), 1)
+            subject_type = str(entry.get("type") or entry.get("subject_type") or entry.get("subjectType") or "L").upper()
+            is_lab = subject_type in cls.PRACTICAL_TYPES
+            enrollment = entry.get("enrollment", entry.get("student_count", entry.get("section_strength")))
+            candidate_vars = []
 
-            candidate_vars: List[cp_model.IntVar] = []
-
-            # Search within bounded days (original day preferred)
-            target_days = [orig_d] + [d for d in cls.DAYS if d != orig_d]
-
-            for d in target_days:
-                # Saturday lab prohibition
-                if is_lab and d == "SAT":
+            for (day, period), slot in calendar.items():
+                if is_lab and day == "SAT":
                     continue
-
-                for p in cls.PERIODS:
-                    # Lunch & break slot protection (HC-07)
-                    if ConstraintRules.is_break_slot(p):
+                if day == orig_day and abs(period - orig_period) > max_displacement_radius:
+                    continue
+                if is_lab:
+                    allowed_starts = entry.get("allowed_start_periods", [1, 3, 4, 6, 7])
+                    if not isinstance(allowed_starts, (list, tuple, set)) or period not in allowed_starts:
                         continue
-
-                    # Period displacement bound
-                    if abs(p - orig_p) > max_displacement_radius and d == orig_d:
+                occupied = [(day, period + offset) for offset in range(span)]
+                if any(coordinate not in calendar for coordinate in occupied):
+                    continue
+                if any((d, p, section.casefold()) in blocked_section for d, p in occupied) if section else False:
+                    continue
+                if any((d, p, fkey) in blocked_faculty for d, p in occupied for fkey in fac_keys):
+                    continue
+                for room_code, room in room_records:
+                    room_type = str(room.get("room_type") or room.get("type") or "").strip().lower()
+                    if not room_type or not ConstraintRules.is_room_compatible(subject_type, room_type, room_code):
                         continue
-
-                    # Cohort or faculty already occupied by frozen entry in this slot
-                    if (d, p, sec) in blocked_sec_slots:
-                        continue
-                    if fac and (d, p, fac) in blocked_fac_slots:
-                        continue
-
-                    for r in available_rooms:
-                        r_code = ConstraintRules.canonical_room_code(str(r.get("code") or r.get("id") or ""))
-                        r_type = str(r.get("room_type", "classroom")).lower()
-
-                        # Room type match (HC-06)
-                        if is_lab and r_type not in ("lab", "computer_lab", "gpu_lab"):
+                    if enrollment is not None:
+                        capacity = room.get("capacity", room.get("room_capacity"))
+                        try:
+                            if capacity is None or int(capacity) < int(enrollment):
+                                continue
+                        except (TypeError, ValueError):
                             continue
-                        if not is_lab and r_type in ("lab", "computer_lab", "gpu_lab"):
-                            continue
-
-                        # Room occupied by frozen entry
-                        if (d, p, r_code) in blocked_room_slots:
-                            continue
-
-                        var = model.new_bool_var(f"rep_{e_id}_{d}_{p}_{r_code}")
-                        candidate_vars.append(var)
-                        assignment_vars[(e_id, d, p, r_code)] = var
-
-                        active_room_vars.setdefault((d, p, r_code), []).append(var)
-                        active_sec_vars.setdefault((d, p, sec), []).append(var)
-                        if fac:
-                            active_fac_vars.setdefault((d, p, fac), []).append(var)
-
-                        # Calculate minimal displacement penalty
-                        disp_cost = 0
-                        if d != orig_d:
-                            disp_cost += weight_day_shift
-                        if p != orig_p:
-                            disp_cost += abs(p - orig_p) * weight_period_delta
-                        if r_code != orig_r:
-                            disp_cost += weight_room_change
-
-                        displacement_penalties.append(var * disp_cost)
+                    if any((d, p, room_code) in blocked_room for d, p in occupied):
+                        continue
+                    var = model.new_bool_var(f"repair_{index}_{day}_{period}_{room_code}")
+                    candidate_vars.append(var)
+                    assignment_vars[(entry_id, day, period, room_code)] = var
+                    for d, p in occupied:
+                        active_room.setdefault((d, p, room_code), []).append(var)
+                        if section:
+                            active_section.setdefault((d, p, section.casefold()), []).append(var)
+                        for faculty_key in fac_keys:
+                            active_faculty.setdefault((d, p, faculty_key), []).append(var)
+                    displacement = (weight_day if day != orig_day else 0)
+                    if period != orig_period:
+                        displacement += abs(period - orig_period) * weight_period
+                    if room_code != orig_room:
+                        displacement += weight_room
+                    objective.append(var * displacement)
 
             if not candidate_vars:
-                runtime = round(time.time() - start_time, 3)
-                return {
-                    "status": "INFEASIBLE",
-                    "runtime_seconds": runtime,
-                    "moved_count": 0,
-                    "total_entries": len(all_entries),
-                    "entries": all_entries,
-                }
-
+                return cls._rejected("INFEASIBLE", f"No legal candidate placement for active entry {entry_id}", entries, time.time() - started)
             model.add_exactly_one(candidate_vars)
 
-        # 4. Enforce exclusivity between active entries
-        for r_vars in active_room_vars.values():
-            if len(r_vars) > 1:
-                model.add_at_most_one(r_vars)
-        for s_vars in active_sec_vars.values():
-            if len(s_vars) > 1:
-                model.add_at_most_one(s_vars)
-        for f_vars in active_fac_vars.values():
-            if len(f_vars) > 1:
-                model.add_at_most_one(f_vars)
+        for resource_map in (active_room, active_section, active_faculty):
+            for variables in resource_map.values():
+                if len(variables) > 1:
+                    model.add_at_most_one(variables)
+        if objective:
+            model.minimize(sum(objective))
 
-        # 5. Objective: minimize displacement
-        if displacement_penalties:
-            model.minimize(sum(displacement_penalties))
-
-        # 6. Solve with calibrated LNS parameters
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = float(timeout_seconds)
+        solver.parameters.max_time_in_seconds = max(0.01, float(timeout_seconds))
         solver.parameters.num_search_workers = 4
-        solver.parameters.cp_model_presolve = True
-        solver.parameters.log_search_progress = False
-
         status = solver.solve(model)
-        runtime = round(time.time() - start_time, 3)
+        runtime = time.time() - started
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            return cls._rejected("INFEASIBLE", f"CP-SAT repair status was {solver.status_name(status)}", entries, runtime)
 
-        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            repaired: List[Dict[str, Any]] = list(frozen_entries)
-            moved_count = 0
+        repaired = [dict(entry) for entry in frozen]
+        moved = 0
+        original_by_id = {entry["_repair_id"]: entry for entry in active}
+        slot_id_by_coordinate = {
+            (day, period): slot.get("id", slot.get("time_slot_id"))
+            for (day, period), slot in calendar.items()
+        }
+        for (entry_id, day, period, room_code), variable in assignment_vars.items():
+            if not solver.boolean_value(variable):
+                continue
+            updated = dict(original_by_id[entry_id])
+            updated.pop("_repair_id", None)
+            original_room = cls._entry_room(updated)
+            if cls._day(updated.get("day")) != day or int(updated.get("period")) != period or original_room != room_code:
+                moved += 1
+            updated.update(day=day, period=period, room=room_code, roomCode=room_code)
+            mapped_slot_id = slot_id_by_coordinate.get((day, period))
+            if mapped_slot_id is not None:
+                updated["time_slot_id"] = mapped_slot_id
+            updated["occupied_time_slot_ids"] = [
+                slot_id_by_coordinate.get((day, period + offset)) for offset in range(spans.get(str(updated.get("id") or ""), 1))
+            ]
+            repaired.append(updated)
+        if len(repaired) != len(entries):
+            return cls._rejected("INFEASIBLE", "CP-SAT candidate omitted one or more entries", entries, runtime)
 
-            for (e_id, d, p, r_code), var in assignment_vars.items():
-                if solver.value(var) == 1:
-                    orig_e = next((e for e in active_entries if str(e.get("id")).strip() == e_id), None)
-                    if orig_e:
-                        updated_e = dict(orig_e)
-                        is_moved = (
-                            updated_e.get("day") != d
-                            or updated_e.get("period") != p
-                            or str(updated_e.get("room") or updated_e.get("roomCode")).upper() != r_code
-                        )
-                        if is_moved:
-                            moved_count += 1
-                        updated_e["day"] = d
-                        updated_e["period"] = p
-                        updated_e["room"] = r_code
-                        updated_e["roomCode"] = r_code
-                        repaired.append(updated_e)
-
-            if len(repaired) != len(all_entries):
-                return {
-                    "status": "INFEASIBLE",
-                    "runtime_seconds": runtime,
-                    "moved_count": 0,
-                    "total_entries": len(all_entries),
-                    "entries": all_entries,
-                }
-
+        candidate_solver_status = "OPTIMAL" if status == cp_model.OPTIMAL else "FEASIBLE"
+        demand_actual = cls._actual_demand(repaired)
+        if expected_demand is None:
             return {
-                "status": "OPTIMAL" if status == cp_model.OPTIMAL else "FEASIBLE",
-                "runtime_seconds": runtime,
-                "moved_count": moved_count,
-                "total_entries": len(repaired),
-                "entries": repaired,
+                "status": "NOT_EVALUATED", "candidate_status": candidate_solver_status,
+                "accepted": False, "validation_status": "NOT_EVALUATED", "persistence_status": "NOT_ATTEMPTED",
+                "acceptance_reason": acceptance_inputs_missing,
+                "runtime_seconds": round(runtime, 3), "moved_count": moved,
+                "total_entries": len(repaired), "entries": repaired,
             }
-        else:
+        if demand_actual != expected_demand:
             return {
-                "status": "INFEASIBLE",
-                "runtime_seconds": runtime,
-                "moved_count": 0,
-                "total_entries": len(all_entries),
-                "entries": all_entries,
+                "status": "REJECTED", "candidate_status": candidate_solver_status,
+                "accepted": False, "validation_status": "REJECTED", "persistence_status": "NOT_ATTEMPTED",
+                "acceptance_reason": "Candidate fails exact section/subject/component demand equality",
+                "expected_demand": dict(expected_demand), "actual_demand": dict(demand_actual),
+                "runtime_seconds": round(runtime, 3), "moved_count": moved,
+                "total_entries": len(repaired), "entries": repaired,
             }
+
+        if not isinstance(acceptance_context, dict) or not acceptance_context:
+            return {
+                "status": "NOT_EVALUATED", "candidate_status": candidate_solver_status,
+                "accepted": False, "validation_status": "NOT_EVALUATED", "persistence_status": "NOT_ATTEMPTED",
+                "acceptance_reason": "Independent hard-rule acceptance context is required",
+                "runtime_seconds": round(runtime, 3), "moved_count": moved,
+                "total_entries": len(repaired), "entries": repaired,
+            }
+
+        checker = ConflictChecker()
+        expanded = cls._expanded_for_audit(repaired)
+        if not expanded:
+            return cls._rejected("NOT_EVALUATED", "Could not expand candidate sessions for independent audit", entries, runtime)
+        demand_total = sum(expected_demand.values())
+        demand_ledger = {
+            "total_unscheduled_periods": 0,
+            "overall_completion_rate": 100.0,
+            "total_normalized_demand": demand_total,
+            "total_assigned_periods": demand_total,
+            "total_required_periods": demand_total,
+            "total_scheduled_periods": demand_total,
+            "total_excess_periods": 0,
+            "total_unmapped_periods": 0,
+            "total_duplicate_periods": 0,
+            "is_complete": True,
+        }
+        matrix = checker.generate_constraint_satisfaction_matrix(
+            expanded, demand_ledger=demand_ledger,
+            context={**acceptance_context, "time_slots": time_slots},
+        )
+        hard_rules = [rule for rule in matrix.get("rules", {}).values() if rule.get("category") == "HARD"]
+        summary = matrix.get("hard_rules_summary", {})
+        all_hard_evaluated = bool(hard_rules) and all(
+            rule.get("status") in {"PASS", "NOT_APPLICABLE"} for rule in hard_rules
+        )
+        if not matrix.get("is_valid") or not all_hard_evaluated:
+            has_unknowns = bool(summary.get("not_evaluated", 0) or summary.get("partial", 0))
+            result_status = "NOT_EVALUATED" if has_unknowns and not summary.get("failed", 0) else "REJECTED"
+            return {
+                "status": result_status, "candidate_status": candidate_solver_status,
+                "accepted": False, "validation_status": result_status, "persistence_status": "NOT_ATTEMPTED",
+                "acceptance_reason": (
+                    "Independent hard-rule matrix has unevaluated or partial rules"
+                    if result_status == "NOT_EVALUATED"
+                    else "Independent hard-rule matrix found a hard-rule failure"
+                ),
+                "hard_rules_summary": summary,
+                "runtime_seconds": round(runtime, 3), "moved_count": moved,
+                "total_entries": len(repaired), "entries": repaired,
+            }
+        return {
+            "status": candidate_solver_status, "candidate_status": candidate_solver_status,
+            "accepted": True, "validation_status": "VALIDATED", "persistence_status": "NOT_ATTEMPTED",
+            "acceptance_reason": "Exact demand matched and every applicable independent hard rule passed",
+            "hard_rules_summary": summary,
+            "runtime_seconds": round(runtime, 3), "moved_count": moved,
+            "total_entries": len(repaired), "entries": repaired,
+        }

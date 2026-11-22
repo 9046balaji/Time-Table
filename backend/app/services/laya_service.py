@@ -391,11 +391,18 @@ class LayaDecisionEngine:
                     "Laya System 1 Decision Model initialized on device [%s] in %dms.", active_dev, load_ms
                 )
             except Exception as exc:  # noqa: BLE001
-                logger.exception(
-                    "Laya model initialization failed (%s). "
-                    "Decision requests will use deterministic heuristic fallbacks.",
-                    type(exc).__name__,
-                )
+                if os.getenv("LAYA_SERVICE_URL"):
+                    logger.info(
+                        "Local in-process Laya package not found (%s); routing inference to microservice at %s.",
+                        type(exc).__name__,
+                        os.getenv("LAYA_SERVICE_URL"),
+                    )
+                else:
+                    logger.warning(
+                        "Laya model initialization failed (%s). "
+                        "Decision requests will use deterministic heuristic fallbacks.",
+                        type(exc).__name__,
+                    )
                 self._router = None
 
     @property

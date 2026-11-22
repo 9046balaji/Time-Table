@@ -25,7 +25,7 @@ class FacultyCreate(BaseModel):
     relief_hours: int = Field(0, ge=0, le=20, description="Administrative teaching relief hours per week")
     phone: Optional[str] = Field("N/A", description="Contact Phone Number")
     email: Optional[str] = Field(None, description="Institutional Email Address")
-    max_hours_per_week: int = Field(16, ge=1, le=30, description="Weekly hours limit")
+    max_hours_per_week: int = Field(16, ge=1, le=60, description="Weekly hours limit")
     max_daily_classes: int = Field(5, ge=1, le=8, description="Max classes allowed per day")
     is_external: bool = Field(False, description="Industry or external instructor flag")
     availability: Optional[Dict[str, List[int]]] = Field(
@@ -67,7 +67,7 @@ class FacultyUpdate(BaseModel):
     relief_hours: Optional[int] = Field(None, ge=0, le=20)
     phone: Optional[str] = None
     email: Optional[str] = None
-    max_hours_per_week: Optional[int] = Field(None, ge=1, le=30)
+    max_hours_per_week: Optional[int] = Field(None, ge=1, le=60)
     max_daily_classes: Optional[int] = Field(None, ge=1, le=8)
     is_external: Optional[bool] = None
     availability: Optional[Dict[str, List[int]]] = None
@@ -102,7 +102,7 @@ class RoomCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=20, description="Room code e.g. 601, 604, AFTF-12")
     dept_id: Optional[int] = Field(1, description="Department ID")
     room_type: str = Field("classroom", description="Canonical venue category")
-    capacity: int = Field(60, ge=1, le=500, description="Student seating capacity")
+    capacity: int = Field(60, ge=1, le=5000, description="Student seating capacity")
     floor: Optional[str] = Field("6", max_length=10, description="Floor tag: 6, 5, AFTF, AFF, NB")
     block: str = Field("U-Block", min_length=1, max_length=30, description="Canonical campus building or block")
     gpu_capable: bool = Field(False, description="High-GPU compute capable flag")
@@ -141,7 +141,7 @@ class RoomCreate(BaseModel):
 class RoomUpdate(BaseModel):
     code: Optional[str] = Field(None, min_length=1, max_length=20)
     room_type: Optional[str] = None
-    capacity: Optional[int] = Field(None, ge=1, le=500)
+    capacity: Optional[int] = Field(None, ge=1, le=5000)
     floor: Optional[str] = Field(None, max_length=10)
     block: Optional[str] = Field(None, min_length=1, max_length=30)
     gpu_capable: Optional[bool] = None

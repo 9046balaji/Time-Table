@@ -172,35 +172,34 @@ async def _ensure_active_membership(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    try:
-        if db.bind.dialect.name == "sqlite":
+    if db.bind.dialect.name == "sqlite":
+        # The SQLite test/development resolver is a direct User query and does
+        # not join the parent institution. Keep its explicit parent check.
+        try:
             from sqlalchemy import select
             from app.models.institution import Institution
 
             result = await db.execute(
                 select(Institution.is_active).where(Institution.id == institution_id)
             )
-        else:
-            from sqlalchemy import text
+            institution_is_active = result.scalar_one_or_none()
+        except Exception as exc:
+            logger.warning("Authentication institution lookup failed: %s", type(exc).__name__)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication membership store is unavailable",
+            ) from exc
 
-            result = await db.execute(
-                text("SELECT is_active FROM public.institutions WHERE id = :institution_id"),
-                {"institution_id": institution_id},
+        if institution_is_active is not True:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User account, role, or institution membership has changed",
+                headers={"WWW-Authenticate": "Bearer"},
             )
-        institution_is_active = result.scalar_one_or_none()
-    except Exception as exc:
-        logger.warning("Authentication institution lookup failed: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication membership store is unavailable",
-        ) from exc
-
-    if institution_is_active is not True:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account, role, or institution membership has changed",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    # PostgreSQL resolve_login_user returns rows only for active users whose
+    # parent institution is active. The app role intentionally has no direct
+    # SELECT on institutions, so that resolver result is the authoritative
+    # parent-activity check here as well as at login.
 
 
 def _token_payload(token: str) -> Dict[str, Any]:

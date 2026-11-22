@@ -17,10 +17,11 @@ and schedule updated" while leaving every timetable row untouched.
 
 import hashlib
 import json
+import logging
 import time
 from typing import List, Dict, Any, Optional, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import AgentSession
@@ -34,6 +35,8 @@ from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.timetable_service import TimetableService
 from app.core.redis_cache import RedisCacheManager
 from backend.solver.conflict_checker import ConflictChecker
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_code(value: Any) -> str:
@@ -74,6 +77,7 @@ async def resolve_lookup_maps(db: AsyncSession, institution_id: Optional[int] = 
         "room_by_id": {int(r.id): str(r.code) for r in rooms},
         "subjects": sub_map,
         "subject_by_id": {int(s.id): str(s.code) for s in subjects},
+        "subject_by_name": {normalize_code(s.full_name): int(s.id) for s in subjects if s.full_name},
         "subject_name_by_id": {int(s.id): str(s.full_name) for s in subjects},
         "slots": {
             (str(s.day).upper()[:3], int(s.period)): s.id
@@ -109,18 +113,211 @@ def _slot_key(entry: Dict[str, Any]) -> Optional[tuple]:
         return None
 
 
+async def _recover_committed_solver_run_version(
+    *, institution_id: int, solver_run_id: int, candidate_sha256: str,
+    expected_entries: int,
+) -> Optional[Dict[str, Any]]:
+    """Confirm a commit after an acknowledgement error using a fresh DB session."""
+    from app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as verify_db:
+        verify_db.info["institution_id"] = institution_id
+        version = (await verify_db.execute(select(TimetableVersion).where(
+            TimetableVersion.institution_id == institution_id,
+            TimetableVersion.solver_run_id == solver_run_id,
+        ).order_by(TimetableVersion.id.desc()))).scalars().first()
+        if version is None:
+            logger.warning("No committed timetable version found for solver run %s after acknowledgement failure", solver_run_id)
+            return None
+        snapshot = version.constraint_config_snapshot or {}
+        stored_candidate_hash = snapshot.get("publication_candidate_sha256") if isinstance(snapshot, dict) else None
+        if stored_candidate_hash != candidate_sha256:
+            logger.warning("Committed solver-run version %s has no matching candidate digest", solver_run_id)
+            return None
+        entries_written = await verify_db.scalar(select(func.count()).select_from(TimetableEntry).where(
+            TimetableEntry.institution_id == institution_id,
+            TimetableEntry.timetable_version_id == int(version.id),
+        ))
+        if (entries_written or 0) != expected_entries:
+            logger.error(
+                "Committed solver-run version %s has %s rows; expected %s after acknowledgement failure",
+                solver_run_id, entries_written or 0, expected_entries,
+            )
+            return None
+        return {
+            "status": "draft",
+            "persistence_status": "COMMITTED",
+            "publication_status": "DRAFT",
+            "warnings": ["Database commit was confirmed after the client acknowledgement failed."],
+            "version_id": int(version.id),
+            "version_label": version.version_label,
+            "entries_written": entries_written or 0,
+            "unresolved": 0,
+            "hard_violations": 0,
+            "canonical_session_count": None,
+            "session_contract_sha256": None,
+        }
+
+
+async def _invalidate_version_cache_after_commit(version_id: int) -> List[str]:
+    """Report cache invalidation failure without misreporting a committed write."""
+    try:
+        await RedisCacheManager.invalidate_version_cache(version_id)
+    except Exception:
+        return ["Mutation committed; cache invalidation failed and needs retry."]
+    return []
+
+
+def _repair_faculty_ids(entry: Dict[str, Any], maps: Dict[str, Any]) -> Optional[List[int]]:
+    """Resolve the candidate's complete faculty identity list, preserving order."""
+    if entry.get("faculty_ids") is not None:
+        try:
+            result = [int(fid) for fid in entry["faculty_ids"] if fid is not None]
+        except (TypeError, ValueError):
+            raise ValueError("Repair candidate contains an invalid faculty ID.")
+        return list(dict.fromkeys(result))
+    if entry.get("faculty") is None:
+        return None
+    raw = entry["faculty"]
+    names = [part.strip() for part in raw.split(",") if part.strip()] if isinstance(raw, str) else [str(part).strip() for part in raw if str(part).strip()] if isinstance(raw, list) else []
+    from backend.solver.conflict_checker import faculty_identity_key
+    resolved = []
+    for name in names:
+        fid = maps["faculty_by_name"].get(normalize_code(name)) or maps["faculty_by_key"].get(faculty_identity_key(name))
+        if fid is None:
+            raise ValueError(f"Repair candidate contains an unknown faculty member: {name}.")
+        if fid not in resolved:
+            resolved.append(fid)
+    return resolved
+
+
+def _repair_semantic_state(entry: Dict[str, Any], maps: Dict[str, Any]) -> tuple:
+    """Return fields whose change constitutes a timetable mutation."""
+    faculty_ids = _repair_faculty_ids(entry, maps)
+    room_raw = entry.get("room") or entry.get("roomCode") or entry.get("room_id")
+    try:
+        room_key = int(room_raw) if room_raw is not None and str(room_raw).isdigit() else maps["rooms"].get(normalize_code(room_raw))
+    except (TypeError, ValueError):
+        room_key = maps["rooms"].get(normalize_code(room_raw))
+    subject = entry.get("subject_id") or entry.get("subject") or entry.get("subject_code") or entry.get("subjectCode")
+    try:
+        subject_key = int(subject) if subject is not None and str(subject).isdigit() else maps["subjects"].get(normalize_code(subject))
+    except (TypeError, ValueError):
+        subject_key = maps["subjects"].get(normalize_code(subject))
+    if subject_key is None:
+        subject_key = maps.get("subject_by_name", {}).get(normalize_code(subject))
+    return (
+        _slot_key(entry),
+        room_key,
+        subject_key,
+        str(entry.get("entry_type") or "L").strip().upper(),
+        tuple(faculty_ids) if faculty_ids is not None else None,
+    )
+
+
+async def _validate_repair_acceptance(
+    db: AsyncSession,
+    version_id: int,
+    entries: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Fail closed unless full hard-rule and canonical demand evidence accepts the candidate."""
+    from app.core.tenant_context import current_institution_id
+    from app.models.section_subject import SectionSubject
+    from backend.solver.demand_ledger import CurriculumDemandLedger
+
+    institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
+    if type(institution_id) is not int or institution_id < 1:
+        raise ValueError("Repair rejected: authenticated tenant scope is unavailable for acceptance validation.")
+    sections = (await db.execute(select(Section).where(
+        Section.institution_id == institution_id, Section.is_active.is_(True)
+    ))).scalars().all()
+    requirements = (await db.execute(select(SectionSubject).where(
+        SectionSubject.institution_id == institution_id
+    ))).scalars().all()
+    if not sections or not requirements:
+        raise ValueError("Repair rejected: canonical tenant curriculum demand is unavailable.")
+
+    section_by_id = {int(row.id): row for row in sections}
+    canonical_demands = []
+    for requirement in requirements:
+        section = section_by_id.get(int(requirement.section_id))
+        subject = await db.get(Subject, requirement.subject_id)
+        if section is None or subject is None or subject.institution_id != institution_id:
+            raise ValueError("Repair rejected: tenant curriculum demand contains an unknown section or subject.")
+        for activity, slots_needed in (("L", requirement.lecture_slots_needed),
+                                       ("T", requirement.tutorial_slots_needed),
+                                       ("P", requirement.lab_slots_needed)):
+            if int(slots_needed or 0) > 0:
+                canonical_demands.append({
+                    "institution_id": institution_id,
+                    "academic_year": str(section.academic_year_id),
+                    "section_id": section.id,
+                    "subject_id": subject.id,
+                    "subject_code": subject.code,
+                    "gpu_required": bool(subject.gpu_required),
+                    "subject_name": subject.full_name,
+                    "subject_type": activity,
+                    "slots_needed": int(slots_needed),
+                    "continuous_slots": requirement.lab_consecutive_override if activity == "P" and requirement.lab_consecutive_override else 1,
+                })
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        sections=[{"id": row.id, "name": row.name, "year_level": row.year_level,
+                   "academic_year": str(row.academic_year_id)} for row in sections],
+        section_subjects=canonical_demands,
+        institution_id=institution_id,
+    )
+    validation_entries = []
+    for raw in entries:
+        item = dict(raw)
+        section = section_by_id.get(int(item["section_id"])) if item.get("section_id") is not None else None
+        if section is None:
+            section = next((row for row in sections if normalize_code(row.name) == normalize_code(item.get("section"))), None)
+        if section is None:
+            raise ValueError("Repair rejected: candidate includes a section outside the authenticated institution.")
+        item["institution_id"] = institution_id
+        item["section_id"] = section.id
+        item["academic_year"] = str(section.academic_year_id)
+        validation_entries.append(item)
+    demand_report = ledger.reconcile_solution(validation_entries)
+    if not demand_report.is_complete:
+        raise ValueError(
+            "Repair rejected: curriculum demand is incomplete or non-canonical "
+            f"({demand_report.total_unscheduled_periods} missing, "
+            f"{demand_report.total_excess_periods} excess, "
+            f"{demand_report.total_unmapped_periods} unmapped, "
+            f"{demand_report.total_duplicate_periods} duplicate)."
+        )
+
+    checker = ConflictChecker()
+    conflicts = checker.detect(validation_entries)
+    if conflicts.total_hard_violations:
+        raise ValueError(f"Repair rejected: candidate has {conflicts.total_hard_violations} hard-rule violation(s).")
+    matrix = checker.generate_constraint_satisfaction_matrix(validation_entries, demand_ledger=demand_report)
+    if not isinstance(matrix, dict) or matrix.get("is_valid") is not True:
+        rules = matrix.get("rules", {}) if isinstance(matrix, dict) else {}
+        failed = sorted(code for code, rule in rules.items() if rule.get("category") == "HARD" and rule.get("status") == "FAIL")
+        unknown = sorted(code for code, rule in rules.items() if rule.get("category") == "HARD" and rule.get("status") == "NOT_EVALUATED")
+        raise ValueError(f"Repair rejected: independent hard-rule acceptance failed (failed={failed}, unevaluated={unknown}).")
+    return {"demand": demand_report.to_dict(), "matrix": matrix, "hard_violations": 0}
+
+
 async def apply_timetable_change(
     db: AsyncSession,
     session_id: int,
     entries: List[Dict[str, Any]],
     version_id: Optional[int] = None,
     reason: str = "agent_repair",
+    *,
+    commit: bool = True,
+    approved_workflow_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Persist a candidate schedule onto existing timetable_entries rows.
 
     This is the single mutation path for agent repairs. Approving a repair
-    without calling it means the schedule was never actually updated.
+    without calling it means the schedule was never actually updated. With
+    ``commit=False`` the caller owns the surrounding transaction and must
+    commit the mutation and its durable workflow outcome together.
     """
     from app.services.tool_registry import ToolRegistry
 
@@ -136,25 +333,56 @@ async def apply_timetable_change(
     resolved_v = await TimetableService._resolve_version_id(db, version_id)
     if resolved_v is None:
         raise ValueError("A valid source timetable version is required before applying a repair.")
-    version_id = int(resolved_v)
+    version_id = resolved_v
     from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
     await assert_legacy_mutation_supported(db, version_id)
+    from app.services.advisory_lock_manager import AdvisoryLockManager
+    await AdvisoryLockManager.acquire_version_lock_now(db, version_id)
 
     before = await TimetableService.get_version_timetable(
         db, version_id=version_id, section_name="ALL", bypass_cache=True
     )
     before_entries = before.get("entries", [])
-    before_violations = ConflictChecker().detect(before_entries).total_hard_violations
-
-    # Reject obviously worse candidates before touching any row.
-    candidate_violations = ConflictChecker().detect(entries).total_hard_violations
-    if candidate_violations > before_violations:
-        raise ValueError(
-            f"Refusing to apply: hard violations would rise from "
-            f"{before_violations} to {candidate_violations}."
-        )
-
     maps = await resolve_lookup_maps(db)
+    before_by_id = {int(item["id"]): item for item in before_entries if item.get("id") is not None}
+    candidate_by_id: Dict[int, Dict[str, Any]] = {}
+    for index, entry in enumerate(entries):
+        try:
+            entry_id = int(entry.get("id"))
+        except (TypeError, ValueError):
+            raise ValueError(f"Repair entry #{index} has no valid database entry ID; no changes were applied.")
+        if entry_id in candidate_by_id:
+            raise ValueError("Repair candidate contains duplicate database entry IDs; no changes were applied.")
+        candidate_by_id[entry_id] = entry
+    if not before_by_id or set(candidate_by_id) != set(before_by_id):
+        raise ValueError("Repair rejected: candidate must preserve the exact full source entry identity set.")
+
+    before_violations = ConflictChecker().detect(before_entries).total_hard_violations
+    changed_ids = []
+    source_states = {}
+    expected_tokens = {}
+    for entry_id, entry in candidate_by_id.items():
+        source = before_by_id[entry_id]
+        if normalize_code(entry.get("section")) != normalize_code(source.get("section")):
+            raise ValueError(f"Repair rejected: entry {entry_id} changed its section identity.")
+        candidate_state = _repair_semantic_state(entry, maps)
+        source_state = _repair_semantic_state(source, maps)
+        source_states[entry_id] = source_state
+        if candidate_state != source_state:
+            changed_ids.append(entry_id)
+            token = entry.get("expected_version", entry.get("version_token"))
+            if token is None:
+                raise ValueError(f"Repair rejected: entry {entry_id} is missing its source OCC version token.")
+            if type(token) is not int or token < 1:
+                raise ValueError(f"Repair rejected: entry {entry_id} has an invalid source OCC version token.")
+            expected_tokens[entry_id] = token
+    if not changed_ids:
+        raise ValueError("Repair rejected: candidate makes no timetable changes.")
+
+    # Validate the complete schedule and canonical demand before acquiring
+    # locks. Any missing or unknown hard-rule evidence fails closed.
+    acceptance = await _validate_repair_acceptance(db, version_id, entries)
+    candidate_violations = int(acceptance["hard_violations"])
     updated = 0
     skipped = 0
 
@@ -174,9 +402,7 @@ async def apply_timetable_change(
             raise ValueError(f"Repair entry #{index} has an unknown room; no changes were applied.")
         valid_entries.append(entry)
 
-    target_ids = [int(entry["id"]) for entry in valid_entries]
-    if len(target_ids) != len(set(target_ids)):
-        raise ValueError("Repair candidate contains duplicate database entry IDs; no changes were applied.")
+    target_ids = list(changed_ids)
 
     # Deadlock immunity: strictly sort by primary key in ascending order
     target_ids.sort()
@@ -193,13 +419,17 @@ async def apply_timetable_change(
             .with_for_update()
         )
     ).scalars().all()
-    row_map = {r.id: r for r in locked_rows}
+    row_map: dict[int, TimetableEntry] = {int(r.id): r for r in locked_rows}
     if len(row_map) != len(target_ids):
         raise ValueError("Repair candidate contains an entry outside the selected source version; no changes were applied.")
     for index, entry in enumerate(valid_entries):
+        if int(entry["id"]) not in row_map:
+            continue
         expected_section_id = maps["sections"].get(normalize_code(entry.get("section")))
         if row_map[int(entry["id"])].section_id != expected_section_id:
             raise ValueError(f"Repair entry #{index} does not match its database section; no changes were applied.")
+        if getattr(row_map[int(entry["id"])], "version_token", None) != expected_tokens[int(entry["id"])]:
+            raise ValueError(f"OCC Conflict on entry {entry['id']}: source version token is stale.")
 
     # Run the risk gate before any timetable row is changed. A held repair remains
     # a candidate and requires a separate human decision.
@@ -239,7 +469,44 @@ async def apply_timetable_change(
             and (approval.payload or {}).get("candidate_sha256") == candidate_digest
             for approval in approved
         )
-        if already_approved:
+        workflow_approval = False
+        if approved_workflow_id:
+            from app.core.tenant_context import current_institution_id
+            from app.models.agent_workflow import (
+                AgentWorkflowCandidateSnapshot,
+                AgentWorkflowCheckpoint,
+            )
+            from app.services.agent_workflow_store import _sha256
+            workflow_tenant_id = db.info.get("institution_id") or current_institution_id()
+
+            approved_checkpoint = (await db.execute(
+                select(AgentWorkflowCheckpoint).where(
+                    AgentWorkflowCheckpoint.institution_id == workflow_tenant_id,
+                    AgentWorkflowCheckpoint.workflow_id == approved_workflow_id,
+                    AgentWorkflowCheckpoint.session_id == session_id,
+                    AgentWorkflowCheckpoint.status == "approved",
+                    AgentWorkflowCheckpoint.approval_status == "approved",
+                    AgentWorkflowCheckpoint.base_timetable_version_id == version_id,
+                ).with_for_update()
+            )).scalar_one_or_none()
+            approved_snapshot = None
+            if approved_checkpoint is not None:
+                approved_snapshot = (await db.execute(
+                    select(AgentWorkflowCandidateSnapshot).where(
+                        AgentWorkflowCandidateSnapshot.institution_id == workflow_tenant_id,
+                        AgentWorkflowCandidateSnapshot.id == approved_checkpoint.candidate_snapshot_id,
+                        AgentWorkflowCandidateSnapshot.workflow_id == approved_workflow_id,
+                    )
+                )).scalar_one_or_none()
+            workflow_approval = bool(
+                approved_checkpoint is not None
+                and approved_snapshot is not None
+                and approved_snapshot.candidate_sha256 == approved_checkpoint.candidate_sha256
+                and approved_snapshot.candidate_sha256 == _sha256(entries)
+                and approved_snapshot.base_timetable_version_id == version_id
+            )
+
+        if already_approved or workflow_approval:
             risk = None
         else:
             approval = ApprovalRequest(
@@ -265,7 +532,8 @@ async def apply_timetable_change(
                 "candidate_entries": entries,
                 "repair_metrics": metrics,
             }
-            await db.commit()
+            if commit:
+                await db.commit()
             return {
                 "status": "held_for_dean_approval",
                 "updated": 0,
@@ -281,6 +549,12 @@ async def apply_timetable_change(
 
     for entry in entries:
         entry_id = entry.get("id")
+        if not entry_id or int(entry_id) not in row_map:
+            continue  # unchanged rows are not rewritten or version-bumped
+        entry_id = int(entry_id)
+        row = row_map[entry_id]
+        candidate_state = _repair_semantic_state(entry, maps)
+        source_state = source_states[entry_id]
         slot_key = _slot_key(entry)
         if not entry_id or slot_key is None:
             await db.rollback()
@@ -289,55 +563,38 @@ async def apply_timetable_change(
         if slot_id is None:
             await db.rollback()
             raise ValueError("Repair time-slot mapping changed after preflight; no changes were applied.")
-
-        row = row_map.get(int(entry_id))
-        if row is None:
-            await db.rollback()
-            raise ValueError("Repair entry disappeared after preflight; no changes were applied.")
-
-        # Verify OCC version token if expected
-        expected_ver = entry.get("expected_version") or entry.get("version_token")
-        if expected_ver is not None and getattr(row, "version_token", 1) != expected_ver:
-            await db.rollback()
-            raise ValueError(f"OCC Conflict on entry {row.id}: concurrently modified by another session.")
-
-        row.time_slot_id = slot_id
-        room_id = maps["rooms"].get(normalize_code(entry.get("room")))
-        if room_id is not None:
+        if candidate_state[0] != source_state[0]:
+            row.time_slot_id = slot_id
+        if candidate_state[1] != source_state[1]:
+            room_raw = entry.get("room") or entry.get("roomCode") or entry.get("room_id")
+            room_id = int(room_raw) if room_raw is not None and str(room_raw).isdigit() else maps["rooms"].get(normalize_code(room_raw))
+            if room_id is None:
+                await db.rollback()
+                raise ValueError("Repair candidate room could not be resolved; no changes were applied.")
             row.room_id = room_id
-        row.raw_room_text = str(entry.get("room") or "")
+            row.raw_room_text = str(entry.get("room") or entry.get("roomCode") or room_raw)
 
-        sub_raw = entry.get("subject")
-        if sub_raw:
+        sub_raw = entry.get("subject_id") or entry.get("subject") or entry.get("subject_code") or entry.get("subjectCode")
+        if candidate_state[2] != source_state[2]:
+            if sub_raw is None:
+                await db.rollback()
+                raise ValueError("Repair candidate subject could not be resolved; no changes were applied.")
             clean_sub = str(sub_raw).split("(")[0].strip()
             sub_id = maps["subjects"].get(normalize_code(sub_raw)) or maps["subjects"].get(normalize_code(clean_sub))
-            if sub_id is not None:
-                row.subject_id = sub_id
+            if sub_id is None:
+                sub_id = maps.get("subject_by_name", {}).get(normalize_code(sub_raw))
+            if sub_id is None:
+                await db.rollback()
+                raise ValueError("Repair candidate subject could not be resolved; no changes were applied.")
+            row.subject_id = sub_id
             row.raw_subject_text = str(sub_raw)
-        if entry.get("entry_type"):
+        if candidate_state[3] != source_state[3] and entry.get("entry_type"):
             row.entry_type = str(entry.get("entry_type"))
 
         # Faculty sync if present in candidate entry
         new_fac_ids: Optional[List[int]] = None
-        if "faculty_ids" in entry and entry.get("faculty_ids") is not None:
-            new_fac_ids = [int(fid) for fid in entry["faculty_ids"] if fid is not None]
-        elif "faculty" in entry and entry.get("faculty") is not None:
-            fac_raw = entry["faculty"]
-            if isinstance(fac_raw, str):
-                fac_list = [f.strip() for f in fac_raw.split(",") if f.strip()]
-            elif isinstance(fac_raw, list):
-                fac_list = [str(f).strip() for f in fac_raw if str(f).strip()]
-            else:
-                fac_list = []
-            if fac_list:
-                from backend.solver.conflict_checker import faculty_identity_key
-                resolved = []
-                for fname in fac_list:
-                    fid = maps["faculty_by_name"].get(normalize_code(fname)) or maps["faculty_by_key"].get(faculty_identity_key(fname))
-                    if fid and fid not in resolved:
-                        resolved.append(fid)
-                if resolved:
-                    new_fac_ids = resolved
+        if candidate_state[4] != source_state[4]:
+            new_fac_ids = _repair_faculty_ids(entry, maps)
 
         if new_fac_ids is not None:
             row.faculty_ids = new_fac_ids
@@ -348,17 +605,22 @@ async def apply_timetable_change(
                     )
                 )
             ).scalars().all()
+            existing_roles = {int(ef.faculty_id): ef.role_type for ef in existing_facs}
             if existing_facs:
                 for ef in existing_facs:
                     await db.delete(ef)
                 await db.flush()
 
+            old_lead_id = next((fid for fid, role in existing_roles.items() if role == "LEAD"), None)
             for idx, fid in enumerate(new_fac_ids):
+                role = existing_roles.get(fid)
+                if role is None:
+                    role = "LEAD" if idx == 0 and (old_lead_id is None or fid != old_lead_id) else "CO_INSTRUCTOR"
                 db.add(
                     TimetableEntryFaculty(
                         timetable_entry_id=row.id,
                         faculty_id=fid,
-                        role_type="LEAD" if idx == 0 else "CO_INSTRUCTOR",
+                        role_type=role,
                     )
                 )
 
@@ -375,35 +637,41 @@ async def apply_timetable_change(
     verify = await TimetableService.get_version_timetable(
         db, version_id=version_id, section_name="ALL", bypass_cache=True
     )
-    after_violations = ConflictChecker().detect(verify.get("entries", [])).total_hard_violations
-
-    if after_violations > before_violations:
+    verified_ids = {int(item["id"]) for item in verify.get("entries", []) if item.get("id") is not None}
+    if verified_ids != set(before_by_id):
         await db.rollback()
-        raise ValueError(
-            f"Applied change rolled back: post-write validation found "
-            f"{after_violations} hard violations (was {before_violations})."
-        )
-
-    await db.commit()
-    await RedisCacheManager.invalidate_version_cache(version_id)
-
-    # --- Targeted Notification Agent: Hook 1 (Targeted_Notification §5) ---
-    # Fire-and-forget: diff → resolve → dispatch → audit. Never blocks commit path.
+        raise ValueError("Repair rejected: persisted candidate changed the full source entry identity set.")
     try:
-        from app.services.notifications.targeted_notification_agent import (
-            TargetedTimetableNotificationAgent,
-        )
-        TargetedTimetableNotificationAgent.spawn_background_task(
-            version_id=version_id,
-            before_entries=before_entries,
-            after_entries=verify.get("entries", []),
-            trigger_source="apply_timetable_change",
-        )
-    except Exception as _notif_exc:
-        import logging as _log
-        _log.getLogger(__name__).warning(
-            "[write_tools] Notification hook failed (non-fatal): %s", _notif_exc
-        )
+        after_acceptance = await _validate_repair_acceptance(db, version_id, verify.get("entries", []))
+    except Exception:
+        await db.rollback()
+        raise
+    after_violations = int(after_acceptance["hard_violations"])
+
+    # Persist notification intent beside the mutation. Background asyncio tasks
+    # can be lost on worker/process shutdown; the existing change-set API lets
+    # the authorized UI retry delivery from this durable PENDING record.
+    from app.core.tenant_context import current_institution_id
+    from app.models.notification import TimetableChangeSet
+    institution_id = db.info.get("institution_id") or current_institution_id()
+    if type(institution_id) is not int or institution_id < 1:
+        await db.rollback()
+        raise ValueError("Repair rejected: authenticated institution scope is required for the notification outbox.")
+    change_set = TimetableChangeSet(
+        institution_id=institution_id,
+        version_id=version_id,
+        trigger_source="apply_timetable_change",
+        before_entries=before_entries,
+        after_entries=verify.get("entries", []),
+        status="PENDING",
+    )
+    db.add(change_set)
+    await db.flush()
+    change_set_id = int(change_set.id)
+
+    # Keep the required mutation audit in the same transaction. If audit
+    # creation fails, the entry update rolls back instead of succeeding while
+    # the caller receives an error after commit.
     await ToolRegistry.log_action(
         db,
         session_id,
@@ -413,15 +681,30 @@ async def apply_timetable_change(
             "updated": updated,
             "skipped": skipped,
             "hard_violations_after": after_violations,
+            "change_set_id": change_set_id,
+            "notification_status": "PENDING",
         },
         int((time.time() - started) * 1000),
+        commit=False,
     )
+    if commit:
+        await db.commit()
+    cache_warning = None
+    if commit:
+        try:
+            await RedisCacheManager.invalidate_version_cache(version_id)
+        except Exception:
+            cache_warning = "Mutation committed; cache invalidation failed and needs retry."
     return {
         "status": "applied",
         "updated": updated,
         "skipped": skipped,
         "hard_violations_before": before_violations,
         "hard_violations_after": after_violations,
+        "change_set_id": change_set_id,
+        "notification_status": "PENDING",
+        "warnings": [cache_warning] if cache_warning else [],
+        "commit_deferred": not commit,
     }
 
 
@@ -430,9 +713,10 @@ async def publish_schedule(
     session_id: int,
     entries: List[Dict[str, Any]],
     version_label: str,
-    source_version_id: int = 5,
+    source_version_id: Optional[int] = None,
     notes: str = "",
     session_contract_snapshot: Optional[Dict[str, Any]] = None,
+    solver_run_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Save a validated candidate as a new draft version with its audit record.
@@ -441,8 +725,39 @@ async def publish_schedule(
     authorized publication workflow remains responsible for activation.
     """
     from app.services.tool_registry import ToolRegistry
+    from app.services.class_coverage_draft import (
+        is_provisional_class_coverage_version,
+        is_room_pending_version,
+    )
 
     started = time.time()
+    from app.core.tenant_context import current_institution_id
+    early_institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
+    if db is None or not early_institution_id:
+        raise ValueError("Refusing to publish without an authenticated tenant scope.")
+    if source_version_id is not None:
+        pending_source = (await db.execute(select(TimetableVersion).where(
+            TimetableVersion.id == source_version_id,
+            TimetableVersion.institution_id == early_institution_id,
+        ))).scalar_one_or_none()
+        if pending_source is None:
+            raise ValueError("Source timetable version is unavailable in the authenticated tenant.")
+        if is_provisional_class_coverage_version(pending_source):
+            raise ValueError(
+                "Provisional class-coverage draft cannot be published; it requires an approved-policy, "
+                "staffing, and full-validation generation before publication."
+            )
+        if is_room_pending_version(pending_source):
+            missing_rooms = await db.scalar(select(func.count()).select_from(TimetableEntry).where(
+                TimetableEntry.institution_id == early_institution_id,
+                TimetableEntry.timetable_version_id == source_version_id,
+                TimetableEntry.room_id.is_(None),
+            ))
+            if (missing_rooms or 0) > 0:
+                raise ValueError(
+                    "Room-pending class draft cannot be published; assign physical rooms to every entry "
+                    "and pass the full hard-constraint validation first."
+                )
     canonical_snapshot = None
     if session_contract_snapshot is not None:
         from app.services.session_compatibility_bridge import (
@@ -477,14 +792,63 @@ async def publish_schedule(
     # Reconcile against this tenant's recorded L/T/P component demand before
     # creating the version. A zero-clash candidate is not necessarily complete.
     from app.models.section_subject import SectionSubject
-    from app.core.tenant_context import current_institution_id
-    institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
-    if db is None or not institution_id:
-        raise ValueError("Refusing to publish a partial timetable without an authenticated tenant demand scope.")
+    institution_id = int(early_institution_id)
+    candidate_sha256 = None
+    if solver_run_id is not None:
+        from app.models.solver_run import SolverRun
+        from backend.solver.diagnostics import canonical_snapshot_sha256
+
+        solver_run = (await db.execute(select(SolverRun).where(
+            SolverRun.id == solver_run_id,
+            SolverRun.institution_id == institution_id,
+        ).with_for_update())).scalar_one_or_none()
+        if solver_run is None:
+            raise ValueError("Refusing to publish against an unknown or foreign-tenant solver run.")
+        candidate_sha256 = canonical_snapshot_sha256(entries)
+        existing_run_version = (await db.execute(select(TimetableVersion).where(
+            TimetableVersion.institution_id == institution_id,
+            TimetableVersion.solver_run_id == solver_run_id,
+        ).order_by(TimetableVersion.id.desc()).with_for_update())).scalars().first()
+        if existing_run_version is not None:
+            if is_provisional_class_coverage_version(existing_run_version):
+                raise ValueError(
+                    "Provisional class-coverage draft cannot be published; it requires an approved-policy, "
+                    "staffing, and full-validation generation before publication."
+                )
+            if is_room_pending_version(existing_run_version) and any(
+                entry.get("room_id") is None and not entry.get("room") for entry in entries
+            ):
+                raise ValueError(
+                    "Room-pending class draft cannot be published; assign physical rooms to every entry "
+                    "and pass the full hard-constraint validation first."
+                )
+            stored_snapshot = existing_run_version.constraint_config_snapshot or {}
+            stored_candidate_hash = stored_snapshot.get("publication_candidate_sha256") if isinstance(stored_snapshot, dict) else None
+            if stored_candidate_hash != candidate_sha256:
+                raise ValueError("Solver run already has a committed version for a different candidate.")
+            committed_entries = await db.scalar(select(func.count()).select_from(TimetableEntry).where(
+                TimetableEntry.institution_id == institution_id,
+                TimetableEntry.timetable_version_id == int(existing_run_version.id),
+            ))
+            if (committed_entries or 0) != len(entries):
+                raise ValueError("Solver run has a committed version with an unexpected entry count.")
+            return {
+                "status": "draft",
+                "persistence_status": "COMMITTED",
+                "publication_status": "DRAFT",
+                "warnings": ["Recovered the already committed solver-run version; no duplicate was written."],
+                "version_id": int(existing_run_version.id),
+                "version_label": existing_run_version.version_label,
+                "entries_written": committed_entries or 0,
+                "unresolved": 0,
+                "hard_violations": 0,
+                "canonical_session_count": None,
+                "session_contract_sha256": None,
+            }
     if canonical_snapshot is not None:
-        if canonical_snapshot.calendar.institution_id != int(institution_id):
+        if canonical_snapshot.calendar.institution_id != institution_id:
             raise ValueError("Canonical calendar institution differs from the authenticated tenant.")
-        if any(session.institution_id != int(institution_id) for session in canonical_snapshot.sessions):
+        if any(session.institution_id != institution_id for session in canonical_snapshot.sessions):
             raise ValueError("Canonical teaching-session institution differs from the authenticated tenant.")
     section_rows = (await db.execute(
         select(Section).where(Section.institution_id == institution_id, Section.is_active.is_(True))
@@ -512,8 +876,10 @@ async def publish_schedule(
                     "institution_id": institution_id,
                     "academic_year": str(next((s.academic_year_id for s in section_rows if s.id == row.section_id), "")),
                     "section_id": row.section_id,
+                    "section_name": str(next((s.name for s in section_rows if s.id == row.section_id), "")),
                     "subject_id": row.subject_id,
                     "subject_code": subject.code,
+                    "gpu_required": bool(subject.gpu_required),
                     "subject_name": subject.full_name,
                     "subject_type": activity,
                     "slots_needed": int(slots_needed),
@@ -544,9 +910,70 @@ async def publish_schedule(
             f"{demand_report.total_unmapped_periods} unmapped, "
             f"{demand_report.total_duplicate_periods} duplicate periods."
         )
+    from datetime import date
+    from app.services.academic_policy_compiler import (
+        compile_approved_policy_snapshot,
+        resolve_policy_scope_dimensions,
+    )
+    policy_year_ids = {int(row.academic_year_id) for row in section_rows if row.academic_year_id is not None}
+    if len(policy_year_ids) != 1:
+        raise ValueError("Refusing to publish: policy compilation requires a single academic-year scope.")
+    policy_year_id = next(iter(policy_year_ids))
+    policy_programs, policy_components = await resolve_policy_scope_dimensions(
+        db, section_rows, validation_entries,
+    )
+    try:
+        approved_policy_snapshot = await compile_approved_policy_snapshot(
+            db,
+            institution_id=institution_id,
+            academic_year_id=policy_year_id,
+            as_of=date.today(),
+            section_ids={int(row.id) for row in section_rows},
+            year_levels={int(row.year_level) for row in section_rows if row.year_level is not None},
+            program_codes=policy_programs,
+            components=policy_components,
+        )
+    except Exception as exc:
+        # Keep the writer's public contract stable: policy compilation is part
+        # of the independent hard-rule publication gate, and its diagnostics
+        # should explain why that gate cannot pass.
+        raise ValueError(
+            "Refusing to publish: the independent hard-constraint matrix "
+            f"cannot be evaluated because approved policy compilation failed: {exc}"
+        ) from exc
+    from app.services.academic_policy_solver_bridge import policy_topic_execution_coverage
+    institution_calendar_coordinates = {
+        (str(day).strip().upper()[:3], int(period))
+        for day, period in (await db.execute(
+            select(TimeSlot.day, TimeSlot.period).where(
+                TimeSlot.institution_id == institution_id,
+                TimeSlot.period.is_not(None),
+            )
+        )).all()
+    }
+    topic_coverage = policy_topic_execution_coverage(
+        approved_policy_snapshot,
+        section_ids={int(row.id) for row in section_rows},
+        section_names={str(row.name) for row in section_rows},
+        section_ids_by_name={str(row.name): int(row.id) for row in section_rows},
+        section_years_by_id={int(row.id): int(row.year_level) for row in section_rows
+                             if row.year_level is not None},
+        section_subjects=canonical_demands,
+        calendar_coordinates=institution_calendar_coordinates,
+    )
+    if topic_coverage["blockers"]:
+        raise ValueError(
+            "Refusing to publish because approved policy topics lack complete solver and independent-evaluator coverage: "
+            f"{topic_coverage['blockers']}"
+        )
+    for row in validation_entries:
+        section_row = section_by_id.get(row.get("section_id")) or section_by_name.get(normalize_code(row.get("section")))
+        if section_row is not None:
+            row["academic_year_id"] = int(section_row.academic_year_id)
     publication_matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
         validation_entries,
         demand_ledger=demand_report,
+        context={"approved_policy_snapshot": approved_policy_snapshot},
     )
     if not publication_matrix.get("is_valid", False):
         unevaluated = [
@@ -614,7 +1041,7 @@ async def publish_schedule(
                 )
                 actual_slot = maps["slot_details_by_id"].get(expected_row.time_slot_id)
                 if actual_slot != {
-                    "institution_id": int(institution_id),
+                    "institution_id": institution_id,
                     "day": expected_row.day,
                     "period": expected_row.period,
                     "starts_at": period_binding.starts_at,
@@ -652,10 +1079,27 @@ async def publish_schedule(
     if existing is not None:
         version_label = f"{version_label}-{int(time.time())}"
 
-    source_stmt = select(TimetableVersion).where(TimetableVersion.id == source_version_id)
-    if canonical_snapshot is not None:
-        source_stmt = source_stmt.where(TimetableVersion.institution_id == institution_id)
-    source = (await db.execute(source_stmt)).scalar_one_or_none()
+    from app.models.academic_year import AcademicYear
+    source = None
+    if source_version_id is not None:
+        source_stmt = select(TimetableVersion).where(
+            TimetableVersion.id == source_version_id,
+            TimetableVersion.institution_id == institution_id,
+        )
+        source = (await db.execute(source_stmt)).scalar_one_or_none()
+        if source is None:
+            await db.rollback()
+            raise ValueError("Source timetable version is unavailable in the authenticated tenant.")
+        target_academic_year_id = int(source.academic_year_id)
+    else:
+        current_years = (await db.execute(select(AcademicYear).where(
+            AcademicYear.institution_id == institution_id,
+            AcademicYear.is_current.is_(True),
+        ).order_by(AcademicYear.id.asc()))).scalars().all()
+        if len(current_years) != 1:
+            await db.rollback()
+            raise ValueError("Refusing to publish: tenant current academic year is missing or ambiguous.")
+        target_academic_year_id = int(current_years[0].id)
     if canonical_snapshot is not None:
         if source is None:
             await db.rollback()
@@ -664,11 +1108,11 @@ async def publish_schedule(
             await db.rollback()
             raise ValueError("Canonical session academic year differs from the source timetable version.")
         section_binding_by_id = {
-            int(binding.section_id): binding for binding in canonical_snapshot.entity_bindings.sections
+            binding.section_id: binding for binding in canonical_snapshot.entity_bindings.sections
         }
         for session in canonical_snapshot.sessions:
             for section_id in session.participating_section_ids:
-                binding = section_binding_by_id.get(int(section_id))
+                binding = section_binding_by_id.get(section_id)
                 if binding is None or section_id not in maps["section_academic_year_by_id"]:
                     await db.rollback()
                     raise ValueError("Canonical session references a section without a tenant/year binding.")
@@ -681,11 +1125,20 @@ async def publish_schedule(
 
     new_version = TimetableVersion(
         institution_id=int(institution_id),
-        academic_year_id=getattr(source, "academic_year_id", None) or 1,
+        academic_year_id=target_academic_year_id,
         version_label=version_label,
         is_current=False,
+        solver_run_id=int(solver_run_id) if solver_run_id is not None else None,
         source="agent",
         notes=notes or f"Published by agent session {session_id}",
+        constraint_config_snapshot={
+            "approved_policy_sha256": approved_policy_snapshot.policy_sha256,
+            "approved_policy_provenance": approved_policy_snapshot.provenance,
+            "institution_id": int(institution_id),
+            "academic_year_id": policy_year_id,
+            **({"publication_candidate_sha256": candidate_sha256}
+               if candidate_sha256 is not None else {}),
+        },
     )
     db.add(new_version)
     await db.flush()
@@ -809,9 +1262,66 @@ async def publish_schedule(
             int((time.time() - started) * 1000),
             commit=False,
         )
+        # P06 joins the logical solve outcome to the version in this same
+        # transaction. A worker crash after commit can therefore be reconciled
+        # from the database without creating a second version.
+        from app.services.solve_job_context import current_solve_job_attempt, current_solve_job_id
+        solve_job_id = current_solve_job_id()
+        if solve_job_id:
+            from datetime import datetime, timezone
+            from app.models.solve_job import SolveJob, SolveJobEvent
+            job = (await db.execute(select(SolveJob).where(
+                SolveJob.id == solve_job_id,
+                SolveJob.institution_id == institution_id,
+            ).with_for_update())).scalar_one_or_none()
+            if job is None:
+                raise ValueError("Durable solve job is unavailable for version commit")
+            expected_attempt = current_solve_job_attempt()
+            from app.services.durable_solve_jobs import assert_current_attempt
+            assert_current_attempt(job, expected_attempt,
+                                   allowed_states={"running", "candidate", "validating"})
+            if job.cancel_requested:
+                raise ValueError("Durable solve job was cancelled before version commit")
+            if str(job.status) not in {"running", "candidate", "validating"}:
+                raise ValueError("Durable solve job is not in a persistable lifecycle state")
+            new_version.solver_run_id = job.solver_run_id
+            job.status = "draft"
+            job.committed_version_id = committed_version_id
+            job.outcome_json = {
+                "persistence_status": "COMMITTED", "publication_status": "DRAFT",
+                "version_id": committed_version_id, "entries_written": written,
+            }
+            job.completed_at = datetime.now(timezone.utc)
+            job.updated_at = datetime.now(timezone.utc)
+            job.lease_expires_at = None
+            job.event_sequence += 1
+            db.add(SolveJobEvent(
+                institution_id=institution_id, job_id=solve_job_id,
+                sequence=job.event_sequence, event_type="draft", status="draft",
+                payload={"version_id": committed_version_id, "solver_run_id": job.solver_run_id},
+                created_at=datetime.now(timezone.utc),
+            ))
         await db.commit()
     except Exception:
         await db.rollback()
+        # A database may have committed successfully even when the client lost
+        # the acknowledgement. The stable run ID and candidate digest let us
+        # distinguish that case from a rollback without claiming an unconfirmed
+        # version or creating a duplicate on retry.
+        if solver_run_id is not None and candidate_sha256 is not None:
+            try:
+                recovered = await _recover_committed_solver_run_version(
+                    institution_id=institution_id,
+                    solver_run_id=solver_run_id,
+                    candidate_sha256=candidate_sha256,
+                    expected_entries=len(entries),
+                )
+                if recovered is not None:
+                    return recovered
+            except Exception:
+                # Preserve the original transaction error when recovery itself
+                # cannot establish the committed outcome.
+                logger.exception("Could not confirm solver-run commit after acknowledgement failure")
         raise
     warnings = []
     try:
@@ -842,6 +1352,7 @@ async def assign_faculty_to_entry(
     session_id: int,
     entry_id: int,
     faculty_ids: List[int],
+    expected_version_token: int,
 ) -> Dict[str, Any]:
     """
     Assign instructors to one timetable entry.
@@ -856,15 +1367,35 @@ async def assign_faculty_to_entry(
     if not faculty_ids:
         raise ValueError("No faculty_ids supplied")
 
+    if type(expected_version_token) is not int or expected_version_token < 1:
+        raise ValueError("A positive expected_version_token is required")
+
+    # Read the immutable version key first, then serialize every read/check/write
+    # on this version. Re-read and lock the row only after taking the version lock.
+    version_id = (
+        await db.execute(
+            select(TimetableEntry.timetable_version_id)
+            .where(TimetableEntry.id == entry_id)
+        )
+    ).scalar_one_or_none()
+    if version_id is None:
+        raise ValueError(f"Timetable entry {entry_id} not found")
+    from app.services.advisory_lock_manager import AdvisoryLockManager
+    await AdvisoryLockManager.acquire_version_lock_now(db, version_id)
     row = (
         await db.execute(
             select(TimetableEntry)
-            .where(TimetableEntry.id == entry_id)
+            .where(TimetableEntry.id == entry_id, TimetableEntry.timetable_version_id == version_id)
             .with_for_update()
         )
     ).scalar_one_or_none()
     if row is None:
         raise ValueError(f"Timetable entry {entry_id} not found")
+    if row.version_token != expected_version_token:
+        raise ValueError(
+            f"OCC Conflict on entry {entry_id}: expected version token {expected_version_token}, "
+            f"current token is {row.version_token}."
+        )
     from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
     await assert_legacy_mutation_supported(db, int(row.timetable_version_id))
 
@@ -879,7 +1410,7 @@ async def assign_faculty_to_entry(
     ordered_names = [names_by_id[fid] for fid in faculty_ids]
 
     current = await TimetableService.get_version_timetable(
-        db, version_id=row.timetable_version_id, section_name="ALL"
+        db, version_id=row.timetable_version_id, section_name="ALL", bypass_cache=True
     )
     baseline_entries = current.get("entries", [])
     baseline_clashes = ConflictChecker().detect(baseline_entries).faculty_clashes
@@ -918,17 +1449,23 @@ async def assign_faculty_to_entry(
             )
         )
 
-    await db.commit()
-    await RedisCacheManager.invalidate_version_cache(row.timetable_version_id)
+    row.version_token = int(row.version_token or 1) + 1
     await ToolRegistry.log_action(
         db,
         session_id,
         "assign_faculty_to_entry",
         {"entry_id": entry_id, "faculty_ids": faculty_ids},
-        {"assigned": len(faculty_ids), "faculty": ordered_names},
+        {"assigned": len(faculty_ids), "faculty": ordered_names,
+         "version_token": row.version_token},
         int((time.time() - started) * 1000),
+        commit=False,
     )
-    return {"status": "assigned", "entry_id": row.id, "faculty": ordered_names}
+    await db.commit()
+    warnings = await _invalidate_version_cache_after_commit(row.timetable_version_id)
+    return {
+        "status": "assigned", "entry_id": row.id, "faculty": ordered_names,
+        "version_token": row.version_token, "warnings": warnings,
+    }
 
 
 async def create_timetable_entry(
@@ -947,9 +1484,11 @@ async def create_timetable_entry(
     from app.services.tool_registry import ToolRegistry
 
     started = time.time()
-    maps = await resolve_lookup_maps(db)
+    from app.services.advisory_lock_manager import AdvisoryLockManager
+    await AdvisoryLockManager.acquire_version_lock_now(db, version_id)
     from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
-    await assert_legacy_mutation_supported(db, int(version_id))
+    await assert_legacy_mutation_supported(db, version_id)
+    maps = await resolve_lookup_maps(db)
 
     section_id = maps["sections"].get(normalize_code(section))
     if section_id is None:
@@ -979,7 +1518,7 @@ async def create_timetable_entry(
         faculty_names = [names_by_id[fid] for fid in faculty_ids]
 
     current = await TimetableService.get_version_timetable(
-        db, version_id=version_id, section_name="ALL"
+        db, version_id=version_id, section_name="ALL", bypass_cache=True
     )
     baseline_entries = current.get("entries", [])
     baseline_violations = ConflictChecker().detect(baseline_entries).total_hard_violations
@@ -1028,9 +1567,6 @@ async def create_timetable_entry(
             )
         )
 
-    await db.commit()
-    await db.refresh(row)
-    await RedisCacheManager.invalidate_version_cache(version_id)
     await ToolRegistry.log_action(
         db,
         session_id,
@@ -1044,7 +1580,10 @@ async def create_timetable_entry(
         },
         {"entry_id": row.id},
         int((time.time() - started) * 1000),
+        commit=False,
     )
+    await db.commit()
+    warnings = await _invalidate_version_cache_after_commit(version_id)
     return {
         "status": "created",
         "entry_id": row.id,
@@ -1054,6 +1593,7 @@ async def create_timetable_entry(
         "period": period,
         "room": room,
         "faculty": faculty_names,
+        "warnings": warnings,
     }
 
 
@@ -1066,35 +1606,50 @@ async def delete_timetable_entry(
     """Delete a timetable entry, ensuring relational cleanup and audit trace."""
     from app.services.tool_registry import ToolRegistry
     started = time.time()
+    from app.core.tenant_context import current_institution_id
+    institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
+    if type(institution_id) is not int or institution_id < 1:
+        raise ValueError("Authenticated institution scope is required to delete a timetable entry.")
 
-    row = (
-        await db.execute(
-            select(TimetableEntry)
-            .where(TimetableEntry.id == entry_id)
-            .with_for_update()
+    # Resolve the version under the authenticated tenant first, then serialize
+    # every schedule-wide validation/mutation on that version. Re-read and row
+    # lock only after acquiring the version lock, following repair/assignment.
+    version_id = (await db.execute(
+        select(TimetableEntry.timetable_version_id).where(
+            TimetableEntry.id == entry_id,
+            TimetableEntry.institution_id == institution_id,
         )
-    ).scalar_one_or_none()
+    )).scalar_one_or_none()
+    if version_id is None:
+        raise ValueError(f"Timetable entry {entry_id} not found")
+    from app.services.advisory_lock_manager import AdvisoryLockManager
+    await AdvisoryLockManager.acquire_version_lock_now(db, version_id)
+
+    row = (await db.execute(
+        select(TimetableEntry).where(
+            TimetableEntry.id == entry_id,
+            TimetableEntry.timetable_version_id == version_id,
+            TimetableEntry.institution_id == institution_id,
+        ).order_by(TimetableEntry.id.asc()).with_for_update()
+    )).scalar_one_or_none()
     if row is None:
         raise ValueError(f"Timetable entry {entry_id} not found")
 
-    version_id = row.timetable_version_id
     from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
-    await assert_legacy_mutation_supported(db, int(version_id))
+    await assert_legacy_mutation_supported(db, version_id)
 
     # Clean up associated faculty records first
     existing_facs = (
         await db.execute(
             select(TimetableEntryFaculty).where(
-                TimetableEntryFaculty.timetable_entry_id == row.id
-            )
+                TimetableEntryFaculty.timetable_entry_id == row.id,
+                TimetableEntryFaculty.institution_id == institution_id,
+            ).order_by(TimetableEntryFaculty.id.asc()).with_for_update()
         )
     ).scalars().all()
     for ef in existing_facs:
         await db.delete(ef)
     await db.delete(row)
-    await db.commit()
-    await RedisCacheManager.invalidate_version_cache(version_id)
-
     await ToolRegistry.log_action(
         db,
         session_id,
@@ -1102,6 +1657,9 @@ async def delete_timetable_entry(
         {"entry_id": entry_id, "version_id": version_id, "reason": reason},
         {"status": "deleted", "entry_id": entry_id},
         int((time.time() - started) * 1000),
+        commit=False,
     )
-    return {"status": "deleted", "entry_id": entry_id, "version_id": version_id}
+    await db.commit()
+    warnings = await _invalidate_version_cache_after_commit(version_id)
+    return {"status": "deleted", "entry_id": entry_id, "version_id": version_id, "warnings": warnings}
 

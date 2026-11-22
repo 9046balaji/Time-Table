@@ -17,6 +17,21 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 logger = logging.getLogger(__name__)
 
 
+def canonical_component_identity(section_id: Any, subject_code: Any, component_type: Any) -> Tuple[int, str, str, Optional[str]]:
+    """Normalize one candidate identity using only explicit source-backed aliases.
+
+    The return tuple is (section_id, subject_code, component_type, alias_used).
+    Currently the sole supported component alias is the exact historical
+    22AM302 IDP output mapped to its source-manifest L component.
+    """
+    sid = int(section_id)
+    code = str(subject_code or "").strip().upper()
+    kind = str(component_type or "").strip().upper()
+    if code == "22AM302" and kind == "IDP":
+        return sid, code, "L", "22AM302:IDP->L"
+    return sid, code, kind, None
+
+
 @dataclass
 class DemandItem:
     institution_id: int
@@ -115,6 +130,7 @@ class CurriculumDemandReport:
     total_unmapped_periods: int = 0
     total_duplicate_periods: int = 0
     total_exempt_periods: int = 0
+    identity_alias_matches: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def total_required_periods(self) -> int:
@@ -133,6 +149,23 @@ class CurriculumDemandReport:
         return self.overall_completion_rate
 
     def to_dict(self) -> Dict[str, Any]:
+        component_totals: Dict[Tuple[int, str], Dict[str, int]] = {}
+        for section in self.section_summaries.values():
+            for item in section.items:
+                key = (item.year_level, (item.activity_type or "UNKNOWN").strip().upper())
+                totals = component_totals.setdefault(key, {
+                    "demand_items": 0,
+                    "normalized_demand_periods": 0,
+                    "assigned_periods": 0,
+                    "unscheduled_periods": 0,
+                    "excess_periods": 0,
+                })
+                totals["demand_items"] += 1
+                totals["normalized_demand_periods"] += item.normalized_solver_demand
+                totals["assigned_periods"] += item.valid_covered_periods
+                totals["unscheduled_periods"] += item.unscheduled_periods
+                totals["excess_periods"] += item.excess_periods
+
         return {
             "total_raw_periods": self.total_raw_periods,
             "total_normalized_demand": self.total_normalized_demand,
@@ -143,6 +176,7 @@ class CurriculumDemandReport:
             "total_unmapped_periods": self.total_unmapped_periods,
             "total_duplicate_periods": self.total_duplicate_periods,
             "total_exempt_periods": self.total_exempt_periods,
+            "identity_alias_matches": self.identity_alias_matches,
             "total_unscheduled_periods": self.total_unscheduled_periods,
             "overall_completion_rate": self.overall_completion_rate,
             "is_complete": self.is_complete,
@@ -150,8 +184,49 @@ class CurriculumDemandReport:
             "complete_sections_count": self.complete_sections_count,
             "incomplete_sections_count": self.incomplete_sections_count,
             "unexplained_demand_reductions": self.unexplained_demand_reductions,
+            "section_details": [
+                {
+                    "section_name": section.section_name,
+                    "year_level": section.year_level,
+                    "raw_required_periods": section.raw_periods_needed,
+                    "normalized_required_periods": section.normalized_solver_demand,
+                    "valid_covered_periods": sum(item.valid_covered_periods for item in section.items),
+                    "missing_periods": section.unscheduled_periods,
+                    "expected_weekly_quota": section.expected_weekly_quota,
+                    "is_quota_compliant": section.is_quota_compliant,
+                    "is_complete": section.is_complete,
+                    "items": [
+                        {
+                            "subject_id": item.subject_id,
+                            "subject_code": item.subject_code,
+                            "subject_name": item.subject_name,
+                            "activity_type": item.activity_type,
+                            "raw_required_periods": item.raw_required_periods,
+                            "normalized_required_periods": item.normalized_solver_demand,
+                            "assigned_periods": item.assigned_periods,
+                            "valid_covered_periods": item.valid_covered_periods,
+                            "missing_periods": item.unscheduled_periods,
+                            "excess_periods": item.excess_periods,
+                            "duplicate_periods": item.duplicate_periods,
+                            "is_joint_cohort": item.is_joint_cohort,
+                            "joint_cohort_partner": item.joint_cohort_partner,
+                            "span_periods": item.span_periods,
+                            "normalization_reason": item.normalization_reason,
+                        }
+                        for item in section.items
+                    ],
+                }
+                for section in sorted(self.section_summaries.values(), key=lambda value: value.section_name)
+            ],
+            "unscheduled_by_year_component": [
+                {"year_level": year, "component": component, **totals}
+                for (year, component), totals in sorted(component_totals.items())
+            ],
             "discrepancies_count": len(self.discrepancies),
-            "discrepancies": self.discrepancies[:50],
+            # Keep the complete component-level ledger in audit artifacts.
+            # Callers may derive a bounded UI summary separately, but the
+            # canonical report must not discard unresolved demand evidence.
+            "discrepancies": self.discrepancies,
         }
 
 
@@ -198,13 +273,18 @@ class CurriculumDemandLedger:
         section_subjects: List[Dict[str, Any]],
         institution_id: int = 1,
         inject_institutional_slots: bool = False,
+        apply_academic_normalizations: bool = True,
     ) -> "CurriculumDemandLedger":
         """
         Constructs the canonical demand ledger from input section metadata and course requirements.
-        Applies authoritative institutional normalization rules:
+        Applies authoritative institutional normalization rules by default:
         - HC-10: 4th year sections require 12 morning slots for SL_EL (P1-P2 MON-SAT).
         - HC-14: 2nd year sections require 1 Library slot/wk placed mid-week.
         - HC-09: Minors/Honors locks 4h for eligible sections.
+
+        Provisional class-coverage runs can disable those transformations to
+        measure only the exact selected source rows. Synthetic/institutional
+        demand injection is also disabled in that mode.
         """
         from solver.constraints import ConstraintRules
 
@@ -269,6 +349,12 @@ class CurriculumDemandLedger:
             )
             is_lab = sub_type in ("P", "LAB") or ConstraintRules.is_lab_subject(sub_code, sub_type)
 
+            # Persisted curriculum rows use both LIB and LIBRARY for the same
+            # non-teaching modality. The solver's CourseModality uses LIB, so
+            # retain that canonical identity in the demand ledger as well.
+            # Reconciliation below accepts either spelling from legacy rows.
+            activity_type = "LIB" if is_lib else sub_type
+
             span = 1
             if is_lab:
                 span = int(ss.get("continuous_slots") or 2)
@@ -276,12 +362,18 @@ class CurriculumDemandLedger:
             elif is_idp:
                 span = 2
                 reason = "Inter-Departmental Project (2h block)"
-            elif is_slel:
+            elif is_slel and y_lvl == 4 and apply_academic_normalizations:
                 sec_has_slel.add(clean_s)
                 norm_needed = 12  # HC-10: 12 morning slots MON-SAT P1-P2
                 span = 2
                 reason = "HC-10: 4th-Year Self-Learning / Experiential Learning (P1-P2 MON-SAT)"
-            elif is_lib:
+            elif is_slel:
+                # HC-10's 12-period invariant is specific to Year 4. Preserve
+                # source demand for SL/EL-labelled rows in other years; applying
+                # the senior override there invents demand that is not in the
+                # selected curriculum snapshot.
+                reason = "Source SL/EL demand outside Year 4 (HC-10 not applicable)"
+            elif is_lib and apply_academic_normalizations:
                 sec_has_lib.add(clean_s)
                 if y_lvl == 2:
                     norm_needed = 1
@@ -298,7 +390,7 @@ class CurriculumDemandLedger:
                 subject_id=sub_id,
                 subject_code=sub_code,
                 subject_name=sub_name,
-                activity_type=sub_type,
+                activity_type=activity_type,
                 raw_required_periods=raw_needed,
                 normalized_solver_demand=norm_needed,
                 normalization_reason=reason,
@@ -310,7 +402,7 @@ class CurriculumDemandLedger:
             ledger.add_demand_item(item)
 
         # Inject institutional slots only if explicitly requested (e.g. for full department runs)
-        if inject_institutional_slots:
+        if inject_institutional_slots and apply_academic_normalizations:
             for s in sections:
                 s_name = str(s.get("name") or s.get("id"))
                 clean_s = cls._clean(s_name)
@@ -377,7 +469,7 @@ class CurriculumDemandLedger:
         # caller-supplied reference are not proof of authorization; only IDs
         # supplied by a trusted policy/approval resolver may authorize an
         # unmapped exemption. No current solve/publish path supplies this set.
-        trusted_exemption_ids = {str(value).strip() for value in (approved_exemption_ids or set()) if str(value).strip()}
+        trusted_exemption_ids = {value.strip() for value in (approved_exemption_ids or set()) if value.strip()}
 
         # Reset counters
         for item in self.items:
@@ -397,6 +489,7 @@ class CurriculumDemandLedger:
         seen_ids: Set[str] = set()
         seen_slots: Set[Tuple[Any, ...]] = set()
         unmapped_findings: List[Dict[str, Any]] = []
+        alias_counts: Dict[Tuple[str, str, str], int] = {}
         for e in solution_entries:
             candidate_count += 1
             sec_raw = str(e.get("section") or e.get("section_id") or e.get("sectionName") or "")
@@ -404,6 +497,8 @@ class CurriculumDemandLedger:
             type_raw = str(e.get("entry_type") or e.get("type") or e.get("subject_type") or "L").upper()
             clean_sub = self._clean(sub_raw)
             clean_type = self._clean(type_raw)
+            if clean_type in ("LIBRARY", "LIB") or clean_sub == "LIBRARY":
+                clean_type = "LIB"
             inst = e.get("institution_id", e.get("institutionId", self.institution_id))
             inst_key = self._clean(inst)
             section_refs = [e.get(k) for k in ("section_id", "sectionId", "section", "sectionName") if e.get(k) is not None]
@@ -413,18 +508,27 @@ class CurriculumDemandLedger:
                     subjects.add(self._clean(e[key]))
             year = e.get("academic_year", e.get("academicYear"))
             session_id = e.get("session_id", e.get("sessionId"))
-            matches = []
+            matches: List[Tuple[DemandItem, Optional[str]]] = []
             for item in self.items:
                 sec_ids = {self._clean(item.section_name), self._clean(item.section_id)}
                 subj_ids = {self._clean(item.subject_code), self._clean(item.subject_id), self._clean(item.subject_name)}
+                activity_alias = None
+                # Historical source data stores the Inter-Disciplinary Project
+                # 22AM302 in its lecture component, while wizard/solver output
+                # labels the same two-period block as IDP. Keep the exact
+                # section/course identity and allow only this explicit alias.
+                if (clean_type == "IDP" and self._clean(sub_raw) == "22AM302"
+                    and self._clean(item.subject_code) == "22AM302"
+                    and self._clean(item.activity_type) == "L"):
+                    activity_alias = "22AM302:IDP->L"
                 if (self._clean(item.institution_id) == inst_key
                     and bool(section_refs) and all(self._clean(ref) in sec_ids for ref in section_refs)
                     and bool(subjects) and subjects.issubset(subj_ids)
-                    and self._clean(item.activity_type) == clean_type
+                    and (self._clean(item.activity_type) == clean_type or activity_alias is not None)
                     and (not item.academic_year or str(year or "") == item.academic_year)
                     and (not item.session_id or str(session_id or "") == item.session_id)):
-                    matches.append(item)
-            matched_item = matches[0] if len(matches) == 1 else None
+                    matches.append((item, activity_alias if self._clean(item.activity_type) != clean_type else None))
+            matched_item, matched_alias = matches[0] if len(matches) == 1 else (None, None)
 
             candidate_id = e.get("id", e.get("assignment_id", e.get("assignmentId")))
             slot_key = (inst_key, tuple(sorted(self._clean(ref) for ref in section_refs)), clean_sub, clean_type,
@@ -451,6 +555,10 @@ class CurriculumDemandLedger:
                                               "reason": "no unique exact demand identity match"})
                 continue
             matched_item.assigned_periods += 1
+            if matched_alias:
+                e = {**e, "demand_identity_alias": matched_alias}
+                alias_key = (matched_item.section_name, matched_item.subject_code, matched_alias)
+                alias_counts[alias_key] = alias_counts.get(alias_key, 0) + 1
             matched_item.assigned_slots.append(e)
             if duplicate:
                 matched_item.duplicate_periods += 1
@@ -533,7 +641,12 @@ class CurriculumDemandLedger:
         incomplete_secs = 0
         for s_name, summ in sec_summaries.items():
             summ.is_complete = (summ.unscheduled_periods == 0 and all(
-                item.excess_periods == 0 and item.duplicate_periods == 0
+                item.excess_periods == 0
+                and item.duplicate_periods == 0
+                and (
+                    item.normalized_solver_demand >= item.raw_required_periods
+                    or (item.activity_type == "LIB" and item.year_level in (3, 4))
+                )
                 for item in summ.items if item.is_mandatory
             ))
             if summ.is_complete:
@@ -581,7 +694,8 @@ class CurriculumDemandLedger:
         )
         discrepancies.extend(unmapped_findings)
         is_complete = (total_norm > 0 and bool(sec_summaries) and total_unscheduled == 0
-                       and total_excess == 0 and unmapped_count == 0 and duplicate_count == 0)
+                       and total_excess == 0 and unmapped_count == 0 and duplicate_count == 0
+                       and unexplained_reductions == 0)
 
         return CurriculumDemandReport(
             total_raw_periods=total_raw,
@@ -603,4 +717,8 @@ class CurriculumDemandLedger:
             total_unmapped_periods=unmapped_count,
             total_duplicate_periods=duplicate_count,
             total_exempt_periods=exempt_count,
+            identity_alias_matches=[
+                {"section": section, "subject_code": code, "alias": alias, "periods": periods}
+                for (section, code, alias), periods in sorted(alias_counts.items())
+            ],
         )

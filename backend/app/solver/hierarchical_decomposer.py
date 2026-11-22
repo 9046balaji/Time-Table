@@ -39,6 +39,26 @@ class HierarchicalDecomposer:
         all_entries = tt_res.get("entries", [])
         available_rooms = await ToolRegistry.get_rooms(db)
 
+        # An absent tenant/version source is not a successful solve.  In
+        # particular, do not return COMPLETED/is_feasible=True for an empty
+        # list: downstream callers could mistake that for an accepted draft.
+        if not all_entries:
+            return {
+                "status": "EMPTY",
+                "solver_engine": "Hierarchical Domain Decomposer V2",
+                "runtime_seconds": round(time.time() - start_time, 2),
+                "total_slots": 0,
+                "macro_locked_slots": 0,
+                "micro_solved_slots": 0,
+                "hard_violations": None,
+                "room_clashes": None,
+                "faculty_clashes": None,
+                "student_clashes": None,
+                "is_feasible": None,
+                "entries": [],
+                "detail": "No timetable entries are available for the requested tenant/version.",
+            }
+
         # 2. Phase 1: Macro Global Anchor Extraction
         # Lock Minors/Honors (WED/THU P7-P8), 4th Yr SL/EL, and GPU Lab sessions (AFTF-12..14)
         global_locked_entries: List[Dict[str, Any]] = []

@@ -1,16 +1,22 @@
 """
 backend/app/services/agent_workflow_graph.py
-LangGraph-Inspired Durable Agent Workflow State Machine for Timetable Disruption & Self-Healing.
+LangGraph-inspired in-process state machine for timetable disruption and repair.
 
-Implements a cyclic, checkpoint-persisted state graph:
+Implements the in-memory candidate-processing graph used by the durable
+workflow service:
 [OBSERVE] -> [ORIENT] -> [REACT_SOLVE] -> (if complex) [GOT_ARBITRATE] -> (if needed) [RL_ALNS_OPTIMIZE]
-    -> [CONSENSUS_AUDIT] -> [APPROVAL_GATE] -> [PERSIST] -> [COMPLETED]
+    -> [CONSENSUS_AUDIT] -> [APPROVAL_GATE] -> [FINAL_VALIDATION] -> [COMPLETED]
+
+The graph itself does not persist checkpoints or timetable rows. The durable
+workflow service snapshots and approves candidates in PostgreSQL, runs this
+graph for final candidate validation, and then applies the repair in the same
+transaction as its durable outcome event.
 
 Features:
-- State persistence & durable checkpoints for pause/resume.
+- Volatile in-memory checkpoints for pause/resume within this graph instance.
 - Human-in-the-Loop breakpoint interrupts at APPROVAL_GATE for high-risk modifications.
 - Multi-tier solver fallback (System 1 Episodic Memory -> ReAct -> GoT -> RL-ALNS).
-- Absolute ConflictChecker verification before persistence.
+- ConflictChecker candidate validation; persistence is owned by the durable service.
 """
 
 import copy
@@ -38,7 +44,7 @@ class WorkflowPhase(str, Enum):
     RL_ALNS_OPTIMIZE = "RL_ALNS_OPTIMIZE"
     CONSENSUS_AUDIT = "CONSENSUS_AUDIT"
     APPROVAL_GATE = "APPROVAL_GATE"
-    PERSIST = "PERSIST"
+    FINAL_VALIDATION = "FINAL_VALIDATION"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
 
@@ -58,12 +64,18 @@ class WorkflowState(BaseModel):
     human_decision: Optional[str] = None  # "APPROVED", "REJECTED"
     checkpoint_history: List[Dict[str, Any]] = Field(default_factory=list)
     completion_status: str = "IN_PROGRESS"
+    persistence_status: str = "NOT_ATTEMPTED"
     total_runtime_ms: float = 0.0
 
 
 class TimetableAgentWorkflowGraph:
     """
-    Durable workflow engine managing multi-agent self-healing cycles.
+    In-memory candidate-processing graph used by durable and experimental flows.
+
+    This class keeps only volatile internal checkpoints and never writes
+    database rows. The production durable checkpoint route calls it after
+    persisted approval, then delegates accepted repair persistence and the
+    durable outcome event to ``agent_workflow_store`` in one transaction.
     """
 
     _checkpoints: Dict[str, WorkflowState] = {}
@@ -76,7 +88,7 @@ class TimetableAgentWorkflowGraph:
         self.rl_alns = RLAdaptiveLNS(checker=self.checker)
 
     def _save_checkpoint(self, state: WorkflowState) -> None:
-        """Stores a snapshot checkpoint of the workflow."""
+        """Stores a volatile snapshot for same-process workflow resumption."""
         snapshot = {
             "timestamp": time.time(),
             "phase": state.phase.value,
@@ -213,7 +225,9 @@ class TimetableAgentWorkflowGraph:
         """Node 7: Human-in-the-Loop breakpoint."""
         if state.requires_human_approval and state.human_decision is None:
             state.is_interrupted = True
-            state.audit_logs.append("[APPROVAL_GATE] Pausing workflow for operator sign-off (checkpoint persisted).")
+            state.audit_logs.append(
+                "[APPROVAL_GATE] Pausing for operator sign-off; checkpoint is volatile and process-local."
+            )
             return state
 
         if state.human_decision == "REJECTED":
@@ -225,28 +239,35 @@ class TimetableAgentWorkflowGraph:
 
         # Auto-approved or Operator Approved
         state.is_interrupted = False
-        state.phase = WorkflowPhase.PERSIST
-        state.audit_logs.append("[APPROVAL_GATE] Repair plan approved. Proceeding to persistence.")
+        state.phase = WorkflowPhase.FINAL_VALIDATION
+        state.audit_logs.append("[APPROVAL_GATE] Repair plan approved. Proceeding to final validation.")
         return state
 
-    def step_persist(self, state: WorkflowState) -> WorkflowState:
-        """Node 8: Ground-truth ConflictChecker gate before atomic mutation."""
+    def step_final_validation(self, state: WorkflowState) -> WorkflowState:
+        """Node 8: validate the candidate; this in-process graph does not persist it."""
         final_check = self.checker.detect(state.repaired_schedule)
         if final_check.total_hard_violations == 0:
             state.phase = WorkflowPhase.COMPLETED
-            state.completion_status = "SUCCESS"
+            state.completion_status = "VALIDATED_NOT_PERSISTED"
+            state.persistence_status = "NOT_ATTEMPTED"
             state.hard_violations = 0
-            state.audit_logs.append("[PERSIST] Final ConflictChecker confirmed zero clashes. Schedule persisted.")
+            state.audit_logs.append(
+                "[VALIDATE] Final ConflictChecker confirmed zero measured hard clashes. "
+                "Candidate remains in memory; no timetable persistence was attempted."
+            )
         else:
             state.phase = WorkflowPhase.FAILED
-            state.completion_status = "PERSISTENCE_VALIDATION_FAILED"
+            state.completion_status = "HARD_RULE_VALIDATION_FAILED"
+            state.persistence_status = "BLOCKED_VALIDATION_FAILED"
             state.hard_violations = final_check.total_hard_violations
-            state.audit_logs.append(f"[PERSIST] Gate rejected write: {final_check.total_hard_violations} lingering clashes.")
+            state.audit_logs.append(
+                f"[VALIDATE] Candidate rejected: {final_check.total_hard_violations} lingering hard clashes."
+            )
         return state
 
     def run(self, initial_state: WorkflowState) -> WorkflowState:
         """
-        Executes the durable workflow until an interrupt breakpoint is reached or completion.
+        Executes until an interrupt breakpoint is reached or validation completes.
         """
         t_start = time.time()
         state = initial_state
@@ -268,8 +289,8 @@ class TimetableAgentWorkflowGraph:
                 state = self.step_consensus_audit(state)
             elif state.phase == WorkflowPhase.APPROVAL_GATE:
                 state = self.step_approval_gate(state)
-            elif state.phase == WorkflowPhase.PERSIST:
-                state = self.step_persist(state)
+            elif state.phase == WorkflowPhase.FINAL_VALIDATION:
+                state = self.step_final_validation(state)
 
         state.total_runtime_ms = (time.time() - t_start) * 1000.0
         self._save_checkpoint(state)
@@ -281,12 +302,16 @@ class TimetableAgentWorkflowGraph:
         decision: str  # "APPROVED" or "REJECTED"
     ) -> WorkflowState:
         """
-        Resumes an interrupted workflow from its persisted checkpoint using the operator's decision.
+        Resumes an interrupted workflow from this process's in-memory checkpoint.
         """
         if workflow_id not in self._checkpoints:
             raise ValueError(f"Workflow checkpoint ID '{workflow_id}' not found.")
 
+        normalized_decision = decision.strip().upper()
+        if normalized_decision not in {"APPROVED", "REJECTED"}:
+            raise ValueError("Human decision must be exactly APPROVED or REJECTED.")
+
         state = copy.deepcopy(self._checkpoints[workflow_id])
-        state.human_decision = decision.upper()
+        state.human_decision = normalized_decision
         state.is_interrupted = False
         return self.run(state)

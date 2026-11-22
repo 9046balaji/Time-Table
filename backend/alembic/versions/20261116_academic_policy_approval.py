@@ -77,6 +77,18 @@ def upgrade():
 
 
 def downgrade():
+    # Policy rows are an append-only approval/audit history. Dropping these
+    # tables would silently erase authoritative decisions, so refuse the
+    # downgrade before any DDL when either table contains retained history.
+    op.execute("""DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM public.academic_policy_versions LIMIT 1)
+               OR EXISTS (SELECT 1 FROM public.academic_policy_events LIMIT 1) THEN
+                RAISE EXCEPTION 'Refusing to drop academic policy tables with retained history'
+                    USING ERRCODE = '55000';
+            END IF;
+        END;
+        $$""")
     op.drop_table("academic_policy_events")
     op.drop_table("academic_policy_versions")
     op.execute("DROP FUNCTION public.reject_academic_policy_mutation()")

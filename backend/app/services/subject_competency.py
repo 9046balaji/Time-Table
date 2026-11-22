@@ -3,7 +3,7 @@ import re
 
 
 def normalize_subject(value: str) -> str:
-    value = re.sub(r"\((?:L|T|P|LAB|THEORY)\)\s*$", "", str(value), flags=re.I)
+    value = re.sub(r"\((?:L|T|P|LAB|THEORY)\)\s*$", "", value, flags=re.I)
     return " ".join(re.findall(r"[a-z0-9]+", value.casefold()))
 
 

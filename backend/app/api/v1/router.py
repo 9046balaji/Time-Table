@@ -22,6 +22,7 @@ from app.api.v1.substitute import router as substitute_router
 from app.api.v1.constraints import router as constraints_router
 from app.api.v1.academic_policy import router as academic_policy_router
 from app.api.v1.master_data_preflight import router as master_data_preflight_router
+from app.api.v1.solve_jobs import router as solve_jobs_router
 
 api_v1_router = APIRouter()
 
@@ -50,6 +51,7 @@ api_v1_router.include_router(import_excel_router, prefix="/import/excel", tags=[
 
 # Solver Endpoints
 api_v1_router.include_router(solve_router, prefix="/solve", tags=["Solver"], dependencies=tenant_dependencies)
+api_v1_router.include_router(solve_jobs_router, prefix="/solve/jobs", tags=["Durable Solve Jobs"], dependencies=tenant_dependencies)
 api_v1_router.include_router(wizard_solve_router, prefix="/solve", tags=["Wizard Solver"], dependencies=tenant_dependencies)
 api_v1_router.include_router(wizard_solve_router, prefix="/wizard", tags=["Wizard Solver Alias"], dependencies=tenant_dependencies)
 

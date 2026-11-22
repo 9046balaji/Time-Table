@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import Optional
+from typing import Dict, Optional
 from pydantic import Field
 
 
@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     SECRET_KEY: str = Field(min_length=32)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+
+    # Callback tokens for durable substitute offers use a dedicated rotatable
+    # keyring. No fallback to JWT/WAHA keys is allowed; delivery is disabled
+    # when these are not configured.
+    SUBSTITUTE_OFFER_HMAC_ACTIVE_KEY_ID: Optional[str] = None
+    SUBSTITUTE_OFFER_HMAC_KEYS: Dict[str, str] = Field(default_factory=dict)
+    SUBSTITUTE_OFFER_TTL_SECONDS: int = Field(default=900, ge=60, le=604800)
 
     # Phase 0 Authentication & Bootstrap Credentials (Argon2id)
     # Strict Fail-Closed Security: No default credentials or usable fallback
@@ -51,6 +58,9 @@ class Settings(BaseSettings):
         "http://127.0.0.1:8000",
         "https://timetable.vignan.ac.in",
     ]
+    # Hosts accepted by the SDK's DNS-rebinding guard. Deployments behind a
+    # public domain must set this to their exact service hostnames.
+    MCP_ALLOWED_HOSTS: str = "localhost,localhost:8000,127.0.0.1,127.0.0.1:8000"
 
     # A blank environment variable must not override a typed default. In
     # particular, Pydantic Settings otherwise tries json.loads("") for the

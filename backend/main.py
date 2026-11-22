@@ -16,6 +16,18 @@ from app.core.logging_config import setup_backend_logging, RequestAndErrorLoggin
 setup_backend_logging()
 logger = logging.getLogger("app.main")
 
+# The isolated developer Conda environment can lag the pinned production
+# requirements. Keep the legacy API importable there, but never mount an
+# unimplemented SDK endpoint; the backend image installs MCP v2 from the pin.
+try:
+    from app.services.mcp_v2_server import authenticated_mcp_v2_app, mcp_server
+except RuntimeError as exc:
+    if "official MCP SDK v2 is required" not in str(exc):
+        raise
+    logger.warning("Official MCP v2 transport unavailable in this environment.")
+    authenticated_mcp_v2_app = None
+    mcp_server = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -36,24 +48,24 @@ async def lifespan(app: FastAPI):
             except Exception as e:
                 logger.exception("[Lifespan Seed Error] Development database verification encountered error: %s", e)
 
-    yield
+    # Mounted ASGI apps do not receive their own lifespan events. Start the
+    # official MCP SDK session manager under this host lifespan exactly once.
+    if mcp_server is not None:
+        async with mcp_server.session_manager.run():
+            yield
+    else:
+        yield
     logger.info("Gracefully shutting down VFSTR ACSE Timetable Backend Service.")
 
 
 from app.core.exceptions import DomainException, rfc7807_domain_exception_handler
-try:
-    import orjson
-    from fastapi.responses import ORJSONResponse
-    default_resp_class = ORJSONResponse
-except Exception:
-    from fastapi.responses import JSONResponse
-    default_resp_class = JSONResponse
+from fastapi.responses import JSONResponse
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
-    default_response_class=default_resp_class,
+    default_response_class=JSONResponse,
     lifespan=lifespan
 )
 
@@ -175,6 +187,12 @@ async def dependency_connection_unavailable_handler(request: Request, exc: Conne
 
 
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)
+
+# This mounted ASGI application is outside FastAPI's dependency injection
+# system, so its own wrapper authenticates each request and binds the verified
+# tenant context before the SDK handles protocol traffic.
+if authenticated_mcp_v2_app is not None:
+    app.mount(f"{settings.API_V1_STR}/agent/mcp/v2", authenticated_mcp_v2_app)
 
 # Global compatibility route aliases for legacy or frontend calls
 @app.get(f"{settings.API_V1_STR}/versions", tags=["Timetable"], include_in_schema=False)

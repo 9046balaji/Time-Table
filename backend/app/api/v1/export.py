@@ -1,14 +1,30 @@
 import io
 from typing import Optional, Dict, Any
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.services.export_service import ExportService
+from app.core.auth import get_current_user, require_roles
 
 from fastapi import APIRouter, Depends, Query
 
 router = APIRouter()
+
+
+class CalendarPublicationApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approval_ref: str = Field(min_length=1, max_length=128)
+    provenance: str = Field(min_length=1, max_length=2000)
+
+
+from app.schemas.calendar_exception import OccurrenceMutationDecision, OccurrenceMutationProposal
+
+
+def _canonical_calendar_http_error(exc: ValueError) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
 
 
 @router.get("/excel/cohorts")
@@ -238,7 +254,10 @@ async def export_room_utilization_report(version_id: int = Query(5), db: AsyncSe
 @router.get("/ical/faculty/{faculty_id}")
 async def export_faculty_ical(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     """Generate iCal (.ics) calendar file for faculty member schedule sync."""
-    ics_text = await ExportService.generate_ical_export(db, faculty_id=faculty_id, version_id=version_id)
+    try:
+        ics_text = await ExportService.generate_ical_export(db, faculty_id=faculty_id, version_id=version_id)
+    except ValueError as exc:
+        raise _canonical_calendar_http_error(exc) from exc
     return StreamingResponse(
         io.BytesIO(ics_text.encode("utf-8")),
         media_type="text/calendar",
@@ -254,7 +273,10 @@ async def export_section_ical(
 ):
     """Generate dynamic iCal (.ics) calendar subscription feed for an academic section."""
     from app.services.calendar_sync_service import CalendarSyncService
-    ics_text = await CalendarSyncService.generate_section_ical(db, section_identifier=section_identifier, version_id=version_id)
+    try:
+        ics_text = await CalendarSyncService.generate_section_ical(db, section_identifier=section_identifier, version_id=version_id)
+    except ValueError as exc:
+        raise _canonical_calendar_http_error(exc) from exc
     return StreamingResponse(
         io.BytesIO(ics_text.encode("utf-8")),
         media_type="text/calendar",
@@ -270,7 +292,10 @@ async def export_cohort_ical(
 ):
     """Generate dynamic iCal (.ics) calendar subscription feed for a year cohort (e.g. YEAR_2, YEAR_3, YEAR_4)."""
     from app.services.calendar_sync_service import CalendarSyncService
-    ics_text = await CalendarSyncService.generate_cohort_ical(db, cohort_key=cohort_key, version_id=version_id)
+    try:
+        ics_text = await CalendarSyncService.generate_cohort_ical(db, cohort_key=cohort_key, version_id=version_id)
+    except ValueError as exc:
+        raise _canonical_calendar_http_error(exc) from exc
     return StreamingResponse(
         io.BytesIO(ics_text.encode("utf-8")),
         media_type="text/calendar",
@@ -285,7 +310,10 @@ async def export_master_ical(
 ):
     """Generate full department master iCal (.ics) calendar subscription feed."""
     from app.services.calendar_sync_service import CalendarSyncService
-    ics_text = await CalendarSyncService.generate_master_ical(db, version_id=version_id)
+    try:
+        ics_text = await CalendarSyncService.generate_master_ical(db, version_id=version_id)
+    except ValueError as exc:
+        raise _canonical_calendar_http_error(exc) from exc
     return StreamingResponse(
         io.BytesIO(ics_text.encode("utf-8")),
         media_type="text/calendar",
@@ -293,55 +321,138 @@ async def export_master_ical(
     )
 
 
-@router.get("/ical/entry/{entry_id}/exception")
-async def export_entry_exception_ical(
-    entry_id: int,
-    occurrence_date: str = Query("2026-09-28"),
-    new_faculty: Optional[str] = Query(None),
-    new_room: Optional[str] = Query(None),
-    sequence: int = Query(2),
-    reason: str = Query("Emergency Substitution"),
-    db: AsyncSession = Depends(get_db)
+@router.post("/ical/versions/{version_id}/publish")
+async def approve_and_publish_calendar_version(
+    version_id: int,
+    payload: CalendarPublicationApprovalRequest,
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+    _approver: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
 ):
-    """Generate RFC 5545 / RFC 5546 single-day exception .ics with RECURRENCE-ID and monotonic SEQUENCE."""
-    from app.services.calendar_sync_service import CalendarSyncService
-    ics_text = await CalendarSyncService.generate_entry_exception_ical(
-        db=db,
-        entry_id=entry_id,
-        occurrence_date=occurrence_date,
-        new_faculty=new_faculty,
-        new_room=new_room,
-        sequence=sequence,
-        reason=reason
+    """Record authenticated approval and provision stable series from an active canonical version."""
+    from app.services.calendar_publication_service import (
+        CalendarPublicationUnavailable, approve_and_provision_calendar_series,
     )
+    from app.services.calendar_mutation_service import resolve_calendar_actor, DECIDER_ROLES
+    try:
+        actor = await resolve_calendar_actor(db, user, DECIDER_ROLES)
+        result = await approve_and_provision_calendar_series(
+            db,
+            version_id=version_id,
+            approver_id=actor.id,
+            approval_ref=payload.approval_ref,
+            provenance=payload.provenance,
+        )
+    except CalendarPublicationUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return result
+
+
+@router.post("/ical/series/{series_id}/mutations", status_code=201)
+async def propose_calendar_occurrence_mutation(
+    series_id: int,
+    payload: OccurrenceMutationProposal,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Submit one immutable, tenant-scoped occurrence-change proposal."""
+    from app.services.calendar_mutation_service import (
+        CalendarMutationUnavailable, submit_occurrence_mutation,
+    )
+    try:
+        return await submit_occurrence_mutation(
+            db, claims=user, series_id=series_id, payload=payload,
+            idempotency_key=idempotency_key,
+        )
+    except CalendarMutationUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/ical/mutations/{mutation_id}/decision")
+async def decide_calendar_occurrence_mutation(
+    mutation_id: int,
+    payload: OccurrenceMutationDecision,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Approve or reject a pending occurrence proposal as a separate actor."""
+    from app.services.calendar_mutation_service import (
+        CalendarMutationUnavailable, decide_occurrence_mutation,
+    )
+    try:
+        return await decide_occurrence_mutation(
+            db, claims=user, mutation_id=mutation_id, payload=payload,
+            idempotency_key=idempotency_key,
+        )
+    except CalendarMutationUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/ical/series/{series_id}/exception")
+async def export_series_exception_ical(
+    series_id: int,
+    mutation_id: int = Query(..., gt=0),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persist and export an occurrence change against one canonical teaching-session series."""
+    from app.models.calendar_exception import CalendarOccurrenceMutation, CalendarEventSeries
+    institution_id = db.info.get("institution_id")
+    if not institution_id:
+        raise HTTPException(status_code=409, detail="A verified tenant context is required.")
+    result = await db.execute(
+        select(CalendarOccurrenceMutation.id).join(
+            CalendarEventSeries,
+            (CalendarEventSeries.id == CalendarOccurrenceMutation.series_id)
+            & (CalendarEventSeries.institution_id == CalendarOccurrenceMutation.institution_id),
+        ).where(
+            CalendarOccurrenceMutation.id == mutation_id,
+            CalendarOccurrenceMutation.institution_id == institution_id,
+            CalendarEventSeries.id == series_id,
+        )
+    )
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=409, detail="Approved occurrence mutation does not match this tenant series.")
+    from app.services.calendar_sync_service import CalendarExceptionContractUnavailable, CalendarSyncService
+    try:
+        ics_text = await CalendarSyncService.create_approved_occurrence_exception(
+            db, mutation_id, expected_series_id=series_id,
+        )
+    except CalendarExceptionContractUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return StreamingResponse(
         io.BytesIO(ics_text.encode("utf-8")),
         media_type="text/calendar",
-        headers={"Content-Disposition": f"attachment; filename=Exception_Entry_{entry_id}_{occurrence_date}.ics"}
+        headers={"Content-Disposition": f"attachment; filename=Series_{series_id}_Occurrence_Exception.ics"},
+    )
+
+
+@router.api_route("/ical/entry/{entry_id}/exception", methods=["GET", "POST"])
+async def get_entry_exception_ical(entry_id: int):
+    """Keep legacy entry-based URLs fail-closed; canonical series can bind multiple rows."""
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            "Entry-based calendar exceptions are disabled because canonical teaching sessions may bind "
+            "multiple legacy rows. Record the change as an approved timetable mutation, then use POST "
+            "/api/v1/export/ical/series/{series_id}/exception."
+        ),
     )
 
 
 @router.post("/ical/exception")
 async def export_custom_exception_ical(
-    payload: Dict[str, Any]
+    payload: Optional[Dict[str, Any]] = None,
 ):
-    """Generate arbitrary RFC 5545 / RFC 5546 delta exception .ics from structured JSON payload."""
-    from app.services.calendar_sync_service import CalendarSyncService
-    ics_text = CalendarSyncService.generate_exception_ical(
-        event_uid=str(payload.get("event_uid", "slot_sample@timetable.vfstr.ac.in")),
-        occurrence_date=str(payload.get("occurrence_date", "2026-09-28")),
-        period=int(payload.get("period", 3)),
-        subject=str(payload.get("subject", "Class Slot")),
-        section=str(payload.get("section", "Section")),
-        new_faculty=payload.get("new_faculty"),
-        new_room=payload.get("new_room"),
-        sequence=int(payload.get("sequence", 2)),
-        reason=str(payload.get("reason", "Rescheduled Class")),
-        summary_prefix=str(payload.get("summary_prefix", "[RESCHEDULED] "))
-    )
-    return StreamingResponse(
-        io.BytesIO(ics_text.encode("utf-8")),
-        media_type="text/calendar",
-        headers={"Content-Disposition": "attachment; filename=Rescheduled_Occurrence.ics"}
+    """Reject caller-invented exceptions; use the tenant-owned versioned entry route."""
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            "Caller-supplied calendar exceptions are disabled because an arbitrary UID, date, "
+            "or period cannot be verified against a tenant-owned published timetable. Use "
+            "POST /api/v1/export/ical/series/{series_id}/exception after an approved canonical publication. "
+            "Legacy GET /api/v1/export/ical/entry/{entry_id}/exception remains disabled."
+        ),
     )
 

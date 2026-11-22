@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, JSON, ForeignKey, Boolean, DateTime, Index
+from sqlalchemy import Column, String, Text, Integer, JSON, ForeignKey, Boolean, DateTime, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
@@ -23,6 +23,10 @@ class AgentSession(BaseModel):
     completed_actions = Column(JSON, default=list, nullable=False)
     failed_actions = Column(JSON, default=list, nullable=False)
     session_timeout_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "id", name="uq_agent_sessions_inst_id"),
+    )
 
     events = relationship("AgentEvent", back_populates="session", cascade="all, delete-orphan")
     actions = relationship("AgentAction", back_populates="session", cascade="all, delete-orphan")

@@ -14,7 +14,7 @@ class ExamSchedulerAgent:
     AGENT_NAME = "ExamSchedulerAgent"
 
     @staticmethod
-    async def generate_exam_schedule(db: AsyncSession, exam_type="MID_TERM_1", start_date="2026-10-12", num_days=6,
+    async def generate_exam_schedule(db: AsyncSession, exam_type="MID_TERM_1", start_date=None, num_days=6,
                                      spacing_factor=.5, target_sections=None, session_id=None,
                                      exam_mode="THEORY", papers_per_section=0, max_exams_per_day=1,
                                      selected_subjects=None, excluded_dates=None, exam_inputs=None, practical_batch_size=0, practical_minutes=180):
@@ -109,8 +109,8 @@ class ExamSchedulerAgent:
                 task["approved_examiners"] = sorted(by_paper.get(task["subject"], set()))
 
     @staticmethod
-    def audit_exam_timetable(exams, max_exams_per_day=1):
-        return audit_exams(exams, max_exams_per_day)
+    def audit_exam_timetable(exams, max_exams_per_day=1, room_inventory=None):
+        return audit_exams(exams, max_exams_per_day, room_inventory=room_inventory)
 
     @staticmethod
     async def get_exam_overview(

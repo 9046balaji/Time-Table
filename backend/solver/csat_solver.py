@@ -1,13 +1,158 @@
 import logging
 import re
 import time
+import os
+import json
+import hashlib
+import platform
+from functools import lru_cache
+from pathlib import Path
+from typing import List, Dict, Any, Tuple, Optional, Set, FrozenSet, Literal, Union
 
 logger = logging.getLogger(__name__)
+
+
+def _canonical_snapshot_value(value: Any) -> Any:
+    """Convert solver inputs to deterministic JSON-compatible values."""
+    if isinstance(value, dict):
+        return {
+            str(key): _canonical_snapshot_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (set, frozenset)):
+        normalized = [_canonical_snapshot_value(item) for item in value]
+        return sorted(normalized, key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":"), default=str))
+    if isinstance(value, (list, tuple)):
+        return [_canonical_snapshot_value(item) for item in value]
+    if isinstance(value, Path):
+        return value.as_posix()
+    if hasattr(value, "model_dump") and callable(value.model_dump):
+        return _canonical_snapshot_value(value.model_dump(mode="json"))
+    if hasattr(value, "isoformat") and callable(value.isoformat):
+        return value.isoformat()
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _write_hierarchical_solver_input_snapshot(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Optionally write an exclusive, hashed solver-input artifact.
+
+    This test/audit hook is disabled unless an explicit path and a synthetic
+    fixture classification are set. Requiring both avoids accidentally
+    snapshotting production solver inputs (which may contain personal data).
+    Snapshot serialization failures are logged without changing solving.
+    """
+    destination = os.environ.get("TIMETABLE_SOLVER_INPUT_SNAPSHOT_PATH")
+    if not destination:
+        return None
+    classification = os.environ.get("TIMETABLE_SOLVER_INPUT_SNAPSHOT_CLASSIFICATION", "").strip()
+    scenario_id = os.environ.get("TIMETABLE_SOLVER_INPUT_SNAPSHOT_SCENARIO_ID", "").strip()
+    if classification != "SYNTHETIC_TEST_ONLY_NOT_ACADEMIC_APPROVAL" or not scenario_id.startswith("synthetic-acse-"):
+        return {
+            "status": "rejected",
+            "path": destination,
+            "reason": "explicit synthetic test classification and scenario ID are required",
+        }
+    try:
+        path = Path(destination)
+        payload = _canonical_snapshot_value(snapshot)
+        payload_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        payload_sha256 = hashlib.sha256(payload_bytes).hexdigest().upper()
+        envelope = {
+            "schema_version": 1,
+            "capture_point": "hierarchical_solver_after_stage_partition_before_stage_1",
+            "canonicalization": "sorted-json-keys_compact-utf8",
+            "data_classification": classification,
+            "scenario_id": scenario_id,
+            "source_revision": os.environ.get("TIMETABLE_SOLVER_SOURCE_REVISION"),
+            "snapshot_sha256": payload_sha256,
+            "payload": payload,
+        }
+        encoded = (json.dumps(envelope, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Exclusive creation preserves each captured run as an immutable artifact.
+        with path.open("xb") as stream:
+            stream.write(encoded)
+        return {
+            "status": "written",
+            "path": str(path),
+            "snapshot_sha256": payload_sha256,
+            "file_sha256": hashlib.sha256(encoded).hexdigest().upper(),
+            "bytes": len(encoded),
+            "data_classification": classification,
+            "scenario_id": scenario_id,
+        }
+    except Exception as exc:
+        logger.warning("[Hierarchical Solver] Optional input snapshot capture failed (%s)", type(exc).__name__, exc_info=True)
+        return {
+            "status": "failed",
+            "path": destination,
+            "error_type": type(exc).__name__,
+        }
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import List, Dict, Any, Tuple, Optional, Set, FrozenSet
 from pydantic import BaseModel, Field
 from ortools.sat.python import cp_model
+
+
+def _add_hierarchical_faculty_morning_windows(
+    model: Any,
+    vars_by_fac_canon_day_period: Dict[Tuple[str, str, int], List[Any]],
+    norm_blocked_facs: Set[Tuple[str, str]],
+    faculty_days: Set[Tuple[str, str]],
+) -> List[Dict[str, Any]]:
+    """Add hard morning-window limits, counting earlier-stage faculty occupancy."""
+    inherited_conflicts: List[Dict[str, Any]] = []
+    for faculty, day in sorted(faculty_days):
+        for window in ((1, 2, 3, 4), (2, 3, 4, 5)):
+            period_vars: List[Any] = []
+            prior_periods: List[int] = []
+            for period in window:
+                period_vars.extend(vars_by_fac_canon_day_period.get((faculty, day, period), []))
+                if (faculty, f"{day}_{period}") in norm_blocked_facs:
+                    prior_periods.append(period)
+
+            if len(prior_periods) > 3:
+                inherited_conflicts.append({
+                    "rule_id": "F11_CONSECUTIVE_MORNING_PERIODS",
+                    "faculty": faculty,
+                    "day": day,
+                    "window_periods": list(window),
+                    "prior_committed_periods": prior_periods,
+                    "prior_committed_count": len(prior_periods),
+                    "max_allowed": 3,
+                })
+            if period_vars:
+                # Do not use objective slack here: these are hard windows.
+                model.add(sum(period_vars) <= max(0, 3 - len(prior_periods)))
+    return inherited_conflicts
+
+
+def _hierarchical_entry_period(entry: Dict[str, Any]) -> Tuple[str, int]:
+    """Return the occupied period represented by one emitted solver row.
+
+    CP-SAT emits one timetable row for each active section/subject/room/slot
+    variable. ``span_periods`` describes the repeated component's session size;
+    expanding every row by that value double-counts overlapping lab rows.
+    """
+    day = str(entry.get("day") or "").strip().upper()
+    try:
+        period = int(entry.get("period"))
+    except (TypeError, ValueError):
+        period = 1
+    return day, period
+
+try:
+    from backend.solver.diagnostics import (
+        P08DomainDiagnostics, aggregate_stage_solver_diagnostics, build_status_demotion_reasons,
+        demand_component_diagnostics, solver_status_diagnostics,
+    )
+except ImportError:
+    from solver.diagnostics import (
+        P08DomainDiagnostics, aggregate_stage_solver_diagnostics, build_status_demotion_reasons,
+        demand_component_diagnostics, solver_status_diagnostics,
+    )
 
 try:
     from backend.solver.custom_rules import BanSlot, MinimumRoomCapacity, PreferSlot
@@ -36,7 +181,7 @@ except ImportError:
 class SolverConfig(BaseModel):
     algorithm: str = "CP-SAT"
     scope: str = "ALL"
-    timeout_seconds: int = 120
+    timeout_seconds: Union[int, float] = 120
     population_size: int = 200
     generations: int = 1000
     hard_penalty_weight: int = 10000
@@ -45,6 +190,31 @@ class SolverConfig(BaseModel):
     # Total number of sections in the overall run — used by per-stage configs to
     # tune num_search_workers and log_search_progress without CPU thrash between stages.
     total_sections: int = 0
+    # Optional execution controls used by reproducibility/benchmark harnesses.
+    # None preserves the solver's existing automatic defaults.
+    random_seed: Optional[int] = None
+    num_search_workers: Optional[int] = None
+    # Hierarchical child stages contain only a subset of the selected
+    # curriculum. Preserve the parent solve's Minors/Honors scope so a stage
+    # without its own MINORS component still respects the global HC-09 window.
+    global_minors_honors_scope: bool = False
+    # Keep the historical/global semantics unless a caller explicitly opts in
+    # to section-enrollment scope for a class-coverage draft.
+    minors_honors_scope_mode: Literal["global", "section_enrollment"] = "global"
+    # A class-coverage draft seeks a feasible complete assignment, not a
+    # room/pedagogical preference optimum. Defaults preserve the normal solve.
+    class_coverage_only: bool = False
+    # None retains the historical automatic full-department injection rule.
+    # Callers validating exact source demand can explicitly disable it.
+    inject_institutional_slots: Optional[bool] = None
+    # Provisional class coverage measures exact candidate source demand without
+    # academic normalization overrides (e.g. 1-period library quotas or 12-period SL/EL).
+    provisional_class_coverage: bool = False
+
+
+def _should_inject_institutional_slots(config: SolverConfig, section_count: int) -> bool:
+    override = getattr(config, "inject_institutional_slots", None)
+    return section_count >= 30 if override is None else bool(override)
 
 
 class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
@@ -291,6 +461,7 @@ class CPSATSolver:
         return s.strip()
 
     @staticmethod
+    @lru_cache(maxsize=32768)
     def is_room_code_match(code1: str, code2: str) -> bool:
         """Normalizes and checks if two room codes refer to the exact same physical venue."""
         if not code1 or not code2:
@@ -332,7 +503,17 @@ class CPSATSolver:
         """
         if max_classes_per_teacher_per_day is None:
             max_classes_per_teacher_per_day = ConstraintRules.get_faculty_daily_cap()
+        # This solver still has ACSE's six-day, eight-period static constraints.
+        # Reject direct callers that pass a different coordinate space instead
+        # of silently dropping unsupported slots or scheduling into them.
+        try:
+            from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+            validate_legacy_solver_time_slots(time_slots)
+        except ImportError:
+            from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+            validate_legacy_solver_time_slots(time_slots)
         start_time = time.time()
+        start_perf_counter = time.perf_counter()
         try:
             from app.services.constraint_context_service import ConstraintContextService
         except ImportError:
@@ -388,6 +569,7 @@ class CPSATSolver:
                 locked_slot_assignments=locked_slot_assignments,
             )
 
+        model_build_perf_counter = time.perf_counter()
         model: Any = cp_model.CpModel()
         faculty_subject_map = faculty_subject_map or {}
 
@@ -400,26 +582,28 @@ class CPSATSolver:
         # -----------------------------------------------------------------------
         # 1. Pre-index and group structures for fast O(1) lookups
         # -----------------------------------------------------------------------
-        # Rule G2: Ensure IDP is strictly normalized to 2 continuous periods (no single periods)
         for ss in section_subjects:
             sub_c = str(ss.get("subject_code", "")).strip().upper()
             sub_t = str(ss.get("subject_type", "L")).strip().upper()
-            if self.is_idp_subject(sub_c, sub_t):
-                ss["continuous_slots"] = 2
-                cur_n = ss.get("total_slots_needed") or ss.get("required_slots") or ss.get("slots_needed") or 2
-                if cur_n % 2 != 0:
-                    ss["total_slots_needed"] = max(2, (cur_n // 2 + 1) * 2)
-                else:
-                    ss["total_slots_needed"] = max(2, cur_n)
-
-            # Rule G-06: Double-period lecture overrides for CC, QALR, GEN AI & AS
-            if any(k in sub_c for k in ("CC", "QALR", "GEN AI", "GENAI", "GEN_AI")):
-                ss["continuous_slots"] = max(2, ss.get("continuous_slots", 2))
-
-            # Rule G-05: Tutorial sessions default to 2-period blocks (91% in empirical ground truth)
-            if sub_t == "T" or "(T)" in sub_c:
-                if ss.get("continuous_slots", 1) == 1 and (ss.get("total_slots_needed", 0) >= 2 or ss.get("prefer_2_period_tutorial", True)):
+            if not self.config.class_coverage_only:
+                # Operational generation may apply established session-shape
+                # heuristics. Class-only coverage preserves every source period.
+                if self.is_idp_subject(sub_c, sub_t):
                     ss["continuous_slots"] = 2
+                    cur_n = ss.get("total_slots_needed") or ss.get("required_slots") or ss.get("slots_needed") or 2
+                    if cur_n % 2 != 0:
+                        ss["total_slots_needed"] = max(2, (cur_n // 2 + 1) * 2)
+                    else:
+                        ss["total_slots_needed"] = max(2, cur_n)
+
+                # Rule G-06: Double-period lecture overrides for CC, QALR, GEN AI & AS
+                if any(k in sub_c for k in ("CC", "QALR", "GEN AI", "GENAI", "GEN_AI")):
+                    ss["continuous_slots"] = max(2, ss.get("continuous_slots", 2))
+
+                # Rule G-05: Tutorial sessions default to 2-period blocks (91% in empirical ground truth)
+                if sub_t == "T" or "(T)" in sub_c:
+                    if ss.get("continuous_slots", 1) == 1 and (ss.get("total_slots_needed", 0) >= 2 or ss.get("prefer_2_period_tutorial", True)):
+                        ss["continuous_slots"] = 2
 
         # Deduplicate rooms so 'NB601' and '601' are never treated as separate rooms
         dedup_rooms = []
@@ -455,8 +639,10 @@ class CPSATSolver:
             active_sections.append(sec)
         sections = active_sections
 
-        # Check if Minors/Honors exists anywhere in this solve scope
-        has_minors_scope = any(
+        # HC-09 protects a global Minors/Honors window, not just the section
+        # whose curriculum contains a Minors component. Hierarchical child
+        # stages receive the parent scope through SolverConfig below.
+        has_minors_scope = bool(getattr(self.config, "global_minors_honors_scope", False)) or any(
             self.is_self_directed_subject(ss.get("subject_type"), ss.get("subject_code"))
             and (
                 str(ss.get("subject_code", "")).upper().startswith("22MH")
@@ -468,12 +654,26 @@ class CPSATSolver:
         )
 
         # Rule R-07: Saturday Period 8 strictly blocked across all venues; filter invalid/break slots without period
+        p08_domains = P08DomainDiagnostics()
+        global_slot_exclusion_reasons: Dict[Any, str] = {}
+        for _slot in time_slots:
+            _period = int(_slot.get("period") or 0) if _slot.get("period") is not None else 0
+            if _slot.get("is_blocked", False):
+                _reason = "slot_marked_blocked"
+            elif _period <= 0:
+                _reason = "missing_or_invalid_period"
+            elif ConstraintRules.is_break_slot(_period, _slot.get("slot_name", "")):
+                _reason = "institutional_break_slot"
+            else:
+                continue
+            global_slot_exclusion_reasons[_slot.get("id")] = _reason
+            p08_domains.exclude_global_slot(_reason, _slot)
+
         usable_slots = [
             t for t in time_slots
             if not t.get("is_blocked", False)
             and (t.get("period") is not None and int(t.get("period") or 0) > 0)
             and not ConstraintRules.is_break_slot(int(t.get("period") or 0), t.get("slot_name", ""))
-            and not ConstraintRules.is_saturday_period_8_blocked(t.get("day", ""), int(t.get("period") or 0))
         ]
         slot_by_day_p: Dict[Tuple[str, int], Any] = {
             (str(t.get("day", "MON")).upper(), int(t.get("period") or 1)): t["id"]
@@ -526,6 +726,7 @@ class CPSATSolver:
         lab_starts_by_sec_day: Dict[Tuple[Any, str], List[Any]] = defaultdict(list)
         lab_starts_by_sec_base_day: Dict[Tuple[Any, str, str], List[Any]] = defaultdict(list)
         lab_starts_by_sec_period: Dict[Tuple[Any, int], List[Any]] = defaultdict(list)
+        lab_start_covering_vars: Dict[Tuple[Any, Any, Any, Any], List[Any]] = defaultdict(list)
         sec_lab_count: Dict[Any, int] = defaultdict(int)
         vars_by_sec_self_directed_day: Dict[Tuple[Any, Any, str], List[cp_model.IntVar]] = {}
         vars_by_sec_theory_day_period: Dict[Tuple[Any, str, int], List[cp_model.IntVar]] = {}
@@ -534,11 +735,15 @@ class CPSATSolver:
         sec_by_id: Dict[Any, Dict[str, Any]] = {sec["id"]: sec for sec in sections}
         obj_terms: List[Any] = []
 
-        combined_secondary_map: Dict[Tuple[Any, Any], Any] = {}  # (sec_id, sub_id) -> primary_sid
+        combined_secondary_map: Set[Tuple[Any, Any]] = set()  # secondary (section_id, local subject_id)
+        combined_sync_pairs: List[Tuple[Any, Any, Any, Any]] = []  # primary sid/subid, secondary sid/subid
         combined_group_rooms: Dict[Tuple[Any, Any], str] = {}  # (sec_id, sub_id) -> room_id
+        combined_group_capacity: Dict[Tuple[Any, Any], int] = {}  # (sec_id, sub_id) -> summed enrollment
 
         # Index sections and subjects for robust resolution of combined cohort groups
         sec_name_to_id: Dict[str, Any] = {}
+        sec_record_id_to_solver_id: Dict[str, Any] = {}
+        solver_id_to_record_id: Dict[Any, int] = {}
         for sec in sections:
             sid = sec["id"]
             sec_name_to_id[str(sid).strip().upper()] = sid
@@ -546,6 +751,20 @@ class CPSATSolver:
                 sec_name_to_id[str(sec["name"]).strip().upper()] = sid
             if sec.get("code"):
                 sec_name_to_id[str(sec["code"]).strip().upper()] = sid
+            raw_record_id = sec.get("section_record_id")
+            if raw_record_id is not None:
+                if type(raw_record_id) is not int or raw_record_id < 1:
+                    raise ValueError(f"Selected section {sid!r} has an invalid section_record_id")
+                record_key = str(raw_record_id)
+                if record_key in sec_record_id_to_solver_id and sec_record_id_to_solver_id[record_key] != sid:
+                    raise ValueError(f"Selected section_record_id {raw_record_id} maps to multiple solver sections")
+                sec_record_id_to_solver_id[record_key] = sid
+                solver_id_to_record_id[sid] = raw_record_id
+            elif type(sid) is int and sid > 0:
+                # Legacy direct solver callers already use the selected
+                # database ID as their solver key.
+                sec_record_id_to_solver_id[str(sid)] = sid
+                solver_id_to_record_id[sid] = sid
 
         sub_alias_to_id: Dict[str, Set[Any]] = {}
         for ss_list in sec_subjs_by_sec.values():
@@ -555,6 +774,14 @@ class CPSATSolver:
                     k_norm = key.strip().upper()
                     if k_norm:
                         sub_alias_to_id.setdefault(k_norm, set()).add(s_sub_id)
+                # Policy-bound TAS groups use the canonical base course code,
+                # while wizard component rows often carry suffixes such as
+                # `(L)`, `(T)`, or `(P)`. Index that exact normalized alias too
+                # so the group is recognized; local IDs are still resolved
+                # per section below and never guessed from this cross-section set.
+                base_course = self.get_base_subject_code(str(ss.get("subject_code", "")))
+                if base_course:
+                    sub_alias_to_id.setdefault(base_course, set()).add(s_sub_id)
 
         target_combined_groups = combined_groups if combined_groups is not None else get_official_combined_groups()
         if target_combined_groups:
@@ -566,7 +793,12 @@ class CPSATSolver:
                 s_ids = []
                 for s_key in s_raw_ids:
                     s_norm = str(s_key).strip().upper()
-                    if s_norm in sec_name_to_id:
+                    # Policy TAS stores authenticated database section IDs;
+                    # solver variables continue to use the selected display-name
+                    # key. Never treat a numeric policy ID as that solver key.
+                    if (type(s_key) is int or s_norm.isdigit()) and s_norm in sec_record_id_to_solver_id:
+                        s_ids.append(sec_record_id_to_solver_id[s_norm])
+                    elif s_norm in sec_name_to_id:
                         s_ids.append(sec_name_to_id[s_norm])
                     elif s_norm.replace("-A", "") in sec_name_to_id:
                         s_ids.append(sec_name_to_id[s_norm.replace("-A", "")])
@@ -574,6 +806,13 @@ class CPSATSolver:
                         s_ids.append(sec_name_to_id[f"{s_norm}-A"])
                     elif s_key in sec_subjs_by_sec:
                         s_ids.append(s_key)
+
+                if grp.get("policy_exact_binding") is True:
+                    unique_refs = {str(value).strip().upper() for value in s_raw_ids if value is not None}
+                    if len(s_ids) < 2 or len({str(value) for value in s_ids}) != len(unique_refs):
+                        raise ValueError(
+                            f"Combined policy group {grp.get('group_id')} does not resolve every selected database section ID"
+                        )
 
                 sub_ids: Set[Any] = set()
                 for sub_key in sub_raw_ids:
@@ -585,13 +824,93 @@ class CPSATSolver:
 
                 if len(s_ids) >= 2 and sub_ids:
                     p_sid = s_ids[0]
-                    for s_sid in s_ids[1:]:
-                        for sub_id in sub_ids:
-                            combined_secondary_map[(s_sid, sub_id)] = p_sid
-                    if g_room:
+                    exact_ids = grp.get("subject_ids_by_section")
+                    if grp.get("policy_exact_binding") is True:
+                        if not isinstance(exact_ids, dict):
+                            raise ValueError(f"Combined policy group {grp.get('group_id')} lacks exact per-section subject IDs")
+                        local_subject_ids = {}
                         for sid in s_ids:
+                            record_id = solver_id_to_record_id.get(sid)
+                            if record_id is None:
+                                raise ValueError(
+                                    f"Combined policy group {grp.get('group_id')} member {sid!r} lacks a stable selected section_record_id"
+                                )
+                            try:
+                                local_subject_ids[sid] = exact_ids[str(record_id)]
+                            except KeyError as exc:
+                                raise ValueError(
+                                    f"Combined policy group {grp.get('group_id')} lacks selected member binding {record_id}"
+                                ) from exc
+                        if any(
+                            not ((type(subject_id) is int and subject_id > 0)
+                                 or (isinstance(subject_id, str) and bool(subject_id.strip())))
+                            for subject_id in local_subject_ids.values()
+                        ):
+                            raise ValueError(f"Combined policy group {grp.get('group_id')} has invalid local subject IDs")
+                        expected_shared_faculty_id = grp.get("shared_faculty_id")
+                        expected_shared_lead = re.sub(
+                            r"[^A-Z0-9]", "", str(grp.get("shared_lead_identity") or "").upper()
+                        )
+                        if type(expected_shared_faculty_id) is not int or expected_shared_faculty_id < 1 or not expected_shared_lead:
+                            raise ValueError(f"Combined policy group {grp.get('group_id')} lacks verified shared faculty identity")
+                        for member_sid, member_subject_id in local_subject_ids.items():
+                            member_subject = next(
+                                (item for item in sec_subjs_by_sec.get(member_sid, [])
+                                 if item.get("subject_id") == member_subject_id),
+                                None,
+                            )
+                            if member_subject is None:
+                                raise ValueError(f"Combined policy group {grp.get('group_id')} has missing local subject row")
+                            actual_faculty_id = member_subject.get("faculty_id")
+                            actual_lead = member_subject.get("faculty_name") or member_subject.get("faculty") or member_subject.get("facultyName")
+                            actual_lead_key = re.sub(r"[^A-Z0-9]", "", str(actual_lead or "").upper())
+                            if actual_faculty_id != expected_shared_faculty_id or actual_lead_key != expected_shared_lead:
+                                raise ValueError(
+                                    f"Combined policy group {grp.get('group_id')} member {member_sid} conflicts with its verified shared faculty assignment"
+                                )
+                        primary_subject_id = local_subject_ids[p_sid]
+                        for s_sid in s_ids[1:]:
+                            secondary_subject_id = local_subject_ids[s_sid]
+                            combined_secondary_map.add((s_sid, secondary_subject_id))
+                            combined_sync_pairs.append((p_sid, primary_subject_id, s_sid, secondary_subject_id))
+                        if g_room:
+                            for sid, subject_id in local_subject_ids.items():
+                                combined_group_rooms[(sid, subject_id)] = str(g_room)
+                        capacity_needed = grp.get("capacity_needed")
+                        if type(capacity_needed) is not int or capacity_needed < 1:
+                            raise ValueError(f"Combined policy group {grp.get('group_id')} lacks verified aggregate capacity")
+                        member_enrollments = []
+                        for member_sid in local_subject_ids:
+                            member_section = sec_by_id.get(member_sid, {})
+                            enrollment = member_section.get("student_count", member_section.get("strength"))
+                            if type(enrollment) is not int or enrollment < 1:
+                                raise ValueError(
+                                    f"Combined policy group {grp.get('group_id')} lacks verified enrollment for section {member_sid}"
+                                )
+                            member_enrollments.append(enrollment)
+                        if sum(member_enrollments) != capacity_needed:
+                            raise ValueError(
+                                f"Combined policy group {grp.get('group_id')} capacity {capacity_needed} "
+                                f"does not equal aggregate member enrollment {sum(member_enrollments)}"
+                            )
+                        for sid, subject_id in local_subject_ids.items():
+                            combined_group_capacity[(sid, subject_id)] = capacity_needed
+                    else:
+                        # Preserve legacy groups whose section-subject IDs are
+                        # shared globally. Per-section IDs require an explicit
+                        # policy binding; guessing by a text alias is unsafe.
+                        for s_sid in s_ids[1:]:
                             for sub_id in sub_ids:
-                                combined_group_rooms[(sid, sub_id)] = str(g_room)
+                                p_var_exists = any(item.get("subject_id") == sub_id for item in sec_subjs_by_sec.get(p_sid, []))
+                                s_var_exists = any(item.get("subject_id") == sub_id for item in sec_subjs_by_sec.get(s_sid, []))
+                                if p_var_exists and s_var_exists:
+                                    combined_secondary_map.add((s_sid, sub_id))
+                                    combined_sync_pairs.append((p_sid, sub_id, s_sid, sub_id))
+                        if g_room:
+                            for sid in s_ids:
+                                for sub_id in sub_ids:
+                                    if any(item.get("subject_id") == sub_id for item in sec_subjs_by_sec.get(sid, [])):
+                                        combined_group_rooms[(sid, sub_id)] = str(g_room)
 
         # Index predetermined locked slot assignments (e.g., from partner combined cohorts in earlier stages)
         locked_by_sec_sub: Dict[Tuple[Any, Any], List[Dict[str, Any]]] = defaultdict(list)
@@ -650,6 +969,12 @@ class CPSATSolver:
             is_third_year = y_lvl == 3 or "III " in s_id_str or "III_" in s_id_str or "III-" in s_id_str or "III" in s_id_str.split()
             is_second_year = y_lvl == 2 or "II " in s_id_str or "II_" in s_id_str or "II-" in s_id_str or "II" in s_id_str.split()
             sec_subjs = sec_subjs_by_sec.get(s_id, [])
+            sec_has_minors_scope = any(
+                self.is_minors_subject(
+                    item.get("subject_code"), item.get("subject_type"), item.get("name") or item.get("subject_name")
+                )
+                for item in sec_subjs
+            )
             sec_has_slel = any(
                 self.is_sl_subject(str(item.get("subject_code", "")), str(item.get("subject_type", "L")), str(item.get("name", "")))
                 for item in sec_subjs
@@ -712,31 +1037,67 @@ class CPSATSolver:
                 else:
                     room_pool = rooms
 
+                _baseline_rooms = list(rooms)
+                if is_self_directed or is_counselling:
+                    _baseline_rooms.append(self.VIRTUAL_LIB_ROOM)
+                _selected_room_ids = {str(r.get("id")) for r in room_pool}
+                _eligibility_removed = [
+                    r for r in _baseline_rooms if str(r.get("id")) not in _selected_room_ids
+                ]
+                p08_component_key = p08_domains.begin_component(
+                    s_id, sub_id, sub_type, len(_baseline_rooms), len(usable_slots)
+                )
+                p08_domains.exclude_rooms(
+                    p08_component_key, "activity_room_pool_eligibility",
+                    len(_eligibility_removed) * len(usable_slots),
+                    [r.get("id") for r in _eligibility_removed],
+                )
+
                 # Upfront capacity & type pruning (HC-05 & HC-06)
                 if not is_self_directed and not is_counselling:
                     sec_capacity = sec.get("student_count") or sec.get("strength") or 60
+                    sec_capacity = max(sec_capacity, combined_group_capacity.get((s_id, sub_id), 0))
                     compat_pool = [
                         r for r in room_pool
                         if (r.get("capacity", 60) >= sec_capacity)
                         and ConstraintRules.is_room_compatible(
                             sub_type,
                             r.get("room_type", "classroom"),
-                            r.get("code") or str(r.get("id"))
+                            r.get("code") or str(r.get("id")),
+                            sub_code,
                         )
                     ]
-                    if compat_pool:
+                    if compat_pool or (s_id, sub_id) in combined_group_capacity:
+                        removed_rooms = [r for r in room_pool if r not in compat_pool]
+                        p08_domains.exclude_rooms(
+                            p08_component_key, "capacity_or_venue_type_compatibility",
+                            len(removed_rooms) * len(usable_slots), [r.get("id") for r in removed_rooms],
+                        )
                         room_pool = compat_pool
 
-                # Designated room for combined groups (HC-13) - applies to theory/tutorials, not computer labs
+                # Legacy cohort directives designate rooms for theory/tutorials
+                # only. Exact P02 TAS bindings carry a required physical room
+                # for every modality, including practical components.
                 designated_grp_room = combined_group_rooms.get((s_id, sub_id))
-                if designated_grp_room and not is_lab:
+                exact_tas_binding = (s_id, sub_id) in combined_group_capacity
+                if designated_grp_room and (not is_lab or exact_tas_binding):
                     canon_desig = ConstraintRules.canonical_room_code(designated_grp_room)
                     designated_pool = [
                         r for r in room_pool
                         if ConstraintRules.canonical_room_code(str(r.get("code", ""))) == canon_desig
                         or str(r.get("id", "")).upper() == designated_grp_room.upper()
                     ]
+                    if exact_tas_binding and not designated_pool:
+                        raise ValueError(
+                            f"Exact TAS component {s_id}/{sub_id} requires room {designated_grp_room}, "
+                            "but that room is not present in the compatible candidate pool"
+                        )
                     if designated_pool:
+                        removed_rooms = [r for r in room_pool if r not in designated_pool]
+                        p08_domains.exclude_rooms(
+                            p08_component_key, "designated_combined_cohort_room",
+                            len(removed_rooms) * len(usable_slots), [r.get("id") for r in removed_rooms],
+                        )
                         room_pool = designated_pool
 
                 # Extract faculty assignments for this subject
@@ -800,34 +1161,48 @@ class CPSATSolver:
                     t_day = str(t.get("day", "MON")).upper()
                     t_p = int(t.get("period") or 1)
 
-                    # Domain Pruning 1: Lab domain constraints (Saturday ban & 3h lunch guard domain pruning)
+                    # Domain Pruning 1: HC-08 lab duration/lunch guard.
                     if is_lab:
-                        if t_day == "SAT":
-                            continue
-                        c_slots = getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2
+                        c_slots = int(ss.get("continuous_slots", 2) or 2)
                         if c_slots >= 3 and t_p in (1, 2):
+                            p08_domains.exclude_slot(p08_component_key, "long_practical_period_1_2_guard", t, len(room_pool))
                             continue
 
                     # Domain Pruning 2: Minors/Honors Global Slot Protection (HC-09: Strictly WED P7-P8 & THU P7-P8)
                     is_minors_sub = self.is_minors_subject(sub_code, sub_type, ss.get("name", ""))
                     if is_minors_sub:
                         if not (t_day in ("WED", "THU") and t_p in (7, 8)):
+                            p08_domains.exclude_slot(p08_component_key, "minors_honors_window", t, len(room_pool))
                             continue
-                    elif has_minors_scope and (t_day in ("WED", "THU") and t_p in (7, 8)):
+                    elif (
+                        (
+                            sec_has_minors_scope
+                            if self.config.minors_honors_scope_mode == "section_enrollment"
+                            else has_minors_scope
+                        )
+                        and t_day in ("WED", "THU")
+                        and t_p in (7, 8)
+                    ):
                         # Non-minors cannot displace global Minors cohort slots
-                        continue
-
-                    # Period 8 Protection (User Invariant: "no last period only up to 7 periods and only minors are at up to 8 periods")
-                    # Regular teaching subjects are strictly forbidden from Period 8!
-                    if t_p == 8 and not is_minors_sub:
+                        p08_domains.exclude_slot(p08_component_key, "protected_minors_honors_cohort_slot", t, len(room_pool))
                         continue
 
                     # Domain Pruning 3: Open Elective (OE) Never First Rule & SL/EL Invariants
                     is_oe = self.is_oe_subject(sub_code, sub_type, ss.get("name", ""))
                     is_slel = self.is_sl_subject(sub_code, sub_type, ss.get("name", ""))
+                    policy_sl_slots = ss.get("policy_sl_allowed_slots")
+                    if is_slel and isinstance(policy_sl_slots, list):
+                        allowed_coordinates = {
+                            (str(item.get("day", "")).strip().upper()[:3], item.get("period"))
+                            for item in policy_sl_slots if isinstance(item, dict)
+                        }
+                        if (t_day[:3].upper(), t_p) not in allowed_coordinates:
+                            p08_domains.exclude_slot(p08_component_key, "approved_year_scoped_sl_window", t, len(room_pool))
+                            continue
 
                     # Rule: Open Elective (OE) classes must NOT come first (Period 1 strictly banned)
                     if is_oe and t_p == 1:
+                        p08_domains.exclude_slot(p08_component_key, "open_elective_period_1_ban", t, len(room_pool))
                         continue
 
                     is_senior = is_fourth_year or ConstraintRules.is_blank_morning_cohort(s_id_str)
@@ -837,23 +1212,26 @@ class CPSATSolver:
                         pass  # Exception whitelist (e.g. IV DS Thursday Period 1 TSAF): allowed
                     elif is_senior:
                         if is_slel:
-                            # Senior SL/EL: Locked strictly to P1-P2 MON-SAT (HC-10)
-                            # In 4th year, 12 slots = 6 days x 2 periods (P1-P2 Monday to Saturday)
+                            # HC-10 permits 4th-year SL/EL at P1-P2 or Saturday P6-P8.
                             if is_fourth_year:
-                                if t_p not in (1, 2):
+                                if not (t_p in (1, 2) or (t_day in ("SAT", "SATURDAY") and t_p in (6, 7, 8))):
+                                    p08_domains.exclude_slot(p08_component_key, "fourth_year_sl_el_hc10_window", t, len(room_pool))
                                     continue
                             else:
                                 if not (t_p in (1, 2) or (t_day == "SAT" and t_p in (6, 7, 8))):
+                                    p08_domains.exclude_slot(p08_component_key, "senior_sl_el_window", t, len(room_pool))
                                     continue
                         else:
                             # HC-10: Senior Morning Blank / SL Protection
                             # Regular subjects are strictly banned from P1-P2 for 4th year
-                            if t_p in (1, 2):
+                            if is_fourth_year and t_p in (1, 2):
+                                p08_domains.exclude_slot(p08_component_key, "fourth_year_regular_subject_morning_ban", t, len(room_pool))
                                 continue
                     elif is_slel:
                         # For 2nd and 3rd year: SL is strictly an afternoon block (P5-P8)
                         # Morning hours (P1-P4) are protected for core theory and laboratory sessions!
                         if t_p in (1, 2, 3, 4):
+                            p08_domains.exclude_slot(p08_component_key, "second_or_third_year_sl_el_afternoon_window", t, len(room_pool))
                             continue
 
                     # Domain Pruning 4: 2nd Year Teaching Slot Protection (Period 7 allowed as per V7 empirical baseline)
@@ -872,6 +1250,7 @@ class CPSATSolver:
                             for f in ss_facs
                         )
                         if is_leader_teaching:
+                            p08_domains.exclude_slot(p08_component_key, "leadership_faculty_period_1_2_ban", t, len(room_pool))
                             continue
 
                     # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
@@ -884,13 +1263,11 @@ class CPSATSolver:
                     if is_counselling:
                         # HC-15: Student Mentoring & Counselling is strictly locked to Wednesday Period 5
                         if not (t_day == "WED" and t_p == 5):
+                            p08_domains.exclude_slot(p08_component_key, "counselling_wednesday_period_5_lock", t, len(room_pool))
                             continue
                     elif sec_has_counselling and t_day == "WED" and t_p == 5 and not any(k in sub_code for k in ("CRT", "IIC", "ADVISORY")):
                         # Only sections with counselling in syllabus reserve WED P5
-                        continue
-
-                    # Domain Pruning 7: Micro-Pattern 11 Tutorial Bookend — Period 8 Banned
-                    if sub_type == "T" and t_p == 8:
+                        p08_domains.exclude_slot(p08_component_key, "section_counselling_reserves_wednesday_period_5", t, len(room_pool))
                         continue
 
                     # Domain Pruning 8: HC-14 & Micro-Pattern 6 Library Study Hours Architecture
@@ -898,19 +1275,26 @@ class CPSATSolver:
                     if is_library:
                         # HC-14: 3rd and 4th years receive exactly 0 library slots
                         if is_third_year or is_fourth_year:
+                            p08_domains.exclude_slot(p08_component_key, "library_excluded_for_year_3_or_4", t, len(room_pool))
                             continue
-                        # Saturday library forbidden for 2nd Year
-                        if is_second_year and t_day in ("SAT", "SATURDAY"):
+                        if is_second_year and (t_day[:3] != "WED" or t_p not in (3, 4, 5)):
+                            p08_domains.exclude_slot(p08_component_key, "hc14_year2_library_wednesday_p3_p5", t, len(room_pool))
                             continue
-                        # Period 1, 7, 8 forbidden for 2nd year (89.3% in P3-P5)
-                        if is_second_year and t_p in (1, 7, 8):
-                            continue
+                        policy_days = ss.get("policy_library_allowed_days")
+                        policy_periods = ss.get("policy_library_allowed_periods")
+                        if isinstance(policy_days, list) and isinstance(policy_periods, list):
+                            normalized_days = {str(day).strip().upper()[:3] for day in policy_days}
+                            normalized_periods = {int(period) for period in policy_periods}
+                            if t_day[:3].upper() not in normalized_days or t_p not in normalized_periods:
+                                p08_domains.exclude_slot(p08_component_key, "approved_library_policy_window", t, len(room_pool))
+                                continue
 
-                    # Domain Pruning 9: Micro-Pattern 12 Saturday Half-Day Shift
-                    # Theory compressed into P1-P4; P6-P8 converted to CRT/Projects/SL/EL. Regular theory banned.
-                    if t_day in ("SAT", "SATURDAY") and t_p in (6, 7, 8) and sub_type in ("L", "T"):
+                    # Domain Pruning 9: Saturday afternoon regular theory limit (P6-P7).
+                    # SAT/P8 is governed only by approved SAT_P8 policy.
+                    if t_day in ("SAT", "SATURDAY") and t_p in (6, 7) and sub_type in ("L", "T"):
                         is_sat_special = is_slel or any(k in sub_code for k in ("CRT", "PROJECT", "IDP", "TRAINING", "SL"))
-                        if not is_sat_special and not is_second_year and t_p == 8:
+                        if not is_sat_special and not is_second_year:
+                            p08_domains.exclude_slot(p08_component_key, "saturday_afternoon_regular_theory_ban", t, len(room_pool))
                             continue
 
                     is_combined_secondary = (s_id, sub_id) in combined_secondary_map
@@ -921,6 +1305,13 @@ class CPSATSolver:
                         t_u = str(t_id).strip().upper()
                         r_code_u = str(r.get("code") or r_id).strip().upper()
                         slot_day_p = f"{t_day}_{t_p}".upper()
+
+                        policy_room_codes = ss.get("policy_allowed_room_codes")
+                        if policy_room_codes is not None and not any(
+                            self.is_room_code_match(r_code_u, str(code)) for code in policy_room_codes
+                        ):
+                            p08_domains.exclude_room_slot(p08_component_key, "approved_gpu_room_policy", t, r_id)
+                            continue
 
                         is_locked_match = False
                         if sub_locks:
@@ -949,6 +1340,7 @@ class CPSATSolver:
                                     is_locked_match = True
                                     break
                             if not is_locked_match:
+                                p08_domains.exclude_room_slot(p08_component_key, "locked_assignment_room_or_slot_mismatch", t, r_id)
                                 continue
                             is_r_blocked = False
                             fac_blocked = False
@@ -969,6 +1361,7 @@ class CPSATSolver:
                                     is_r_blocked = True
 
                             if not is_self_directed and is_r_blocked:
+                                p08_domains.exclude_room_slot(p08_component_key, "room_blocked_at_slot", t, r_id)
                                 continue
 
                             # Check whether faculty is blocked at this slot
@@ -997,10 +1390,12 @@ class CPSATSolver:
                                         break
 
                             if fac_blocked:
+                                p08_domains.exclude_room_slot(p08_component_key, "faculty_blocked_at_slot", t, r_id)
                                 continue
 
                         var = model.new_bool_var(f"x_{s_id}_{sub_id}_{r_id}_{t_id}")
                         x[s_id, sub_id, r_id, t_id] = var
+                        p08_domains.accept(p08_component_key)
                         if is_locked_match:
                             model.add(var == 1)
 
@@ -1044,6 +1439,33 @@ class CPSATSolver:
                                         vars_by_fac_canon_theory_day_period.setdefault((f_canon, t_day, t_p), []).append(var)
 
 
+        # An approved LAB_SPAN policy may tighten (never relax) the immutable
+        # two-period practical cap. When it sets a one-period cap, prohibit
+        # adjacent practical assignments for the same section/component even
+        # if they use different rooms.
+        for section in sections:
+            section_id = section.get("id")
+            for subject in sec_subjs_by_sec.get(section_id, []):
+                if str(subject.get("subject_type", "")).upper() not in {"P", "LAB", "PRACTICAL"}:
+                    continue
+                policy_limit = subject.get("policy_max_continuous_periods")
+                if policy_limit is None or int(policy_limit) >= 2:
+                    continue
+                subject_id = subject.get("subject_id")
+                for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
+                    for period in range(1, 8):
+                        first_slot = slot_by_day_p.get((day, period))
+                        second_slot = slot_by_day_p.get((day, period + 1))
+                        if first_slot is None or second_slot is None:
+                            continue
+                        adjacent_vars = [
+                            variable for (candidate_section, candidate_subject, _room, time_id), variable in x.items()
+                            if candidate_section == section_id and candidate_subject == subject_id
+                            and time_id in {first_slot, second_slot}
+                        ]
+                        if adjacent_vars:
+                            model.add(sum(adjacent_vars) <= 1)
+
         # -----------------------------------------------------------------------
         # 3. HC-01: Room Conflict (At most 1 class per room per slot)
         # -----------------------------------------------------------------------
@@ -1080,15 +1502,21 @@ class CPSATSolver:
 
         # G03: Combined cohort synchronization (HC-13)
         # Bind secondary section variables to primary section variable
-        if combined_secondary_map:
-            for (s_sid, sub_id), p_sid in combined_secondary_map.items():
+        if combined_sync_pairs:
+            for p_sid, p_sub_id, s_sid, s_sub_id in combined_sync_pairs:
                 for t in usable_slots:
                     t_id = t["id"]
                     for r in rooms:
                         r_id = r["id"]
-                        p_var = x.get((p_sid, sub_id, r_id, t_id))
-                        s_var = x.get((s_sid, sub_id, r_id, t_id))
-                        if p_var is not None and s_var is not None:
+                        p_var = x.get((p_sid, p_sub_id, r_id, t_id))
+                        s_var = x.get((s_sid, s_sub_id, r_id, t_id))
+                        if p_var is None and s_var is None:
+                            continue
+                        if p_var is None:
+                            model.add(s_var == 0)
+                        elif s_var is None:
+                            model.add(p_var == 0)
+                        else:
                             model.add(s_var == p_var)
 
 
@@ -1150,26 +1578,28 @@ class CPSATSolver:
                         if c_co:
                             facs_with_lab.add(c_co)
 
+        inherited_faculty_consecutive_conflicts: List[Dict[str, Any]] = []
         if ConstraintRules.is_constraint_active("HC-10", default=True):
-            for (f_canon, day) in list(vars_by_fac_canon_day.keys()):
-                # Standard 4-period window rule (max 3 hours)
-                for morn_window in ((1, 2, 3, 4), (2, 3, 4, 5)):
-                    window_vars = []
-                    prior_committed = 0
-                    for p in morn_window:
-                        p_vars = vars_by_fac_canon_day_period.get((f_canon, day, p), [])
-                        window_vars.extend(p_vars)
-                        day_p = f"{day}_{p}".upper()
-                        if (f_canon, day_p) in norm_blocked_facs:
-                            prior_committed += 1
+            faculty_days = set(vars_by_fac_canon_day.keys())
+            for faculty_key, slot_key in norm_blocked_facs:
+                match = re.fullmatch(r"(MON|TUE|WED|THU|FRI|SAT)_([1-8])", slot_key.upper())
+                canonical_faculty = re.sub(r"[^A-Z0-9]", "", faculty_key.upper())
+                if match and canonical_faculty:
+                    faculty_days.add((canonical_faculty, match.group(1)))
+            inherited_faculty_consecutive_conflicts = _add_hierarchical_faculty_morning_windows(
+                model,
+                vars_by_fac_canon_day_period,
+                norm_blocked_facs,
+                faculty_days,
+            )
+            for conflict in inherited_faculty_consecutive_conflicts:
+                logger.error(
+                    "[CP-SAT Solver] Inherited faculty consecutive-period violation: faculty=%s day=%s window=%s prior=%s max=%s",
+                    conflict["faculty"], conflict["day"], conflict["window_periods"],
+                    conflict["prior_committed_periods"], conflict["max_allowed"],
+                )
 
-                    if window_vars:
-                        if prior_committed > 0:
-                            slack_morn = model.new_int_var(0, len(window_vars), f"morn_slack_{f_canon}_{day}_{morn_window[0]}")
-                            model.add(sum(window_vars) <= max(0, 3 - prior_committed) + slack_morn)
-                            obj_terms.append(slack_morn * 200)
-                        else:
-                            model.add(sum(window_vars) <= 3)
+            for (f_canon, day) in list(vars_by_fac_canon_day.keys()):
 
                 # Strict 3-period window rule:
                 has_lab = f_canon in facs_with_lab
@@ -1355,6 +1785,12 @@ class CPSATSolver:
                 if raw_needed is None:
                     raw_needed = 3
                 needed = int(raw_needed)
+                policy_credit_demand = ss.get("policy_credit_weekly_periods")
+                if policy_credit_demand is not None:
+                    if type(policy_credit_demand) is not int or policy_credit_demand != needed:
+                        raise ValueError(
+                            f"Approved CREDITS weekly-period reconciliation disagrees with solver demand for {sub_id}"
+                        )
                 sub_type = str(ss.get("subject_type", "L")).strip().upper()
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
@@ -1363,7 +1799,7 @@ class CPSATSolver:
 
                 # HC-14: 3rd and 4th years receive exactly 0 library slots
                 is_lib = any(k in sub_code for k in ("LIB", "LIBRARY")) or sub_type in ("LIB", "LIBRARY")
-                if is_lib and (is_third_year or is_fourth_year):
+                if is_lib and (is_third_year or is_fourth_year) and not self.config.class_coverage_only:
                     needed = 0
 
                 # 6.1 Exact frequency equality for ALL subjects (theory, lab, self-directed)
@@ -1387,10 +1823,12 @@ class CPSATSolver:
                         obj_terms.append(missing_slots * 500)
                 # 6.2 Lab and IDP start period frequency and consecutiveness (strictly max 2 continuous periods)
                 if is_lab or is_idp:
-                    c_slots = 2 if is_idp else min(int(getattr(ss, "continuous_slots", 2) or ss.get("continuous_slots", 2) or 2), 2)
+                    c_slots = 2 if is_idp else min(int(ss.get("continuous_slots", 2) or 2), 2)
                     effective_c_slots = min(c_slots, needed, 2)
-                    if effective_c_slots >= 2:
-                        num_sessions = max(1, needed // effective_c_slots)
+                    if effective_c_slots >= 1:
+                        span_session_count = needed if effective_c_slots == 1 else needed // effective_c_slots
+                        singleton_session_count = needed % effective_c_slots if effective_c_slots > 1 else 0
+                        num_sessions = span_session_count + singleton_session_count
                         sec_lab_count[s_id] += num_sessions
 
                         # HC-08: Practical sessions are strictly max 2 continuous periods
@@ -1398,14 +1836,11 @@ class CPSATSolver:
                         valid_start_periods = [1, 3, 4, 6, 7]
 
                         session_start_vars = []
-                        # IDP and practicals can run MON-SAT (Saturday periods 1-5)
+                        # IDP and practicals can run across the approved six-day calendar.
                         days_pool = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                         for lab_day in days_pool:
                             day_valid_starts = []
                             for p in valid_start_periods:
-                                # On SAT, period 6+ is not standard teaching (R-07)
-                                if lab_day == "SAT" and (p + effective_c_slots - 1) > 5:
-                                    continue
                                 # On WED, any lab spanning across Period 5 hits Counselling (HC-15)
                                 if lab_day == "WED" and p <= 5 and (p + effective_c_slots - 1) >= 5:
                                     continue
@@ -1424,6 +1859,8 @@ class CPSATSolver:
                                         start_var = model.new_bool_var(f"start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}")
                                         for v in v_vars:
                                             model.add(v == 1).only_enforce_if(start_var)
+                                        for ts_i in t_slot_ids:
+                                            lab_start_covering_vars[(s_id, sub_id, r_id, ts_i)].append(start_var)
                                         b_code = self.get_base_subject_code(sub_code)
                                         session_start_vars.append(start_var)
                                         lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
@@ -1431,10 +1868,10 @@ class CPSATSolver:
                                         lab_starts_by_sec_period[(s_id, p1)].append(start_var)
 
                         if session_start_vars:
-                            if len(session_start_vars) >= num_sessions:
+                            if len(session_start_vars) >= span_session_count:
                                 if not allow_soft_quota_slack:
                                     # Sufficient candidates and strict mode: enforce exact session count.
-                                    model.add(sum(session_start_vars) == num_sessions)
+                                    model.add(sum(session_start_vars) == span_session_count)
                                 else:
                                     # Sufficient candidates but soft-quota mode active: cap at needed,
                                     # add bounded slack so solver can still hit the target from below.
@@ -1443,8 +1880,8 @@ class CPSATSolver:
                                         "need %d sessions. Adding bounded slack (soft_quota_slack=True).",
                                         sub_id, sub_code, len(session_start_vars), num_sessions
                                     )
-                                    slack_sess = model.new_int_var(0, num_sessions, f"slack_sess_{sub_id}")
-                                    model.add(sum(session_start_vars) + slack_sess == num_sessions)
+                                    slack_sess = model.new_int_var(0, span_session_count, f"slack_sess_{sub_id}")
+                                    model.add(sum(session_start_vars) + slack_sess == span_session_count)
                                     obj_terms.append(slack_sess * 1000)
                             else:
                                 # Genuinely insufficient candidates — a true supply shortage.
@@ -1452,11 +1889,75 @@ class CPSATSolver:
                                     "[CP-SAT Solver Alert] Insufficient session start vars for %s (%s): "
                                     "only %d candidate slots available, need %d sessions! "
                                     "Adding mandatory soft slack (schedule may be incomplete).",
-                                    sub_id, sub_code, len(session_start_vars), num_sessions
+                                    sub_id, sub_code, len(session_start_vars), span_session_count
                                 )
-                                slack_sess = model.new_int_var(0, num_sessions, f"slack_sess_{sub_id}")
-                                model.add(sum(session_start_vars) + slack_sess == num_sessions)
+                                slack_sess = model.new_int_var(0, span_session_count, f"slack_sess_{sub_id}")
+                                model.add(sum(session_start_vars) + slack_sess == span_session_count)
                                 obj_terms.append(slack_sess * 1000)
+
+                        # Odd lab demand is represented as legal two-period
+                        # spans plus a legal singleton remainder.
+                        singleton_start_vars = []
+                        if singleton_session_count:
+                            for lab_day in days_pool:
+                                for p in valid_start_periods:
+                                    if lab_day == "SAT" and p > 5:
+                                        continue
+                                    if lab_day == "WED" and p == 5:
+                                        continue
+                                    if is_third_year and lab_day in ("WED", "THU") and p >= 7:
+                                        continue
+                                    time_id = slot_by_day_p.get((lab_day, p))
+                                    if time_id is None:
+                                        continue
+                                    for room in rooms:
+                                        room_id = room["id"]
+                                        assignment_var = x.get((s_id, sub_id, room_id, time_id))
+                                        if assignment_var is None:
+                                            continue
+                                        start_var = model.new_bool_var(f"single_start_{s_id}_{sub_id}_{room_id}_{lab_day}_{p}")
+                                        model.add(assignment_var == 1).only_enforce_if(start_var)
+                                        singleton_start_vars.append(start_var)
+                                        lab_start_covering_vars[(s_id, sub_id, room_id, time_id)].append(start_var)
+                                        lab_starts_by_sec_day[(s_id, lab_day)].append(start_var)
+                                        lab_starts_by_sec_base_day[(s_id, self.get_base_subject_code(sub_code), lab_day)].append(start_var)
+                                        lab_starts_by_sec_period[(s_id, p)].append(start_var)
+                            singleton_slack = model.new_int_var(0, singleton_session_count, f"single_slack_{sub_id}")
+                            model.add(sum(singleton_start_vars) + singleton_slack == singleton_session_count)
+                            if not allow_soft_quota_slack:
+                                model.add(singleton_slack == 0)
+                            else:
+                                obj_terms.append(singleton_slack * 1000)
+
+                        # Every selected practical/IDP period must be part of
+                        # one explicitly selected, same-room legal span. The
+                        # reverse implication is essential: start -> periods
+                        # alone permits orphan single periods, room switches,
+                        # and split sessions to satisfy exact frequency.
+                        for (candidate_section, candidate_subject, room_id, time_id), assignment_var in x.items():
+                            if candidate_section != s_id or candidate_subject != sub_id:
+                                continue
+                            covering_starts = lab_start_covering_vars.get(
+                                (candidate_section, candidate_subject, room_id, time_id), []
+                            )
+                            if covering_starts:
+                                model.add(assignment_var <= sum(covering_starts))
+                            else:
+                                model.add(assignment_var == 0)
+                    else:
+                        # One-period practical demand is valid at the HC-08
+                        # starts generated above. Reject candidate slots that
+                        # have no such selected singleton-session indicator.
+                        for (candidate_section, candidate_subject, room_id, time_id), assignment_var in x.items():
+                            if candidate_section != s_id or candidate_subject != sub_id:
+                                continue
+                            covering_starts = lab_start_covering_vars.get(
+                                (candidate_section, candidate_subject, room_id, time_id), []
+                            )
+                            if covering_starts:
+                                model.add(assignment_var <= sum(covering_starts))
+                            else:
+                                model.add(assignment_var == 0)
 
         # 6.3 Maximum Practical Lab Sessions per Day per Section (AICTE standard: 1 lab/day, soft slack if >5 labs/week)
         num_distinct_days = len({str(t.get("day")) for t in time_slots if not t.get("is_blocked")})
@@ -1968,7 +2469,7 @@ class CPSATSolver:
                         model.add(idle_morn2 >= sum(lab_p6_vars) - sum(v_morn2))
                         obj_terms.append(idle_morn2 * 800)
 
-        if obj_terms:
+        if obj_terms and not self.config.class_coverage_only:
             model.minimize(sum(obj_terms))
 
         # 11. CP-SAT Solver Tuning Parameters & Neuro-Symbolic Warm-Start Fusion
@@ -2022,6 +2523,14 @@ class CPSATSolver:
         except Exception as exc:  # noqa: BLE001 - warm-start hints are optional
             logger.debug("Graph warm-start hint generation failed", exc_info=exc)
 
+        model_ready_perf_counter = time.perf_counter()
+        try:
+            model_variable_count = len(model.proto.variables)
+            model_constraint_count = len(model.proto.constraints)
+        except Exception:
+            model_variable_count = None
+            model_constraint_count = None
+
         solver: Any = cp_model.CpSolver()
         params = solver.parameters
         params.max_time_in_seconds = float(self.config.timeout_seconds)
@@ -2039,6 +2548,12 @@ class CPSATSolver:
             params.num_search_workers = max(4, min(8, _cpu_count))
         else:
             params.num_search_workers = max(4, min(16, _cpu_count))  # Small run: full parallel
+        if self.config.num_search_workers is not None:
+            if self.config.num_search_workers < 1:
+                raise ValueError("num_search_workers must be at least 1")
+            params.num_search_workers = self.config.num_search_workers
+        if self.config.random_seed is not None:
+            params.random_seed = self.config.random_seed
         params.cp_model_presolve = True
         params.linearization_level = int(getattr(self.config, "linearization_level", 1))
         params.cp_model_probing_level = 1  # Calibrated: 40% faster on large timetables
@@ -2064,6 +2579,7 @@ class CPSATSolver:
         )
 
         status = solver.solve(model, cb)
+        cp_sat_done_perf_counter = time.perf_counter()
         runtime = time.time() - start_time
         logger.info("[CP-SAT Solver] Solve finished: status=%s (%s), runtime=%.2fs", status, solver.status_name(status), runtime)
         for stat_line in solver.response_stats().strip().splitlines():
@@ -2133,7 +2649,7 @@ class CPSATSolver:
                     all_facs = [fac_name] + [str(c).strip() for c in co_facs if c] if fac_name else []
                     sub_type = str(ss.get("subject_type", "L")).upper()
                     is_idp = self.is_idp_subject(sub_code, sub_type)
-                    c_slots_def = getattr(ss, "continuous_slots", 1) or ss.get("continuous_slots", 1) or 1
+                    c_slots_def = ss.get("continuous_slots", 1) or 1
                     if is_idp:
                         span = 2
                     elif sub_type in ("P", "LAB") or "(P)" in sub_code_u:
@@ -2146,9 +2662,17 @@ class CPSATSolver:
                     entries.append({
                         "id": f"{s_id}_{sub_id}_{t_id}",
                         "section_id": s_id,
+                        "section_record_id": sec.get("section_record_id"),
                         "section": sec_name,
                         "sectionName": sec_name,
                         "subject_id": sub_id,
+                        # Source identities are provenance only. They let
+                        # downstream validation bind a candidate to the
+                        # SectionSubject/Subject rows without inventing a
+                        # canonical component ID or faculty-role authority.
+                        "section_subject_record_id": ss.get("section_subject_record_id"),
+                        "subject_record_id": ss.get("subject_record_id"),
+                        "activity_type": ss.get("activity_type"),
                         "subject": sub_name,
                         "subject_code": sub_code,
                         "subjectCode": sub_code,
@@ -2157,30 +2681,44 @@ class CPSATSolver:
                         "room_id": r_id,
                         "room": room_code,
                         "room_code": room_code,
+                        "room_type": r.get("room_type"),
                         "roomCode": room_code,
+                        "room_capacity": r.get("capacity"),
                         "time_slot_id": t_id,
                         "day": t.get("day"),
                         "period": t.get("period"),
                         "faculty": fac_name,
+                        "faculty_id": ss.get("faculty_id"),
+                        "student_count": sec.get("student_count", sec.get("strength")),
                         "facultyName": fac_name,
                         "facultyNames": all_facs,
                         "type": sub_type,
                         "entry_type": sub_type,
                         "subject_type": sub_type,
                         "subjectType": sub_type,
+                        "total_slots_needed": ss.get("total_slots_needed"),
                         "span_periods": span,
                         "spanPeriods": span
                     })
 
-        status_str = "OPTIMAL" if status == cp_model.OPTIMAL else ("FEASIBLE" if is_feasible else ("UNKNOWN" if status == cp_model.UNKNOWN else "INFEASIBLE"))
+        status_str = {
+            cp_model.OPTIMAL: "OPTIMAL",
+            cp_model.FEASIBLE: "FEASIBLE",
+            cp_model.INFEASIBLE: "INFEASIBLE",
+            cp_model.MODEL_INVALID: "MODEL_INVALID",
+            cp_model.UNKNOWN: "UNKNOWN",
+        }.get(status, "UNRECOGNIZED")
+        engine_status_str = status_str
         demand_report = None
         try:
             from backend.solver.demand_ledger import CurriculumDemandLedger
+            is_provisional = bool(getattr(self.config, "provisional_class_coverage", False))
             ledger = CurriculumDemandLedger.build_from_section_subjects(
                 sections=sections,
                 section_subjects=section_subjects,
                 institution_id=int(getattr(self.config, "institution_id", 1) or 1),
-                inject_institutional_slots=bool(getattr(self.config, "inject_institutional_slots", len(sections) >= 30)),
+                inject_institutional_slots=_should_inject_institutional_slots(self.config, len(sections)) and not is_provisional,
+                apply_academic_normalizations=not is_provisional,
             )
             demand_report = ledger.reconcile_solution(entries)
         except Exception:
@@ -2191,32 +2729,133 @@ class CPSATSolver:
                 demand_report.total_unscheduled_periods + demand_report.total_excess_periods
                 + demand_report.total_unmapped_periods + demand_report.total_duplicate_periods
             )
-            if not demand_report.is_complete and status_str in ("OPTIMAL", "FEASIBLE"):
-                status_str = "PARTIAL"
-        elif status_str in ("OPTIMAL", "FEASIBLE"):
+        elif engine_status_str in ("OPTIMAL", "FEASIBLE"):
             demand_integrity_violations = 1
+
+        status_demotion = build_status_demotion_reasons(
+            engine_status=engine_status_str,
+            demand_report=demand_report,
+            inherited_faculty_consecutive_conflicts=inherited_faculty_consecutive_conflicts,
+        )
+        if status_demotion is not None:
+            # The engine found an incumbent, but an independent post-solve gate
+            # makes this stage diagnostic-only. Preserve PARTIAL semantics and
+            # explain which gate caused the demotion.
             status_str = "PARTIAL"
         logger.info(
             "[CP-SAT Solver] Returning result: status=%s, entries=%d, runtime=%.2fs",
             status_str, len(entries), round(runtime, 2)
         )
+        p08_domain_report = p08_domains.as_dict()
+        solver_telemetry = solver_status_diagnostics(solver, status, cp_model, runtime)
+        solver_telemetry.update({
+            "pre_model_setup_seconds": round(model_build_perf_counter - start_perf_counter, 6),
+            "model_build_seconds": round(model_ready_perf_counter - model_build_perf_counter, 6),
+            "post_cp_sat_seconds": round(max(0.0, time.perf_counter() - cp_sat_done_perf_counter), 6),
+            "model_variable_count": model_variable_count,
+            "model_constraint_count": model_constraint_count,
+        })
+        logger.info(
+            "[CP-SAT Profile] pre_model_setup=%.3fs model_build=%.3fs variables=%s constraints=%s cp_sat_wall=%.3fs",
+            solver_telemetry["pre_model_setup_seconds"],
+            solver_telemetry["model_build_seconds"],
+            model_variable_count, model_constraint_count,
+            solver_telemetry.get("wall_time_seconds") or 0.0,
+        )
+        try:
+            import hashlib
+            import json
+            import platform
+            import ortools
+
+            def _canonicalize_input(value: Any) -> Any:
+                if isinstance(value, dict):
+                    return {str(k): _canonicalize_input(v) for k, v in sorted(value.items(), key=lambda pair: str(pair[0]))}
+                if isinstance(value, (set, frozenset)):
+                    return sorted((_canonicalize_input(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True, default=str))
+                if isinstance(value, (list, tuple)):
+                    return [_canonicalize_input(v) for v in value]
+                return value
+
+            _snapshot = {
+                "sections": sections, "section_subjects": section_subjects, "rooms": rooms,
+                "time_slots": time_slots, "blocked_room_slots": blocked_room_slots or [],
+                "blocked_faculty_slots": blocked_faculty_slots or [],
+                "locked_slot_assignments": locked_slot_assignments or [],
+                "combined_groups": combined_groups or [],
+                "faculty_subject_map": faculty_subject_map or {},
+                "faculty_subject_preferences": faculty_subject_preferences or {},
+                "faculty_cadres": faculty_cadres or {},
+                "faculty_weekly_caps": faculty_weekly_caps or {},
+                "faculty_daily_caps": faculty_daily_caps or {},
+                "leadership_faculty_names": leadership_faculty_names or [],
+                "active_custom_rules": custom_rules,
+                "solver_config": (
+                    self.config.model_dump()
+                    if hasattr(self.config, "model_dump")
+                    else getattr(self.config, "dict", lambda: {})()
+                ),
+            }
+            _snapshot_bytes = json.dumps(
+                _canonicalize_input(_snapshot), sort_keys=True, separators=(",", ":"), default=str,
+            ).encode("utf-8")
+            p08_reproducibility = {
+                "input_snapshot_sha256": hashlib.sha256(_snapshot_bytes).hexdigest(),
+                "python_version": platform.python_version(),
+                "ortools_version": getattr(ortools, "__version__", None),
+                "random_seed": int(getattr(params, "random_seed", 0)),
+                "configured_timeout_seconds": float(self.config.timeout_seconds),
+                "configured_num_search_workers": params.num_search_workers,
+                "stage_search_cap_seconds": _stage_search_cap,
+                "fingerprinted_inputs": sorted(_snapshot.keys()),
+                "source_revision": None,
+                "source_revision_note": "Not available from this solve call; capture repository revision in the run envelope.",
+            }
+        except Exception:
+            logger.exception("[CP-SAT Solver] P08 reproducibility fingerprint capture failed")
+            p08_reproducibility = {"input_snapshot_sha256": None, "random_seed": int(getattr(params, "random_seed", 0))}
+
         result = {
             "status": status_str,
+            "status_demotion_reasons": status_demotion,
             "runtime_seconds": round(runtime, 2),
-            "hard_violations": (0 if is_feasible else (5 if status == cp_model.UNKNOWN else 10)) + demand_integrity_violations,
+            "hard_violations": (
+                (0 if is_feasible else (5 if status == cp_model.UNKNOWN else 10))
+                + demand_integrity_violations
+                + len(inherited_faculty_consecutive_conflicts)
+            ),
             "soft_violations": 0,
             "entries_count": len(entries),
             "entries": entries,
             "schedule": entries,
             "unscheduled_demand": demand_report.total_unscheduled_periods if demand_report else 0,
             "completion_rate": demand_report.overall_completion_rate if demand_report else 0.0,
-            "is_complete": bool(demand_report and demand_report.is_complete and is_feasible),
+            "is_complete": bool(
+                demand_report and demand_report.is_complete and is_feasible
+                and not inherited_faculty_consecutive_conflicts
+            ),
             "demand_report": demand_report.to_dict() if demand_report else None,
             "candidate_assignment_periods": demand_report.total_candidate_assignment_periods if demand_report else len(entries),
             "valid_demand_covered_periods": demand_report.total_valid_covered_periods if demand_report else 0,
             "excess_assignment_periods": demand_report.total_excess_periods if demand_report else 0,
             "unmapped_assignment_periods": demand_report.total_unmapped_periods if demand_report else 0,
             "duplicate_assignment_periods": demand_report.total_duplicate_periods if demand_report else 0,
+            "solver_diagnostics": {
+                "schema_version": 1,
+                "application_status": status_str,
+                "status_demotion_reasons": status_demotion,
+                "cp_sat": solver_telemetry,
+                "reproducibility": p08_reproducibility,
+                "domain": p08_domain_report,
+                "component_demand": demand_component_diagnostics(
+                    demand_report, p08_domain_report.get("components", {})
+                ),
+                "inherited_faculty_consecutive_conflicts": inherited_faculty_consecutive_conflicts,
+                "scope_note": (
+                    "P08A construction and solver telemetry only. Domain exclusions are unary construction-time evidence; "
+                    "this payload is not a proof of infeasibility and does not constitute P08B institutional acceptance."
+                ),
+            },
         }
         return result
 
@@ -2441,10 +3080,17 @@ class CPSATSolver:
         available_rooms: List[Dict[str, Any]],
         timeout_seconds: float = 5.0,
         max_displacement_radius: int = 4,
+        *,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        required_demand: Optional[Dict[Tuple[str, str, str], int]] = None,
+        acceptance_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Direct entry point for Learned Large Neighborhood Search repair (Upgrade 3).
-        Guarantees bounded displacement and avoids change cascades.
+        Direct entry point for bounded LNS repair.
+
+        Callers must supply the tenant's canonical time slots, exact demand map,
+        and independent acceptance context for an accepted result. Without
+        those inputs the solver can return only an unaccepted candidate.
         """
         try:
             from backend.solver.lns_repair_solver import LearnedLNSRepairSolver
@@ -2457,6 +3103,9 @@ class CPSATSolver:
             available_rooms=available_rooms,
             timeout_seconds=timeout_seconds,
             max_displacement_radius=max_displacement_radius,
+            time_slots=time_slots,
+            required_demand=required_demand,
+            acceptance_context=acceptance_context,
         )
 
     @classmethod
@@ -2511,6 +3160,7 @@ class CPSATSolver:
         Partitions strictly per academic year and caps stage size to <= 2 sections.
         """
         start_time_all = time.time()
+        start_monotonic = time.monotonic()
 
         def _get_year(s: Dict[str, Any]) -> int:
             name = str(s.get("name") or s.get("id") or "").upper()
@@ -2541,6 +3191,130 @@ class CPSATSolver:
         cohort_stages: List[List[Dict[str, Any]]] = []
         target_comb = combined_groups if combined_groups is not None else get_official_combined_groups()
 
+        # Hierarchical decomposition must not split an explicitly combined
+        # cohort across independent per-section models. Build connected
+        # components of selected sections from the exact directive membership;
+        # every component will be scheduled as one indivisible stage.
+        selected_by_ref: Dict[str, Dict[str, Any]] = {}
+        selected_by_id: Dict[str, Dict[str, Any]] = {}
+        selected_by_record_id: Dict[str, Dict[str, Any]] = {}
+        for sec in sections:
+            sec_id = str(sec.get("id") or "").strip()
+            sec_name = str(sec.get("name") or sec.get("id") or "").strip()
+            if sec_id:
+                selected_by_id[sec_id.upper()] = sec
+            record_id = sec.get("section_record_id")
+            if record_id is not None:
+                if type(record_id) is not int or record_id < 1:
+                    raise ValueError(f"Selected section {sec_id!r} has an invalid section_record_id")
+                record_key = str(record_id)
+                if record_key in selected_by_record_id and selected_by_record_id[record_key] is not sec:
+                    raise ValueError(f"Selected section_record_id {record_id} maps to multiple solver sections")
+                selected_by_record_id[record_key] = sec
+            elif type(sec.get("id")) is int and sec["id"] > 0:
+                # Existing direct callers whose solver IDs are DB IDs retain
+                # their historical exact identity behavior.
+                selected_by_record_id[str(sec["id"])] = sec
+            for ref in (sec_id, sec_name):
+                normalized = (ref or "").strip().upper()
+                if normalized:
+                    selected_by_ref[normalized] = sec
+                    selected_by_ref[normalized.replace("-A", "")] = sec
+                    if not normalized.endswith("-A"):
+                        selected_by_ref[f"{normalized}-A"] = sec
+
+        parent_by_id = {str(sec.get("id") or sec.get("name")): str(sec.get("id") or sec.get("name")) for sec in sections}
+
+        def _joint_find(value: str) -> str:
+            while parent_by_id[value] != value:
+                parent_by_id[value] = parent_by_id[parent_by_id[value]]
+                value = parent_by_id[value]
+            return value
+
+        def _joint_union(left: str, right: str) -> None:
+            root_left, root_right = _joint_find(left), _joint_find(right)
+            if root_left != root_right:
+                parent_by_id[root_right] = root_left
+
+        for group in target_comb or []:
+            if not isinstance(group, dict):
+                continue
+            refs = group.get("section_ids")
+            if not refs:
+                refs = [group.get("primary_section"), *(group.get("secondary_sections") or [])]
+            members = []
+            for ref in refs:
+                normalized = str(ref or "").strip().upper()
+                # Exact policy groups carry tenant-scoped database IDs, while
+                # CP-SAT variable keys remain the user-facing section names.
+                sec = (selected_by_record_id.get(normalized)
+                       if type(ref) is int or normalized.isdigit() else None)
+                sec = sec or selected_by_id.get(normalized) or selected_by_ref.get(normalized)
+                if sec is not None:
+                    member_key = str(sec.get("id") or sec.get("name"))
+                    if member_key not in members:
+                        members.append(member_key)
+            # A partially selected legacy directive is not used to merge
+            # stages. Exact TAS binding must resolve every database identity or
+            # fail closed instead of silently reverting to singleton stages.
+            unique_refs = {str(ref).strip().upper() for ref in refs if ref is not None}
+            all_members_resolved = len(members) == len(unique_refs)
+            if group.get("policy_exact_binding") is True and (len(members) < 2 or not all_members_resolved):
+                raise ValueError(
+                    f"Combined policy group {group.get('group_id')} does not resolve every selected database section ID"
+                )
+            if len(members) >= 2 and all_members_resolved:
+                for member in members[1:]:
+                    _joint_union(members[0], member)
+        joint_stage_members: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for sec in sections:
+            sec_key = str(sec.get("id") or sec.get("name"))
+            joint_stage_members[_joint_find(sec_key)].append(sec)
+        section_to_joint_members = {
+            str(sec.get("id") or sec.get("name")): members
+            for members in joint_stage_members.values() if len(members) > 1
+            for sec in members
+        }
+
+        def _combined_groups_for_stage(stage_sections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            """Pass a child only policy groups wholly represented in that child."""
+            stage_db_ids: Set[str] = set()
+            stage_refs: Set[str] = set()
+            for sec in stage_sections:
+                raw_record_id = sec.get("section_record_id")
+                raw_solver_id = sec.get("id")
+                if type(raw_record_id) is int and raw_record_id > 0:
+                    stage_db_ids.add(str(raw_record_id))
+                elif type(raw_solver_id) is int and raw_solver_id > 0:
+                    stage_db_ids.add(str(raw_solver_id))
+                for raw_ref in (sec.get("id"), sec.get("name"), sec.get("code")):
+                    normalized = str(raw_ref or "").strip().upper()
+                    if normalized:
+                        stage_refs.add(normalized)
+                        stage_refs.add(normalized.replace("-A", ""))
+                        stage_refs.add(normalized if normalized.endswith("-A") else f"{normalized}-A")
+
+            applicable: List[Dict[str, Any]] = []
+            for group in target_comb or []:
+                if not isinstance(group, dict):
+                    continue
+                refs = group.get("section_ids")
+                if not isinstance(refs, list) or len(refs) < 2:
+                    refs = [group.get("primary_section"), *(group.get("secondary_sections") or [])]
+                normalized_refs = {str(ref).strip().upper() for ref in refs if ref is not None}
+                if len(normalized_refs) < 2:
+                    continue
+
+                def _ref_in_stage(raw_ref: Any) -> bool:
+                    normalized = str(raw_ref or "").strip().upper()
+                    if type(raw_ref) is int or normalized.isdigit():
+                        return normalized in stage_db_ids
+                    return normalized in stage_refs
+
+                if all(_ref_in_stage(ref) for ref in refs if ref is not None):
+                    applicable.append(group)
+            return applicable
+
         try:
             # Map section name / ID to uppercase subject codes & names present in this run
             sec_subjs_map = defaultdict(set)
@@ -2562,18 +3336,36 @@ class CPSATSolver:
 
             # Cohort Hierarchy: Schedule Year 2 first (largest cohort with 19 sections sharing faculty),
             # then Year 1 (I BS(DS)), then Year 4 (8 senior sections with tight morning locks), then Year 3 (13 sections), then Postgraduate (Yr 5).
+            emitted_joint_roots: Set[str] = set()
             for yr in [2, 1, 4, 3, 5]:
                 yr_secs = cohorts[yr]
                 if not yr_secs:
                     continue
+
+                # Pull complete directive-connected groups into one stage,
+                # even when member sections belong to different year buckets.
+                # Remaining non-joint sections keep the existing ordering and
+                # Year-4 AIML balancing behavior.
+                ordinary_secs = []
+                for sec in sorted(yr_secs, key=lambda x: str(x.get("name") or x.get("id") or "")):
+                    sec_key = str(sec.get("id") or sec.get("name"))
+                    members = section_to_joint_members.get(sec_key)
+                    if not members:
+                        ordinary_secs.append(sec)
+                        continue
+                    root_key = _joint_find(sec_key)
+                    if root_key in emitted_joint_roots:
+                        continue
+                    emitted_joint_roots.add(root_key)
+                    cohort_stages.append(sorted(members, key=lambda x: str(x.get("name") or x.get("id") or "")))
 
                 if yr == 4:
                     # Year 4: Partition non-AIML individually, and group AIML sections into pairs
                     # ([IV AIML-A, IV AIML-B], [IV AIML-C, IV AIML-D], [IV AIML-E])
                     # so shared faculty (Mr Sattwik Barua, Abdul Rehman, Dr Fathimabi)
                     # are balanced jointly by CP-SAT without stage timeout or starvation.
-                    non_aiml = [s for s in yr_secs if "AIML" not in str(s.get("name") or s.get("id") or "").upper()]
-                    aiml = [s for s in yr_secs if "AIML" in str(s.get("name") or s.get("id") or "").upper()]
+                    non_aiml = [s for s in ordinary_secs if "AIML" not in str(s.get("name") or s.get("id") or "").upper()]
+                    aiml = [s for s in ordinary_secs if "AIML" in str(s.get("name") or s.get("id") or "").upper()]
 
                     for s in sorted(non_aiml, key=lambda x: str(x.get("name") or x.get("id") or "")):
                         cohort_stages.append([s])
@@ -2583,7 +3375,7 @@ class CPSATSolver:
                         cohort_stages.append(aiml_sorted[i:i+2])
                 else:
                     sorted_yr_secs = sorted(
-                        yr_secs,
+                        ordinary_secs,
                         key=lambda s: (
                             1 if "AIML" in str(s.get("name") or s.get("id") or "").upper() else 0,
                             str(s.get("name") or s.get("id") or "")
@@ -2605,9 +3397,10 @@ class CPSATSolver:
 
         cfg = config or SolverConfig(algorithm="CP-SAT")
         num_stages = max(1, len(cohort_stages))
-        _api_timeout = cfg.timeout_seconds or 1200
-        _min_budget = min(num_stages * 30 + 120, _api_timeout)
-        total_time = max(_min_budget, _api_timeout)
+        # Treat timeout_seconds as a hard wall-clock budget for the entire
+        # decomposition, including retries and Python-side orchestration.
+        total_time = max(0.0, float(cfg.timeout_seconds or 1200))
+        deadline = start_monotonic + total_time
 
         # Pre-compute subject counts per stage for proportional time allocation
         stage_subject_counts: List[int] = []
@@ -2639,19 +3432,88 @@ class CPSATSolver:
         all_entries: List[Dict[str, Any]] = []
         total_runtime = 0.0
         failed_stages_count = 0
+        deferred_unknown_stages: List[Dict[str, Any]] = []
+        inherited_faculty_consecutive_conflicts: List[Dict[str, Any]] = []
+        inherited_conflict_keys: Set[Tuple[str, str, Tuple[int, ...]]] = set()
         combined_locked_by_sec: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         stage_audit_manifest: List[Dict[str, Any]] = []
 
+        # A child stage is often one section, while HC-09's reservation applies
+        # across the whole selected timetable. Compute the signal before
+        # partitioning so stages without the Minors row keep the same domain.
+        global_minors_honors_scope = any(
+            cls.is_self_directed_subject(ss.get("subject_type"), ss.get("subject_code"))
+            and (
+                str(ss.get("subject_code", "")).upper().startswith("22MH")
+                or str(ss.get("subject_type", "")).upper() in ("MINORS", "HONORS", "M_H")
+                or "MINOR" in str(ss.get("subject_code", "")).upper()
+                or "HONOR" in str(ss.get("subject_code", "")).upper()
+            )
+            for ss in section_subjects
+        )
+
+        # Captured only for explicitly opted-in verification runs. This records
+        # the normalized solver boundary and the already-derived stage order so
+        # later replay comparisons can use the exact same inputs. Failure to
+        # write this optional artifact must never affect the solve.
+        effective_default_seed = cp_model.CpSolver().parameters.random_seed
+        source_revision = os.environ.get("TIMETABLE_SOLVER_SOURCE_REVISION")
+        hierarchical_input_snapshot = _write_hierarchical_solver_input_snapshot({
+            "solver_inputs": {
+                "sections": sections,
+                "section_subjects": section_subjects,
+                "rooms": rooms,
+                "time_slots": time_slots,
+                "faculty_subject_map": faculty_subject_map or {},
+                "combined_groups": target_comb or [],
+                "faculty_cadres": kwargs.get("faculty_cadres") or {},
+                "faculty_weekly_caps": kwargs.get("faculty_weekly_caps") or {},
+                "faculty_daily_caps": kwargs.get("faculty_daily_caps") or {},
+                "max_classes_per_teacher_per_day": kwargs.get("max_classes_per_teacher_per_day"),
+                "warm_start_hints": kwargs.get("warm_start_hints") or [],
+                "locked_slot_assignments": kwargs.get("locked_slot_assignments") or [],
+                "other_solver_kwargs": kwargs,
+            },
+            "resource_locks_and_occupancy": {
+                "blocked_room_slots_input": init_blocked_rooms or [],
+                "blocked_faculty_slots_input": init_blocked_facs or [],
+                "initial_occupied_room_slots": occupied_room_slots,
+                "initial_occupied_faculty_slots": occupied_faculty_slots,
+                "prior_stage_occupancy_policy": "Each completed stage contributes its assigned room/faculty slots to subsequent stages.",
+            },
+            "execution": {
+                "solver_config": cfg.model_dump() if callable(getattr(cfg, "model_dump", None)) else getattr(cfg, "dict", lambda: {})(),
+                "source_revision": source_revision,
+                "python_version": platform.python_version(),
+                "ortools_version": getattr(cp_model, "__version__", None),
+                "effective_default_random_seed": effective_default_seed,
+                "configured_random_seed": cfg.random_seed,
+                "retry_seed_policy": "base_seed + 1000 + stage_index when a deferred retry is needed",
+                "total_timeout_seconds": total_time,
+                "active_year_order": active_years,
+                "global_minors_honors_scope": global_minors_honors_scope,
+                "stage_subject_counts": stage_subject_counts,
+                "stage_order": [
+                    {
+                        "stage": index,
+                        "section_ids": [section.get("id") for section in stage_sections],
+                        "section_names": [str(section.get("name") or section.get("id")) for section in stage_sections],
+                        "section_record_ids": [section.get("section_record_id") for section in stage_sections],
+                    }
+                    for index, stage_sections in enumerate(cohort_stages, 1)
+                ],
+            },
+        })
+
         for stage_idx, stage_secs in enumerate(cohort_stages, 1):
             stage_sec_names = [str(s.get("name") or s.get("id")) for s in stage_secs]
-            elapsed_so_far = time.time() - start_time_all
-            remaining_time = max(15, int(total_time - elapsed_so_far))
+            remaining_time = max(0.0, deadline - time.monotonic())
             stages_left = num_stages - stage_idx + 1
 
-            if remaining_time < 12 and stages_left > 2:
+            if remaining_time <= 0:
                 logger.warning(
-                    "[Hierarchical Solver] Early-exit: remaining_time=%ds is insufficient for %d remaining stages. Stopping.",
-                    remaining_time, stages_left
+                    "[Hierarchical Solver] Deadline reached before stage %d/%d; stopping.",
+                    stage_idx, num_stages
                 )
                 failed_stages_count += stages_left
                 break
@@ -2660,22 +3522,12 @@ class CPSATSolver:
             subject_weight = this_stage_subjects / total_subjects_across_stages
             is_multi = len(stage_secs) > 1
             _n_total_secs = len(sections)
-            if _n_total_secs >= 30:  # Large batch: 30-44 sections
-                min_floor = 22 if is_multi else 12
-                max_ceiling = 65 if is_multi else 30
-            elif _n_total_secs >= 10:  # Medium run: 10-29 sections
-                min_floor = 25 if is_multi else 18
-                max_ceiling = 65 if is_multi else 35
-            else:  # Small run: < 10 sections
-                min_floor = 30 if is_multi else 20
-                max_ceiling = max(120, int(total_time * 0.50)) if is_multi else max(60, int(total_time * 0.25))
-            weighted_share = int(remaining_time * subject_weight * num_stages / max(1, stages_left))
-            fair_share = remaining_time // max(1, stages_left)
-            stage_time = max(min_floor, min(max_ceiling, max(fair_share, weighted_share)))
-            stage_time = max(min_floor, min(remaining_time, stage_time))
+            fair_share = remaining_time / max(1, stages_left)
+            weighted_share = remaining_time * subject_weight
+            stage_time = max(0.05, min(remaining_time, max(fair_share, weighted_share)))
 
             logger.info(
-                "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%ds, remaining_time=%.1fs)",
+                "[Hierarchical Solver] Executing stage %d/%d with %d sections: %s (stage_timeout=%.2fs, remaining_time=%.2fs)",
                 stage_idx, len(cohort_stages), len(stage_secs), stage_sec_names, stage_time, remaining_time
             )
 
@@ -2683,7 +3535,8 @@ class CPSATSolver:
                 "algorithm": "CP-SAT",
                 "use_hierarchical": False,
                 "timeout_seconds": stage_time,
-                "total_sections": _n_total_secs
+                "total_sections": _n_total_secs,
+                "global_minors_honors_scope": global_minors_honors_scope,
             })
             solver = cls(stage_cfg)
 
@@ -2692,14 +3545,17 @@ class CPSATSolver:
                 ss for ss in section_subjects
                 if str(ss.get("section_id") or ss.get("sectionId")) in stage_sec_ids
             ]
+            stage_combined_groups = _combined_groups_for_stage(stage_secs)
 
             # FIX #3 (Pre-flight): Detect guaranteed INFEASIBLE conditions BEFORE building
             # the expensive CP-SAT model. Catches HONORS/MINORS over-demand in microseconds.
             _preflight_ok = True
             _preflight_reason = ""
+            _preflight_proof_code = None
             if not stage_subjs:
                 _preflight_ok = False
                 _preflight_reason = "No subjects found for this stage"
+                _preflight_proof_code = "MISSING_SUBJECTS"
             else:
                 # HC-09: HONORS/MINORS locked to Wed P7-P8 & Thu P7-P8 = max 4 eligible slots/week
                 _HONORS_MAX = 4
@@ -2715,13 +3571,14 @@ class CPSATSolver:
                             f"{_HONORS_MAX} HONORS-eligible slots exist (Wed/Thu P7-P8). "
                             f"Reduce curriculum weekly_hours to ≤{_HONORS_MAX}."
                         )
+                        _preflight_proof_code = "HC09_OVER_DEMAND"
                         break
 
             if not _preflight_ok:
                 failed_stages_count += 1
                 logger.warning(
-                    "[Hierarchical Solver] Stage %d/%d (%s) SKIPPED (pre-flight INFEASIBLE): %s",
-                    stage_idx, len(cohort_stages), stage_sec_names, _preflight_reason
+                    "[Hierarchical Solver] Stage %d/%d (%s) SKIPPED (pre-flight rejection, proof=%s): %s",
+                    stage_idx, len(cohort_stages), stage_sec_names, _preflight_proof_code, _preflight_reason
                 )
                 logger.info(
                     "[Hierarchical Solver] Stage %d/%d completed: status=INFEASIBLE (pre-flight), "
@@ -2734,6 +3591,10 @@ class CPSATSolver:
                     "status": "PREFLIGHT_FAIL",
                     "entries": 0,
                     "runtime_seconds": 0.0,
+                    "selected_attempt": None,
+                    "attempts": [],
+                    "preflight_reason": _preflight_reason,
+                    "preflight_proof_code": _preflight_proof_code,
                 })
                 continue  # Skip CP-SAT model build entirely — saves 0.2-2s per infeasible stage
 
@@ -2766,7 +3627,7 @@ class CPSATSolver:
                 rooms=rooms,
                 time_slots=time_slots,
                 faculty_subject_map=faculty_subject_map,
-                combined_groups=combined_groups,
+                combined_groups=stage_combined_groups,
                 progress_callback=progress_callback,
                 blocked_room_slots=occupied_room_slots,
                 blocked_faculty_slots=occupied_faculty_slots,
@@ -2774,49 +3635,195 @@ class CPSATSolver:
                 max_classes_per_teacher_per_day=kwargs.get("max_classes_per_teacher_per_day"),
                 **stage_kwargs
             )
+            stage_attempts = [{
+                "attempt": 1,
+                "budget_seconds": stage_time,
+                "status": stage_res.get("status", "UNKNOWN"),
+                "runtime_seconds": stage_res.get("runtime_seconds", 0.0),
+                "status_demotion_reasons": stage_res.get("solver_diagnostics", {}).get(
+                    "status_demotion_reasons"
+                ),
+                "diagnostics": stage_res.get("solver_diagnostics"),
+            }]
+            selected_attempt = 0
 
             entries = stage_res.get("entries", [])
             st_status = stage_res.get("status")
-            if st_status not in ("OPTIMAL", "FEASIBLE") or not entries:
+            should_retry = (
+                st_status == "INFEASIBLE"
+                or (st_status == "PARTIAL" and bool(entries))
+            )
+            if should_retry:
                 logger.warning(
                     "[Hierarchical Solver] Stage %d/%d (%s) finished with non-feasible status: %s (entries=%d). Attempting fallback retry with relaxed daily faculty bounds...",
                     stage_idx, len(cohort_stages), stage_sec_names, st_status, len(entries)
                 )
-                retry_time = min(remaining_time, max(stage_time + 15, 30))
-                retry_cfg = cfg.model_copy(update={
-                    "algorithm": "CP-SAT",
-                    "use_hierarchical": False,
-                    "timeout_seconds": retry_time,
-                    "total_sections": _n_total_secs
-                })
-                retry_solver = cls(retry_cfg)
-                stage_res_retry = retry_solver.solve(
-                    sections=stage_secs,
-                    section_subjects=stage_subjs,
-                    rooms=rooms,
-                    time_slots=time_slots,
-                    faculty_subject_map=faculty_subject_map,
-                    combined_groups=combined_groups,
-                    progress_callback=progress_callback,
-                    blocked_room_slots=occupied_room_slots,
-                    blocked_faculty_slots=occupied_faculty_slots,
-                    locked_slot_assignments=this_stage_locks if this_stage_locks else None,
-                    allow_soft_quota_slack=True,
-                    max_classes_per_teacher_per_day=(kwargs.get("max_classes_per_teacher_per_day") or 5) + 1,
-                    **stage_kwargs
-                )
-                if stage_res_retry.get("status") in ("OPTIMAL", "FEASIBLE") and stage_res_retry.get("entries"):
-                    stage_res = stage_res_retry
-                    entries = stage_res.get("entries", [])
-                    st_status = stage_res.get("status")
-                    logger.info("[Hierarchical Solver] Stage %d/%d (%s) recovered to %s on fallback retry!", stage_idx, len(cohort_stages), stage_sec_names, st_status)
-                else:
+                retry_remaining = max(0.0, deadline - time.monotonic())
+                retry_time = min(retry_remaining, max(0.05, stage_time))
+                if retry_time <= 0:
                     failed_stages_count += 1
-                    logger.warning(
-                        "[Hierarchical Solver] Stage %d/%d (%s) fallback retry also failed: status=%s",
-                        stage_idx, len(cohort_stages), stage_sec_names, st_status
+                    logger.warning("[Hierarchical Solver] Stage %d retry skipped: global deadline reached.", stage_idx)
+                    retry_time = 0.0
+                if retry_time > 0:
+                    retry_cfg = cfg.model_copy(update={
+                        "algorithm": "CP-SAT",
+                        "use_hierarchical": False,
+                        "timeout_seconds": retry_time,
+                        "total_sections": _n_total_secs,
+                        "global_minors_honors_scope": global_minors_honors_scope,
+                    })
+                    retry_solver = cls(retry_cfg)
+                    stage_res_retry = retry_solver.solve(
+                        sections=stage_secs,
+                        section_subjects=stage_subjs,
+                        rooms=rooms,
+                        time_slots=time_slots,
+                        faculty_subject_map=faculty_subject_map,
+                        combined_groups=stage_combined_groups,
+                        progress_callback=progress_callback,
+                        blocked_room_slots=occupied_room_slots,
+                        blocked_faculty_slots=occupied_faculty_slots,
+                        locked_slot_assignments=this_stage_locks if this_stage_locks else None,
+                        allow_soft_quota_slack=True,
+                        max_classes_per_teacher_per_day=(kwargs.get("max_classes_per_teacher_per_day") or 5) + 1,
+                        **stage_kwargs
                     )
+                    stage_attempts.append({
+                        "attempt": 2,
+                        "budget_seconds": retry_time,
+                        "status": stage_res_retry.get("status", "UNKNOWN"),
+                        "runtime_seconds": stage_res_retry.get("runtime_seconds", 0.0),
+                        "status_demotion_reasons": stage_res_retry.get("solver_diagnostics", {}).get(
+                            "status_demotion_reasons"
+                        ),
+                        "diagnostics": stage_res_retry.get("solver_diagnostics"),
+                    })
+                    retry_status = stage_res_retry.get("status")
+                    retry_entries = stage_res_retry.get("entries", [])
+                    retry_quality = int(stage_res_retry.get("valid_demand_covered_periods") or len(retry_entries))
+                    current_quality = int(stage_res.get("valid_demand_covered_periods") or len(entries))
+                    if retry_status in ("OPTIMAL", "FEASIBLE") and retry_entries:
+                        stage_res, entries, st_status = stage_res_retry, retry_entries, retry_status
+                        selected_attempt = 1
+                    elif retry_status == "PARTIAL" and retry_entries and retry_quality >= current_quality:
+                        stage_res, entries, st_status = stage_res_retry, retry_entries, retry_status
+                        selected_attempt = 1
+                    else:
+                        failed_stages_count += 1
+                        logger.warning(
+                            "[Hierarchical Solver] Stage %d/%d (%s) retry produced no usable candidate: status=%s",
+                            stage_idx, len(cohort_stages), stage_sec_names, retry_status
+                        )
 
+                # A nonempty PARTIAL result is a candidate fragment, not an
+                # accepted stage. Continue solving the same full demand using
+                # those assignments as hints, bounded by the global deadline.
+                if st_status == "PARTIAL" and entries:
+                    continuation_remaining = max(0.0, deadline - time.monotonic())
+                    continuation_time = min(continuation_remaining, max(0.05, stage_time))
+                    if continuation_time > 0:
+                        hint_sections = {str(s.get("id") or s.get("name")): s for s in stage_secs}
+                        hint_subjects = {
+                            str(ss.get("subject_id") or ss.get("subjectId")): ss
+                            for ss in stage_subjs
+                        }
+                        hint_rooms = {str(r.get("code") or r.get("id")): r for r in rooms}
+                        hint_slots = {
+                            (str(t.get("day", "")).upper(), str(t.get("period", ""))): t
+                            for t in time_slots
+                        }
+                        continuation_hints = []
+                        for entry in entries:
+                            section = hint_sections.get(str(entry.get("section_id")))
+                            subject = hint_subjects.get(str(entry.get("subject_id")))
+                            room = hint_rooms.get(str(entry.get("room") or entry.get("room_code") or entry.get("room_id")))
+                            slot = hint_slots.get((str(entry.get("day", "")).upper(), str(entry.get("period", ""))))
+                            if section and subject and room and slot:
+                                continuation_hints.append({
+                                    "section_id": section.get("id"),
+                                    "subject_id": subject.get("subject_id") or subject.get("subjectId"),
+                                    "room_id": room.get("id"),
+                                    "time_slot_id": slot.get("id"),
+                                })
+                        continuation_cfg = cfg.model_copy(update={
+                            "algorithm": "CP-SAT", "use_hierarchical": False,
+                            "timeout_seconds": continuation_time,
+                            "total_sections": _n_total_secs,
+                            "global_minors_honors_scope": global_minors_honors_scope,
+                        })
+                        continuation_kwargs = {k: v for k, v in stage_kwargs.items() if k != "warm_start_hints"}
+                        continuation_res = cls(continuation_cfg).solve(
+                            sections=stage_secs, section_subjects=stage_subjs,
+                            rooms=rooms, time_slots=time_slots,
+                            faculty_subject_map=faculty_subject_map,
+                            combined_groups=stage_combined_groups,
+                            progress_callback=progress_callback,
+                            blocked_room_slots=occupied_room_slots,
+                            blocked_faculty_slots=occupied_faculty_slots,
+                            locked_slot_assignments=this_stage_locks if this_stage_locks else None,
+                            warm_start_hints=continuation_hints,
+                            **continuation_kwargs,
+                        )
+                        stage_attempts.append({
+                            "attempt": 3,
+                            "budget_seconds": continuation_time,
+                            "status": continuation_res.get("status", "UNKNOWN"),
+                            "runtime_seconds": continuation_res.get("runtime_seconds", 0.0),
+                            "status_demotion_reasons": continuation_res.get("solver_diagnostics", {}).get(
+                                "status_demotion_reasons"
+                            ),
+                            "diagnostics": continuation_res.get("solver_diagnostics"),
+                        })
+                        if continuation_res.get("status") in ("OPTIMAL", "FEASIBLE") and continuation_res.get("is_complete"):
+                            stage_res = continuation_res
+                            entries = continuation_res.get("entries", [])
+                            st_status = continuation_res.get("status")
+                            selected_attempt = 2
+                        elif continuation_res.get("status") == "PARTIAL" and continuation_res.get("entries"):
+                            continuation_quality = int(
+                                continuation_res.get("valid_demand_covered_periods")
+                                or len(continuation_res["entries"])
+                            )
+                            current_quality = int(stage_res.get("valid_demand_covered_periods") or len(entries))
+                            if continuation_quality > current_quality:
+                                stage_res = continuation_res
+                                entries = continuation_res["entries"]
+                                st_status = "PARTIAL"
+                                selected_attempt = 2
+            elif st_status not in ("OPTIMAL", "FEASIBLE") or not entries:
+                # UNKNOWN means CP-SAT did not produce an incumbent. Rebuilding
+                # the same large stage with relaxed soft bounds cannot turn
+                # that status into an infeasibility proof and consumes budget
+                # needed by later sections. Keep the run truthful and proceed.
+                failed_stages_count += 1
+                logger.warning(
+                    "[Hierarchical Solver] Stage %d/%d (%s) has no usable candidate (status=%s); skipping duplicate retry.",
+                    stage_idx, len(cohort_stages), stage_sec_names, st_status,
+                )
+                if st_status == "UNKNOWN" and not entries:
+                    deferred_unknown_stages.append({
+                        "stage": stage_idx,
+                        "sections": stage_secs,
+                        "subjects": stage_subjs,
+                        "combined_groups": stage_combined_groups,
+                        "locked_assignments": this_stage_locks,
+                        "stage_kwargs": dict(stage_kwargs),
+                        "max_classes_per_teacher_per_day": kwargs.get("max_classes_per_teacher_per_day"),
+                        "manifest_index": len(stage_audit_manifest),
+                        "initial_result": stage_res,
+                        "initial_attempts": stage_attempts,
+                    })
+            for conflict in stage_res.get("solver_diagnostics", {}).get(
+                "inherited_faculty_consecutive_conflicts", []
+            ):
+                conflict_key = (
+                    str(conflict.get("faculty")),
+                    str(conflict.get("day")),
+                    tuple(int(period) for period in conflict.get("window_periods", [])),
+                )
+                if conflict_key not in inherited_conflict_keys:
+                    inherited_conflict_keys.add(conflict_key)
+                    inherited_faculty_consecutive_conflicts.append(conflict)
             all_entries.extend(entries)
             total_runtime += stage_res.get("runtime_seconds", 0.0)
 
@@ -2831,6 +3838,16 @@ class CPSATSolver:
                 "status": st_status,
                 "entries": len(entries),
                 "runtime_seconds": round(stage_res.get("runtime_seconds", 0.0), 2),
+                "budget_seconds": round(sum(float(a.get("budget_seconds", 0.0) or 0.0) for a in stage_attempts), 3),
+                "used_seconds": round(sum(float(a.get("runtime_seconds", 0.0) or 0.0) for a in stage_attempts), 3),
+                "selected_attempt": selected_attempt,
+                "inherited_faculty_consecutive_conflicts": stage_res.get("solver_diagnostics", {}).get(
+                    "inherited_faculty_consecutive_conflicts", []
+                ),
+                "status_demotion_reasons": stage_res.get("solver_diagnostics", {}).get(
+                    "status_demotion_reasons"
+                ),
+                "attempts": stage_attempts,
             })
 
             # If this stage scheduled a primary section for a combined group,
@@ -2912,21 +3929,16 @@ class CPSATSolver:
             # Accumulate assigned room and faculty slots to guarantee inter-cohort exclusivity
             for e in entries:
                 t_val = str(e.get("time_slot_id") or "")
-                day_val = str(e.get("day") or "")
-                raw_period_val = e.get("period")
-                try:
-                    p_start = int(raw_period_val) if raw_period_val is not None else 1
-                except (ValueError, TypeError):
-                    p_start = 1
-                span_periods = int(e.get("span_periods") or e.get("spanPeriods") or 1)
+                day_val, p_start = _hierarchical_entry_period(e)
 
                 r_val = str(e.get("room") or e.get("room_id") or e.get("roomCode") or e.get("room_code") or "").strip()
                 r_norm = ConstraintRules.normalize_string(r_val) if r_val else ""
                 r_code_raw = str(e.get("room_code") or e.get("roomCode") or r_val).strip()
 
-                # FIX: Track ALL constituent periods across multi-period spans (e.g. 2h lab blocks both P3 and P4)
-                for p_off in range(max(1, span_periods)):
-                    p_curr = p_start + p_off
+                # Each emitted solver row already represents one active period.
+                # Do not expand `span_periods`: a two-period lab is represented by
+                # one row at each constituent slot, each with the same span size.
+                for p_curr in (p_start,):
                     day_p = f"{day_val}_{p_curr}".upper() if day_val else ""
 
                     if r_val and r_val.upper() not in ("VIRTUAL_LIBRARY", "VIRTUAL", "--", "/AL/IL"):
@@ -2941,7 +3953,7 @@ class CPSATSolver:
                                 occupied_room_slots.add((ConstraintRules.canonical_room_code(r_code_raw), day_p))
                             if r_norm:
                                 occupied_room_slots.add((r_norm, day_p))
-                        if p_off == 0 and t_val:
+                        if p_curr == p_start and t_val:
                             occupied_room_slots.add((r_val, t_val))
                             occupied_room_slots.add((r_val.upper(), t_val))
                             if canon_r:
@@ -2975,20 +3987,158 @@ class CPSATSolver:
                                     occupied_faculty_slots.add((f_norm, day_p))
                                 if f_canon:
                                     occupied_faculty_slots.add((f_canon, day_p))
-                            if p_off == 0 and t_val:
+                            if p_curr == p_start and t_val:
                                 occupied_faculty_slots.add((f_str, t_val))
                                 if f_norm:
                                     occupied_faculty_slots.add((f_norm, t_val))
                                 if f_canon:
                                     occupied_faculty_slots.add((f_canon, t_val))
 
+        # Give no-incumbent UNKNOWN stages one bounded, diversified pass after
+        # the normal schedule has been built. This uses only the deadline slack
+        # left by faster stages and treats every existing assignment as fixed
+        # occupancy, so a retry cannot displace earlier stage output.
+        for retry_index, deferred in enumerate(deferred_unknown_stages):
+            retry_remaining = max(0.0, deadline - time.monotonic())
+            retries_left = len(deferred_unknown_stages) - retry_index
+            if retry_remaining <= 0.05:
+                break
+            # Keep a small bounded tail for ledger/conflict acceptance work.
+            acceptance_reserve = min(5.0, retry_remaining * 0.1)
+            retry_budget = max(
+                0.05,
+                (retry_remaining - acceptance_reserve) / max(1, retries_left),
+            )
+            stage_idx = int(deferred["stage"])
+            retry_seed = (cfg.random_seed if cfg.random_seed is not None else 1) + 1000 + stage_idx
+            retry_cfg = cfg.model_copy(update={
+                "algorithm": "CP-SAT",
+                "use_hierarchical": False,
+                "timeout_seconds": retry_budget,
+                "total_sections": len(sections),
+                "global_minors_honors_scope": global_minors_honors_scope,
+                "random_seed": retry_seed,
+            })
+            retry_solver = cls(retry_cfg)
+            retry_result = retry_solver.solve(
+                sections=deferred["sections"],
+                section_subjects=deferred["subjects"],
+                rooms=rooms,
+                time_slots=time_slots,
+                faculty_subject_map=faculty_subject_map,
+                combined_groups=deferred["combined_groups"],
+                progress_callback=progress_callback,
+                blocked_room_slots=occupied_room_slots,
+                blocked_faculty_slots=occupied_faculty_slots,
+                locked_slot_assignments=deferred["locked_assignments"] or None,
+                max_classes_per_teacher_per_day=deferred["max_classes_per_teacher_per_day"],
+                **deferred["stage_kwargs"],
+            )
+            retry_status = retry_result.get("status", "UNKNOWN")
+            retry_entries = retry_result.get("entries", []) or []
+            retry_runtime = float(retry_result.get("runtime_seconds", 0.0) or 0.0)
+            total_runtime += retry_runtime
+            audit_row = stage_audit_manifest[deferred["manifest_index"]]
+            audit_row["attempts"].append({
+                "attempt": 4,
+                "kind": "DEFERRED_UNKNOWN_RETRY",
+                "budget_seconds": retry_budget,
+                "random_seed": retry_seed,
+                "status": retry_status,
+                "runtime_seconds": retry_runtime,
+                "entries": len(retry_entries),
+                "diagnostics": retry_result.get("solver_diagnostics"),
+            })
+            audit_row["budget_seconds"] = round(
+                float(audit_row.get("budget_seconds", 0.0)) + retry_budget, 3
+            )
+            audit_row["used_seconds"] = round(
+                float(audit_row.get("used_seconds", 0.0)) + retry_runtime, 3
+            )
+            audit_row["runtime_seconds"] = round(
+                float(audit_row.get("runtime_seconds", 0.0)) + retry_runtime, 2
+            )
+
+            if retry_status in ("OPTIMAL", "FEASIBLE", "PARTIAL") and retry_entries:
+                # The independent global conflict and demand gates below remain
+                # authoritative; retain useful partial output without ever
+                # turning it into a complete/publishable result by itself.
+                all_entries.extend(retry_entries)
+                audit_row["status"] = retry_status
+                audit_row["entries"] = len(retry_entries)
+                audit_row["selected_attempt"] = 4
+                if retry_status in ("OPTIMAL", "FEASIBLE"):
+                    failed_stages_count = max(0, failed_stages_count - 1)
+
+                # Reserve the retry's slots before attempting another deferred
+                # stage. Mirror the normal hierarchical occupancy key aliases.
+                for entry in retry_entries:
+                    day_val, period_val = _hierarchical_entry_period(entry)
+                    day_period = f"{day_val}_{period_val}".upper() if day_val else ""
+                    time_value = str(entry.get("time_slot_id") or entry.get("slot_id") or "")
+                    room_value = str(
+                        entry.get("room") or entry.get("room_id") or entry.get("roomCode")
+                        or entry.get("room_code") or ""
+                    ).strip()
+                    room_values = {
+                        room_value, room_value.upper(),
+                        ConstraintRules.canonical_room_code(room_value),
+                        ConstraintRules.normalize_string(room_value) if room_value else "",
+                    } - {None, ""}
+                    for room_key in room_values:
+                        if day_period:
+                            occupied_room_slots.add((room_key, day_period))
+                        if time_value:
+                            occupied_room_slots.add((room_key, time_value))
+
+                    faculty_values: Set[str] = set()
+                    for key in ("faculty", "faculty_name", "facultyName", "facultyNames", "faculty_ids", "co_faculty"):
+                        value = entry.get(key)
+                        if isinstance(value, (list, tuple, set)):
+                            faculty_values.update(str(item).strip() for item in value if item)
+                        elif value:
+                            faculty_values.add(str(value).strip())
+                    for faculty_value in faculty_values:
+                        faculty_upper = faculty_value.upper()
+                        faculty_keys = {
+                            faculty_upper,
+                            ConstraintRules.normalize_string(faculty_upper),
+                            re.sub(r"[^A-Z0-9]", "", faculty_upper),
+                        } - {""}
+                        for faculty_key in faculty_keys:
+                            if day_period:
+                                occupied_faculty_slots.add((faculty_key, day_period))
+                            if time_value:
+                                occupied_faculty_slots.add((faculty_key, time_value))
+            else:
+                logger.info(
+                    "[Hierarchical Solver] Deferred retry for stage %d returned no usable entries (status=%s).",
+                    stage_idx, retry_status,
+                )
+
         # Phase 5: Post-Hierarchical Mathematical Conflict Gate & Targeted Local Repair
         clash_rep = None
+        selected_numeric_section_ids = {
+            int(sec.get("section_record_id", sec.get("id"))) for sec in sections
+            if type(sec.get("section_record_id", sec.get("id"))) is int
+            and sec.get("section_record_id", sec.get("id")) > 0
+        }
+        verified_solver_combined_groups = [
+            group for group in (target_comb or [])
+            if isinstance(group, dict)
+            and group.get("policy_exact_binding") is True
+            and isinstance(group.get("section_ids"), list)
+            and all(type(sid) is int and sid in selected_numeric_section_ids for sid in group["section_ids"])
+            and isinstance(group.get("subject_ids_by_section"), dict)
+            and type(group.get("capacity_needed")) is int and group["capacity_needed"] > 0
+            and type(group.get("shared_faculty_id")) is int and group["shared_faculty_id"] > 0
+        ]
+        clash_context = {"verified_solver_combined_groups": verified_solver_combined_groups}
         if all_entries:
             try:
                 from backend.solver.conflict_checker import ConflictChecker
                 checker = ConflictChecker()
-                clash_rep = checker.detect(all_entries)
+                clash_rep = checker.detect(all_entries, context=clash_context)
                 if clash_rep.faculty_clashes > 0 or clash_rep.physical_room_clashes > 0:
                     logger.warning(
                         "[Hierarchical Solver] Post-Solve Clash Gate detected %d faculty clashes and %d room clashes. Triggering targeted conflict repair.",
@@ -2998,9 +4148,10 @@ class CPSATSolver:
                         entries=all_entries,
                         rooms=rooms,
                         time_slots=time_slots,
-                        clash_report=clash_rep
+                        clash_report=clash_rep,
+                        context=clash_context,
                     )
-                    clash_rep = checker.detect(all_entries)
+                    clash_rep = checker.detect(all_entries, context=clash_context)
                     logger.info(
                         "[Hierarchical Solver] Post-Repair Verification: %d faculty clashes, %d physical room clashes.",
                         clash_rep.faculty_clashes, clash_rep.physical_room_clashes
@@ -3015,12 +4166,14 @@ class CPSATSolver:
         try:
             from backend.solver.demand_ledger import CurriculumDemandLedger
             inst_id = getattr(cfg, "institution_id", 1) or 1
-            inject_inst = bool(getattr(cfg, "inject_institutional_slots", len(sections) >= 30))
+            is_provisional = bool(getattr(cfg, "provisional_class_coverage", False))
+            inject_inst = _should_inject_institutional_slots(cfg, len(sections)) and not is_provisional
             ledger = CurriculumDemandLedger.build_from_section_subjects(
                 sections=sections,
                 section_subjects=section_subjects,
                 institution_id=inst_id,
                 inject_institutional_slots=inject_inst,
+                apply_academic_normalizations=not is_provisional,
             )
             demand_report = ledger.reconcile_solution(all_entries)
             unscheduled_demand = demand_report.total_unscheduled_periods
@@ -3043,12 +4196,35 @@ class CPSATSolver:
                 + demand_report.total_unmapped_periods
                 + demand_report.total_duplicate_periods
             )
-        total_hard_violations = actual_hard_clashes + unscheduled_demand + demand_integrity_violations + failed_stages_count
+        total_hard_violations = (
+            actual_hard_clashes + unscheduled_demand + demand_integrity_violations
+            + failed_stages_count + len(inherited_faculty_consecutive_conflicts)
+        )
 
         if not all_entries:
-            final_status = "INFEASIBLE"
-            total_hard_violations = len(cohort_stages) * 10
+            # A sequence of greedy stage failures is not a proof that the
+            # complete timetable model is infeasible. In particular, UNKNOWN
+            # can mean the run budget expired before CP-SAT found a candidate.
+            # Only a single-stage solve represents the full input as one model
+            # and can safely surface its proven INFEASIBLE status here.
+            full_model_proven_infeasible = (
+                len(cohort_stages) == 1
+                and len(stage_audit_manifest) == 1
+                and (
+                    stage_audit_manifest[0].get("status") == "INFEASIBLE"
+                    or stage_audit_manifest[0].get("preflight_proof_code") == "HC09_OVER_DEMAND"
+                )
+            )
+            if full_model_proven_infeasible:
+                final_status = "INFEASIBLE"
+            elif not sections:
+                final_status = "EMPTY"
+            elif any(stage.get("preflight_proof_code") == "MISSING_SUBJECTS" for stage in stage_audit_manifest):
+                final_status = "INVALID_INPUT"
+            else:
+                final_status = "UNKNOWN"
         elif (unscheduled_demand > 0 or demand_integrity_violations > 0
+              or inherited_faculty_consecutive_conflicts
               or not demand_report or not demand_report.is_complete or failed_stages_count > 0):
             # FIX: A solution with missing curriculum contact periods is PARTIAL, never complete/feasible.
             final_status = "PARTIAL"
@@ -3102,6 +4278,19 @@ class CPSATSolver:
         manifest_lines.append("=" * 80 + "\n")
         logger.info("\n".join(manifest_lines))
 
+        run_elapsed_seconds = time.time() - start_time_all
+        solver_diagnostics = aggregate_stage_solver_diagnostics(
+            application_status=final_status,
+            execution_mode="hierarchical_cp_sat",
+            run_elapsed_seconds=run_elapsed_seconds,
+            stage_records=stage_audit_manifest,
+            demand_report=demand_report,
+            configured_timeout_seconds=total_time,
+        )
+        if hierarchical_input_snapshot is not None:
+            reproducibility = solver_diagnostics.setdefault("reproducibility", {})
+            reproducibility["hierarchical_input_snapshot"] = hierarchical_input_snapshot
+
         return {
             "status": final_status,
             "entries": all_entries,
@@ -3114,6 +4303,7 @@ class CPSATSolver:
             "fitness_score": fitness_score,
             "decomposition_stages": len(cohort_stages),
             "failed_stages": failed_stages_count,
+            "inherited_faculty_consecutive_conflicts": inherited_faculty_consecutive_conflicts,
             "unscheduled_demand": unscheduled_demand,
             "completion_rate": completion_rate,
             "is_complete": (bool(demand_report and demand_report.is_complete)
@@ -3125,6 +4315,11 @@ class CPSATSolver:
             "unmapped_assignment_periods": demand_report.total_unmapped_periods if demand_report else 0,
             "duplicate_assignment_periods": demand_report.total_duplicate_periods if demand_report else 0,
             "manifest": stage_audit_manifest,
+            # Exact bindings proven at the solver boundary are propagated to
+            # the independent checker; arbitrary shared-looking rows remain
+            # ordinary faculty/room conflicts.
+            "verified_solver_combined_groups": verified_solver_combined_groups,
+            "solver_diagnostics": solver_diagnostics,
             "solver_engine": "Hierarchical Domain Decomposer (Intra-Year Branch Stages)",
         }
 
@@ -3134,7 +4329,8 @@ class CPSATSolver:
         entries: List[Dict[str, Any]],
         rooms: List[Dict[str, Any]],
         time_slots: List[Dict[str, Any]],
-        clash_report: Any
+        clash_report: Any,
+        context: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Targeted conflict repair gate to guarantee ZERO faculty and physical room clashes.
@@ -3163,7 +4359,7 @@ class CPSATSolver:
 
         # Max 25 repair iterations
         for iteration in range(25):
-            rep = checker.detect(entries)
+            rep = checker.detect(entries, context=context)
             if rep.faculty_clashes == 0 and rep.physical_room_clashes == 0:
                 logger.info("[Clash Gate] 0 clashes reached after %d repair iterations.", iteration)
                 break

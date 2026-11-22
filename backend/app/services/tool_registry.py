@@ -12,6 +12,7 @@ from app.services.timetable_service import TimetableService
 from app.services import write_tools as _write_tools
 from app.services.session_compatibility_bridge import publish_session_contract_schedule as _publish_session_contract_schedule
 from backend.solver.conflict_checker import ConflictChecker
+from backend.solver.constraints import ConstraintRules
 
 
 class ToolRegistry:
@@ -458,6 +459,129 @@ class ToolRegistry:
         }
 
     @staticmethod
+    async def _try_mcts_single_room_outage_repair(
+        db: AsyncSession,
+        *,
+        version_id: int,
+        original_entries: List[Dict[str, Any]],
+        rooms: List[Dict[str, Any]],
+        room_code: str,
+        affected_sections: Optional[List[str]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Try MCTS only for one theory entry, then require canonical acceptance.
+
+        PRM/MCTS is a candidate proposer. It does not own policy or demand
+        authority, and its result remains a non-persisted repair candidate.
+        """
+        if db is None:
+            return None
+        target_room = (room_code or "").strip().upper()
+        if not target_room:
+            return None
+        selected_sections = {value.strip().upper() for value in (affected_sections or [])}
+        impacted = [
+            entry for entry in original_entries
+            if str(entry.get("room") or entry.get("roomCode") or "").strip().upper() == target_room
+            and (not selected_sections or str(entry.get("section") or "").strip().upper() in selected_sections
+                 or str(entry.get("section_id") or "").strip().upper() in selected_sections)
+        ]
+        # The current MCTS interface advances only disrupted_slots[0]. Do not
+        # claim to repair an outage that affects multiple scheduled entries.
+        if len(impacted) != 1:
+            return None
+        target = impacted[0]
+        if target.get("id") is None:
+            return None
+        activity = str(target.get("subject_type") or target.get("entry_type") or "L").strip().upper()
+        if target.get("is_lab") or activity in {"P", "LAB", "PRACTICAL"}:
+            # MCTS currently has no safe multi-period lab-session action model.
+            return None
+        from backend.solver.csat_solver import CPSATSolver
+        subject_code = str(
+            target.get("subject_code") or target.get("subjectCode") or target.get("subject") or ""
+        )
+        if CPSATSolver.is_self_directed_subject(activity, subject_code):
+            # Library, SL/EL, minors/honors, mentoring and other virtual
+            # activities must remain roomless in this repair flow.
+            return None
+
+        try:
+            section_id = int(target.get("section_id"))
+        except (TypeError, ValueError):
+            return None
+        section = await db.get(Section, section_id)
+        enrollment = int(target.get("enrollment") or getattr(section, "strength", 0) or 0)
+        if section is None or enrollment <= 0:
+            return None
+        eligible_rooms = []
+        for room in rooms:
+            code = str(room.get("code") or room.get("roomCode") or "").strip()
+            if (not code or code.strip().upper() == target_room
+                    or room.get("is_available") is False
+                    or code.upper() in ConflictChecker.IGNORED_ROOM_CODES):
+                continue
+            try:
+                capacity = int(room.get("capacity") or 0)
+            except (TypeError, ValueError):
+                continue
+            if capacity < enrollment or not ConstraintRules.is_room_compatible(
+                activity, room.get("room_type", "classroom"), code,
+            ):
+                continue
+            eligible_rooms.append(dict(room))
+        if not eligible_rooms:
+            return None
+
+        from backend.solver.prm_mcts_scheduler import MCTSLookaheadScheduler
+
+        proposed = MCTSLookaheadScheduler().search(
+            base_schedule=original_entries,
+            disrupted_slots=[target],
+            available_rooms=eligible_rooms,
+            iterations=30,
+            allow_period_moves=False,
+        )
+        candidate = proposed.get("repaired_schedule")
+        if proposed.get("resolved") is not True or not isinstance(candidate, list):
+            return None
+        original_by_id = {str(entry.get("id")): entry for entry in original_entries if entry.get("id") is not None}
+        candidate_by_id = {str(entry.get("id")): entry for entry in candidate if entry.get("id") is not None}
+        if (len(original_by_id) != len(original_entries) or len(candidate_by_id) != len(candidate)
+                or set(candidate_by_id) != set(original_by_id)):
+            return None
+        target_id = str(target["id"])
+        changed = candidate_by_id[target_id]
+        changed_room = str(changed.get("room") or changed.get("roomCode") or "").strip().upper()
+        if changed_room == target_room or changed_room not in {
+            str(room.get("code") or room.get("roomCode") or "").strip().upper()
+            for room in eligible_rooms
+        }:
+            return None
+        if any(candidate_by_id[key] != original_by_id[key] for key in original_by_id if key != target_id):
+            return None
+
+        # Verify exact tenant curriculum demand and the independent hard-rule
+        # matrix before describing this candidate as FEASIBLE. Persistence still
+        # requires the normal approval/write workflow and its repeated gate.
+        try:
+            acceptance = await _write_tools._validate_repair_acceptance(db, version_id, candidate)
+        except ValueError:
+            return None
+        return {
+            "status": "FEASIBLE",
+            "entries": candidate,
+            "class_coverage_status": "PASS",
+            "demand_report": acceptance.get("demand"),
+            "hard_rule_validation_status": "PASSED",
+            "hard_violations": 0,
+            "persistence_status": "NOT_ATTEMPTED",
+            "publication_status": "NOT_APPLICABLE",
+            "is_validated": False,
+            "accepted": False,
+            "algorithm": "PRM_MCTS_SINGLE_ROOM_OUTAGE",
+        }
+
+    @staticmethod
     async def compare_timetables(original_entries: List[Dict[str, Any]], candidate_entries: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Generates structured diff analysis comparing two timetable configurations."""
         metrics = await ToolRegistry.calculate_disruption_metrics(original_entries, candidate_entries)
@@ -670,6 +794,16 @@ class ToolRegistry:
         except Exception:
             pass
 
+        if repair_res is None and room_code and not faculty_name:
+            repair_res = await ToolRegistry._try_mcts_single_room_outage_repair(
+                db,
+                version_id=resolved_vid,
+                original_entries=original_entries,
+                rooms=rooms,
+                room_code=room_code,
+                affected_sections=affected_sections,
+            )
+
         if not repair_res or not repair_res.get("entries"):
             from backend.solver.csat_solver import CPSATSolver
             solver = CPSATSolver()
@@ -699,6 +833,13 @@ class ToolRegistry:
             "risk_level": metrics["risk_level"],
             "hard_violations": validation["hard_violations"],
             "has_clashes": validation["has_clashes"],
+            "class_coverage_status": repair_res.get("class_coverage_status", "NOT_EVALUATED"),
+            "demand_report": repair_res.get("demand_report"),
+            "algorithm": repair_res.get("algorithm"),
+            "is_validated": bool(repair_res.get("is_validated", False)),
+            "accepted": bool(repair_res.get("accepted", False)),
+            "persistence_status": repair_res.get("persistence_status", "NOT_ATTEMPTED"),
+            "publication_status": repair_res.get("publication_status", "NOT_APPLICABLE"),
             "entries": repaired_entries,
             "original_entries": original_entries,
             "execution_time_ms": elapsed_ms

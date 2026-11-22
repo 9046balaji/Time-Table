@@ -33,6 +33,50 @@ class LBBDTimetableSolver:
         self.timeout_seconds = timeout_seconds
         self.max_benders_iterations = max_benders_iterations
 
+    @staticmethod
+    def _class_coverage_report(sections, section_subjects, schedule):
+        """Reconcile an LBBD candidate against the exact supplied demand rows."""
+        try:
+            from backend.solver.demand_ledger import CurriculumDemandLedger
+        except ImportError:
+            from solver.demand_ledger import CurriculumDemandLedger
+
+        ledger = CurriculumDemandLedger.build_from_section_subjects(
+            sections=sections,
+            section_subjects=section_subjects,
+            institution_id=1,
+            inject_institutional_slots=False,
+            apply_academic_normalizations=False,
+        )
+        report = ledger.reconcile_solution(schedule).to_dict()
+        expected_sections = {
+            str(section.get("name") or section.get("id") or "").strip().upper()
+            for section in sections
+            if str(section.get("name") or section.get("id") or "").strip()
+        }
+        covered_sections = {
+            str(section.get("section_name") or "").strip().upper()
+            for section in report.get("section_details", [])
+            if str(section.get("section_name") or "").strip()
+        }
+        missing_section_demand = sorted(expected_sections - covered_sections)
+        required = int(report.get("total_normalized_demand", 0) or 0)
+        exact = bool(
+            required > 0
+            and report.get("is_complete") is True
+            and report.get("total_valid_covered_periods") == required
+            and report.get("total_unscheduled_periods") == 0
+            and report.get("total_excess_periods") == 0
+            and report.get("total_unmapped_periods") == 0
+            and report.get("total_duplicate_periods") == 0
+            and report.get("unexplained_demand_reductions") == 0
+            and len(schedule) == required
+            and not missing_section_demand
+            and covered_sections == expected_sections
+        )
+        report["missing_selected_sections"] = missing_section_demand
+        return report, exact
+
     def solve(
         self,
         sections: List[Dict[str, Any]],
@@ -56,6 +100,7 @@ class LBBDTimetableSolver:
 
         benders_cuts: List[Dict[str, Any]] = []
         final_schedule: List[Dict[str, Any]] = []
+        unassigned_sessions: List[Dict[str, Any]] = []
 
         for iteration in range(1, self.max_benders_iterations + 1):
             # -------------------------------------------------------------
@@ -79,6 +124,7 @@ class LBBDTimetableSolver:
             # -------------------------------------------------------------
             slot_violations: List[Dict[str, Any]] = []
             final_schedule: List[Dict[str, Any]] = []
+            unassigned_sessions = []
 
             # Group active sessions by time slot
             sessions_by_slot: Dict[Any, List[Dict[str, Any]]] = {}
@@ -111,6 +157,23 @@ class LBBDTimetableSolver:
                         "active_count": len(session_keys),
                         "max_match": matching_size,
                     })
+                    unassigned_key_set = set(unassigned)
+                    unassigned_sessions.extend(
+                        {
+                            "section_id": session["section_id"],
+                            "subject_id": session["subject_id"],
+                            "slot_id": t_id,
+                        }
+                        for session, key in zip(active_sessions, session_keys)
+                        if key in unassigned_key_set
+                    )
+                    for session, key in zip(active_sessions, session_keys):
+                        if key not in assignments:
+                            continue
+                        item_copy = dict(session)
+                        item_copy["room"] = assignments[key]
+                        item_copy["room_code"] = assignments[key]
+                        final_schedule.append(item_copy)
                 else:
                     for s, key in zip(active_sessions, session_keys):
                         item_copy = dict(s)
@@ -120,27 +183,67 @@ class LBBDTimetableSolver:
 
             # If all time slots are feasible under Hopcroft-Karp, return solution!
             if not slot_violations:
+                final_status = master_res["status"]
+                demand_report, class_coverage_accepted = self._class_coverage_report(
+                    sections, section_subjects, final_schedule,
+                )
+                if not class_coverage_accepted:
+                    return {
+                        "status": "PARTIAL",
+                        "solver_status": final_status,
+                        "iterations": iteration,
+                        "schedule": final_schedule,
+                        "entries": final_schedule,
+                        "total_entries": len(final_schedule),
+                        "class_coverage_status": "FAIL",
+                        "class_coverage_accepted": False,
+                        "demand_report": demand_report,
+                        "message": "LBBD master candidate failed exact supplied-demand reconciliation.",
+                    }
                 return {
-                    "status": "OPTIMAL",
+                    # Room matching proves feasibility, not master optimality.
+                    # Preserve CP-SAT's FEASIBLE status when the objective
+                    # search stopped before proving optimality.
+                    "status": final_status,
                     "iterations": iteration,
                     "schedule": final_schedule,
                     "entries": final_schedule,
                     "total_entries": len(final_schedule),
-                    "message": f"LBBD converged successfully in {iteration} iteration(s).",
+                    "class_coverage_status": "PASS",
+                    "class_coverage_accepted": True,
+                    "demand_report": demand_report,
+                    "message": f"LBBD found a room-feasible schedule in {iteration} iteration(s) (master status: {final_status}).",
                 }
 
             # Generate Benders combinatorial cuts for failed slots
             for viol in slot_violations:
                 benders_cuts.append({
                     "slot_id": viol["slot_id"],
-                    "max_allowed": viol["max_match"],
+                    # Exclude only this exact simultaneous set. A slot-wide
+                    # cardinality cap can wrongly block a different, fully
+                    # room-compatible set of sessions at the same time.
+                    "sessions": [
+                        (item["section_id"], item["subject_id"])
+                        for item in sessions_by_slot[viol["slot_id"]]
+                    ],
                 })
 
+        demand_report, class_coverage_accepted = self._class_coverage_report(
+            sections, section_subjects, final_schedule,
+        )
         return {
-            "status": "FEASIBLE",
+            # The master candidate may satisfy temporal demand, but rooms for
+            # every active session have not been found. Never advertise the
+            # matched subset as a feasible timetable or hide omitted sessions.
+            "status": "PARTIAL",
             "iterations": self.max_benders_iterations,
             "schedule": final_schedule,
             "entries": final_schedule,
+            "total_entries": len(final_schedule),
+            "unassigned_sessions": unassigned_sessions,
+            "class_coverage_status": "PASS" if class_coverage_accepted else "FAIL",
+            "class_coverage_accepted": class_coverage_accepted,
+            "demand_report": demand_report,
             "message": "LBBD completed max iterations.",
         }
 
@@ -210,13 +313,22 @@ class LBBDTimetableSolver:
                 sub_vars = vars_by_sec_sub.get((s_id, sub_id), [])
                 if sub_vars:
                     model.add(sum(sub_vars) == needed)
+                elif needed > 0:
+                    # Do not silently treat demand with no legal time variable
+                    # as satisfied. This can happen when every candidate slot
+                    # is blocked or excluded by a hard rule.
+                    model.add_bool_or([])
 
         # Inject Benders Combinatorial Infeasibility Cuts
         for cut in benders_cuts:
             t_id = cut["slot_id"]
-            slot_vars = vars_by_slot.get(t_id, [])
-            if slot_vars:
-                model.add(sum(slot_vars) <= cut["max_allowed"])
+            session_vars = [
+                y[(section_id, subject_id, t_id)]
+                for section_id, subject_id in cut.get("sessions", [])
+                if (section_id, subject_id, t_id) in y
+            ]
+            if session_vars:
+                model.add(sum(session_vars) <= len(session_vars) - 1)
 
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = self.timeout_seconds

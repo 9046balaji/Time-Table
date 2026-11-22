@@ -35,6 +35,7 @@ from app.models.branch import Branch
 from app.models.academic_year import AcademicYear
 from app.models.multi_faculty_assignment import MultiFacultyAssignment
 from app.core.redis_cache import RedisCacheManager
+from app.core.tenant_context import current_institution_id
 from app.schemas.configure import (
     FacultyCreate, FacultyUpdate, FacultyResponse,
     RoomCreate, RoomUpdate, RoomResponse,
@@ -926,7 +927,7 @@ class ConfigureService:
             return [], [], 0, [f"CSV must use UTF-8 encoding: {error}"]
 
         reader = csv.DictReader(io.StringIO(decoded))
-        fieldnames = {str(name).strip().lower() for name in (reader.fieldnames or []) if name}
+        fieldnames = {name.strip().lower() for name in (reader.fieldnames or []) if name}
         required_headers = {
             "faculty": {"name"},
             "rooms": {"code"},
@@ -945,14 +946,14 @@ class ConfigureService:
         existing_employee_ids: set[str] = set()
         existing_section_keys: set[tuple] = set()
         if entity == "rooms":
-            existing_codes = {str(value).strip().upper() for value in (await self.db.execute(select(Room.code))).scalars().all() if value}
+            existing_codes = {value.strip().upper() for value in (await self.db.execute(select(Room.code))).scalars().all() if value}
         elif entity == "subjects":
-            existing_codes = {str(value).strip().upper() for value in (await self.db.execute(select(Subject.code))).scalars().all() if value}
+            existing_codes = {value.strip().upper() for value in (await self.db.execute(select(Subject.code))).scalars().all() if value}
         elif entity == "faculty":
-            existing_employee_ids = {str(value).strip().upper() for value in (await self.db.execute(select(Faculty.employee_id))).scalars().all() if value}
+            existing_employee_ids = {value.strip().upper() for value in (await self.db.execute(select(Faculty.employee_id))).scalars().all() if value}
         elif entity == "sections":
             existing_section_keys = set((await self.db.execute(select(Section.branch_id, Section.year_level, Section.label, Section.academic_year_id))).all())
-        existing_section_names = {str(value).strip().lower() for value in (await self.db.execute(select(Section.name))).scalars().all()} if entity == "sections" else set()
+        existing_section_names = {value.strip().lower() for value in (await self.db.execute(select(Section.name))).scalars().all()} if entity == "sections" else set()
 
         department_ids = set((await self.db.execute(select(Department.id))).scalars().all())
         default_department_id = 1 if 1 in department_ids else None
@@ -1078,7 +1079,7 @@ class ConfigureService:
         required_headers = {
             "section_id", "subject_id", "lecture_slots_needed", "tutorial_slots_needed", "lab_slots_needed"
         }
-        fieldnames = {str(name).strip().lower() for name in (reader.fieldnames or []) if name}
+        fieldnames = {name.strip().lower() for name in (reader.fieldnames or []) if name}
         missing_headers = sorted(required_headers - fieldnames)
         if missing_headers:
             return [], [], 0, [f"Missing required CSV column(s): {', '.join(missing_headers)}."]
@@ -1212,25 +1213,18 @@ class ConfigureService:
     # ---------------------------------------------------------
     # SYSTEM SETTINGS & PARAMETERS SERVICE
     # ---------------------------------------------------------
-    _SETTINGS_CACHE: Dict[str, Any] = {
+    _DEFAULT_SETTINGS: Dict[str, Any] = {
         "profile": {
             "name": os.getenv("COORDINATOR_NAME", "Timetable Coordinator"),
-            "employee_id": "VF-ACSE-001",
-            "designation": "Lead Timetable Coordinator",
-            "department": "Department of ACSE",
-            "email": "coordinator.acse@vignan.ac.in",
-            "phone": "+91 98765 43210",
-            "office_location": "Aryabhatta Bhavan, Room 615",
+            "employee_id": "COORD-001",
+            "designation": "Timetable Coordinator",
+            "department": "",
+            "email": "",
+            "phone": "",
+            "office_location": "",
             "role": "COORDINATOR",
         },
-        "academic_policies": {
-            "academic_year": "AY 2026-27 (Semester I)",
-            "max_prof_hours": 12,
-            "max_assoc_prof_hours": 14,
-            "max_asst_prof_hours": 16,
-            "max_daily_classes": 5,
-            "max_section_slots": 40,
-        },
+        "academic_policies": {},
         "solver_config": {
             "algorithm": "CP-SAT",
             "timeout_seconds": 120,
@@ -1249,10 +1243,10 @@ class ConfigureService:
             "SC-11 Student Compactness": 20,
         },
         "webhooks": {
-            "enabled": True,
-            "slack_webhook_url": "https://hooks.slack.com/services/VFSTR/ACSE/SCHEDULER",
-            "erp_endpoint": "https://erp.vignan.ac.in/api/v1/schedule-sync",
-            "events": ["SCHEDULE_MUTATION", "HARD_VIOLATION_DETECTED", "FACULTY_ABSENCE_LOGGED", "SOLVER_COMPLETED"],
+            "enabled": False,
+            "slack_webhook_url": "",
+            "erp_endpoint": "",
+            "events": [],
         },
         "whatsapp": {
             "enabled": True,
@@ -1260,55 +1254,91 @@ class ConfigureService:
             "max_substitute_duties_per_week": 2,
         },
         "exam": {
-            "morning_shift": "09:30 - 12:30",
-            "afternoon_shift": "14:00 - 17:00",
-            "seating_density_ratio": 50,
-            "max_exam_per_cohort_per_day": 1,
-            "max_invigilation_duties_per_fac": 4,
+            "morning_shift": "",
+            "afternoon_shift": "",
         },
-        "maintenance": {
-            "gpu_lab_maintenance_window": "WED_P7_P8",
-        },
+        "maintenance": {},
         "theme": {
             "theme_mode": "slate",
-            "watermark_text": "VFSTR ACSE OFFICIAL TIMETABLE 2026-27",
+            "watermark_text": "",
         }
     }
 
+    _SETTINGS_CACHE_BY_TENANT: Dict[int, Dict[str, Any]] = {}
+
+    @staticmethod
+    def _settings_tenant_id(db: AsyncSession) -> Optional[int]:
+        info = getattr(db, "info", {})
+        institution_id = info.get("institution_id") if isinstance(info, dict) else None
+        if institution_id is None:
+            institution_id = current_institution_id()
+        return institution_id if type(institution_id) is int and institution_id > 0 else None
+
+    @classmethod
+    def _merge_settings(cls, base: Dict[str, Any], overlay: Dict[str, Any]) -> Dict[str, Any]:
+        merged = deepcopy(base)
+        for key, value in overlay.items():
+            if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                merged[key].update(value)
+            else:
+                merged[key] = deepcopy(value)
+        return merged
+
     async def get_system_settings(self) -> Dict[str, Any]:
+        institution_id = self._settings_tenant_id(self.db)
+        if institution_id is None:
+            raise ValueError("Reading system settings requires an authenticated institution context")
         try:
-            stmt = select(SystemSetting).where(SystemSetting.key == "global_settings")
+            stmt = select(SystemSetting).where(
+                SystemSetting.institution_id == institution_id,
+                SystemSetting.key == "global_settings",
+            )
             res = await self.db.execute(stmt)
             db_setting = res.scalar_one_or_none()
+            settings = deepcopy(type(self)._DEFAULT_SETTINGS)
             if db_setting and isinstance(db_setting.value, dict):
-                for k, v in db_setting.value.items():
-                    if isinstance(v, dict) and k in self._SETTINGS_CACHE and isinstance(self._SETTINGS_CACHE[k], dict):
-                        self._SETTINGS_CACHE[k].update(v)
-                    else:
-                        self._SETTINGS_CACHE[k] = v
+                settings = self._merge_settings(settings, db_setting.value)
+            type(self)._SETTINGS_CACHE_BY_TENANT[institution_id] = deepcopy(settings)
+            return settings
         except Exception:
             await self.db.rollback()
             logger.exception("[SystemSettings DB Fetch Error]")
             raise
-        return deepcopy(type(self)._SETTINGS_CACHE)
 
     async def save_system_settings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        candidate = deepcopy(type(self)._SETTINGS_CACHE)
+        institution_id = self._settings_tenant_id(self.db)
+        if institution_id is None:
+            raise ValueError("Saving system settings requires an authenticated institution context")
+        try:
+            stmt = select(SystemSetting).where(
+                SystemSetting.institution_id == institution_id,
+                SystemSetting.key == "global_settings",
+            ).with_for_update()
+            res = await self.db.execute(stmt)
+            db_setting = res.scalar_one_or_none()
+            candidate = deepcopy(type(self)._DEFAULT_SETTINGS)
+            if db_setting and isinstance(db_setting.value, dict):
+                candidate = self._merge_settings(candidate, db_setting.value)
+        except Exception:
+            await self.db.rollback()
+            logger.exception("[SystemSettings DB Read Before Write Error]")
+            raise
         for key in ["profile", "academic_policies", "solver_config", "soft_constraint_weights", "webhooks", "whatsapp", "exam", "maintenance", "theme"]:
             if key in payload and payload[key] is not None:
                 if isinstance(payload[key], dict) and key in candidate:
-                    candidate[key].update(payload[key])
+                    candidate[key].update(deepcopy(payload[key]))
                 else:
-                    candidate[key] = payload[key]
+                    candidate[key] = deepcopy(payload[key])
 
         try:
-            stmt = select(SystemSetting).where(SystemSetting.key == "global_settings")
-            res = await self.db.execute(stmt)
-            db_setting = res.scalar_one_or_none()
             if db_setting:
                 db_setting.value = candidate
             else:
-                db_setting = SystemSetting(key="global_settings", value=candidate)
+                db_setting = SystemSetting(
+                    institution_id=institution_id,
+                    key="global_settings",
+                    value=candidate,
+                )
                 self.db.add(db_setting)
             await self.db.commit()
         except Exception:
@@ -1316,7 +1346,7 @@ class ConfigureService:
             logger.exception("[SystemSettings DB Save Error]")
             raise
 
-        type(self)._SETTINGS_CACHE = candidate
+        type(self)._SETTINGS_CACHE_BY_TENANT[institution_id] = deepcopy(candidate)
         return deepcopy(candidate)
 
 

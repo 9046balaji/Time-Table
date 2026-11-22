@@ -24,7 +24,7 @@ from app.models.combined_cohort import CombinedCohort
 from app.models.block_transit_cost import BlockTransitCost
 from app.models.institutional_slot_lock import InstitutionalSlotLock
 
-from parser.excel_parser import ExcelTimetableParser, resolve_v5_path, resolve_version_path
+from parser.excel_parser import ExcelTimetableParser, resolve_version_path
 from backend.solver.conflict_checker import faculty_identity_key
 from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES, get_section_anchor_room
 from backend.solver.campus_spatial_matrix import _TRANSIT_COST
@@ -37,7 +37,6 @@ from app.core.seed_loader import (
     load_master_subject_catalog_seed,
 )
 
-V5_FILE_PATH = "time_table/ACSE TIMETABLE (V5)  - W.e.f 15-7-2026.xlsx"
 
 
 
@@ -154,17 +153,20 @@ class SeedService:
                 await db.refresh(br)
             branch_map[code] = br.id
 
-        # 4. Parse V5 Excel file using resolve_v5_path
-        excel_path = resolve_v5_path()
+        # 4. Parse the explicitly supported V7 baseline workbook.
+        try:
+            excel_path = resolve_version_path("V7")
+        except FileNotFoundError as ex:
+            print(f"[Auto-Seed] {ex}. Falling back to git-tracked master JSON seed.")
+            return await SeedService._seed_from_json(db, dept, ay, branch_map)
         parser: Optional[ExcelTimetableParser] = None
         parsed_result = None
-        if os.path.exists(excel_path):
-            try:
-                parser = ExcelTimetableParser()
-                parsed_result = parser.parse_file(excel_path)
-            except Exception as ex:
-                print(f"[Auto-Seed] Excel parsing failed ({ex}). Falling back to git-tracked master JSON seed.")
-                parsed_result = None
+        try:
+            parser = ExcelTimetableParser()
+            parsed_result = parser.parse_file(excel_path)
+        except Exception as ex:
+            print(f"[Auto-Seed] V7 Excel parsing failed ({ex}). Falling back to git-tracked master JSON seed.")
+            parsed_result = None
 
         if not parsed_result or parser is None:
             print(f"[Auto-Seed] Baseline Excel file not found or unparseable. Falling back to git-tracked master JSON seed.")
@@ -222,31 +224,6 @@ class SeedService:
             await db.commit()
             await db.refresh(sec)
             section_map[sname] = sec.id
-
-        # Parse 4th Year Excel if available (19 sections sec1..sec19)
-        yr4_path = os.path.join(os.path.dirname(excel_path), "4th yr TT 17TH JULY.xlsx")
-        if parser is not None and os.path.exists(yr4_path):
-            try:
-                yr4_parsed = parser.parse_file(yr4_path)
-                for sname in yr4_parsed.sections.keys():
-                    if sname not in section_map:
-                        anchor_code = get_section_anchor_room(sname)
-                        sec = Section(
-                            name=sname,
-                            label=sname[:10],
-                            year_level=4,
-                            strength=60,
-                            branch_id=branch_map.get("CS", list(branch_map.values())[0]),
-                            academic_year_id=ay.id,
-                            anchor_room_code=anchor_code,
-                            is_active=True
-                        )
-                        db.add(sec)
-                        await db.commit()
-                        await db.refresh(sec)
-                        section_map[sname] = sec.id
-            except Exception as ex:
-                print(f"[Auto-Seed Warning] Could not parse 4th Year Excel: {ex}")
 
         # 6. Seed Faculty Mappings (All 116 Faculty Members & Workload Limits)
         # faculty_mappings is {section: {subject: [faculty names]}} - the keys are
@@ -593,7 +570,7 @@ class SeedService:
                 db.add(ss_obj)
         await db.commit()
 
-        # 10. Create Timetable Versions (V7 Current Baseline, V5 and V3 Historical)
+        # 10. Create V7 current baseline and empty historical version placeholders.
         # Unset any current active version before setting V7 as current
         await db.execute(
             update(TimetableVersion)
@@ -622,7 +599,7 @@ class SeedService:
             valid_from=date(2026, 7, 15),
             is_current=False,
             source="IMPORTED",
-            notes="Historical baseline imported from V5 Excel dataset"
+            notes="Historical version placeholder; retired source workbook is unavailable"
         )
         db.add(tv5)
         await db.commit()
@@ -635,7 +612,7 @@ class SeedService:
             valid_from=date(2026, 7, 13),
             is_current=False,
             source="IMPORTED",
-            notes="Previous revision imported from V3 Excel dataset"
+            notes="Historical version placeholder; source workbook is unavailable"
         )
         db.add(tv3)
         await db.commit()
@@ -678,45 +655,8 @@ class SeedService:
                 entries_count += 1
         await db.commit()
 
-        # 11. Seed Timetable Entries for V3
-        v3_path = resolve_version_path("V3")
-        if os.path.exists(v3_path):
-            parsed_v3 = parser.parse_file(v3_path)
-            for slot in parsed_v3.raw_entries:
-                sec_id = section_map.get(slot.section)
-                ts_id = slot_map.get((slot.day, slot.period))
-                rm_id = room_map.get(slot.room) if slot.room else None
-
-                if sec_id and ts_id:
-                    entry = TimetableEntry(
-                        timetable_version_id=tv3.id,
-                        section_id=sec_id,
-                        time_slot_id=ts_id,
-                        room_id=rm_id,
-                        entry_type=slot.subject_type,
-                        raw_subject_text=slot.subject_code,
-                        raw_room_text=slot.room or "",
-                        faculty_ids=_resolve_faculty_ids(
-                            slot.faculty_list or (slot.faculty_candidates[:1] if slot.faculty_candidates else []),
-                            faculty_map,
-                            faculty_by_identity
-                        ),
-                        span_periods=1
-                    )
-                    db.add(entry)
-                    await db.flush()
-                    for idx, fid in enumerate(entry.faculty_ids or []):
-                        tef = TimetableEntryFaculty(
-                            timetable_entry_id=entry.id,
-                            faculty_id=fid,
-                            role_type="LEAD" if idx == 0 else "CO_INSTRUCTOR"
-                        )
-                        db.add(tef)
-                    entries_count += 1
-
-
         await db.commit()
-        print(f"[Auto-Seed Complete] Loaded {entries_count} timetable entries across V5 and V3 versions into PostgreSQL.")
+        print(f"[Auto-Seed Complete] Loaded {entries_count} timetable entries from the V7 baseline into PostgreSQL.")
         return True
 
     @classmethod

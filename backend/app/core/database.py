@@ -333,7 +333,7 @@ async def revalidate_websocket_auth(connection: HTTPConnection) -> Dict[str, Any
     return current_user
 
 
-async def ensure_websocket_auth(connection: HTTPConnection) -> Dict[str, Any]:
+async def ensure_websocket_auth(connection: Any) -> Dict[str, Any]:
     """Fail closed and close an open socket before it sends protected data."""
     try:
         callback = getattr(connection.state, "revalidate_auth", None)
@@ -345,21 +345,23 @@ async def ensure_websocket_auth(connection: HTTPConnection) -> Dict[str, Any]:
         return await callback()
     except HTTPException as exc:
         close_code = 4401 if exc.status_code in (401, 403) else 1011
-        try:
-            await connection.close(
-                code=close_code,
-                reason="Authentication expired" if close_code == 4401 else "Authentication unavailable",
-            )
-        except Exception:
-            pass
+        close_fn = getattr(connection, "close", None)
+        if callable(close_fn):
+            try:
+                await close_fn(
+                    code=close_code,
+                    reason="Authentication expired" if close_code == 4401 else "Authentication unavailable",
+                )
+            except Exception:
+                pass
         raise
 
 
-async def _watch_websocket_auth(connection: HTTPConnection) -> None:
+async def _watch_websocket_auth(connection: Any) -> None:
     """Close idle sockets after membership or shared revocation state changes."""
     from starlette.websockets import WebSocketState
 
-    while connection.client_state != WebSocketState.DISCONNECTED:
+    while getattr(connection, "client_state", None) != WebSocketState.DISCONNECTED:
         await asyncio.sleep(15)
         try:
             await ensure_websocket_auth(connection)
@@ -367,7 +369,7 @@ async def _watch_websocket_auth(connection: HTTPConnection) -> None:
             return
 
 
-async def _call_websocket_auth_callback(connection: HTTPConnection) -> Dict[str, Any]:
+async def _call_websocket_auth_callback(connection: Any) -> Dict[str, Any]:
     return await revalidate_websocket_auth(connection)
 
 

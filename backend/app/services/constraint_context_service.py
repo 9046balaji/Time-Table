@@ -17,9 +17,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_factory
 from app.core.tenant_context import current_institution_id
-from backend.solver.custom_rules import CustomRule, parse_custom_rule
+from backend.solver.custom_rules import CustomRule, compile_active_custom_rules
 
 logger = logging.getLogger(__name__)
+
+
+# Baseline hard invariants are not runtime-disableable. Their current-semester
+# values may be further constrained by approved policy coverage, but an
+# ``is_active`` flag must never turn off the underlying hard safety rule.
+NON_RELAXABLE_HARD_CONSTRAINT_CODES = frozenset(f"HC-{number:02d}" for number in range(1, 16))
 
 
 class ConstraintContextService:
@@ -80,10 +86,13 @@ class ConstraintContextService:
 
     @classmethod
     async def _load_from_db(cls, session: AsyncSession) -> None:
+        tenant_id: Optional[int] = None
         try:
-            institution_id = session.info.get("institution_id")
-            if not isinstance(institution_id, int) or institution_id < 1:
+            raw_inst_id = session.info.get("institution_id")
+            if not isinstance(raw_inst_id, int) or raw_inst_id < 1:
                 raise ValueError("Constraint context load requires a tenant-scoped session")
+            tenant_id = raw_inst_id
+            institution_id = raw_inst_id
             state: Dict[str, Any] = {}
             from app.models.room import Room
             from app.models.section import Section
@@ -93,7 +102,7 @@ class ConstraintContextService:
             from app.models.institutional_slot_lock import InstitutionalSlotLock
 
             # 1. Rooms Classification, Blocks & Floors
-            r_stmt = select(Room).where(Room.is_available == True)
+            r_stmt = select(Room).where(Room.institution_id == institution_id, Room.is_available == True)
             res_r = await session.execute(r_stmt)
             rooms = res_r.scalars().all()
 
@@ -162,7 +171,7 @@ class ConstraintContextService:
             state["room_to_floor"] = room_floors
 
             # 2. Section Anchor Rooms
-            s_stmt = select(Section).where(Section.is_active == True)
+            s_stmt = select(Section).where(Section.institution_id == institution_id, Section.is_active == True)
             res_s = await session.execute(s_stmt)
             sections = res_s.scalars().all()
             anchors = {}
@@ -172,7 +181,7 @@ class ConstraintContextService:
             state["section_anchor_rooms"] = anchors
 
             # 3. Combined Cohorts
-            cc_stmt = select(CombinedCohort).where(CombinedCohort.is_active == True)
+            cc_stmt = select(CombinedCohort).where(CombinedCohort.institution_id == institution_id, CombinedCohort.is_active == True)
             res_cc = await session.execute(cc_stmt)
             cohorts = res_cc.scalars().all()
             state["combined_cohorts"] = [
@@ -189,7 +198,7 @@ class ConstraintContextService:
             ]
 
             # 4. Block Transit Costs
-            tc_stmt = select(BlockTransitCost)
+            tc_stmt = select(BlockTransitCost).where(BlockTransitCost.institution_id == institution_id)
             res_tc = await session.execute(tc_stmt)
             tcs = res_tc.scalars().all()
             t_map = {}
@@ -198,7 +207,7 @@ class ConstraintContextService:
             state["transit_costs"] = t_map
 
             # 5. Faculty Leadership & Workload Caps
-            f_stmt = select(Faculty)
+            f_stmt = select(Faculty).where(Faculty.institution_id == institution_id)
             res_f = await session.execute(f_stmt)
             facs = res_f.scalars().all()
             leaders = set()
@@ -219,7 +228,7 @@ class ConstraintContextService:
             state["faculty_workload_caps"] = caps
 
             # 6. Institutional Slot Locks
-            sl_stmt = select(InstitutionalSlotLock).where(InstitutionalSlotLock.is_active == True)
+            sl_stmt = select(InstitutionalSlotLock).where(InstitutionalSlotLock.institution_id == institution_id, InstitutionalSlotLock.is_active == True)
             res_sl = await session.execute(sl_stmt)
             locks = res_sl.scalars().all()
             state["slot_locks"] = [
@@ -237,7 +246,7 @@ class ConstraintContextService:
             try:
                 from app.models.constraint_definition import ConstraintDefinition
                 import json
-                c_stmt = select(ConstraintDefinition)
+                c_stmt = select(ConstraintDefinition).where(ConstraintDefinition.institution_id == institution_id)
                 res_c = await session.execute(c_stmt)
                 defs = res_c.scalars().all()
                 c_map = {}
@@ -246,8 +255,16 @@ class ConstraintContextService:
                     if d.parameters:
                         try:
                             params = json.loads(d.parameters)
-                        except Exception:
+                        except (ValueError, TypeError) as exc:
+                            if d.is_active:
+                                raise ValueError(f"Active constraint {d.code} has malformed JSON parameters") from exc
                             params = {}
+                    if not isinstance(params, dict):
+                        if d.is_active:
+                            raise ValueError(f"Active constraint {d.code} requires an object parameter schema")
+                        params = {}
+                    if d.code.upper() in c_map:
+                        raise ValueError(f"Constraint identity is ambiguous: {d.code.upper()}")
                     c_map[d.code.upper()] = {
                         "code": d.code.upper(),
                         "name": d.name,
@@ -259,9 +276,10 @@ class ConstraintContextService:
                         "is_custom": d.is_custom,
                         "parameters": params,
                     }
+                compile_active_custom_rules(c_map.values())
                 state["constraints_by_code"] = c_map
             except Exception as ce:
-                logger.warning("Failed to load constraint_definitions: %s", ce)
+                raise RuntimeError("Constraint definitions could not be loaded/compiled; solver configuration is unavailable") from ce
 
             cls._tenant_caches[institution_id] = state
             logger.info(
@@ -270,26 +288,24 @@ class ConstraintContextService:
                 len(state["combined_cohorts"]), len(state["slot_locks"]), len(state.get("constraints_by_code", {}))
             )
         except Exception as ex:
-            logger.exception("ConstraintContextService failed to load institution %s", institution_id)
+            # A failed force-refresh cannot leave an older, apparently valid
+            # custom-rule snapshot available to a subsequent caller.
+            if tenant_id is not None:
+                cls._tenant_caches.pop(tenant_id, None)
+            logger.exception("ConstraintContextService failed to load institution %s", tenant_id)
             raise RuntimeError(
-                f"Could not load solver context for institution {institution_id}"
+                f"Could not load solver context for institution {tenant_id}"
             ) from ex
 
     # --- Synchronous Accessors with Graceful Fallback ---
 
     @classmethod
     def get_active_custom_rules(cls) -> list[tuple[CustomRule, int]]:
-        rules = []
-        for record in cls._state().get("constraints_by_code", {}).values():
-            if record["is_active"] and record.get("is_custom"):
-                try:
-                    rule = parse_custom_rule(record["type"], record["weight"], record["parameters"])
-                except ValueError:
-                    # Legacy custom records were metadata-only and may have arbitrary JSON.
-                    logger.warning("Unsupported legacy custom constraint %s", record["code"])
-                    continue
-                rules.append((rule, record["weight"]))
-        return rules
+        return [(compiled.rule, compiled.weight) for compiled in cls.get_compiled_custom_rules()]
+
+    @classmethod
+    def get_compiled_custom_rules(cls):
+        return compile_active_custom_rules(cls._state().get("constraints_by_code", {}).values())
 
     @classmethod
     def get_classroom_rooms(cls) -> Set[str]:
@@ -497,7 +513,10 @@ class ConstraintContextService:
 
     @classmethod
     def is_constraint_active(cls, code: str, default: bool = True) -> bool:
-        rule = cls._state().get("constraints_by_code", {}).get(code.upper())
+        normalized_code = (code or "").strip().upper()
+        if normalized_code in NON_RELAXABLE_HARD_CONSTRAINT_CODES:
+            return True
+        rule = cls._state().get("constraints_by_code", {}).get(normalized_code)
         if rule is not None:
             return rule.get("is_active", default)
         return default

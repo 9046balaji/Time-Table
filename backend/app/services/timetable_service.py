@@ -48,6 +48,11 @@ class TimetableService:
                 exact_row = exact_res.first()
                 if exact_row:
                     return exact_row[0]
+                # A numeric version ID is an exact object reference. Under an
+                # authenticated tenant scope, an absent ID may be foreign or
+                # deleted; never remap it to a label/current-version fallback.
+                if tenant_id is not None:
+                    return None
 
             # 2. Match by version_label (e.g. "V14", "V5") ordered by is_current desc, id desc
             if version_id:
@@ -108,14 +113,14 @@ class TimetableService:
         from app.core.tenant_context import current_institution_id
         tenant_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
         actual_v_id = await TimetableService._resolve_version_id(db, version_id, institution_id=tenant_id) if db else version_id
-        if db is not None and tenant_id is not None and actual_v_id is None:
+        if db is not None and actual_v_id is None:
             dialect_name = getattr(getattr(getattr(db, "bind", None), "dialect", None), "name", None)
-            if dialect_name == "sqlite":
+            if dialect_name == "sqlite" and tenant_id is None:
                 # SQLite is the explicit offline/test mode for seed-backed
                 # timetables. Preserve its historical seed fallback when no
                 # DB version exists; production tenant databases remain
                 # fail-closed and never fall back across missing/RLS-hidden IDs.
-                actual_v_id = int(version_id) if version_id is not None and str(version_id).isdigit() else None
+                actual_v_id = version_id if version_id is not None else None
             else:
                 return {
                     "version_id": None,
@@ -132,23 +137,25 @@ class TimetableService:
             if payload is None:
                 return False
             if tenant_id is None:
-                return payload.get("session_contract_snapshot") is None
+                return payload.get("session_contract_snapshot") is None and payload.get("roomless_class_placement_snapshot") is None
             if payload.get("institution_id") != tenant_id:
                 return False
             if payload.get("session_contract_snapshot") is not None:
                 return payload.get("session_contract_status") == "VERIFIED" and payload.get("canonical_sessions") is not None
+            if payload.get("roomless_class_placement_snapshot") is not None:
+                return payload.get("class_placement_contract_status") == "VERIFIED_ROOMLESS_CLASS_ONLY"
             return True
 
         is_all_sections = not section_name or section_name.strip().upper() == "ALL"
         if not bypass_cache:
             if is_all_sections:
                 cached_data = await RedisCacheManager.get_version_timetable(target_vid)
-                if cache_is_safe(cached_data):
+                if cache_is_safe(cached_data) and cached_data is not None:
                     return cached_data
             elif section_name:
                 # Check L1 section cache
                 sec_cached = await RedisCacheManager.get_section_timetable(target_vid, section_name)
-                if cache_is_safe(sec_cached):
+                if cache_is_safe(sec_cached) and sec_cached is not None:
                     return sec_cached
 
                 # Check if full version is cached; slice directly in memory (0.1ms)
@@ -176,7 +183,7 @@ class TimetableService:
                             canonical_sessions = [session for session in canonical_sessions if (
                                 not session.get("participating_section_ids")
                                 or section_id in session.get("participating_section_ids", [])
-                                or any(str(labels.get(int(sid), "")).replace(" ", "").replace("-", "").upper() == target_norm
+                                or any(labels.get(int(sid), "").replace(" ", "").replace("-", "").upper() == target_norm
                                        for sid in session.get("participating_section_ids", []))
                             )]
                         ret = {
@@ -189,6 +196,14 @@ class TimetableService:
                             "session_contract_status": full_cached.get("session_contract_status", "UNAVAILABLE_LEGACY"),
                             "session_contract_snapshot": None,
                         }
+                        roomless_snapshot = full_cached.get("roomless_class_placement_snapshot")
+                        if roomless_snapshot is not None:
+                            target_ids = {int(e.get("section_id")) for e in sliced if e.get("section_id") is not None}
+                            from app.services.roomless_class_placement_contract import slice_roomless_class_placement_snapshot
+                            ret["roomless_class_placement_snapshot"] = slice_roomless_class_placement_snapshot(
+                                roomless_snapshot, target_ids
+                            )
+                            ret["class_placement_contract_status"] = full_cached.get("class_placement_contract_status")
                         await RedisCacheManager.set_section_timetable(target_vid, section_name, ret)
                         return ret
 
@@ -277,6 +292,10 @@ class TimetableService:
                         "facultyNames": fac_names,
                         "facultyName": primary_fac,
                         "faculty_ids": e.faculty_ids if isinstance(e.faculty_ids, list) else ([e.faculty_ids] if e.faculty_ids else []),
+                        # Repair candidates must carry the exact OCC token from
+                        # the snapshot they were derived from. Without it a
+                        # later write could overwrite a concurrent edit.
+                        "version_token": e.version_token,
                         "entry_type": e.entry_type or "L",
                         "span_periods": e.span_periods or 1,
                         "is_global_sync": bool(e.is_global_sync),
@@ -311,6 +330,18 @@ class TimetableService:
             canonical_sessions = [item.model_dump(mode="json") for item in restored]
             session_contract_status = "VERIFIED"
 
+        roomless_placement_snapshot = None
+        class_placement_contract_status = "UNAVAILABLE"
+        config_snapshot = getattr(v_obj, "constraint_config_snapshot", None) if v_obj else None
+        if isinstance(config_snapshot, dict) and config_snapshot.get("provisional_class_coverage") is True:
+            raw_roomless_snapshot = config_snapshot.get("roomless_class_placement_snapshot_v1")
+            if raw_roomless_snapshot is None:
+                raise ValueError("Provisional class-coverage version is missing its roomless placement snapshot")
+            else:
+                from app.services.roomless_class_placement_contract import verify_roomless_class_placement_snapshot
+                roomless_placement_snapshot = verify_roomless_class_placement_snapshot(raw_roomless_snapshot, result)
+                class_placement_contract_status = "VERIFIED_ROOMLESS_CLASS_ONLY"
+
         # Always warm full version cache in Redis so all sections & faculty views are primed
         hard_violations = 51 if version_label == "V5" else 0
         if result:
@@ -328,6 +359,8 @@ class TimetableService:
                 "canonical_sessions": canonical_sessions,
                 "session_contract_status": session_contract_status,
                 "session_contract_snapshot": session_snapshot,
+                "roomless_class_placement_snapshot": roomless_placement_snapshot,
+                "class_placement_contract_status": class_placement_contract_status,
             }
             await RedisCacheManager.set_version_timetable(target_vid, full_ret)
 
@@ -348,6 +381,7 @@ class TimetableService:
             except (TypeError, ValueError):
                 target_section_id = None
             target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
+            from app.services.session_compatibility_bridge import SessionContractSnapshot
             session_sections = {
                 binding.section_id: binding.section_name
                 for binding in SessionContractSnapshot.model_validate(session_snapshot).entity_bindings.sections
@@ -357,10 +391,23 @@ class TimetableService:
                 if not session.get("participating_section_ids")
                 or target_section_id in session.get("participating_section_ids", [])
                 or any(
-                    str(session_sections.get(section_id, "")).replace(" ", "").replace("-", "").upper() == target_norm
+                    session_sections.get(section_id, "").replace(" ", "").replace("-", "").upper() == target_norm
                     for section_id in session.get("participating_section_ids", [])
                 )
             ]
+
+        sliced_roomless_snapshot = roomless_placement_snapshot
+        if roomless_placement_snapshot is not None and not is_all_sections and section_name:
+            try:
+                target_section_id = int(section_name)
+            except (TypeError, ValueError):
+                target_section_id = None
+            target_norm = section_name.strip().replace(" ", "").replace("-", "").upper()
+            target_ids = {e.get("section_id") for e in sliced_result if e.get("section_id") is not None}
+            if target_section_id is not None:
+                target_ids.add(target_section_id)
+            from app.services.roomless_class_placement_contract import slice_roomless_class_placement_snapshot
+            sliced_roomless_snapshot = slice_roomless_class_placement_snapshot(roomless_placement_snapshot, target_ids)
 
         ret = {
             "institution_id": tenant_id,
@@ -376,6 +423,8 @@ class TimetableService:
             "canonical_sessions": sliced_sessions,
             "session_contract_status": session_contract_status,
             "session_contract_snapshot": session_snapshot if is_all_sections else None,
+            "roomless_class_placement_snapshot": sliced_roomless_snapshot,
+            "class_placement_contract_status": class_placement_contract_status,
         }
         if section_name and section_name.upper() != "ALL":
             await RedisCacheManager.set_section_timetable(target_vid, section_name, ret)
