@@ -1,129 +1,86 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useState } from 'react';
 import axios from 'axios';
-import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
-import { getAuthToken } from '@/lib/auth';
+import { useSolveJob, createSolveIdempotencyKey } from '@/hooks/useSolveJob';
+import { timetableApi } from '@/lib/api';
+import { SolveJobEvent, SolveJobSnapshot, SolveJobStatus } from '@/lib/types';
 
 export interface SolverProgressState {
   isSolving: boolean;
   isComplete: boolean;
   runId: string | null;
-  generation: number;
-  fitness: number;
-  hardViolations: number;
-  softViolations: number;
-  runtimeSeconds: number;
-  message: string;
-  history: Array<{ generation: number; hardViolations: number; fitness: number }>;
+  status: SolveJobStatus | null;
+  job: SolveJobSnapshot | null;
+  events: SolveJobEvent[];
+  dispatchWarning: string | null;
+  connectionError: string | null;
+  actionPending: boolean;
+  isRestoring: boolean;
+  isSubmitting: boolean;
+  isConnecting: boolean;
+  canRetry: boolean;
   error: string | null;
 }
 
-export function useSolver() {
-  const [state, setState] = useState<SolverProgressState>({
-    isSolving: false,
-    isComplete: false,
-    runId: null,
-    generation: 0,
-    fitness: -51000,
-    hardViolations: 51,
-    softViolations: 12,
-    runtimeSeconds: 0,
-    message: 'Solver Engine Standby',
-    history: [],
-    error: null,
-  });
-
-  const wsRef = useRef<WebSocket | null>(null);
-
-  const startSolver = async (algorithm: string = 'CP-SAT') => {
-    setState((prev) => ({
-      ...prev,
-      isSolving: true,
-      isComplete: false,
-      error: null,
-      message: 'Submitting optimization task to Celery backend...',
-      history: [],
-    }));
-
-    try {
-      const apiBase = getApiBaseUrl();
-      const res = await axios.post(`${apiBase}/api/v1/solve`, { algorithm });
-      const runId = res.data?.run_id || 'run_1';
-
-      setState((prev) => ({
-        ...prev,
-        runId,
-        message: `Task ${runId} queued. Connecting to real-time progress stream...`,
-      }));
-
-      const wsBase = getWsBaseUrl();
-      const wsUrl = `${wsBase}/api/v1/solve/${runId}/stream`;
-      const token = getAuthToken();
-      if (!token) throw new Error('Sign in before opening the solver progress stream.');
-      const ws = new WebSocket(wsUrl, ['vfstr-auth', token]);
-
-      wsRef.current = ws;
-
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'progress') {
-            setState((prev) => ({
-              ...prev,
-              generation: data.generation,
-              fitness: data.fitness,
-              hardViolations: data.hard_violations,
-              softViolations: data.soft_violations,
-              runtimeSeconds: data.runtime_seconds,
-              message: data.message,
-              history: [
-                ...prev.history,
-                { generation: data.generation, hardViolations: data.hard_violations, fitness: data.fitness },
-              ],
-            }));
-          } else if (data.type === 'complete') {
-            setState((prev) => ({
-              ...prev,
-              isSolving: false,
-              isComplete: true,
-              hardViolations: data.hard_violations,
-              softViolations: data.soft_violations,
-              runtimeSeconds: data.runtime_seconds,
-              message: data.message,
-            }));
-            ws.close();
-          }
-        } catch (err) {
-          console.error('Failed to parse WebSocket solver message', err);
-        }
-      };
-
-      ws.onerror = () => {
-        setState((prev) => ({
-          ...prev,
-          isSolving: false,
-          error: 'WebSocket connection failed. Verify Celery & Redis containers are running.',
-          message: 'Solver stream disconnected.',
-        }));
-      };
-    } catch (err: any) {
-      setState((prev) => ({
-        ...prev,
-        isSolving: false,
-        error: err?.response?.data?.detail || 'Failed to dispatch solver task.',
-        message: 'Solver submission error.',
-      }));
+function describeSubmissionError(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const data: unknown = error.response?.data;
+    if (data && typeof data === 'object') {
+      const detail = (data as Record<string, unknown>).detail;
+      if (typeof detail === 'string') return detail;
     }
+    if (error.message) return error.message;
+  }
+  return 'Could not submit the solve request.';
+}
+
+export function useSolver() {
+  const solveJob = useSolveJob('vfstr_schedule_solve_job_id');
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const startSolver = useCallback(async (algorithm = 'CP-SAT') => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const response = await timetableApi.startSolveJob(
+        { algorithm },
+        createSolveIdempotencyKey(),
+      );
+      solveJob.track(response.data);
+    } catch (submissionError: unknown) {
+      setError(describeSubmissionError(submissionError));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [isSubmitting, solveJob.track]);
+
+  const isSolving = solveJob.isActive;
+  const isComplete = solveJob.job !== null
+    && ['draft', 'published', 'failed', 'cancelled'].includes(solveJob.job.status);
+
+  return {
+    state: {
+      isSolving,
+      isComplete,
+      runId: solveJob.runId,
+      status: solveJob.job?.status ?? null,
+      job: solveJob.job,
+      events: solveJob.events,
+      dispatchWarning: solveJob.dispatchWarning,
+      connectionError: solveJob.connectionError,
+      actionPending: solveJob.actionPending,
+      isRestoring: solveJob.isRestoring,
+      isSubmitting,
+      isConnecting: solveJob.runId !== null && solveJob.job === null,
+      canRetry: solveJob.canRetry,
+      error,
+    } satisfies SolverProgressState,
+    startSolver,
+    cancelSolver: solveJob.cancel,
+    retrySolver: solveJob.retry,
+    reconnectSolver: solveJob.refresh,
   };
-
-  useEffect(() => {
-    return () => {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.close(1000);
-      }
-    };
-  }, []);
-
-  return { state, startSolver };
 }

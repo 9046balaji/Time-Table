@@ -11,7 +11,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { Cpu, Zap } from 'lucide-react';
+import { Cpu } from 'lucide-react';
 
 interface ConvergencePoint {
   time_sec: number;
@@ -31,20 +31,18 @@ export function SolverConvergenceChart({ data = [], className = '' }: SolverConv
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-              CP-SAT Mathematical Convergence & MIP Gap
+              Reported solver objective and bound
             </h3>
-            <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold border border-indigo-200 dark:border-indigo-800/80 flex items-center gap-1">
-              <Zap className="w-3 h-3" />
-              <span>0.0% MIP Gap</span>
-            </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Real-time CDCL + Lazy Clause Generation branch-and-bound trajectory showing convergence to exact Pareto optimality.
+            Displays objective and bound samples returned by the analytics service. This view does not certify optimality or a solver implementation path.
           </p>
         </div>
       </div>
 
-      <div className="h-64 w-full">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Solver convergence data not measured.</p>
+      ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: -10 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border, #E2E8F0)" opacity={0.6} />
@@ -66,9 +64,10 @@ export function SolverConvergenceChart({ data = [], className = '' }: SolverConv
             <Tooltip
               content={({ active, payload, label }) => {
                 if (active && payload && payload.length) {
-                  const intObj = Number(payload[0]?.value || 0);
-                  const lpBound = Number(payload[1]?.value || 0);
-                  const gap = intObj > 0 ? (((intObj - lpBound) / intObj) * 100).toFixed(2) : '0.00';
+                  const intObj = Number(payload[0]?.value);
+                  const lpBound = Number(payload[1]?.value);
+                  const hasMetrics = Number.isFinite(intObj) && Number.isFinite(lpBound) && intObj > 0;
+                  const gap = hasMetrics ? (((intObj - lpBound) / intObj) * 100).toFixed(2) : undefined;
                   return (
                     <div className="bg-slate-900 text-white p-3 rounded-xl shadow-xl text-xs border border-slate-800 min-w-[210px]">
                       <div className="font-bold text-slate-200 mb-1.5 flex items-center justify-between">
@@ -78,15 +77,15 @@ export function SolverConvergenceChart({ data = [], className = '' }: SolverConv
                       <div className="space-y-1">
                         <div className="flex justify-between text-indigo-300">
                           <span>Integer Objective:</span>
-                          <span className="font-mono font-bold">{intObj}</span>
+                            <span className="font-mono font-bold">{hasMetrics ? intObj : 'Not measured'}</span>
                         </div>
                         <div className="flex justify-between text-cyan-300">
                           <span>Best LP Bound:</span>
-                          <span className="font-mono font-bold">{lpBound}</span>
+                            <span className="font-mono font-bold">{hasMetrics ? lpBound : 'Not measured'}</span>
                         </div>
                         <div className="pt-1 border-t border-slate-800 flex justify-between font-bold text-white">
                           <span>Optimality Gap:</span>
-                          <span className="font-mono text-emerald-400">{gap}%</span>
+                          <span className="font-mono text-emerald-400">{gap ? `${gap}%` : 'Not measured'}</span>
                         </div>
                       </div>
                     </div>
@@ -120,11 +119,11 @@ export function SolverConvergenceChart({ data = [], className = '' }: SolverConv
             />
           </LineChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
 
       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-        <span>Solve Engine: Google OR-Tools CP-SAT (16 Threads)</span>
-        <span className="font-semibold text-emerald-600 dark:text-emerald-400">Status: OPTIMAL (3.0s)</span>
+        <span>{data.length} solver samples reported</span>
+        <span className="font-semibold text-slate-600 dark:text-slate-300">Optimality status not measured</span>
       </div>
     </div>
   );

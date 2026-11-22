@@ -17,16 +17,9 @@ interface ClashAnalyticsChartProps {
 
 export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
   data: propData,
-  datasetLabel = "Active Timetable"
+  datasetLabel = "Selected Timetable"
 }) => {
-  const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
-  const data = propData && propData.length > 0 ? propData : DAYS.map(d => ({
-    day: d,
-    roomClashes: 0,
-    facultyClashes: 0,
-    sectionClashes: 0,
-    total: 0
-  }));
+  const data = propData ?? [];
 
   const maxClash = Math.max(...data.map((d) => d.total), 1);
   const totalClashes = data.reduce((acc, d) => acc + d.total, 0);
@@ -34,7 +27,9 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
   const totalFaculty = data.reduce((acc, d) => acc + d.facultyClashes, 0);
   const totalSection = data.reduce((acc, d) => acc + d.sectionClashes, 0);
 
-  const peakItem = data.reduce((prev, curr) => (curr.total > prev.total ? curr : prev), data[0]);
+  const peakItem = data.length > 0
+    ? data.reduce((prev, curr) => (curr.total > prev.total ? curr : prev), data[0])
+    : undefined;
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
@@ -44,21 +39,23 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
             Day-Wise Hard Violation Breakdown ({datasetLabel})
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Real-time conflict distribution across Monday–Saturday
+            Clash distribution from the selected timetable data
           </p>
         </div>
-        <span
+        <span role="status"
           className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
             totalClashes > 0
               ? "bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800"
-              : "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+            : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"
           }`}
         >
-          {totalClashes > 0 ? `${totalClashes} Clashes Detected` : "0 Clashes · Perfect Compliance"}
+          {!data.length ? 'Clash data not measured' : `${totalClashes} clashes recorded`}
         </span>
       </div>
 
-      <div className="pt-2 grid grid-cols-6 gap-3 text-center">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">No clash distribution data is available for this selection.</p>
+      ) : <div className="pt-2 grid grid-cols-6 gap-3 text-center">
         {data.map((d, idx) => {
           const heightPercent = totalClashes > 0 ? (d.total / maxClash) * 100 : 0;
           return (
@@ -80,7 +77,7 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
             </div>
           );
         })}
-      </div>
+      </div>}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-3 gap-2">
         <div className="flex items-center gap-4 flex-wrap">
@@ -98,7 +95,7 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
           </span>
         </div>
         <span className="font-semibold text-slate-800 dark:text-slate-200">
-          {totalClashes > 0 ? `Peak Conflict Day: ${peakItem.day} (${peakItem.total} clashes)` : "Zero Clashes"}
+          {peakItem ? `Peak recorded day: ${peakItem.day} (${peakItem.total})` : 'Peak not measured'}
         </span>
       </div>
     </div>

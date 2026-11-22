@@ -12,7 +12,7 @@ import {
   Legend,
   ReferenceArea,
 } from 'recharts';
-import { ShieldCheck, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 
 interface DiurnalCurveItem {
   period: string;
@@ -43,17 +43,18 @@ export function DiurnalTeachingCurve({
             </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Proves 0.0% Senior Leadership (Professors, Deans, HoD) teaching in early morning Periods 1 & 2 (08:15–09:55 AM).
+            Shows reported teaching counts by period. This chart is descriptive and is not an independent HC-11 validation result.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60">
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>HC-11 100% Satisfied</span>
+        <div role="status" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          {data.length ? `${data.length} period records reported` : 'Period data not measured'}
         </div>
       </div>
 
-      <div className="h-64 w-full">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Diurnal teaching data not measured.</p>
+      ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:opacity-20" />
@@ -74,7 +75,7 @@ export function DiurnalTeachingCurve({
             <Line type="monotone" dataKey="Faculty / Instructors" stroke="#3B82F6" strokeWidth={2} dot={{ r: 3 }} />
           </LineChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -6,7 +6,7 @@ test-results/
 playwright-report/
 dist/
 build/
-.env*.local
+.env*
 .git/
 .gitignore
 e2e/
@@ -17,3 +17,6 @@ Dockerfile*
 .dockerignore
 .vscode/
 .idea/
+!e2e/
+!e2e/**
+!playwright.real-api.config.ts

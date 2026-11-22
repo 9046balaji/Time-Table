@@ -155,17 +155,15 @@ export function HelpModal({ isOpen, onClose }: HelpModalProps) {
               <div className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50/50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/60">
                 <ShieldAlert className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-slate-900 dark:text-slate-100">51 Baseline Clashes:</strong>{' '}
-                  V5 Excel ground truth contains exactly 51 physical room clashes. The CP-SAT solver
-                  eliminates 100% of clashes while preserving 0 faculty clashes.
+                  <strong className="text-slate-900 dark:text-slate-100">Imported workbook checks:</strong>{' '}
+                  Clash counts are measured from the workbook that was uploaded. Historical baselines and generated schedules require their own source evidence and validation.
                 </span>
               </div>
               <div className="flex items-start gap-2.5 p-3 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/60">
                 <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-slate-900 dark:text-slate-100">15 Hard Constraints:</strong>{' '}
-                  Room exclusivity, faculty exclusivity, 3h continuous labs (Periods 3 or 6 only), lunch
-                  guard (12:40-1:40), Wednesday P5 counselling, and Minors locks (Wed/Thu P7-8).
+                  <strong className="text-slate-900 dark:text-slate-100">Constraint validation:</strong>{' '}
+                  The application checks supported hard rules such as room, faculty, and section exclusivity. A zero clash count alone does not certify every institutional policy; review the validation result for its measured scope.
                 </span>
               </div>
             </div>

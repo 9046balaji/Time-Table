@@ -60,9 +60,9 @@ type SortField = 'section' | 'subject' | 'slot' | 'orig' | 'rep' | 'strategy';
 export const DiffView: React.FC<DiffViewProps> = ({
   originalEntries = [],
   repairedEntries = [],
-  stabilityScore = 100,
-  movedCount = 0,
-  displacedSections = [],
+  stabilityScore,
+  movedCount,
+  displacedSections,
   onRollback,
   loading = false,
 }) => {
@@ -125,7 +125,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     });
   }, [repairedEntries, origMap, origSecSubjMap]);
 
-  const effectiveMovedCount = movedCount > 0 ? movedCount : changedSlots.length;
+  const effectiveMovedCount = movedCount ?? changedSlots.length;
 
   const sortedDisplacedSections = useMemo(() => {
     return [...(displacedSections || [])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -235,7 +235,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Candidate comparison
           </span>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-slate-700">
-            Stability: <b className="text-emerald-600 font-bold">{stabilityScore}%</b>
+            Stability: <b className="font-bold">{stabilityScore == null ? 'Not measured' : `${stabilityScore}% reported`}</b>
           </span>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-slate-700">
             Relocated: <b className="text-indigo-600 font-bold">{effectiveMovedCount}</b> slots
@@ -365,9 +365,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
       {changedSlots.length === 0 && repairedEntries.length > 0 ? (
         <div className="p-4 rounded-lg border border-dashed border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 text-center space-y-1">
           <CheckCircle2 className="w-5 h-5 text-emerald-500 mx-auto" />
-          <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200">100% Intact Schedule</p>
+          <p className="text-xs font-bold text-slate-800 dark:text-slate-200">No relocations recorded</p>
           <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
-            CP-SAT confirmed zero slots require relocation. Timetable satisfies all constraints.
+            This comparison contains no changed slots. It does not report whether the candidate passed timetable validation.
           </p>
         </div>
       ) : sortedSlots.length === 0 ? (

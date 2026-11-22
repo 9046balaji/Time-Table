@@ -10,7 +10,7 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from 'recharts';
-import { ShieldAlert, Award } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 
 interface ConstraintScore {
   constraint: string;
@@ -30,20 +30,18 @@ export function ConstraintRadarChart({ data = [], className = '' }: ConstraintRa
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-              15 Hard & 12 Soft Constraint Radar
+              Constraint scores
             </h3>
-            <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200 dark:border-blue-800/80 flex items-center gap-1">
-              <Award className="w-3 h-3" />
-              <span>Multi-Objective Fit</span>
-            </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Hard constraints (HC-01..15) maintain absolute 100% adherence; Soft constraints (SC-01..12) score &gt;90% weighted fitness.
+            Reported scores are informational. They do not replace independent hard-rule validation.
           </p>
         </div>
       </div>
 
-      <div className="h-64 w-full">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Constraint scores not measured.</p>
+      ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <RadarChart cx="50%" cy="50%" outerRadius="75%" data={data}>
             <PolarGrid stroke="#CBD5E1" strokeDasharray="3 3" opacity={0.6} />
@@ -90,11 +88,13 @@ export function ConstraintRadarChart({ data = [], className = '' }: ConstraintRa
             />
           </RadarChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
 
       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-        <span>Hard Constraints: 100% Sat</span>
-        <span className="font-semibold text-blue-600 dark:text-blue-400">Average Composite Fit: 96.8%</span>
+        <span>{data.length ? `${data.filter((item) => item.type === 'Hard').length} hard-rule scores reported` : 'No score data'}</span>
+        <span className="font-semibold text-blue-600 dark:text-blue-400">
+          {data.length ? `Mean reported score: ${(data.reduce((sum, item) => sum + item.score, 0) / data.length).toFixed(1)}%` : 'Overall fit not measured'}
+        </span>
       </div>
     </div>
   );

@@ -10,7 +10,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { Bot, Network } from 'lucide-react';
+import { Bot } from 'lucide-react';
 
 interface AgentDecision {
   agent: string;
@@ -30,20 +30,22 @@ export function MultiAgentDecisionsChart({ data = [], className = '' }: MultiAge
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-              15-Agent Autonomous Society Decision Volume
+              Recorded agent activity
             </h3>
             <span className="px-2 py-0.5 rounded-full bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 text-[10px] font-bold border border-violet-200 dark:border-violet-800/80 flex items-center gap-1">
-              <Network className="w-3 h-3" />
-              <span>Consensus Engine</span>
+              <Bot className="w-3 h-3" aria-hidden="true" />
+              <span>{data.length ? `${data.length} activity records` : 'Not measured'}</span>
             </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Peer domain constraint evaluation agents running autonomous audits before MasterArbiter triage.
+            Counts shown here are only activity records supplied by the analytics service; they do not prove consensus or execution.
           </p>
         </div>
       </div>
 
-      <div className="h-64 w-full">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Agent activity not measured.</p>
+      ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={data}
@@ -98,11 +100,11 @@ export function MultiAgentDecisionsChart({ data = [], className = '' }: MultiAge
             />
           </BarChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
 
       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-        <span>Protocol: FIPA Contract Net Protocol + Laya ModernBERT System 1</span>
-        <span className="font-semibold text-violet-600 dark:text-violet-400">Consensus Quorum: 100% Multisig</span>
+        <span>{data.length} activity records reported</span>
+        <span className="font-semibold text-violet-600 dark:text-violet-400">Consensus status: not measured</span>
       </div>
     </div>
   );

@@ -11,7 +11,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { Coffee, CheckCircle2 } from 'lucide-react';
+import { Coffee } from 'lucide-react';
 
 interface IdleGapItem {
   cohort: string;
@@ -33,18 +33,19 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
               Student &ldquo;Swiss-Cheese&rdquo; Idle Gap Index (SC-11)
             </h3>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800/80 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" />
-              <span>0 Idle Gaps</span>
+            <span role="status" className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              {data.length ? `${data.length} reported gap groups` : 'Gap data not measured'}
             </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Eliminates awkward 1-hour midday idle gaps across student cohorts between lectures and lab sessions.
+            Displays gaps computed from the entries returned for this timetable version; a missing report is shown as not measured.
           </p>
         </div>
       </div>
 
-      <div className="h-64 w-full">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Idle gap comparison not measured.</p>
+      ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: -10 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border, #E2E8F0)" opacity={0.6} />
@@ -109,11 +110,11 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
             />
           </BarChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
 
       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
         <span>Target: 0 student idle waiting gaps per section</span>
-        <span className="font-semibold text-emerald-600 dark:text-emerald-400">100% Student Compactness</span>
+        <span>{data.length ? 'Reported gap comparison' : 'Student compactness not measured'}</span>
       </div>
     </div>
   );

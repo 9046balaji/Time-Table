@@ -213,7 +213,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
         <div className="flex items-center gap-1.5">
           <Zap className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
           <h2 className="text-xs font-bold text-slate-900 dark:text-white">Incident Drills & Stress Testing</h2>
-          <span className="text-[11px] text-slate-400 hidden md:inline">— Test automated solver relocation with 0 clashes.</span>
+          <span className="text-[11px] text-slate-400 hidden md:inline">— Run a bounded repair drill and review its reported validation outcome.</span>
         </div>
         <div className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />

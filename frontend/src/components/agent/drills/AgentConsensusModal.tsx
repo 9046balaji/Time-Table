@@ -20,7 +20,7 @@ interface AgentConsensusModalProps {
   isOpen: boolean;
   onClose: () => void;
   votes: AgentVoteRecord[];
-  stabilityScore: number;
+  stabilityScore?: number;
 }
 
 export function AgentConsensusModal({
@@ -31,7 +31,7 @@ export function AgentConsensusModal({
 }: AgentConsensusModalProps) {
   if (!isOpen) return null;
 
-  const agentIcons: Record<string, any> = {
+  const agentIcons: Record<string, React.ComponentType<{ className?: string }>> = {
     SectionCurriculumAgent: BookOpen,
     FacultyWorkloadAgent: Users,
     VenueBlockAgent: Building2,
@@ -52,10 +52,10 @@ export function AgentConsensusModal({
             </div>
             <div>
               <h3 className="font-black text-sm text-slate-900 dark:text-white">
-                7-Agent Peer Consensus Audit Proof
+                Validation vote records
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Deterministic mathematical votes recorded before writing repair to master schedule.
+                Displays the votes returned by the audit endpoint; each vote only covers the checks implemented by that endpoint.
               </p>
             </div>
           </div>
@@ -72,19 +72,22 @@ export function AgentConsensusModal({
         <div className="px-4 py-3 bg-indigo-50/50 dark:bg-indigo-950/20 border-b border-indigo-100 dark:border-indigo-900/40 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-              Multisig Threshold:
+              Approved votes:
             </span>
             <span className="font-mono text-emerald-600 dark:text-emerald-400 font-extrabold">
-              7 / 7 Approved (Unanimous Consensus)
+              {votes.filter((vote) => vote.vote === 'APPROVE').length} / {votes.length}
             </span>
           </div>
           <div className="text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-400">
-            Stability: {stabilityScore}%
+            Stability: {stabilityScore == null ? 'Not measured' : `${stabilityScore}% reported`}
           </div>
         </div>
 
         {/* Agent Cards List */}
         <div className="p-4 overflow-y-auto space-y-2.5 custom-scrollbar">
+          {votes.length === 0 && (
+            <p role="status" className="py-6 text-center text-xs text-text-muted">No validation votes are available.</p>
+          )}
           {votes.map((vote) => {
             const Icon = agentIcons[vote.agent] || ShieldCheck;
             return (

@@ -11,7 +11,6 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { ShieldCheck, Award } from 'lucide-react';
 
 interface CadreItem {
   cadre: string;
@@ -35,22 +34,20 @@ export function FacultyAicteCapChart({ data = [], className = '' }: FacultyAicte
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
               Cadre Workload vs. AICTE Weekly Caps
             </h3>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800/80">
-              100% Compliant
-            </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Compares assigned teaching hours and administrative relief hours against statutory AICTE ceilings.
+            Shows reported cadre workload figures. This chart does not certify statutory compliance.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-3 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800/60">
-          <Award className="w-3.5 h-3.5" />
-          <span>Zero Faculty Overload Violations</span>
+        <div role="status" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          {data.length ? `${data.length} cadre workload summaries reported` : 'Workload data not measured'}
         </div>
       </div>
 
-      <div className="h-64 w-full">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">AICTE cap comparison not measured.</p>
+      ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:opacity-20" />
@@ -71,7 +68,7 @@ export function FacultyAicteCapChart({ data = [], className = '' }: FacultyAicte
             <Bar dataKey="aicte_cap" name="AICTE Cap Ceiling" fill="#94A3B8" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
     </div>
   );
 }

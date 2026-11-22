@@ -5,24 +5,22 @@ import {
   Users,
   GraduationCap,
   Building,
-  CalendarCheck,
   ShieldCheck,
   AlertTriangle,
   Layers,
-  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 
 interface MetricRibbonProps {
   data: {
-    total_students?: number;
-    total_sections?: number;
-    total_faculty?: number;
-    total_rooms?: number;
-    occupancy_rate?: number;
-    total_clashes?: number;
-    aicte_compliance_rate?: number;
-    zero_clash_gate?: boolean;
+    total_students?: number | null;
+    total_sections?: number | null;
+    total_faculty?: number | null;
+    total_rooms?: number | null;
+    occupancy_rate?: number | null;
+    total_clashes?: number | null;
+    aicte_compliance_rate?: number | null;
+    zero_clash_gate?: boolean | null;
     version_label?: string;
   };
   loading?: boolean;
@@ -42,55 +40,59 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
     );
   }
 
+  const displayCount = (value?: number | null) => value == null ? 'Not measured' : value.toLocaleString();
+
   const cards = [
     {
       label: 'Student Cohort',
-      value: data.total_students !== undefined ? data.total_students.toLocaleString() : '...',
-      sub: `${data.total_sections ?? 0} Academic Sections`,
+      value: displayCount(data.total_students),
+      sub: `${displayCount(data.total_sections)} sections`,
       icon: <GraduationCap className="w-5 h-5 text-blue-600 dark:text-blue-400" />,
       color: 'from-blue-500/10 to-indigo-500/10',
-      badge: 'B.Tech ACSE',
+      badge: 'Institution data',
     },
     {
       label: 'Faculty Strength',
-      value: data.total_faculty !== undefined ? data.total_faculty.toString() : '...',
-      sub: `${data.aicte_compliance_rate ?? 100}% AICTE Compliant`,
+      value: displayCount(data.total_faculty),
+      sub: data.aicte_compliance_rate == null ? 'Workload compliance not measured' : `${data.aicte_compliance_rate}% reported cap metric`,
       icon: <Users className="w-5 h-5 text-purple-600 dark:text-purple-400" />,
       color: 'from-purple-500/10 to-pink-500/10',
-      badge: '11 Cadres',
+      badge: 'Faculty records',
     },
     {
       label: 'Physical Venues',
-      value: data.total_rooms !== undefined ? data.total_rooms.toString() : '...',
-      sub: 'Campus Blocks & GPU Clusters',
+      value: displayCount(data.total_rooms),
+      sub: 'Room records',
       icon: <Building className="w-5 h-5 text-teal-600 dark:text-teal-400" />,
       color: 'from-teal-500/10 to-emerald-500/10',
-      badge: '100% Mapped',
+      badge: 'Inventory data',
     },
     {
       label: 'Venue Occupancy',
-      value: data.occupancy_rate !== undefined ? `${data.occupancy_rate}%` : '...',
-      sub: '48 Discrete Periods / Wk',
+      value: data.occupancy_rate == null ? 'Not measured' : `${data.occupancy_rate}%`,
+      sub: 'Reported room occupancy',
       icon: <TrendingUp className="w-5 h-5 text-amber-600 dark:text-amber-400" />,
       color: 'from-amber-500/10 to-orange-500/10',
-      badge: '6x8 Periods',
+      badge: 'Selected version',
     },
     {
       label: 'Clash Status Gate',
-      value: data.zero_clash_gate ? '0 Clashes' : `${data.total_clashes ?? 0} Clashes`,
-      sub: data.zero_clash_gate
-        ? '100% Mathematically Feasible'
-        : 'Baseline Historical Clashes',
-      icon: data.zero_clash_gate ? (
+      value: data.total_clashes == null ? 'Not measured' : `${data.total_clashes} recorded`,
+      sub: data.zero_clash_gate === true
+        ? 'No recorded clashes; full feasibility not established'
+        : data.zero_clash_gate === false ? 'Recorded clash gate did not pass' : 'Independent validation not measured',
+      icon: data.zero_clash_gate === false ? (
+        <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />
+      ) : data.zero_clash_gate === true ? (
         <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
       ) : (
-        <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />
+        <Layers className="w-5 h-5 text-slate-500" />
       ),
-      color: data.zero_clash_gate
+      color: data.zero_clash_gate === true
         ? 'from-emerald-500/10 to-teal-500/10'
         : 'from-red-500/10 to-amber-500/10',
-      badge: data.zero_clash_gate ? '0-Clash Gate' : 'Violations Detected',
-      highlight: data.zero_clash_gate ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400',
+      badge: 'Conflict count',
+      highlight: data.zero_clash_gate === false ? 'text-red-600 dark:text-red-400' : '',
     },
   ];
 
@@ -125,7 +127,7 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
             <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               {card.badge}
             </span>
-            <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-medium">Live</span>
+            <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-medium">Reported</span>
           </div>
         </div>
       ))}

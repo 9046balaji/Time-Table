@@ -286,6 +286,34 @@ export interface ClashDetail {
   is_violation?: boolean;
 }
 
+export interface ExcelImportFidelity {
+  status: 'CANONICAL_ROUNDTRIP' | 'LEGACY_DISPLAY_ONLY';
+  roundtrip_metadata_present: boolean;
+  warnings: string[];
+}
+
+export interface ExcelImportResult {
+  filename: string;
+  total_sections: number;
+  total_slots: number;
+  total_faculty: number;
+  total_rooms: number;
+  total_subjects: number;
+  faculty_mappings: number;
+  import_fidelity: ExcelImportFidelity;
+  hard_violations: number;
+  room_clashes: number;
+  physical_room_clashes: number;
+  joint_section_slots: number;
+  faculty_clashes: number;
+  status: 'VALID' | 'NEEDS_FIX';
+  clash_details: ClashDetail[];
+  sections_report: Record<string, unknown>[];
+  faculty_report: Record<string, unknown>[];
+  rooms_report: Record<string, unknown>[];
+  subjects_report: Record<string, unknown>[];
+}
+
 export interface ValidationReport {
   version_id: number;
   version_label: string;
@@ -356,17 +384,38 @@ export interface TimetableGenerationRequest {
   is_incremental?: boolean;
   target_version_id?: number | null;
   branch_new_version?: boolean;
+  publish_if_complete?: boolean;
+  /** Save a class-complete fresh draft while leaving room assignment pending. */
+  defer_room_assignment?: boolean;
+  /** Evaluate required class-period coverage only; physical room assignment is out of scope. */
+  provisional_class_coverage?: boolean;
 }
 
 export interface WizardGenerationResponse {
   status: string;
+  solver_status?: string | null;
+  validation_status?: string | null;
+  publication_status?: string | null;
+  room_assignment_status?: "ASSIGNED" | "PENDING" | "OUT_OF_SCOPE" | string | null;
+  class_coverage_status?: "COMPLETE" | "INCOMPLETE" | string | null;
+  academic_policy_status?: "APPROVED" | "UNVERIFIED" | string | null;
+  staffing_status?: "ASSESSED" | "UNVERIFIED" | string | null;
+  staffing_findings?: Array<Record<string, unknown>>;
+  acceptance_profile?: string | null;
+  persistence_status?: "NOT_ATTEMPTED" | "FAILED" | "COMMITTED" | string;
+  persistence_error?: string | null;
+  warnings?: string[];
   runtime_seconds: number;
   entries_count: number;
-  hard_violations: number;
-  soft_violations: number;
+  hard_violations: number | null;
+  soft_violations: number | null;
   message: string;
   version_id?: number;
   version_label?: string;
+  candidate_entries_count?: number | null;
+  persisted_entry_count?: number | null;
+  warm_start_hints_count?: number | null;
+  warm_start_hints_source?: string | null;
   laya_hints_count?: number;
   generation_mode?: string;
   locked_sections_count?: number;
@@ -380,6 +429,9 @@ export interface WizardGenerationResponse {
   }>;
   newly_scheduled_sections?: string[];
   total_version_sections?: number;
+  unscheduled_demand?: number | null;
+  completion_rate?: number | null;
+  is_complete?: boolean | null;
   created_at_ist?: string;
   version_created_at_ist?: string;
   version_updated_at_ist?: string;
@@ -399,20 +451,80 @@ export interface WizardGenerationResponse {
     }>;
   };
   excel_file_name?: string;
-  executive_synthesis?: Record<string, any>;
+  executive_synthesis?: Record<string, unknown>;
   entries: Array<{
     section_id: string;
     subject_id: string;
-    room_id: string;
+    room_id?: string | null;
     time_slot_id: string;
     section?: string;
     subject?: string;
-    room?: string;
+    room?: string | null;
     faculty?: string;
     day?: string;
     period?: number;
     created_at_ist?: string;
   }>;
+}
+
+export type SolveJobStatus =
+  | "queued"
+  | "running"
+  | "candidate"
+  | "validating"
+  | "draft"
+  | "published"
+  | "failed"
+  | "cancelled";
+
+export interface SolveJobEvent {
+  sequence: number;
+  type: string;
+  status: SolveJobStatus;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SolveJobSnapshot {
+  run_id: string;
+  institution_id: number;
+  request_kind: "wizard" | "solve_config";
+  status: SolveJobStatus;
+  input_sha256: string;
+  policy_sha256: string;
+  source_sha256: string;
+  policy_snapshot_status: string;
+  event_sequence: number;
+  attempt_count: number;
+  max_attempts: number;
+  cancel_requested: boolean;
+  solver_run_id: number | null;
+  committed_version_id: number | null;
+  outcome: unknown;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  dispatch_warning?: string | null;
+}
+
+export interface SolveJobDetail extends SolveJobSnapshot {
+  events: SolveJobEvent[];
+  next_sequence: number;
+}
+
+export function isSolveJobStatus(value: unknown): value is SolveJobStatus {
+  return typeof value === "string" && [
+    "queued", "running", "candidate", "validating", "draft", "published", "failed", "cancelled",
+  ].includes(value);
+}
+
+export function isSolveJobSnapshot(value: unknown): value is SolveJobSnapshot {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.run_id === "string" && isSolveJobStatus(record.status)
+    && typeof record.event_sequence === "number";
 }
 
 export interface TimetableVersionInfo {

@@ -41,7 +41,7 @@ export function FacultyFatigueHistogram({
           </span>
         </div>
         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-          Distribution of daily teaching workloads across days of the week, ensuring instructors are protected from cognitive burnout.
+            Distribution of the daily teaching-workload records returned for this timetable version; this is not a cognitive-fatigue assessment.
         </p>
       </div>
 

@@ -39,6 +39,7 @@ import { toast } from "@/hooks/useToast";
 
 import { Faculty } from "@/lib/types";
 import { useSolver } from "@/hooks/useSolver";
+import { SolverProgress } from "@/components/solver/SolverProgress";
 import { useSearchParams } from "next/navigation";
 import { CompareView } from "@/components/schedule/CompareView";
 import { FacultyScheduleView } from "@/components/schedule/FacultyScheduleView";
@@ -122,7 +123,13 @@ export default function SchedulePage() {
   const urlAction = searchParams?.get("action");
   const urlMode = searchParams?.get("mode");
   const urlFacultyId = searchParams?.get("faculty_id");
-  const { state: solverState, startSolver } = useSolver();
+  const {
+    state: solverState,
+    startSolver,
+    cancelSolver,
+    retrySolver,
+    reconnectSolver,
+  } = useSolver();
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
   const [selectedFacultyId, setSelectedFacultyIdState] = useState<number | null>(null);
 
@@ -200,10 +207,11 @@ export default function SchedulePage() {
 
   // Auto-launch solver if action=solve is passed in URL query param
   useEffect(() => {
-    if (urlAction === "solve") {
+    if (urlAction === "solve" && !solverState.isRestoring && !solverState.runId
+      && !solverState.isSolving && !solverState.isSubmitting) {
       startSolver("CP-SAT");
     }
-  }, [urlAction, startSolver]);
+  }, [urlAction, solverState.isRestoring, solverState.runId, solverState.isSolving, solverState.isSubmitting, startSolver]);
 
   // Search & Sort states for Schedule Workbench
   const [gridSearchQuery, setGridSearchQuery] = useState("");
@@ -1109,6 +1117,16 @@ export default function SchedulePage() {
         setSelectedFacultyId={setSelectedFacultyId}
         processedFacultyList={processedFacultyList}
       />
+
+      {(urlAction === "solve" || solverState.runId !== null) && (
+        <SolverProgress
+          state={solverState}
+          onRunSolver={startSolver}
+          onCancel={cancelSolver}
+          onRetry={retrySolver}
+          onReconnect={reconnectSolver}
+        />
+      )}
 
       {/* MODE 1: SINGLE SECTION MATRIX GRID — FULL 100% WIDTH */}
       {mode === 'matrix' && (

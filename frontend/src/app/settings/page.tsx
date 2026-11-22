@@ -51,6 +51,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { timetableApi } from '@/lib/api';
+import { authenticatedFetch } from '@/lib/auth';
 import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
 import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
@@ -360,6 +361,8 @@ export default function SettingsPage() {
   const [gatewayStatus, setGatewayStatus] = useState<any>(null);
   const [loadingGateway, setLoadingGateway] = useState(false);
   const [qrKey, setQrKey] = useState<number>(Date.now());
+  const [qrImageUrl, setQrImageUrl] = useState<string | null>(null);
+  const [qrLoadError, setQrLoadError] = useState<string | null>(null);
   const [testPhone, setTestPhone] = useState('+91');
   const [sendingTest, setSendingTest] = useState(false);
   const [restartingSession, setRestartingSession] = useState(false);
@@ -421,6 +424,33 @@ export default function SettingsPage() {
       setRestartingSession(false);
     }
   };
+
+  useEffect(() => {
+    if (activeTab !== 'webhooks' || gatewayMode !== 'waha' || gatewayStatus?.status === 'WORKING') {
+      setQrImageUrl(null);
+      setQrLoadError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    setQrLoadError(null);
+    void authenticatedFetch(`/api/v1/agent/whatsapp/qr?t=${qrKey}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`QR request failed (${response.status})`);
+        const blob = await response.blob();
+        if (!blob.type.startsWith('image/')) throw new Error('QR response was not an image');
+        objectUrl = URL.createObjectURL(blob);
+        setQrImageUrl(objectUrl);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setQrLoadError(error instanceof Error ? error.message : 'QR code could not be loaded');
+      });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [activeTab, gatewayMode, gatewayStatus?.status, qrKey]);
 
   const handleSendTestMessage = async () => {
     if (!testPhone.trim() || testPhone.trim() === '+91') {
@@ -1587,7 +1617,7 @@ export default function SettingsPage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => { setQrKey(Date.now()); fetchGatewayStatus(); }}
+                        onClick={() => { setQrImageUrl(null); setQrKey(Date.now()); fetchGatewayStatus(); }}
                         className="inline-flex min-h-10 items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
@@ -1597,15 +1627,13 @@ export default function SettingsPage() {
 
                     <div className="flex flex-col md:flex-row items-center gap-8 justify-center py-2">
                       <div className="p-3 bg-white rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
-                        <img
-                          src={`/api/v1/agent/whatsapp/qr?t=${qrKey}`}
-                          alt="WhatsApp Pairing QR Code"
-                          className="w-48 h-48 object-contain"
-                          onError={(e) => {
-                            // Fallback placeholder if container is starting up
-                            (e.target as HTMLImageElement).src = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="200" height="200" fill="%23f1f5f9"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" font-family="sans-serif" font-size="12" fill="%2364748b">Loading QR Stream...</text></svg>';
-                          }}
-                        />
+                        {qrImageUrl ? (
+                          <img src={qrImageUrl} alt="WhatsApp Pairing QR Code" className="w-48 h-48 object-contain" />
+                        ) : (
+                          <div className="w-48 h-48 flex items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400" role={qrLoadError ? 'alert' : 'status'}>
+                            {qrLoadError || 'Loading pairing QR…'}
+                          </div>
+                        )}
                       </div>
 
                       <div className="space-y-3 max-w-sm text-xs text-slate-600 dark:text-slate-300">

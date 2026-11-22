@@ -11,15 +11,12 @@ import {
   HeartHandshake,
   Server,
   Sliders,
-  CheckCircle2,
   RotateCcw,
   Play,
   Settings2,
   HelpCircle,
   Sparkles,
 } from 'lucide-react';
-import { AgentConsensusModal } from './AgentConsensusModal';
-import type { AgentVoteRecord } from './drills/types';
 
 export type PolicyPreset = 'balanced' | 'research' | 'welfare' | 'efficiency';
 
@@ -51,7 +48,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
     weight: 95,
     strictness: 'HARD_INVARIANT',
     hasVeto: true,
-    description: 'Enforces weekly quotas (Yr 2: 36h, Yr 3: 45h, Yr 4: 39h), Minors/Honors locks, and 4th-yr SL/EL slots.',
+    description: 'Policy domain for weekly quotas, Minors/Honors locks, and 4th-year SL/EL; enforcement requires verified rule coverage.',
   },
   {
     id: 'faculty_workload',
@@ -62,7 +59,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
     weight: 90,
     strictness: 'HARD_INVARIANT',
     hasVeto: true,
-    description: 'Audits 11 academic cadres, administrative relief credits, contract limits, and max 5h daily fatigue.',
+    description: 'Policy domain for faculty workload and fatigue; no audit is performed by editing these weights.',
   },
   {
     id: 'venue_block',
@@ -73,7 +70,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
     weight: 85,
     strictness: 'HIGH',
     hasVeto: false,
-    description: 'Matches room capacities, reserves AFTF-12..14 for GPU workloads, and minimizes inter-block transitions.',
+    description: 'Policy domain for room capacity, GPU suitability, and campus locality; execution depends on supported inputs.',
   },
   {
     id: 'temporal_flow',
@@ -84,7 +81,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
     weight: 75,
     strictness: 'MEDIUM',
     hasVeto: false,
-    description: 'Schedules morning theory peaks (P3-P5), distributes alternating lectures, and spaces lab start periods.',
+    description: 'Policy domain for diurnal preferences, lecture spreading, and lab starts; these settings do not confirm a schedule.',
   },
   {
     id: 'student_welfare',
@@ -95,7 +92,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
     weight: 80,
     strictness: 'HIGH',
     hasVeto: false,
-    description: 'Guarantees lunch break spacing (12:40-13:40), prevents quantitative burnout, and avoids idle 1h gaps.',
+    description: 'Policy domain for lunch spacing, fatigue, and idle gaps; behavior depends on active solver and evaluator support.',
   },
   {
     id: 'lab_tech_infra',
@@ -106,7 +103,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
     weight: 85,
     strictness: 'HARD_INVARIANT',
     hasVeto: true,
-    description: 'Mandates 2h/3h lab continuity in same room, prevents lunch splitting, and respects IT maintenance windows.',
+    description: 'Policy domain for lab duration and maintenance windows; supported duration rules must be validated separately.',
   },
   {
     id: 'validator_gate',
@@ -117,7 +114,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
     weight: 100,
     strictness: 'HARD_INVARIANT',
     hasVeto: true,
-    description: 'Absolute mathematical integrity gate. Holds unconditional veto power over all room, faculty, and section clashes.',
+    description: 'Intended validation role. Only a returned independent checker result establishes a veto decision.',
   },
 ];
 
@@ -129,9 +126,6 @@ export function AgentPolicyStudio({
   const [policies, setPolicies] = useState<AgentPolicyConfig[]>(DEFAULT_POLICIES);
   const [selectedPreset, setSelectedPreset] = useState<PolicyPreset>('balanced');
   const [consensusThreshold, setConsensusThreshold] = useState<number>(7);
-  const [isProofModalOpen, setIsProofModalOpen] = useState(false);
-  const [simulatedVotes, setSimulatedVotes] = useState<AgentVoteRecord[]>([]);
-  const [stabilityScore, setStabilityScore] = useState<number>(98.5);
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditSuccess, setAuditSuccess] = useState<string | null>(null);
 
@@ -204,29 +198,18 @@ export function AgentPolicyStudio({
   const runConsensusAudit = () => {
     setIsAuditing(true);
     setAuditSuccess(null);
-
-    setTimeout(() => {
-      const generatedVotes: AgentVoteRecord[] = policies.map((policy) => {
-        const isVeto = policy.hasVeto;
-        return {
-          agent: policy.agentName,
-          label: policy.name,
-          vote: 'APPROVE',
-          violations: 0,
-          has_veto_power: isVeto,
-          ruleCode: policy.ruleCodes[0],
-          weight: policy.weight,
-          rationale: `Mathematical policy verification satisfied. All ${policy.ruleCodes.join(', ')} constraints validated with zero detected conflicts.`,
-        };
-      });
-
-      setSimulatedVotes(generatedVotes);
-      setStabilityScore(99.2);
+    try {
+      if (!onRunSimulation) {
+        setAuditSuccess('No simulation integration is connected. No votes or validation results were produced.');
+        return;
+      }
+      onRunSimulation(selectedPreset, policies);
+      setAuditSuccess('Configuration submitted. This control does not receive or verify a validation result.');
+    } catch {
+      setAuditSuccess('The simulation request could not be submitted. No validation result is available.');
+    } finally {
       setIsAuditing(false);
-      setAuditSuccess('7-Agent consensus verified successfully. All hard invariants and weighted soft constraints satisfied.');
-      setIsProofModalOpen(true);
-      onRunSimulation?.(selectedPreset, policies);
-    }, 600);
+    }
   };
 
   return (
@@ -240,10 +223,10 @@ export function AgentPolicyStudio({
             </div>
             <div>
               <h2 className="text-lg font-bold tracking-tight text-foreground">
-                7-Agent Policy &amp; Governance Studio
+                Policy &amp; Governance Studio
               </h2>
               <p className="text-xs text-text-muted">
-                Configure neuro-symbolic arbitration policies, mathematical constraint weights, and multi-agent consensus thresholds.
+                Configure policy-domain weights and a local approval threshold. This form does not establish solver execution or consensus.
               </p>
             </div>
           </div>
@@ -270,7 +253,7 @@ export function AgentPolicyStudio({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
           >
             <Play className={`w-3.5 h-3.5 ${isAuditing ? 'animate-spin' : ''}`} />
-            {isAuditing ? 'Validating Multi-Agent Consensus…' : 'Run Consensus Audit'}
+            {isAuditing ? 'Submitting…' : 'Submit Configuration'}
           </button>
         </div>
       </div>
@@ -279,19 +262,9 @@ export function AgentPolicyStudio({
       {auditSuccess && (
         <div
           role="status"
-          className="flex items-center justify-between p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 rounded-xl text-xs text-emerald-800 dark:text-emerald-200 shadow-xs"
+          className="flex items-center p-4 bg-muted/50 border border-border rounded-xl text-xs text-muted-foreground"
         >
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span className="font-medium">{auditSuccess}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsProofModalOpen(true)}
-            className="font-bold underline cursor-pointer hover:text-emerald-950 dark:hover:text-emerald-100"
-          >
-            View Mathematical Proof Inspector
-          </button>
+          <span className="font-medium">{auditSuccess}</span>
         </div>
       )}
 
@@ -312,25 +285,25 @@ export function AgentPolicyStudio({
               id: 'balanced' as PolicyPreset,
               title: 'Balanced Academic',
               tag: 'Standard VFSTR',
-              desc: 'Harmonizes faculty fatigue, student rhythm, room utilization, and 100% hard constraints.',
+              desc: 'Sets balanced objective weights; hard-rule support and independent validation are reported separately.',
             },
             {
               id: 'research' as PolicyPreset,
               title: 'Research & Faculty High-Impact',
               tag: 'AICTE Workload',
-              desc: 'Maximizes senior professor contiguous blocks and guarantees administrative relief credits.',
+              desc: 'Prioritizes faculty workload objectives where approved policy and solver support are available.',
             },
             {
               id: 'welfare' as PolicyPreset,
               title: 'Student Welfare Priority',
               tag: 'Pedagogical Flow',
-              desc: 'Minimizes back-to-back quantitative lectures, prevents swiss-cheese gaps, and spaces labs.',
+              desc: 'Prioritizes student rhythm and compact schedules where those objectives are measured and supported.',
             },
             {
               id: 'efficiency' as PolicyPreset,
               title: 'Campus Venue Locality',
               tag: 'Resource Density',
-              desc: 'Prioritizes New Block vs Applied Facilities locality and reserves GPU suites AFTF-12..14.',
+              desc: 'Prioritizes venue locality and GPU suitability where inventory and policy inputs are present.',
             },
           ].map((preset) => {
             const isSelected = selectedPreset === preset.id;
@@ -372,7 +345,7 @@ export function AgentPolicyStudio({
         </div>
       </div>
 
-      {/* 7-Agent Society Policy Cards */}
+      {/* Configured policy-domain cards */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div>
@@ -386,7 +359,7 @@ export function AgentPolicyStudio({
           <div className="flex items-center gap-2 text-xs text-text-muted">
             <span className="font-medium">Consensus Requirement:</span>
             <span className="font-mono font-bold text-foreground bg-surface px-2 py-0.5 rounded border border-border">
-              {consensusThreshold} / 7 Multisig
+              {consensusThreshold} of {policies.length} configured policy domains (not an execution gate)
             </span>
           </div>
         </div>
@@ -480,13 +453,7 @@ export function AgentPolicyStudio({
         </div>
       </div>
 
-      {/* Consensus Verification Proof Modal */}
-      <AgentConsensusModal
-        isOpen={isProofModalOpen}
-        onClose={() => setIsProofModalOpen(false)}
-        votes={simulatedVotes}
-        stabilityScore={stabilityScore}
-      />
+      {/* No validation proof is fabricated by this configuration form. */}
     </div>
   );
 }

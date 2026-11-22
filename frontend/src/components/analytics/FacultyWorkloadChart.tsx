@@ -11,6 +11,15 @@ export interface RankWorkloadSummary {
   utilizationRate: number; // 0-100
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 interface FacultyWorkloadChartProps {
   ranks?: RankWorkloadSummary[];
   versionId?: number;
@@ -30,19 +39,21 @@ export const FacultyWorkloadChart: React.FC<FacultyWorkloadChartProps> = ({ rank
     analyticsApi.getFaculty(versionId)
       .then((res) => {
         const data = res?.data || res;
-        const complianceList: any[] = data?.aicte_cap_compliance || [];
+        const complianceList: unknown[] = Array.isArray(data?.aicte_cap_compliance) ? data.aicte_cap_compliance : [];
         if (complianceList.length > 0) {
-          const mapped: RankWorkloadSummary[] = complianceList.map((item: any) => {
-            const cap = Number(item.aicte_cap) || 16;
-            const assigned = Number(item.assigned_hours) || 0;
-            const util = cap > 0 ? Math.min(100, Math.round((assigned / cap) * 100)) : 0;
-            return {
-              rank: String(item.cadre || "Faculty"),
-              totalFaculty: Number(item.faculty_count) || 1,
+          const mapped: RankWorkloadSummary[] = complianceList.flatMap((item) => {
+            if (!isRecord(item)) return [];
+            const cap = finiteNumber(item.aicte_cap);
+            const assigned = finiteNumber(item.assigned_hours);
+            const facultyCount = finiteNumber(item.faculty_count);
+            if (cap == null || cap <= 0 || assigned == null || facultyCount == null || facultyCount <= 0) return [];
+            return [{
+              rank: typeof item.cadre === 'string' && item.cadre.trim() ? item.cadre : 'Unspecified cadre',
+              totalFaculty: facultyCount,
               maxCapHours: cap,
               avgAssignedHours: Number(assigned.toFixed(1)),
-              utilizationRate: util,
-            };
+              utilizationRate: Math.min(100, Math.round((assigned / cap) * 100)),
+            }];
           });
           setLiveRanks(mapped);
         } else {
@@ -81,17 +92,17 @@ export const FacultyWorkloadChart: React.FC<FacultyWorkloadChartProps> = ({ rank
             Faculty Rank &amp; Teaching Workload Distribution
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Compliance with AICTE statutory workload caps (HC-02 &amp; HC-11 enforcement)
+            Reported teaching workload by cadre. This view does not evaluate statutory compliance.
           </p>
         </div>
         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-          {totalMonitored > 0 ? `${totalMonitored} Faculty Monitored` : "Live DB Connected"}
+          {totalMonitored > 0 ? `${totalMonitored} faculty represented` : "Workload data not measured"}
         </span>
       </div>
 
       {displayRanks.length === 0 ? (
         <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
-          No faculty workload records currently scheduled for this version.
+          No complete faculty workload records are available for this version; compliance is not measured.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
@@ -129,7 +140,7 @@ export const FacultyWorkloadChart: React.FC<FacultyWorkloadChartProps> = ({ rank
 
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-1">
                   <span>Max Cap: {r.maxCapHours} hrs/wk</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-medium">0 Violations</span>
+                  <span className="text-slate-500 dark:text-slate-400 font-medium">Compliance not evaluated</span>
                 </div>
               </div>
             );

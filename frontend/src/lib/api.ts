@@ -23,6 +23,7 @@ import {
   BulkMasterStateChange,
   BulkMasterStateResult,
   ValidationReport,
+  ExcelImportResult,
   TimetableGenerationRequest,
   WizardGenerationResponse,
   DragDropSwapRequest,
@@ -30,7 +31,9 @@ import {
   TimetableVersionInfo,
   CohortGroupInfo,
   WizardDefaultsResponse,
-  WorkingVersionSummary
+  WorkingVersionSummary,
+  SolveJobDetail,
+  SolveJobSnapshot
 } from './types';
 import { getActiveVersion } from './persistence';
 
@@ -464,16 +467,31 @@ export const timetableApi = {
     invalidateApiCache();
     const formData = new FormData();
     formData.append('file', file);
-    return api.post('/api/v1/import/excel', formData, {
+    return api.post<ExcelImportResult>('/api/v1/import/excel', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
-  generateFromWizard: async (payload: TimetableGenerationRequest) => {
+  generateFromWizard: async (payload: TimetableGenerationRequest, idempotencyKey: string) => {
     invalidateApiCache();
-    const res = await api.post<WizardGenerationResponse>('/api/v1/solve/generate-from-wizard', payload);
+    const res = await api.post<SolveJobSnapshot | WizardGenerationResponse>(
+      '/api/v1/solve/generate-from-wizard', payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
     invalidateApiCache();
     return res;
   },
+  startSolveJob: (config: Record<string, unknown>, idempotencyKey: string) =>
+    api.post<SolveJobSnapshot>('/api/v1/solve', config, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }),
+  getSolveJob: (runId: string, afterSequence = 0) =>
+    api.get<SolveJobDetail>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}`, {
+      params: { after_sequence: afterSequence },
+    }),
+  cancelSolveJob: (runId: string) =>
+    api.post<SolveJobSnapshot>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}/cancel`),
+  retrySolveJob: (runId: string) =>
+    api.post<SolveJobSnapshot>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}/retry`),
   getWorkingVersionSummary: (versionId?: number | string) =>
     cachedGet<WorkingVersionSummary>(`/api/v1/solve/working-version-summary${versionId ? `?version_id=${versionId}` : ''}`, 3000),
   exportExcel: (versionId?: number | string) => {

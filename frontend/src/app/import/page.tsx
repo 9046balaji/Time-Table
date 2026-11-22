@@ -3,12 +3,34 @@
 import React, { useState } from 'react';
 import { Upload, FileSpreadsheet, Loader2, AlertCircle } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
+import type { ExcelImportResult } from '@/lib/types';
 import { ClashInspector } from '@/components/clash/ClashInspector';
+import { ImportFidelityNotice } from '@/components/import/ImportFidelityNotice';
+
+function getUploadErrorMessage(error: unknown): string {
+  if (typeof error !== 'object' || error === null || !('response' in error)) {
+    return 'Failed to parse Excel file. Please try again.';
+  }
+
+  const response = (error as { response?: { data?: { detail?: unknown } } }).response;
+  const detail = response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => {
+      if (typeof item === 'object' && item !== null && 'msg' in item) {
+        return String((item as { msg: unknown }).msg);
+      }
+      return JSON.stringify(item);
+    });
+    if (messages.length > 0) return messages.join('; ');
+  }
+  return 'Failed to parse Excel file. Please try again.';
+}
 
 export default function ImportPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [importResult, setImportResult] = useState<any>(null);
+  const [importResult, setImportResult] = useState<ExcelImportResult | null>(null);
 
   const handleFileUpload = async (file: File) => {
     if (!file.name.endsWith('.xlsx') && !file.name.endsWith('.xls')) {
@@ -22,10 +44,8 @@ export default function ImportPage() {
     try {
       const response = await timetableApi.importExcel(file);
       setImportResult(response.data);
-    } catch (err: any) {
-      const raw = err.response?.data?.detail;
-      const msg = typeof raw === "string" ? raw : (Array.isArray(raw) ? raw.map((d: any) => d.msg || JSON.stringify(d)).join("; ") : "Failed to parse Excel file. Please try again.");
-      setError(msg);
+    } catch (uploadError: unknown) {
+      setError(getUploadErrorMessage(uploadError));
     } finally {
       setLoading(false);
     }
@@ -102,24 +122,27 @@ export default function ImportPage() {
 
       {/* Render Live Clash & Entity Inspector when file is uploaded */}
       {importResult && (
-        <ClashInspector
-          filename={importResult.filename}
-          totalSections={importResult.total_sections}
-          totalSlots={importResult.total_slots}
-          hardViolations={importResult.hard_violations}
-          roomClashes={importResult.physical_room_clashes ?? importResult.room_clashes}
-          physicalRoomClashes={importResult.physical_room_clashes}
-          jointSectionSlots={importResult.joint_section_slots}
-          facultyClashes={importResult.faculty_clashes}
-          clashDetails={importResult.clash_details}
-          totalFaculty={importResult.total_faculty}
-          totalRooms={importResult.total_rooms}
-          totalSubjects={importResult.total_subjects}
-          sectionsReport={importResult.sections_report}
-          facultyReport={importResult.faculty_report}
-          roomsReport={importResult.rooms_report}
-          subjectsReport={importResult.subjects_report}
-        />
+        <>
+          <ImportFidelityNotice fidelity={importResult.import_fidelity} />
+          <ClashInspector
+            filename={importResult.filename}
+            totalSections={importResult.total_sections}
+            totalSlots={importResult.total_slots}
+            hardViolations={importResult.hard_violations}
+            roomClashes={importResult.physical_room_clashes ?? importResult.room_clashes}
+            physicalRoomClashes={importResult.physical_room_clashes}
+            jointSectionSlots={importResult.joint_section_slots}
+            facultyClashes={importResult.faculty_clashes}
+            clashDetails={importResult.clash_details}
+            totalFaculty={importResult.total_faculty}
+            totalRooms={importResult.total_rooms}
+            totalSubjects={importResult.total_subjects}
+            sectionsReport={importResult.sections_report}
+            facultyReport={importResult.faculty_report}
+            roomsReport={importResult.rooms_report}
+            subjectsReport={importResult.subjects_report}
+          />
+        </>
       )}
     </div>
   );

@@ -11,7 +11,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { ShieldCheck, History } from 'lucide-react';
+import { History } from 'lucide-react';
 
 interface TrajectoryPoint {
   version: string;
@@ -32,20 +32,18 @@ export function RevisionClashTrajectory({ data = [], className = '' }: RevisionC
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-              Excel Revision Clash Trajectory (V1 → V6)
+              Recorded clash counts by version
             </h3>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800/80 flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3" />
-              <span>Zero-Clash Reached</span>
-            </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            5 manual revisions produced 51 physical room clashes. The CP-SAT neuro-symbolic engine resolved 100% of clashes to 0.
+            Displays clash counts returned for the selected timetable versions. Counts alone do not establish full constraint feasibility.
           </p>
         </div>
       </div>
 
-      <div className="h-64 w-full">
+      {data.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Version clash history not measured.</p>
+      ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: -10 }}>
             <defs>
@@ -92,7 +90,7 @@ export function RevisionClashTrajectory({ data = [], className = '' }: RevisionC
                           <span className="font-mono font-bold">{payload[1]?.value}</span>
                         </div>
                         <div className="pt-1 border-t border-slate-800 flex justify-between font-bold text-white">
-                          <span>Total Infeasible Clashes:</span>
+                          <span>Total Reported Clashes:</span>
                           <span className="font-mono text-emerald-400">
                             {Number(payload[0]?.value || 0) + Number(payload[1]?.value || 0)}
                           </span>
@@ -129,11 +127,13 @@ export function RevisionClashTrajectory({ data = [], className = '' }: RevisionC
             />
           </AreaChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
 
       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-        <span>V5 Physical Benchmark: 51 clashes</span>
-        <span className="font-bold text-emerald-600 dark:text-emerald-400">V6 Resolution: 0 (100% Conflict Free)</span>
+        <span>{data.length} version records</span>
+        <span className="font-semibold text-slate-600 dark:text-slate-300">
+          {data.length ? `Latest recorded total: ${data[data.length - 1].total}` : 'Latest count not measured'}
+        </span>
       </div>
     </div>
   );

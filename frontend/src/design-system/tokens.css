@@ -17,6 +17,9 @@
   --color-border-subtle:  #F1F5F9;
   --color-text-primary:   #0F172A;
   --color-text-muted:     #64748B;
+  --color-outcome-surface: var(--color-surface);
+  --color-outcome-border:  var(--color-border);
+  --color-outcome-text:    var(--color-text-primary);
 
   /* Timetable Slot Type Palette */
   --slot-lecture:     #EFF6FF;   /* Soft lecture blue (50) */
@@ -70,6 +73,9 @@
   --color-border-subtle:  #161E2E;
   --color-text-primary:   #F8FAFC;
   --color-text-muted:     #94A3B8;
+  --color-outcome-surface: var(--color-surface);
+  --color-outcome-border:  var(--color-border);
+  --color-outcome-text:    var(--color-text-primary);
 
   --slot-lecture:     #172554;
   --slot-lab:         #2E1065;
@@ -82,5 +88,61 @@
   --slot-lunch:       #1E1B4B;
   --slot-clash:       #450A0A;
   --slot-empty:       #0E1626;
+}
+
+.tt-outcome-unverified {
+  background-color: var(--color-outcome-surface);
+  border-color: var(--color-outcome-border);
+  color: var(--color-outcome-text);
+}
+
+.tt-outcome-icon {
+  color: var(--color-text-muted);
+}
+
+.tt-import-fidelity {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+  color: var(--color-text-primary);
+}
+
+.tt-import-fidelity[data-status='legacy'] {
+  border-color: var(--color-warning);
+}
+
+.tt-import-fidelity-icon {
+  flex: 0 0 auto;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-top: 0.125rem;
+  color: var(--color-warning);
+}
+
+.tt-import-fidelity[data-status='canonical'] .tt-import-fidelity-icon {
+  color: var(--color-success);
+}
+
+.tt-import-fidelity-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.tt-import-fidelity-copy,
+.tt-import-fidelity-list {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.tt-import-fidelity-list {
+  padding-left: var(--space-4);
 }
 

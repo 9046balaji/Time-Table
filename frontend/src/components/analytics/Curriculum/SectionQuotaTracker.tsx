@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
+import { CheckCircle2, AlertCircle } from 'lucide-react';
 
 interface QuotaItem {
   section: string;
@@ -17,31 +17,34 @@ interface SectionQuotaTrackerProps {
 }
 
 export function SectionQuotaTracker({ data = [], className = '' }: SectionQuotaTrackerProps) {
+  const measured = data.filter((item) => Number.isFinite(item.actual_hours) && Number.isFinite(item.target_quota) && item.target_quota > 0);
+  const matching = measured.filter((item) => item.actual_hours === item.target_quota).length;
   return (
     <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-              HC-12 Section Weekly Quota Compliance Tracker
+              Reported section hours vs. target
             </h3>
             <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800/80">
-              Zero Quota Drift
+              {measured.length ? `${matching} / ${measured.length} match reported target` : 'Not measured'}
             </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Strict verification of institutional quotas: 2nd Year (36h/wk), 3rd Year (45h/wk), 4th Year (39h/wk).
+            Descriptive comparison only; it does not establish full HC-12 or institutional quota compliance.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60">
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>All Active Sections Target Matched</span>
+        <div role="status" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          {measured.length ? `${measured.length} sections have complete numeric records` : 'Quota data not measured'}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        {data.slice(0, 12).map((item, idx) => {
+      {measured.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Section quota comparison not measured.</p>
+      ) : <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {measured.slice(0, 12).map((item, idx) => {
           const isMatched = item.actual_hours === item.target_quota;
           const percentage = Math.min(100, Math.round((item.actual_hours / item.target_quota) * 100));
 
@@ -79,7 +82,7 @@ export function SectionQuotaTracker({ data = [], className = '' }: SectionQuotaT
             </div>
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }
