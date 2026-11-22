@@ -117,6 +117,38 @@ services:
     networks:
       - internal_network
 
+  # Optional, separately authorized durable solve-dispatch process. It does
+  # not start with the normal production profile. The dedicated URL must be
+  # provisioned through the deployment secret store and must not be the app
+  # runtime or administrator login. Bounded retries avoid looping when the
+  # default-disabled process exits cleanly.
+  dispatch_reconciler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    profiles: ["dispatch-reconciler"]
+    command: ["python", "-m", "backend.tasks.dispatch_reconciler"]
+    restart: "on-failure:5"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=100m
+    environment:
+      TIMETABLE_DISPATCH_RECONCILER_ENABLED: ${TIMETABLE_DISPATCH_RECONCILER_ENABLED:-false}
+      # Blank is tolerated only while disabled; enabled startup validates both
+      # the URL and the non-superuser timetable_dispatcher membership.
+      TIMETABLE_DISPATCH_RECONCILER_DATABASE_URL: ${TIMETABLE_DISPATCH_RECONCILER_DATABASE_URL:-}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - internal_network
+
   frontend:
     build:
       context: ./frontend

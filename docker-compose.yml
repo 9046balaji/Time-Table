@@ -131,6 +131,7 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
+      - MCP_ALLOWED_HOSTS=${MCP_ALLOWED_HOSTS:-localhost,localhost:8000,127.0.0.1,127.0.0.1:8000,timetable.vignan.ac.in}
       - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
       - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
       - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_gpu}
@@ -241,6 +242,36 @@ services:
       timeout: 10s
       retries: 3
       start_period: 15s
+
+  # Optional durable solve-dispatch reconciler. It is excluded from normal
+  # `docker compose up`; enabling the profile is not sufficient by itself:
+  # the process also requires TIMETABLE_DISPATCH_RECONCILER_ENABLED=true and
+  # a dedicated login URL that is a non-superuser member of timetable_dispatcher.
+  # Bound retries avoid looping when the default-disabled process exits cleanly.
+  dispatch_reconciler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    profiles: ["dispatch-reconciler"]
+    command: ["python", "-m", "backend.tasks.dispatch_reconciler"]
+    restart: "on-failure:5"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=100m
+    environment:
+      TIMETABLE_DISPATCH_RECONCILER_ENABLED: ${TIMETABLE_DISPATCH_RECONCILER_ENABLED:-false}
+      # Deliberately has no application/admin credential fallback. The process
+      # exits if enabled without this dedicated deployment-provisioned login.
+      TIMETABLE_DISPATCH_RECONCILER_DATABASE_URL: ${TIMETABLE_DISPATCH_RECONCILER_DATABASE_URL:-}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   frontend:
     build:
