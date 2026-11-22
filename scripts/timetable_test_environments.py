@@ -51,7 +51,10 @@ def disposable_databases(output: Path):
         raise RuntimeError("Docker CLI is required to prepare disposable database environments")
     run_id = uuid.uuid4().hex
     pg, redis = f"timetable-test-pg-{run_id}", f"timetable-test-redis-{run_id}"
-    password = secrets.token_urlsafe(32)
+    # Use one ephemeral, ASCII-alphanumeric credential for the disposable
+    # PostgreSQL admin and restricted role so routed clients can derive both
+    # URLs without a second independently generated app-role password.
+    password = secrets.token_hex(32)
     env = os.environ.copy()
     env.update(POSTGRES_USER="codex", POSTGRES_PASSWORD=password,
                PYTHONIOENCODING="utf-8", REDIS_URL="redis://127.0.0.1:16379/0",
@@ -85,7 +88,7 @@ def disposable_databases(output: Path):
         """
         docker("exec", "-i", pg, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "codex", "-d", "postgres",
                input=sql.encode(), capture_output=True)
-        with tempfile.TemporaryDirectory(prefix="timetable-test-clone-") as temporary:
+        with tempfile.TemporaryDirectory(dir=output, prefix="timetable-test-clone-") as temporary:
             dump = Path(temporary) / "fixture.dump"
             with dump.open("wb") as handle:
                 docker("exec", "vfstr_postgres", "pg_dump", "-U", "vfstr", "-Fc", "-d", "phase1_staging_clone", stdout=handle, stderr=subprocess.PIPE)
@@ -104,17 +107,20 @@ def disposable_databases(output: Path):
         master = env.copy()
         url = f"postgresql+asyncpg://codex:{password}@127.0.0.1:15433/master_test"
         master.update(MASTER_TEST_POSTGRES_URL=url, DATABASE_URL=url, MIGRATION_DATABASE_URL=url,
-                      TIMETABLE_APP_PASSWORD=secrets.token_hex(32))
+                      TIMETABLE_APP_PASSWORD=password)
         yield env, master
     finally:
-        cleaned = []
+        stopped = []
         for name in reversed(created):
             inspection = subprocess.run(["docker", "inspect", name, "--format", '{{index .Config.Labels "timetable.test-run"}}'], capture_output=True, text=True)
             if inspection.returncode:
                 continue  # docker run may have failed before creating anything.
             if inspection.stdout.strip() != run_id:
                 raise RuntimeError("Refusing cleanup: disposable container label mismatch")
-            docker("rm", "-fv", name, capture_output=True)
-            cleaned.append(name)
+            # Preserve test containers and their filesystems.  The workspace
+            # owner explicitly requested that nothing be deleted; a stopped,
+            # label-verified container is safe to inspect or resume later.
+            docker("stop", name, capture_output=True)
+            stopped.append(name)
         output.mkdir(parents=True, exist_ok=True)
-        (output / "cleanup.json").write_text(json.dumps({"created": created, "removed": cleaned}), encoding="utf-8")
+        (output / "cleanup.json").write_text(json.dumps({"created": created, "stopped": stopped, "removed": []}), encoding="utf-8")

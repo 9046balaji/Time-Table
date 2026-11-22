@@ -86,7 +86,17 @@ def partial_results(paths, message):
 
 
 def source_hashes(root):
-    paths = [*root.joinpath("backend").rglob("*.py"), *root.joinpath("scripts").glob("*.py"), root / "conftest.py"]
+    # Test configuration is part of the executable evidence: the root config
+    # is used in Docker, while backend/pytest.ini is used by host lanes. A
+    # concurrent edit to either can change collection/selection without any
+    # Python source changing, so include both in run provenance.
+    paths = [
+        *root.joinpath("backend").rglob("*.py"),
+        *root.joinpath("scripts").glob("*.py"),
+        root / "conftest.py",
+        root / "pytest.ini",
+        root / "backend" / "pytest.ini",
+    ]
     return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in paths if path.is_file() and "__pycache__" not in path.parts}
 
@@ -107,6 +117,7 @@ def run(config, root):
     outputs = []
     before = source_hashes(root)
     coverage_complete = False
+    retained_p08_target = None
 
     def container_path(path):
         try:
@@ -135,10 +146,31 @@ def run(config, root):
         maxfail = config.getoption("maxfail")
         if maxfail:
             arguments.extend(["--maxfail", str(maxfail)])
-        if lane in {"backend", "services"}:
+        if lane in {"backend", "services", "retained_p08"}:
             extra = {"TIMETABLE_PYTEST_CHILD": "1", "TIMETABLE_SELECTED_NODEIDS": container_path(selection)}
             if lane == "services":
                 extra.update(RUN_LAYA_SERVICE_TESTS="1", RUN_LIVE_PROVIDER_TESTS="1")
+            if lane == "retained_p08":
+                if retained_p08_target is None:
+                    raise RuntimeError("Retained P08 lane was selected without validated explicit targets")
+                extra.update(retained_p08_target.child_environment())
+                canonical_csv = os.getenv("TIMETABLE_CANONICAL_DEMAND_CSV_PATH")
+                if not canonical_csv:
+                    raise ValueError("Retained P08 lane requires a hash-verified TIMETABLE_CANONICAL_DEMAND_CSV_PATH under logs/")
+                canonical_csv_path = Path(canonical_csv)
+                if not canonical_csv_path.is_absolute():
+                    canonical_csv_path = (root / canonical_csv_path).resolve()
+                logs_root = (root / "logs").resolve()
+                try:
+                    canonical_csv_relative = canonical_csv_path.resolve().relative_to(logs_root)
+                except ValueError as exc:
+                    raise ValueError("Canonical demand CSV override must remain under the shared logs/ mount") from exc
+                if not canonical_csv_path.is_file():
+                    raise ValueError("Canonical demand CSV override does not exist on the host")
+                extra["TIMETABLE_CANONICAL_DEMAND_CSV_PATH"] = "/app/logs/" + canonical_csv_relative.as_posix()
+                extra["TIMETABLE_CANONICAL_DEMAND_CSV_SHA256"] = hashlib.sha256(
+                    canonical_csv_path.read_bytes()
+                ).hexdigest().upper()
             command = docker_command(extra, [*arguments, "--junitxml=" + container_path(xml)])
             child_environment = environment
         else:
@@ -159,6 +191,15 @@ def run(config, root):
             raise RuntimeError(f"{lane} did not produce JUnit; inspect its lane log")
 
     try:
+        retained_opt_in = os.getenv("TIMETABLE_P08_RETAINED_TARGET", "0")
+        if retained_opt_in == "1":
+            tests_dir = str(root / "backend" / "tests")
+            if tests_dir not in sys.path:
+                sys.path.insert(0, tests_dir)
+            from p08_retained_target import validate_retained_target_environment
+            retained_p08_target = validate_retained_target_environment(os.environ.copy())
+        elif retained_opt_in not in {"0", ""}:
+            raise ValueError("TIMETABLE_P08_RETAINED_TARGET must be exactly '1' or '0'")
         unsupported = [name for name in ("lf", "failedfirst", "newfirst", "stepwise", "usepdb", "trace", "deselect", "ignore", "ignore_glob", "pyargs")
                        if config.getoption(name, default=False)]
         if unsupported:
@@ -173,7 +214,31 @@ def run(config, root):
             if expression:
                 collect_args.extend([flag, expression])
         print(f"[environments] collecting selected tests; artifacts: {output}", flush=True)
-        command = docker_command({"TIMETABLE_PYTEST_CHILD": "1", "TIMETABLE_COLLECTION_MANIFEST": container_path(manifest)}, collect_args)
+        collect_environment = {
+            "TIMETABLE_PYTEST_CHILD": "1",
+            "TIMETABLE_COLLECTION_MANIFEST": container_path(manifest),
+            # Force host-selected routing in the backend collection process;
+            # never inherit an accidental retained-lane opt-in from the image.
+            "TIMETABLE_P08_RETAINED_TARGET": retained_opt_in or "0",
+        }
+        if retained_opt_in == "1":
+            # pytest imports test modules during collection. Disable model
+            # selection before top-level imports, not only in the test worker.
+            collect_environment.update(
+                DECISION_ENGINE_BACKEND="disabled",
+                DECISION_MODEL_BACKEND="disabled",
+                LAYA_BACKEND="disabled",
+                LAYA_SERVICE_URL="http://127.0.0.1:9",
+                HF_TOKEN="",
+                HUGGINGFACEHUB_API_TOKEN="",
+                HUGGINGFACE_TOKEN="",
+                GEMINI_API_KEY="",
+                GOOGLE_API_KEY="",
+                ANTHROPIC_API_KEY="",
+                OPENAI_API_KEY="",
+                LAYA_API_KEY="",
+            )
+        command = docker_command(collect_environment, collect_args)
         with (output / "collection.log").open("w", encoding="utf-8") as log:
             collected = subprocess.run(command, cwd=root, env=environment, stdout=log, stderr=subprocess.STDOUT)
         if collected.returncode not in (0, 5) or not manifest.exists():
@@ -193,6 +258,7 @@ def run(config, root):
                 with disposable_databases(output) as (clone_environment, master_environment):
                     execute("clone", lane_nodes(plan, "clone"), clone_environment)
                     execute("master", lane_nodes(plan, "master"), master_environment)
+            execute("retained_p08", lane_nodes(plan, "retained_p08"))
             execute("services", lane_nodes(plan, "services"))
             merged = merge_results([xml for _, xml, _ in outputs], identities)
             coverage_complete = True

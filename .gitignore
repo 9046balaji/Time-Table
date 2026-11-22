@@ -16,7 +16,12 @@ eggs/
 parts/
 sdist/
 .agents
+information
+.pytest-p00-p04-agent
+Time Table Data
+backend/scripts
 scripts/
+scripts
 !/scripts/
 /scripts/*
 !/scripts/verify_timetable_compliance.py
@@ -25,6 +30,9 @@ scripts/
 !/scripts/timetable_test_environments.py
 !/scripts/timetable_p00_register.py
 !/scripts/timetable_p03_master_data_preflight.py
+!/scripts/p07_postgres_bootstrap.py
+!/scripts/p10_real_browser_environment.py
+!/scripts/run_p10_real_api_playwright.py
 var/
 *.egg-info/
 .installed.cfg
@@ -42,6 +50,8 @@ venv/
 # Project Data (track data/seed/ and institutional files, ignore test outputs only)
 data/test_outputs/
 backend/scripts
+!backend/scripts/
+!backend/scripts/p10_browser_seed.py
 # Temporary scratch and archive docs
 scratch/
 bin/
