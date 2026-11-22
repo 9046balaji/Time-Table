@@ -1,6 +1,6 @@
 import os
 import json
-from parser.excel_parser import ExcelTimetableParser, resolve_v5_path
+from parser.excel_parser import ExcelTimetableParser, resolve_version_path
 from parser.normalizer import extract_individual_faculty_names
 from solver.conflict_checker import ConflictChecker
 
@@ -11,9 +11,9 @@ IGNORED_ROOM_CODES = {
 
 
 def build_and_save_seed():
-    v5_path = resolve_v5_path()
-    print(f"Parsing V5 Excel file from: {v5_path}")
-    parsed = ExcelTimetableParser().parse_file(v5_path)
+    v7_path = resolve_version_path("V7")
+    print(f"Parsing V7 Excel file from: {v7_path}")
+    parsed = ExcelTimetableParser().parse_file(v7_path)
 
     # 1. Sections
     sections_list = []
