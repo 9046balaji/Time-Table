@@ -24,6 +24,12 @@ function errorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+export function isValidRunId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed !== 'None' && trimmed !== 'undefined' && trimmed !== 'null';
+}
+
 export function createSolveIdempotencyKey(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
@@ -41,6 +47,7 @@ export function useSolveJob(storageKey: string) {
   const terminal = job !== null && TERMINAL_STATES.has(job.status);
 
   const connect = useCallback((nextRunId: string) => {
+    if (!isValidRunId(nextRunId)) return;
     cursorRef.current = 0;
     activeRunIdRef.current = nextRunId;
     setEvents([]);
@@ -52,6 +59,7 @@ export function useSolveJob(storageKey: string) {
   }, [storageKey]);
 
   const track = useCallback((snapshot: SolveJobSnapshot) => {
+    if (!isValidRunId(snapshot?.run_id)) return;
     if (activeRunIdRef.current !== snapshot.run_id) {
       setEvents([]);
     }
@@ -78,15 +86,17 @@ export function useSolveJob(storageKey: string) {
 
   useEffect(() => {
     const savedRunId = window.localStorage.getItem(storageKey);
-    if (savedRunId) {
+    if (isValidRunId(savedRunId)) {
       activeRunIdRef.current = savedRunId;
       setRunId((current) => current ?? savedRunId);
+    } else if (savedRunId) {
+      window.localStorage.removeItem(storageKey);
     }
     setIsRestoring(false);
   }, [storageKey]);
 
   const refresh = useCallback(async () => {
-    if (!runId) return;
+    if (!isValidRunId(runId)) return;
     const requestedRunId = runId;
     try {
       const response = await timetableApi.getSolveJob(requestedRunId, cursorRef.current);
@@ -115,7 +125,7 @@ export function useSolveJob(storageKey: string) {
   }, [runId, storageKey]);
 
   useEffect(() => {
-    if (!runId || terminal) return;
+    if (!isValidRunId(runId) || terminal) return;
     let disposed = false;
     let inFlight = false;
     const poll = async () => {
@@ -133,7 +143,7 @@ export function useSolveJob(storageKey: string) {
   }, [runId, terminal, refresh]);
 
   const cancel = useCallback(async () => {
-    if (!runId) return;
+    if (!isValidRunId(runId)) return;
     const requestedRunId = runId;
     setActionPending(true);
     setConnectionError(null);
@@ -150,7 +160,7 @@ export function useSolveJob(storageKey: string) {
   }, [runId]);
 
   const retry = useCallback(async () => {
-    if (!runId) return;
+    if (!isValidRunId(runId)) return;
     const requestedRunId = runId;
     setActionPending(true);
     setConnectionError(null);

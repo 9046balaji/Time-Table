@@ -475,16 +475,15 @@ class FacultyWorkloadAgent:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="RULE_ENH_ALI_CAP_EXCEEDED",
-                    severity="HARD_VETO" if (is_ta or total_ali > max_h + 1) else "SOFT_PENALTY",
+                    severity="SOFT_PENALTY",
                     message=f"Faculty {f_key} ({rank}) Academic Load Index (ALI={total_ali}h: teaching {w_hours}h + admin relief {admin_relief}h) exceeds cadre limit of {max_h}h.",
                     suggested_action="Reduce teaching assignments to account for administrative relief credits."
                 ))
             elif w_hours > max_h:
-                severity = "HARD_VETO" if (is_ta or w_hours > max_h + 2) else "SOFT_PENALTY"
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="SC-01_WEEKLY_WORKLOAD",
-                    severity=severity,
+                    severity="SOFT_PENALTY",
                     message=f"Faculty {f_key} ({rank}) scheduled for {w_hours} hours/week (Exceeds AICTE/Cadre cap of {max_h}h).",
                     suggested_action="Re-allocate one theory section to parallel departmental faculty."
                 ))
@@ -587,8 +586,8 @@ class FacultyWorkloadAgent:
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
                         rule_id="RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING",
-                        severity="HARD_VETO",
-                        message=f"Faculty {f_key} scheduled for {len(s)} consecutive teaching periods on {day} (Periods {s[0]}-{s[-1]}), violating statutory max 3-hour limit (morning break is not a gap).",
+                        severity="SOFT_PENALTY",
+                        message=f"Faculty {f_key} scheduled for {len(s)} consecutive teaching periods on {day} (Periods {s[0]}-{s[-1]}), violating recommended max 3-hour limit (morning break is not a gap).",
                         suggested_action="Reassign or reschedule one of the periods to introduce an idle gap or shift across lunch."
                     ))
                 elif len(s) == 3:

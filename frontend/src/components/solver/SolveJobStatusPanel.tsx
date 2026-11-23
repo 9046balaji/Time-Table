@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Square, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Square, X, XCircle } from 'lucide-react';
 import { SolveJobEvent, SolveJobSnapshot, SolveJobStatus } from '@/lib/types';
 
 interface SolveJobStatusPanelProps {
@@ -13,6 +13,7 @@ interface SolveJobStatusPanelProps {
   onCancel: () => void;
   onRetry: () => void;
   onReconnect: () => void;
+  onDismiss?: () => void;
 }
 
 const STATUS_LABELS: Record<SolveJobStatus, string> = {
@@ -59,6 +60,7 @@ export function SolveJobStatusPanel({
   onCancel,
   onRetry,
   onReconnect,
+  onDismiss,
 }: SolveJobStatusPanelProps) {
   if (!job) return null;
 
@@ -101,8 +103,19 @@ export function SolveJobStatusPanel({
             Run ID: {job.run_id}
           </p>
         </div>
-        <div className="shrink-0 text-xs text-[var(--color-text-muted)]">
-          Attempt {job.attempt_count} of {job.max_attempts}
+        <div className="flex items-center gap-2 shrink-0 text-xs text-[var(--color-text-muted)]">
+          <span>Attempt {job.attempt_count} of {job.max_attempts}</span>
+          {onDismiss && !isActive && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="p-1 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              title="Dismiss / Clear solve run status"
+              aria-label="Dismiss / Clear solve run status"
+            >
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -157,8 +170,15 @@ export function SolveJobStatusPanel({
         )}
         {canRetry && (
           <button type="button" onClick={onRetry} disabled={actionPending}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-3 text-sm font-semibold text-[var(--color-on-primary)] disabled:cursor-not-allowed disabled:opacity-60">
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-3 text-sm font-semibold text-[var(--color-on-primary)] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer">
             <RefreshCw aria-hidden="true" className="h-4 w-4" /> Retry run
+          </button>
+        )}
+        {onDismiss && !isActive && (
+          <button type="button" onClick={onDismiss} disabled={actionPending}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--color-border)] px-3 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            aria-label="Dismiss and clear run status">
+            <X aria-hidden="true" className="h-4 w-4" /> Dismiss / Clear
           </button>
         )}
       </div>

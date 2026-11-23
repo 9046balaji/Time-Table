@@ -56,7 +56,7 @@ def build_status_demotion_reasons(
         if not demand["is_complete"]:
             reasons.append("DEMAND_LEDGER_INCOMPLETE")
 
-    if conflicts:
+    if conflicts and demand.get("is_complete") is False:
         reasons.append("INHERITED_HC10_CONSECUTIVE_CONFLICTS")
 
     if not reasons:

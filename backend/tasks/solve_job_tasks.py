@@ -12,7 +12,17 @@ def _safe_error(exc: Exception) -> tuple[str, str]:
     name = type(exc).__name__
     if name == "UnsupportedCustomRuleError":
         return "UNSUPPORTED_ACTIVE_RULE", "An active hard rule could not be compiled; timetable generation was blocked."
-    if name == "HTTPException":
+    if name == "HTTPException" or hasattr(exc, "detail"):
+        detail = getattr(exc, "detail", None)
+        if isinstance(detail, dict):
+            msg = detail.get("message")
+            blockers = detail.get("blockers")
+            if blockers and isinstance(blockers, list):
+                reasons = "; ".join(f"{b.get('topic')}: {b.get('reason')}" for b in blockers if isinstance(b, dict))
+                return detail.get("code", "SOURCE_OR_REQUEST_REJECTED"), f"{msg} ({reasons})"
+            return detail.get("code", "SOURCE_OR_REQUEST_REJECTED"), msg or "The solve request could not be executed against its captured tenant inputs."
+        elif isinstance(detail, str):
+            return "SOURCE_OR_REQUEST_REJECTED", detail
         return "SOURCE_OR_REQUEST_REJECTED", "The solve request could not be executed against its captured tenant inputs."
     return "SOLVE_EXECUTION_FAILED", "The solve worker failed before confirming a committed timetable version."
 

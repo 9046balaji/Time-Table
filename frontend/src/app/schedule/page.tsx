@@ -284,18 +284,32 @@ export default function SchedulePage() {
         setVersions(sortedVersions);
 
         const savedVersionId = getActiveVersion();
-        const targetVId = urlVersionId || savedVersionId;
 
-        if (targetVId) {
-          const matched = sortedVersions.find((v: any) => String(v.id) === String(targetVId));
+        if (urlVersionId) {
+          const matched = sortedVersions.find((v: any) => String(v.id) === String(urlVersionId));
           if (matched) {
             setSelectedVersionIdState(matched.id);
             saveActiveVersion(matched.id);
             return;
           }
         }
-        // Default: current or active version with the highest slots count
-        const activeVer = sortedVersions.find((v: any) => v.is_current) || sortedVersions.find((v: any) => v.is_active) || sortedVersions[0];
+        // Default: always prioritize the officially published current version (is_current=true)
+        const currentVer = sortedVersions.find((v: any) => v.is_current);
+        if (currentVer) {
+          setSelectedVersionIdState(currentVer.id);
+          saveActiveVersion(currentVer.id);
+          return;
+        }
+        // If no version is marked current, check savedVersionId or active
+        if (savedVersionId) {
+          const matched = sortedVersions.find((v: any) => String(v.id) === String(savedVersionId));
+          if (matched) {
+            setSelectedVersionIdState(matched.id);
+            saveActiveVersion(matched.id);
+            return;
+          }
+        }
+        const activeVer = sortedVersions.find((v: any) => v.is_active) || sortedVersions[0];
         const defaultVerId = activeVer ? activeVer.id : sortedVersions[0].id;
         setSelectedVersionIdState(defaultVerId);
         saveActiveVersion(defaultVerId);

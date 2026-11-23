@@ -187,14 +187,11 @@ class ConstraintRules:
 
     @classmethod
     def is_dedicated_lab_only_room(cls, room_code: Optional[str], room_type: Optional[str] = None) -> bool:
-        """Checks if a room is strictly dedicated to labs/virtual and should not host regular theory lectures."""
+        """Dual-use rooms: All physical rooms can act as both labs and classrooms."""
         if not room_code:
             return False
-        canon = cls.canonical_room_code(room_code)
-        if canon in cls.DEDICATED_LAB_ONLY_ROOMS:
-            return True
         rtype = (room_type or "").lower().strip()
-        if rtype in ("virtual_room", "external"):
+        if rtype in ("virtual_room", "external") or "VIRTUAL" in room_code.upper():
             return True
         return False
 
@@ -640,6 +637,8 @@ class ConstraintRules:
         if is_minors_slot and not is_minors_code:
             if normalized_scope == "section_enrollment" and section_has_minors is False:
                 return True
+            if section_name and not any(p in section_name.upper() for p in ("III ", "III_", "III-", "YEAR_3", "3RD", "YEAR 3")):
+                return True
             return False
         if is_minors_code and not is_minors_slot:
             return False
@@ -677,6 +676,19 @@ class ConstraintRules:
             or any(k in c for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in t for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in n for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
+        )
+
+    @classmethod
+    def is_library_subject(cls, sub_code: Optional[str] = "", sub_type: Optional[str] = "", name: Optional[str] = "") -> bool:
+        """Determines if a subject is Library / Library Study Hours (HC-14 / SC-04)."""
+        c = cls.normalize_string(sub_code)
+        t = cls.normalize_string(sub_type)
+        n = cls.normalize_string(name)
+        return (
+            c in ("LIB", "LIBRARY", "22LB001")
+            or any(k in c for k in ("LIBRARY", "22LB"))
+            or any(k in t for k in ("LIB", "LIBRARY"))
+            or any(k in n for k in ("LIBRARY",))
         )
 
     @classmethod
@@ -719,16 +731,18 @@ class ConstraintRules:
         cls, period: int, subject_code: Optional[str] = "", subject_type: Optional[str] = "", name: Optional[str] = "", is_4th_year: bool = False, section_name: Optional[str] = None, day: str = "MON"
     ) -> bool:
         """Rule: Open Elective (OE) classes must NOT come first (Period 1 banned).
-        Self-Learning (SL) classes must NOT come first for Years 1-3.
-        In 4th Year and PG/BS(DS), SL/EL is explicitly designated for P1-P2 (HC-10) and is permitted.
+        Library classes must NOT come first (Period 1 banned).
+        Self-Learning (SL) classes must NOT come first for Years 1-3 and PG/BS (Period 1 banned).
+        In 4th Year, SL/EL is explicitly designated for P1-P2 (HC-10) and is permitted.
         Named exception: IV DS Thursday P1 (TSAF)."""
         if period == 1:
             if section_name and cls.is_named_blank_morning_exception(section_name, day, period, subject_code):
                 return True
             if cls.is_oe_subject(subject_code, subject_type, name):
                 return False
-            is_senior = is_4th_year or (section_name and cls.is_blank_morning_cohort(section_name))
-            if not is_senior and cls.is_sl_subject(subject_code, subject_type, name):
+            if cls.is_library_subject(subject_code, subject_type, name):
+                return False
+            if not is_4th_year and cls.is_sl_subject(subject_code, subject_type, name):
                 return False
         return True
 
@@ -997,7 +1011,7 @@ class ConstraintRules:
             "I": (25, 45),    # 1st year: 25-45 slots/week
             "II": (32, 50),   # 2nd year: 32-50 slots/week (empirical: 38-48)
             "III": (25, 80),  # 3rd year: 25-80 slots/week (empirical: 25-45 single-stream, 65-76 multi-batch)
-            "IV": (28, 50),   # 4th year: 28-50 slots/week (empirical: 34-48)
+            "IV": (25, 50),   # 4th year: 25-50 slots/week (empirical: 27-48)
             "PG": (6, 35),    # Postgraduate: 6-35 slots/week (M.Tech, M.Sc.)
             "BS": (6, 35),    # B.Sc. Data Science: 6-35 slots/week
         }

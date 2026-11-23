@@ -22,6 +22,7 @@ Time Table Data
 backend/scripts
 scripts/
 scripts
+docs/p00
 !/scripts/
 /scripts/*
 !/scripts/verify_timetable_compliance.py

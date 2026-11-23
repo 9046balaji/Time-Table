@@ -120,4 +120,28 @@ describe('useSolveJob', () => {
     expect(result.current.job?.run_id).toBe('run-two');
     expect(result.current.connectionError).toBeNull();
   });
+
+  it('rejects invalid or "None" runId and prevents polling requests', async () => {
+    window.localStorage.setItem('solve-job-test', 'None');
+    const { result } = renderHook(() => useSolveJob('solve-job-test'));
+    await waitFor(() => expect(result.current.isRestoring).toBe(false));
+
+    expect(result.current.runId).toBeNull();
+    expect(window.localStorage.getItem('solve-job-test')).toBeNull();
+
+    act(() => {
+      result.current.connect('None');
+    });
+    expect(result.current.runId).toBeNull();
+
+    act(() => {
+      result.current.connect('undefined');
+    });
+    expect(result.current.runId).toBeNull();
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(timetableApi.getSolveJob).not.toHaveBeenCalled();
+  });
 });

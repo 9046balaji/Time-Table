@@ -153,7 +153,6 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   const [generationMode, setGenerationModeState] = useState<"incremental" | "fresh">(() =>
     getSavedState<"incremental" | "fresh">("vfstr_wizard_gen_mode", "mode", "incremental")
   );
-  const [deferRoomAssignment, setDeferRoomAssignment] = useState(true);
   const setGenerationMode = (mode: "incremental" | "fresh") => {
     setGenerationModeState(mode);
     saveState("vfstr_wizard_gen_mode", mode, "mode");
@@ -329,14 +328,14 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   // Map of scheduled sections to slot counts from active working timetable
   const scheduledMap = useMemo(() => {
     const map = new Map<string, number>();
-    if (deferRoomAssignment || generationMode === "fresh" || !workingVersion?.scheduled_sections) return map;
+    if (generationMode === "fresh" || !workingVersion?.scheduled_sections) return map;
     for (const item of workingVersion.scheduled_sections) {
       const norm = item.name.toUpperCase().replace(/[\s\-]/g, "");
       const count = item.slots_count ?? item.slots ?? 0;
       map.set(norm, count);
     }
     return map;
-  }, [workingVersion, generationMode, deferRoomAssignment]);
+  }, [workingVersion, generationMode]);
 
   const scheduledCount = workingVersion?.scheduled_sections?.length || 0;
   const totalSectionsCount = workingVersion?.available_sections?.length || availableSections.length || 0;
@@ -506,17 +505,16 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       enforce_ltp_bundling: true,
       p1_lab_priority: false,
       gpu_lab_routing: true,
-      // The provisional path takes demand only from the selected live
-      // section-subject rows. Sending UI curriculum assignments would replace
-      // that source of truth and is intentionally rejected by the API.
-      assignments: deferRoomAssignment ? [] : assignments,
-      generation_mode: deferRoomAssignment ? "fresh" : generationMode,
-      is_incremental: deferRoomAssignment ? false : generationMode === "incremental",
-      target_version_id: deferRoomAssignment ? null : selectedVersionId ?? workingVersion?.version_id,
-      branch_new_version: deferRoomAssignment ? false : branchNewVersion,
+      // Demand is always taken directly from the verified live section-subject
+      // rows in the database as the single source of truth.
+      assignments: [],
+      generation_mode: generationMode,
+      is_incremental: generationMode === "incremental",
+      target_version_id: selectedVersionId ?? workingVersion?.version_id,
+      branch_new_version: branchNewVersion,
       publish_if_complete: false,
-      defer_room_assignment: deferRoomAssignment,
-      provisional_class_coverage: deferRoomAssignment,
+      defer_room_assignment: false,
+      provisional_class_coverage: false,
     };
 
     const targetSectionsSnapshot = [...selectedSections];
@@ -827,7 +825,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   const isSelected = selectedSections.includes(sec);
                   const up = sec.toUpperCase();
                   const secNorm = sec.toUpperCase().replace(/[\s\-]/g, "");
-                  const isScheduled = !deferRoomAssignment && generationMode === "incremental" && scheduledMap.has(secNorm);
+                  const isScheduled = generationMode === "incremental" && scheduledMap.has(secNorm);
                   const slotsCount = scheduledMap.get(secNorm) || 0;
                   const coreCount = sectionCoreCounts[sec] || (() => {
                     const cur = sectionCurriculaMap[sec] || curriculaMap[sec];
@@ -1296,26 +1294,6 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             </span>
           </div>
 
-          <label className="flex items-start gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-sm text-[var(--color-text-primary)]">
-            <input
-              type="checkbox"
-              checked={deferRoomAssignment}
-              onChange={(event) => setDeferRoomAssignment(event.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-[var(--color-border)] focus:ring-2 focus:ring-[var(--color-primary)]"
-            />
-            <span>
-              <span className="block font-semibold">Class coverage only</span>
-              <span className="mt-0.5 block text-xs text-[var(--color-text-muted)]">
-                Check that each selected section receives its required classes and periods. Room assignment is out of scope for this run. Policy and faculty readiness are reported separately; the result is a non-publishable draft.
-              </span>
-            </span>
-          </label>
-
-          {deferRoomAssignment ? (
-            <div role="status" className="rounded-lg border border-[var(--color-warning)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-text-primary)]">
-              This run uses live section-subject demand, creates a fresh non-current draft, and accepts only exact class-period coverage. Room assignment is out of scope; policy and staffing remain unverified.
-            </div>
-          ) : (
           <div className="space-y-2">
             {/* Incremental Mode */}
             <div
@@ -1374,7 +1352,6 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               </p>
             </div>
           </div>
-          )}
         </div>
 
         {/* Card 3: Live Scope KPI Summary + Generate Action */}
@@ -1417,26 +1394,44 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               actionPending={solveJob.actionPending}
               canRetry={solveJob.canRetry}
               onCancel={solveJob.cancel}
-              onRetry={solveJob.retry}
+              onRetry={() => { setError(null); solveJob.retry(); }}
               onReconnect={solveJob.refresh}
+              onDismiss={() => { solveJob.clear(); setError(null); }}
             />
           )}
           {solveJob.runId && !solveJob.job && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 text-sm text-[var(--color-text-primary)]" role="status" aria-live="polite" aria-atomic="true">
               <span>Reconnecting to saved solve run {solveJob.runId}…</span>
-              <button type="button" onClick={solveJob.refresh} disabled={solveJob.actionPending}
-                className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 font-semibold disabled:opacity-60">
-                Reconnect now
-              </button>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={solveJob.refresh} disabled={solveJob.actionPending}
+                  className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 font-semibold disabled:opacity-60 cursor-pointer">
+                  Reconnect now
+                </button>
+                <button type="button" onClick={() => { solveJob.clear(); setError(null); }}
+                  className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 font-semibold text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                  Dismiss
+                </button>
+              </div>
             </div>
           )}
 
           {/* Error Message if any */}
           {error && !isRecovering && (
             <div className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300 space-y-2">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-                <span className="flex-1 leading-relaxed">{error}</span>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2 flex-1">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                  <span className="flex-1 leading-relaxed">{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  className="p-1 text-red-500 hover:text-red-800 transition-colors cursor-pointer rounded-sm"
+                  aria-label="Dismiss error"
+                  title="Dismiss error message"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
               {(error.includes("timed out") || error.includes("gateway") || error.includes("computing")) && (
                 <div className="flex items-center gap-2 pt-1 border-t border-red-200/60 dark:border-red-800/60">

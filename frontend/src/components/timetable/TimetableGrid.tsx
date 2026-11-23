@@ -948,7 +948,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                                   </div>
                                 )}
                               </>
-                            ) : (
+                            ) : mode === 'faculty' ? (
                               <>
                                 {/* Room Number */}
                                 {entry.roomCode && entry.roomCode !== 'VIRTUAL_LIBRARY' ? (
@@ -962,11 +962,49 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                                 ) : null}
 
                                 {/* Section name in faculty display mode */}
-                                {mode === 'faculty' && entry.sectionName ? (
+                                {entry.sectionName && (
                                   <div className="text-[9px] font-bold text-slate-700 dark:text-slate-300 text-center mt-0.5 truncate max-w-full">
                                     {entry.sectionName}
                                   </div>
+                                )}
+                              </>
+                            ) : (
+                              /* Standard Section Timetable View */
+                              <>
+                                {/* Room Number */}
+                                {entry.roomCode && entry.roomCode !== 'VIRTUAL_LIBRARY' ? (
+                                  <div className="font-bold text-xs sm:text-[12px] text-red-600 dark:text-red-400 leading-tight mt-0.5 text-center">
+                                    {entry.roomCode}
+                                  </div>
+                                ) : entry.roomCode === 'VIRTUAL_LIBRARY' ? (
+                                  <div className="font-bold text-[10px] text-slate-700 dark:text-slate-300 italic text-center mt-0.5">
+                                    Library
+                                  </div>
                                 ) : null}
+
+                                {/* Faculty Name in Section View */}
+                                {facShort ? (
+                                  <div
+                                    className="text-[9.5px] font-bold text-slate-700 dark:text-slate-300 text-center mt-0.5 truncate max-w-full"
+                                    title={facFull}
+                                  >
+                                    {facShort}
+                                  </div>
+                                ) : (
+                                  entry.subjectType === 'SL_EL' ? (
+                                    <div className="text-[9px] font-medium text-amber-700 dark:text-amber-400 italic text-center mt-0.5">
+                                      Self-Directed
+                                    </div>
+                                  ) : entry.subjectType === 'LIBRARY' ? (
+                                    <div className="text-[9px] font-medium text-emerald-700 dark:text-emerald-400 italic text-center mt-0.5">
+                                      Library Study
+                                    </div>
+                                  ) : entry.subjectType === 'COUNSELLING' ? (
+                                    <div className="text-[9px] font-medium text-purple-700 dark:text-purple-400 italic text-center mt-0.5">
+                                      Mentoring
+                                    </div>
+                                  ) : null
+                                )}
                               </>
                             )}
 

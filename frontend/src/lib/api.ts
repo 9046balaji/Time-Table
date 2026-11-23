@@ -484,14 +484,26 @@ export const timetableApi = {
     api.post<SolveJobSnapshot>('/api/v1/solve', config, {
       headers: { 'Idempotency-Key': idempotencyKey },
     }),
-  getSolveJob: (runId: string, afterSequence = 0) =>
-    api.get<SolveJobDetail>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}`, {
+  getSolveJob: (runId: string, afterSequence = 0) => {
+    if (!runId || runId === 'None' || runId === 'undefined' || runId === 'null') {
+      return Promise.reject(new Error('A valid runId is required to query solve job status'));
+    }
+    return api.get<SolveJobDetail>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}`, {
       params: { after_sequence: afterSequence },
-    }),
-  cancelSolveJob: (runId: string) =>
-    api.post<SolveJobSnapshot>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}/cancel`),
-  retrySolveJob: (runId: string) =>
-    api.post<SolveJobSnapshot>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}/retry`),
+    });
+  },
+  cancelSolveJob: (runId: string) => {
+    if (!runId || runId === 'None' || runId === 'undefined' || runId === 'null') {
+      return Promise.reject(new Error('A valid runId is required to cancel a solve job'));
+    }
+    return api.post<SolveJobSnapshot>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}/cancel`);
+  },
+  retrySolveJob: (runId: string) => {
+    if (!runId || runId === 'None' || runId === 'undefined' || runId === 'null') {
+      return Promise.reject(new Error('A valid runId is required to retry a solve job'));
+    }
+    return api.post<SolveJobSnapshot>(`/api/v1/solve/jobs/${encodeURIComponent(runId)}/retry`);
+  },
   getWorkingVersionSummary: (versionId?: number | string) =>
     cachedGet<WorkingVersionSummary>(`/api/v1/solve/working-version-summary${versionId ? `?version_id=${versionId}` : ''}`, 3000),
   exportExcel: (versionId?: number | string) => {
