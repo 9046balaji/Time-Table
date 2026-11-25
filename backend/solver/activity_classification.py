@@ -1,0 +1,41 @@
+"""Canonical classification for roomless, instructor-free activities.
+
+Only library and self-learning activities are exempt from ordinary teacher and
+physical-resource handling. Other special timetable activities (for example,
+Minors/Honors, counselling, OE, CRT and NPTEL) remain scheduled classes.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+
+def is_library_activity(subject_type: Any, subject_code: Any, subject_name: Any = "") -> bool:
+    st = str(subject_type or "").strip().upper().replace(" ", "_")
+    code = str(subject_code or "").strip().upper()
+    name = str(subject_name or "").strip().upper()
+    return (
+        st in {"LIB", "LIBRARY"}
+        or code in {"LIB", "LIBRARY", "22LB001"}
+        or code.startswith("22LB")
+        or "LIBRARY" in code
+        or "LIBRARY" in name
+    )
+
+
+def is_self_learning_activity(subject_type: Any, subject_code: Any, subject_name: Any = "") -> bool:
+    st = str(subject_type or "").strip().upper().replace(" ", "_")
+    code = str(subject_code or "").strip().upper()
+    name = str(subject_name or "").strip().upper()
+    return (
+        st in {"SL", "SL_EL", "SL/EL", "SELF_LEARNING", "SELF-LEARNING"}
+        or code in {"SL", "SL_EL", "SL/EL", "SL-EL", "22SL401"}
+        or code.startswith("22SL")
+        or any(token in code for token in ("SL/EL", "SL_EL", "SELF LEARNING", "SELF-LEARNING"))
+        or any(token in name for token in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
+    )
+
+
+def is_self_directed_activity(subject_type: Any, subject_code: Any, subject_name: Any = "") -> bool:
+    return is_library_activity(subject_type, subject_code, subject_name) or is_self_learning_activity(
+        subject_type, subject_code, subject_name
+    )

@@ -22,11 +22,11 @@ def docker(*args, **kwargs):
     return subprocess.run(["docker", *args], check=True, **kwargs)
 
 
-async def seed_clone_credentials(password, env):
+async def seed_clone_credentials(password, env, postgres_port):
     import asyncpg
     from argon2 import PasswordHasher
     connection = await asyncpg.connect(user="codex", password=password, host="127.0.0.1",
-                                        port=15433, database="phase1_staging_clone")
+                                        port=postgres_port, database="phase1_staging_clone")
     try:
         revision = await connection.fetchval("SELECT version_num FROM alembic_version")
         if revision != "20261111_tenant_fk_integrity":
@@ -50,6 +50,9 @@ def disposable_databases(output: Path):
     if not shutil.which("docker"):
         raise RuntimeError("Docker CLI is required to prepare disposable database environments")
     run_id = uuid.uuid4().hex
+    postgres_port = int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
+    if postgres_port not in {15433, 15434, 16433}:
+        raise ValueError("TIMETABLE_TEST_POSTGRES_PORT must be a designated loopback test port")
     pg, redis = f"timetable-test-pg-{run_id}", f"timetable-test-redis-{run_id}"
     # Use one ephemeral, ASCII-alphanumeric credential for the disposable
     # PostgreSQL admin and restricted role so routed clients can derive both
@@ -64,7 +67,7 @@ def disposable_databases(output: Path):
         pg_image = docker("inspect", "vfstr_postgres", "--format", "{{.Image}}", capture_output=True, text=True).stdout.strip()
         redis_image = docker("inspect", "vfstr_redis", "--format", "{{.Image}}", capture_output=True, text=True).stdout.strip()
         for name, image, port, extra in [
-            (pg, pg_image, "127.0.0.1:15433:5432", ["-e", "POSTGRES_USER", "-e", "POSTGRES_PASSWORD"]),
+            (pg, pg_image, f"127.0.0.1:{postgres_port}:5432", ["-e", "POSTGRES_USER", "-e", "POSTGRES_PASSWORD"]),
             (redis, redis_image, "127.0.0.1:16379:6379", []),
         ]:
             # Docker may create a stopped container before a port-bind failure.
@@ -97,15 +100,15 @@ def disposable_databases(output: Path):
                 restored = subprocess.run(["docker", "exec", pg, "pg_restore", "--exit-on-error", "-U", "codex", "-d", database, "/tmp/fixture.dump"], capture_output=True)
                 if restored.returncode:
                     raise RuntimeError(f"Failed to restore disposable {database}; source fixture/schema prerequisites need review")
-        clone = f"postgresql+asyncpg://timetable_app:{password}@127.0.0.1:15433/phase1_staging_clone"
+        clone = f"postgresql+asyncpg://timetable_app:{password}@127.0.0.1:{postgres_port}/phase1_staging_clone"
         for phase in "ABCDEG":
             env[f"PHASE1{phase}_CLONE_DATABASE_URL"] = clone
         env["FACULTY_AUDIT_DATABASE_URL"] = clone
-        provenance = asyncio.run(seed_clone_credentials(password, env))
+        provenance = asyncio.run(seed_clone_credentials(password, env, postgres_port))
         output.mkdir(parents=True, exist_ok=True)
         (output / "database_provenance.json").write_text(json.dumps(provenance, indent=2), encoding="utf-8")
         master = env.copy()
-        url = f"postgresql+asyncpg://codex:{password}@127.0.0.1:15433/master_test"
+        url = f"postgresql+asyncpg://codex:{password}@127.0.0.1:{postgres_port}/master_test"
         master.update(MASTER_TEST_POSTGRES_URL=url, DATABASE_URL=url, MIGRATION_DATABASE_URL=url,
                       TIMETABLE_APP_PASSWORD=password)
         yield env, master

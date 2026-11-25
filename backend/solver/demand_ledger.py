@@ -58,6 +58,7 @@ class DemandItem:
     span_periods: int = 1
     academic_year: Optional[str] = None
     session_id: Optional[str] = None
+    section_subject_record_id: Optional[Any] = None
     valid_covered_periods: int = 0
     excess_periods: int = 0
     duplicate_periods: int = 0
@@ -198,6 +199,7 @@ class CurriculumDemandReport:
                     "items": [
                         {
                             "subject_id": item.subject_id,
+                            "section_subject_record_id": item.section_subject_record_id,
                             "subject_code": item.subject_code,
                             "subject_name": item.subject_name,
                             "activity_type": item.activity_type,
@@ -212,6 +214,9 @@ class CurriculumDemandReport:
                             "joint_cohort_partner": item.joint_cohort_partner,
                             "span_periods": item.span_periods,
                             "normalization_reason": item.normalization_reason,
+                            "adjustment_periods": item.normalized_solver_demand - item.raw_required_periods,
+                            "adjustment_status": ("SOURCE_UNCHANGED" if item.normalized_solver_demand == item.raw_required_periods
+                                                  else "POLICY_OR_INJECTION_REVIEW_REQUIRED"),
                         }
                         for item in section.items
                     ],
@@ -277,7 +282,8 @@ class CurriculumDemandLedger:
     ) -> "CurriculumDemandLedger":
         """
         Constructs the canonical demand ledger from input section metadata and course requirements.
-        Applies authoritative institutional normalization rules by default:
+        Applies legacy institutional normalization rules by default; enabling
+        these transformations is not evidence that an academic owner approved them:
         - HC-10: 4th year sections require 12 morning slots for SL_EL (P1-P2 MON-SAT).
         - HC-14: 2nd year sections require 1 Library slot/wk placed mid-week.
         - HC-09: Minors/Honors locks 4h for eligible sections.
@@ -398,6 +404,7 @@ class CurriculumDemandLedger:
                 is_mandatory=True,
                 academic_year=str(ss.get("academic_year") or ss.get("academicYear") or s_meta.get("academic_year") or "") or None,
                 session_id=str(ss.get("session_id") or ss.get("sessionId") or "") or None,
+                section_subject_record_id=ss.get("section_subject_record_id") or ss.get("section_subject_id"),
             )
             ledger.add_demand_item(item)
 

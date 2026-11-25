@@ -604,9 +604,6 @@ async def _seed_synthetic_44(
         if source_code == "22LB001" and year_level in (3, 4):
             omitted_credit_periods += int(row["weekly_periods_candidate"])
             continue
-        if source_code == "22AM201" and year_level == 4:
-            omitted_credit_periods += int(row["weekly_periods_candidate"])
-            continue
         # wizard_solve rewrites fourth-year pure SL source rows to this solver
         # identity while preserving their 12-period candidate demand.
         code = "SL_EL" if source_code == "22SL401" and year_level == 4 else source_code
@@ -644,8 +641,6 @@ async def _seed_synthetic_44(
     for (source_id, code, component), (lead_id, co_ids) in component_faculty.items():
         year_level = int(source_section_by_id[source_id]["year_level"])
         if code == "22LB001" and year_level in (3, 4):
-            continue
-        if code == "22AM201" and year_level == 4:
             continue
         if not (component == "L" and code in special_self_directed_codes):
             eligible_synthetic_faculty_ids.add(lead_id)
@@ -838,7 +833,7 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
     source_fixture = json.loads((FIXTURE_DIR / "source_components.json").read_text(encoding="utf-8"))
     source_rows = source_fixture["rows"]
     canonical_csv_path = Path(os.environ.get("TIMETABLE_CANONICAL_DEMAND_CSV_PATH") or
-                              (_p08_repo_root() / "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv"))
+                              (_p08_repo_root() / "data" / "TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv"))
     assert canonical_csv_path.is_file(), f"Canonical demand CSV is unavailable at {canonical_csv_path}"
     canonical_csv_sha256 = hashlib.sha256(canonical_csv_path.read_bytes()).hexdigest().upper()
     expected_csv_sha256 = os.environ.get("TIMETABLE_CANONICAL_DEMAND_CSV_SHA256")
@@ -923,6 +918,45 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
                for item in policy_profile[topic]["allowed_slots"])
     assert scenario["classification"] == "SYNTHETIC_TEST_ONLY_NOT_ACADEMIC_APPROVAL"
     assert scenario["publishable_as_real_timetable"] is False
+    # Optional, separately labeled reconstruction of the November 23 export.
+    # This modifies only the disposable synthetic tenant input after verifying
+    # the checked-in baseline and never promotes the historical data to policy.
+    historical_export = os.environ.get("P08_PROVISIONAL_EXPORT_COMPONENTS")
+    if historical_export:
+        assert provisional_class_coverage, "Historical export is class-only and nonpublishable"
+        from copy import deepcopy
+        export_path = Path(historical_export).resolve()
+        with export_path.open(encoding="utf-8-sig", newline="") as export_file:
+            export_rows = list(csv.DictReader(export_file))
+        export_by_key = {(int(row["section_subject_id"]), row["activity"]): row for row in export_rows}
+        assert len(export_rows) == len(export_by_key) == 688
+        assert sum(int(row["periods"]) for row in export_rows) == 1622
+        source_fixture = deepcopy(source_fixture)
+        rows_by_key = {(int(row["source_section_subject_id"]), row["component"]): row
+                       for row in source_fixture["rows"]}
+        section_by_name = {row["source_section_name"]: row for row in source_fixture["sections"]}
+        template = next(row for row in source_fixture["rows"] if row["subject_code"] == "22LB001")
+        for key, export_row in export_by_key.items():
+            if key in rows_by_key:
+                item = rows_by_key[key]
+                assert (item["section_name"], item["subject_code"]) == (export_row["section"], export_row["subject_code"])
+                item["weekly_periods_candidate"] = int(export_row["periods"])
+            else:
+                assert export_row["subject_code"] == "22LB001" and export_row["activity"] == "L"
+                section = section_by_name[export_row["section"]]
+                item = dict(template)
+                item.update(source_component_id=f"EXPORT23:{key[0]}:{key[1]}",
+                            section_name=export_row["section"],
+                            source_section_id=section["source_section_id"],
+                            source_section_subject_id=key[0],
+                            synthetic_section_name=section["synthetic_section_name"],
+                            weekly_periods_candidate=int(export_row["periods"]),
+                            mapping_status="SYNTHETIC_UNAPPROVED_EXPORT_20261123")
+                source_fixture["rows"].append(item)
+        assert len(source_fixture["rows"]) == 688
+        assert sum(int(row["weekly_periods_candidate"]) for row in source_fixture["rows"]) == 1622
+        scenario = deepcopy(scenario)
+        scenario["scenario_id"] += "-export23-provisional-1622"
     raw_url, parsed = _master_url()
     redis_url = os.environ.get("REDIS_URL", "")
     retained_target = None
@@ -1011,7 +1045,7 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
             assert (sum(row["weekly_periods"] for row in fixture["credits_components"])
                     + fixture["credits_omitted_periods"]
                     == fixture["normalized_candidate_periods"]
-                    == (1618 if provisional_class_coverage else 1742))
+                    == (1622 if historical_export else 1618 if provisional_class_coverage else 1742))
             assert len(fixture["relief_faculty_limits"]) == len({
                 row["faculty_id"] for row in fixture["relief_faculty_limits"]})
             assert fixture["faculty_pool_size"] == 163 == scenario["synthetic_faculty_pool"]["pool_size"]
@@ -1341,7 +1375,7 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
                 else:
                     assert captured_solver_config.get("inject_institutional_slots") is None
                 assert captured_solver_config.get("minors_honors_scope_mode") == (
-                    "global" if provisional_class_coverage else "section_enrollment"
+                    "section_enrollment"
                 )
                 assert snapshot_payload["execution"].get("stage_order")
                 assert {
@@ -1508,7 +1542,7 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
                     assert outcome.get("persistence_status") == "COMMITTED", outcome
                     assert outcome.get("is_complete") is True, outcome
                     assert outcome.get("unscheduled_demand") == 0, outcome
-                    expected_periods = 1618 if provisional_class_coverage else 1742
+                    expected_periods = 1622 if historical_export else 1618 if provisional_class_coverage else 1742
                     assert outcome.get("valid_demand_covered_periods") == expected_periods, outcome
                     assert outcome.get("excess_assignment_periods") == 0, outcome
                     assert outcome.get("unmapped_assignment_periods") == 0, outcome
@@ -1532,6 +1566,19 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
                         and item["duplicate_periods"] == 0
                         for section in section_details for item in section["items"]
                     )
+                    demand_stage_trace = outcome.get("demand_stage_trace") or {}
+                    stages = demand_stage_trace.get("stages") or []
+                    expected_stage_names = [
+                        "database_source_components", "wizard_solver_input",
+                        "solver_demand_ledger", "api_acceptance_demand_ledger",
+                    ]
+                    assert [stage.get("name") for stage in stages] == expected_stage_names, outcome
+                    assert [stage.get("periods") for stage in stages] == [
+                        expected_periods, expected_periods, expected_periods, expected_periods,
+                    ], demand_stage_trace
+                    assert demand_stage_trace.get("source_to_wizard_component_deltas") == [], demand_stage_trace
+                    assert demand_stage_trace.get("unmatched_source_component_count") == 0, demand_stage_trace
+                    assert demand_stage_trace.get("unmatched_wizard_component_count") == 0, demand_stage_trace
                     assert fixture["normalized_candidate_periods"] == expected_periods
                     assert outcome.get("hard_violations") == 0, outcome
                     matrix = outcome.get("constraint_matrix") or {}
@@ -1617,6 +1664,7 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
                     run_evidence["coverage_sections"] = len(section_details)
                     run_evidence["normalized_required_periods"] = demand_report["total_normalized_demand"]
                     run_evidence["valid_covered_periods"] = demand_report["total_valid_covered_periods"]
+                    run_evidence["demand_stage_trace"] = demand_stage_trace
                     run_evidence["constraint_matrix_is_valid"] = not provisional_class_coverage
                     run_evidence["hard_rule_count"] = len(hard_rules)
                     if hc04 is not None:

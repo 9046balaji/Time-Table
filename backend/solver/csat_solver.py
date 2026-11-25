@@ -114,7 +114,7 @@ def _add_hierarchical_faculty_morning_windows(
                 if (faculty, f"{day}_{period}") in norm_blocked_facs:
                     prior_periods.append(period)
 
-            if len(prior_periods) > 3 and period_vars:
+            if len(prior_periods) > 3:
                 inherited_conflicts.append({
                     "rule_id": "F11_CONSECUTIVE_MORNING_PERIODS",
                     "faculty": faculty,
@@ -237,13 +237,13 @@ class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
         self._max_search_time = max_search_time
         self._min_search_time = min_search_time
         self._solution_count = 0
-        self._start_time = time.time()
+        self._start_time = time.perf_counter()
         self._last_obj_val: Optional[float] = None
         self._plateau_count = 0
 
     def on_solution_callback(self) -> None:
         self._solution_count += 1
-        elapsed = round(time.time() - self._start_time, 2)
+        elapsed = round(max(0.0, time.perf_counter() - self._start_time), 2)
         obj_val: float = 0.0
         try:
             ov: Any = getattr(self, "objective_value", None)
@@ -314,10 +314,8 @@ class CPSATSolver:
     Enforces Hard Constraints HC-01 through HC-13 and optimizes slot compacting objectives.
     """
     SELF_DIRECTED_TYPES: FrozenSet[str] = frozenset({
-        "LIBRARY", "LIB", "IIC", "SL_EL", "SL/EL", "SL", "EL", "OE", "SPECIAL",
-        "MINORHONOR", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY/IIC", "M_H",
-        "NPTEL", "MOOC", "ONLINE", "NCC", "NSS",
-        "22LB001", "22SL401", "22MH301", "22OE301", "22AM303"
+        "LIBRARY", "LIB", "SL_EL", "SL/EL", "SL", "SELF_LEARNING", "SELF-LEARNING",
+        "22LB001", "22SL401"
     })
     
     VIRTUAL_LIB_ROOM: Dict[str, Any] = {
@@ -332,24 +330,10 @@ class CPSATSolver:
 
     @classmethod
     def is_self_directed_subject(cls, sub_type: Any, sub_code: Any) -> bool:
-        """Reliably identifies whether a subject assignment is self-directed or virtual-venue-managed."""
-        st = str(sub_type or "").strip().upper()
-        sc = str(sub_code or "").strip().upper()
-        # CRT, CRT-FSD, and IDP are taught courses in physical classrooms/labs
-        if any(k in sc for k in ("CRT", "IDP")) or any(k in st for k in ("CRT", "IDP")):
-            return False
-        # Student Mentoring & Counselling (HC-15) is managed in student base/virtual rooms to avoid classroom exhaustion
-        if any(k in sc for k in ("COUNSELL", "MENTOR", "22CN001")) or any(k in st for k in ("COUNSELL", "MENTOR")):
-            return True
-        if st in cls.SELF_DIRECTED_TYPES or sc in cls.SELF_DIRECTED_TYPES:
-            return True
-        if sc.startswith("22SL") or sc.startswith("22LB") or sc.startswith("22MH") or sc.startswith("22OE"):
-            return True
-        keywords = (
-            "MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE",
-            "NPTEL", "MOOC", "ONLINE", "NCC", "NSS"
-        )
-        return any(k in sc for k in keywords) or any(k in st for k in keywords) or sc in ("SL", "LIB", "EL")
+        """Return true only for library and SL/SL-EL instructor-free activities."""
+        from solver.activity_classification import is_self_directed_activity
+
+        return is_self_directed_activity(sub_type, sub_code)
 
     @classmethod
     def is_idp_subject(cls, sub_code: Any, sub_type: Any = "") -> bool:
@@ -521,7 +505,6 @@ class CPSATSolver:
         except ImportError:
             from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
             validate_legacy_solver_time_slots(time_slots)
-        start_time = time.time()
         start_perf_counter = time.perf_counter()
         try:
             from app.services.constraint_context_service import ConstraintContextService
@@ -652,12 +635,8 @@ class CPSATSolver:
         # whose curriculum contains a Minors component. Hierarchical child
         # stages receive the parent scope through SolverConfig below.
         has_minors_scope = bool(getattr(self.config, "global_minors_honors_scope", False)) or any(
-            self.is_self_directed_subject(ss.get("subject_type"), ss.get("subject_code"))
-            and (
-                str(ss.get("subject_code", "")).upper().startswith("22MH")
-                or str(ss.get("subject_type", "")).upper() in ("MINORS", "HONORS", "M_H")
-                or "MINOR" in str(ss.get("subject_code", "")).upper()
-                or "HONOR" in str(ss.get("subject_code", "")).upper()
+            self.is_minors_subject(
+                ss.get("subject_code"), ss.get("subject_type"), ss.get("name")
             )
             for ss in section_subjects
         )
@@ -1003,18 +982,16 @@ class CPSATSolver:
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
                 is_counselling = self.is_counselling_subject(sub_code, sub_type, ss.get("name", ""))
                 is_idp = self.is_idp_subject(sub_code, sub_type)
-                is_lab = (sub_type in ("P", "LAB") or "(P)" in sub_code or "LAB" in sub_code) and not is_self_directed and not is_counselling
+                is_lab = (sub_type in ("P", "LAB") or "(P)" in sub_code or "LAB" in sub_code) and not is_self_directed
 
-                if is_self_directed or is_counselling:
-                    room_pool = [self.VIRTUAL_LIB_ROOM]
-                elif is_self_directed or is_counselling:
+                if is_self_directed:
                     room_pool = [self.VIRTUAL_LIB_ROOM]
                 else:
                     # Dual-use venues: All physical department rooms can act as both laboratories and normal classrooms
                     room_pool = [r for r in rooms if r.get("id") != self.VIRTUAL_LIB_ROOM["id"]]
 
                 _baseline_rooms = list(rooms)
-                if is_self_directed or is_counselling:
+                if is_self_directed:
                     _baseline_rooms.append(self.VIRTUAL_LIB_ROOM)
                 _selected_room_ids = {str(r.get("id")) for r in room_pool}
                 _eligibility_removed = [
@@ -1030,7 +1007,7 @@ class CPSATSolver:
                 )
 
                 # Upfront capacity & type pruning (HC-05 & HC-06)
-                if not is_self_directed and not is_counselling:
+                if not is_self_directed:
                     sec_capacity = sec.get("student_count") or sec.get("strength") or 60
                     sec_capacity = max(sec_capacity, combined_group_capacity.get((s_id, sub_id), 0))
                     compat_pool = [
@@ -1380,8 +1357,12 @@ class CPSATSolver:
 
                         vars_by_sec_sub.setdefault((s_id, sub_id), []).append(var)
 
-                        # Micro-Pattern 3: Theory Day Spreading (at most 1 lecture/tutorial per day)
-                        if not is_lab and not is_idp and not is_self_directed:
+                        # Micro-Pattern 3: Theory Day Spreading (at most 1 lecture/tutorial per day).
+                        # Minors/Honors are already fixed to Wed/Thu P7-P8, so a
+                        # generic one-per-day cap makes the required four weekly
+                        # periods mathematically impossible (two on each day).
+                        is_minors_sub = self.is_minors_subject(sub_code, sub_type, ss.get("name", ""))
+                        if not is_lab and not is_idp and not is_self_directed and not is_minors_sub:
                             vars_by_sec_sub_day.setdefault((s_id, sub_id, t_day), []).append(var)
                             base_c = self.get_base_subject_code(sub_code)
                             vars_by_sec_base_sub_day.setdefault((s_id, base_c, t_day), []).append(var)
@@ -1789,6 +1770,9 @@ class CPSATSolver:
                 sub_type = str(ss.get("subject_type", "L")).strip().upper()
                 sub_code = str(ss.get("subject_code", "")).strip().upper()
                 is_self_directed = self.is_self_directed_subject(sub_type, sub_code)
+                is_minors_sub = self.is_minors_subject(
+                    sub_code, sub_type, ss.get("name") or ss.get("subject_name", "")
+                )
                 is_lab = (sub_type in ("P", "LAB")) and not is_self_directed
                 is_idp = self.is_idp_subject(sub_code, sub_type)
 
@@ -1840,7 +1824,9 @@ class CPSATSolver:
                                 if sec_has_counselling and lab_day == "WED" and p <= 5 and (p + effective_c_slots - 1) >= 5:
                                     continue
                                 # On WED & THU, Year 3 or minors-scope afternoon lab spanning Period 7 or 8 hits Minors/Honors (HC-09)
-                                if (is_third_year or sec_has_minors_scope) and lab_day in ("WED", "THU") and (p + effective_c_slots - 1) >= 7:
+                                if (not is_minors_sub and (is_third_year or sec_has_minors_scope)
+                                        and lab_day in ("WED", "THU")
+                                        and (p + effective_c_slots - 1) >= 7):
                                     continue
                                 day_valid_starts.append(p)
 
@@ -1900,7 +1886,8 @@ class CPSATSolver:
                                         continue
                                     if lab_day == "WED" and p == 5:
                                         continue
-                                    if is_third_year and lab_day in ("WED", "THU") and p >= 7:
+                                    if (not is_minors_sub and is_third_year
+                                            and lab_day in ("WED", "THU") and p >= 7):
                                         continue
                                     time_id = slot_by_day_p.get((lab_day, p))
                                     if time_id is None:
@@ -1989,7 +1976,7 @@ class CPSATSolver:
             if len(p_start_vars) > max_allowed_at_p:
                 p_div_slack = model.new_int_var(0, len(p_start_vars), f"lab_p_div_{s_id}_{start_p}")
                 model.add(sum(p_start_vars) <= max_allowed_at_p + p_div_slack)
-                obj_terms.append(p_div_slack * 2500)
+                obj_terms.append(p_div_slack * 10000)
 
 
         # -----------------------------------------------------------------------
@@ -2473,7 +2460,20 @@ class CPSATSolver:
                         model.add(idle_morn2 >= sum(lab_p6_vars) - sum(v_morn2))
                         obj_terms.append(idle_morn2 * 800)
 
-        if obj_terms and not self.config.class_coverage_only:
+        if self.config.class_coverage_only:
+            # Class-only generation deliberately ignores room/staffing and
+            # soft-placement preferences, but demand slack must still have a
+            # direction: maximize the number of required periods placed.
+            # Without this objective CP-SAT may choose any feasible partial
+            # schedule because missing-slot/session slack is otherwise free.
+            coverage_vars = [
+                variable
+                for component_vars in vars_by_sec_sub.values()
+                for variable in component_vars
+            ]
+            if coverage_vars:
+                model.maximize(sum(coverage_vars))
+        elif obj_terms:
             model.minimize(sum(obj_terms))
 
         # 11. CP-SAT Solver Tuning Parameters & Neuro-Symbolic Warm-Start Fusion
@@ -2584,10 +2584,19 @@ class CPSATSolver:
 
         status = solver.solve(model, cb)
         cp_sat_done_perf_counter = time.perf_counter()
-        runtime = time.time() - start_time
+        runtime = max(0.0, cp_sat_done_perf_counter - start_perf_counter)
         logger.info("[CP-SAT Solver] Solve finished: status=%s (%s), runtime=%.2fs", status, solver.status_name(status), runtime)
         for stat_line in solver.response_stats().strip().splitlines():
             logger.info("[CP-SAT Solver Stats] %s", stat_line)
+        if status == cp_model.UNKNOWN:
+            sol_info = solver.solution_info() if hasattr(solver, "solution_info") else ""
+            logger.warning(
+                "[CP-SAT Solver] Returned UNKNOWN: timeout=%.2fs, variables=%s, constraints=%s, solution_info=%r",
+                float(getattr(self.config, "timeout_seconds", 0.0) or 0.0),
+                model_variable_count,
+                model_constraint_count,
+                sol_info,
+            )
         is_feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
         entries = []
@@ -2878,7 +2887,7 @@ class CPSATSolver:
         Freezes unaffected timetable entries and re-allocates only impacted cells to available replacement rooms.
         Priority Levels: P1_CRITICAL (Labs/4th-Year), P2_HIGH (Standard Theory), P3_NORMAL (Tutorial/Library)
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
         disrupted_room_norm = (disrupted_room_code or "").strip().upper()
         disrupted_fac_norm = (disrupted_faculty_name or "").strip().upper()
 
@@ -3066,7 +3075,7 @@ class CPSATSolver:
 
             repaired_entries.append(entry_copy)
 
-        runtime = round(time.time() - start_time, 3)
+        runtime = round(max(0.0, time.perf_counter() - start_time), 3)
         return {
             "status": "OPTIMAL",
             "runtime_seconds": runtime,
@@ -3163,7 +3172,6 @@ class CPSATSolver:
         by the III AIML stages before the II AIML stages ran.
         Partitions strictly per academic year and caps stage size to <= 2 sections.
         """
-        start_time_all = time.time()
         start_monotonic = time.monotonic()
 
         def _get_year(s: Dict[str, Any]) -> int:
@@ -3502,12 +3510,8 @@ class CPSATSolver:
         # across the whole selected timetable. Compute the signal before
         # partitioning so stages without the Minors row keep the same domain.
         global_minors_honors_scope = any(
-            cls.is_self_directed_subject(ss.get("subject_type"), ss.get("subject_code"))
-            and (
-                str(ss.get("subject_code", "")).upper().startswith("22MH")
-                or str(ss.get("subject_type", "")).upper() in ("MINORS", "HONORS", "M_H")
-                or "MINOR" in str(ss.get("subject_code", "")).upper()
-                or "HONOR" in str(ss.get("subject_code", "")).upper()
+            cls.is_minors_subject(
+                ss.get("subject_code"), ss.get("subject_type"), ss.get("name")
             )
             for ss in section_subjects
         )
@@ -3720,6 +3724,9 @@ class CPSATSolver:
                 total_needed_stage = sum(int(ss.get("total_slots_needed") or 0) for ss in stage_subjs)
                 stage_demand_complete = (len(entries) >= total_needed_stage)
 
+            active_soft_quota_slack = bool(kwargs.get("allow_soft_quota_slack", False))
+            active_max_daily_cap = kwargs.get("max_classes_per_teacher_per_day")
+
             should_retry = (
                 st_status == "INFEASIBLE"
                 or (st_status == "PARTIAL" and not stage_demand_complete)
@@ -3736,6 +3743,7 @@ class CPSATSolver:
                     logger.warning("[Hierarchical Solver] Stage %d retry skipped: global deadline reached.", stage_idx)
                     retry_time = 0.0
                 if retry_time > 0:
+                    retry_max_daily_cap = (kwargs.get("max_classes_per_teacher_per_day") or 5) + 1
                     retry_cfg = cfg.model_copy(update={
                         "algorithm": "CP-SAT",
                         "use_hierarchical": False,
@@ -3756,7 +3764,7 @@ class CPSATSolver:
                         blocked_faculty_slots=occupied_faculty_slots,
                         locked_slot_assignments=this_stage_locks if this_stage_locks else None,
                         allow_soft_quota_slack=True,
-                        max_classes_per_teacher_per_day=(kwargs.get("max_classes_per_teacher_per_day") or 5) + 1,
+                        max_classes_per_teacher_per_day=retry_max_daily_cap,
                         **stage_kwargs
                     )
                     stage_attempts.append({
@@ -3776,9 +3784,13 @@ class CPSATSolver:
                     if retry_status in ("OPTIMAL", "FEASIBLE") and retry_entries:
                         stage_res, entries, st_status = stage_res_retry, retry_entries, retry_status
                         selected_attempt = 1
+                        active_soft_quota_slack = True
+                        active_max_daily_cap = retry_max_daily_cap
                     elif retry_status == "PARTIAL" and retry_entries and retry_quality >= current_quality:
                         stage_res, entries, st_status = stage_res_retry, retry_entries, retry_status
                         selected_attempt = 1
+                        active_soft_quota_slack = True
+                        active_max_daily_cap = retry_max_daily_cap
                     else:
                         failed_stages_count += 1
                         logger.warning(
@@ -3823,6 +3835,10 @@ class CPSATSolver:
                             "global_minors_honors_scope": global_minors_honors_scope,
                         })
                         continuation_kwargs = {k: v for k, v in stage_kwargs.items() if k != "warm_start_hints"}
+                        if active_soft_quota_slack:
+                            continuation_kwargs["allow_soft_quota_slack"] = True
+                        if active_max_daily_cap is not None:
+                            continuation_kwargs["max_classes_per_teacher_per_day"] = active_max_daily_cap
                         continuation_res = cls(continuation_cfg).solve(
                             sections=stage_secs, section_subjects=stage_subjs,
                             rooms=rooms, time_slots=time_slots,
@@ -4298,7 +4314,7 @@ class CPSATSolver:
               or not demand_report or not demand_report.is_complete or failed_stages_count > 0):
             # FIX: A solution with missing curriculum contact periods is PARTIAL, never complete/feasible.
             final_status = "PARTIAL"
-        elif actual_hard_clashes > 0:
+        elif actual_hard_clashes > 0 or inherited_faculty_consecutive_conflicts:
             final_status = "PARTIAL"
         else:
             final_status = "OPTIMAL" if all(item.get("status") == "OPTIMAL" for item in stage_audit_manifest) else "FEASIBLE"
@@ -4348,7 +4364,7 @@ class CPSATSolver:
         manifest_lines.append("=" * 80 + "\n")
         logger.info("\n".join(manifest_lines))
 
-        run_elapsed_seconds = time.time() - start_time_all
+        run_elapsed_seconds = max(0.0, time.monotonic() - start_monotonic)
         solver_diagnostics = aggregate_stage_solver_diagnostics(
             application_status=final_status,
             execution_mode="hierarchical_cp_sat",

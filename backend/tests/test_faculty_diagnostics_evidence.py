@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.services.faculty_shortage_diagnostics import (
-    faculty_profile, evaluate_candidate, component_diagnostic, require_institution,
+    faculty_profile, apply_observed_version_load, evaluate_candidate, component_diagnostic, require_institution,
     load_diagnostic_context,
 )
 from app.services.faculty_workload_rebalancer import propose_rebalances
@@ -16,10 +16,12 @@ from app.api.v1.master_data_preflight import _required_institution
 pytestmark = pytest.mark.no_db
 
 
-def profile(fid=1, cap=16, relief=0, assigned=0, daily=5, availability=None):
+def profile(fid=1, cap=16, relief=0, assigned=0, daily=5, availability=None,
+            workload_units_comparable=True):
     return faculty_profile({"id":fid,"name":f"Faculty {fid}","max_hours_per_week":cap,
         "relief_hours":relief,"max_daily_classes":daily,
-        "availability":availability if availability is not None else {"MON":[1,2,3,4,5]}},assigned)
+        "availability":availability if availability is not None else {"MON":[1,2,3,4,5]}},assigned,
+        workload_units_comparable=workload_units_comparable)
 
 
 def source(**changes):
@@ -59,6 +61,29 @@ def test_relief_can_leave_zero_capacity():
     p=profile(cap=3,relief=4)
     assert p["effective_cap"]==0
     assert evaluate_candidate(p,2,placements(),set())["reasons"]==["weekly_cap_reached"]
+
+
+def test_hour_cap_is_not_compared_to_periods_without_approved_conversion():
+    p=profile(cap=1,assigned=100,workload_units_comparable=False)
+    result=evaluate_candidate(p,2,placements(),set())
+    assert result["status"]=="NOT_EVALUATED"
+    assert result["reasons"]==[]
+    assert "workload_unit_conversion_unverified" in result["not_evaluated"]
+    assert p["surplus"] is None
+
+
+def test_version_occupancy_does_not_reintroduce_unapproved_hour_period_comparison():
+    p = profile(cap=16, assigned=4, workload_units_comparable=False)
+    apply_observed_version_load(p, 20)
+    assert p["assigned"] == 20
+    assert p["surplus"] is None
+
+
+def test_version_occupancy_updates_surplus_when_units_are_approved_comparable():
+    p = profile(cap=16, assigned=4, workload_units_comparable=True)
+    apply_observed_version_load(p, 6)
+    assert p["assigned"] == 6
+    assert p["surplus"] == 10
 
 
 def test_unknown_target_times_never_count_as_eligible():
@@ -103,13 +128,23 @@ def test_mixed_rejections_do_not_claim_all_candidates_exceed_weekly_cap():
     assert result["primary_rejection_reason"]=="multiple_candidate_constraints"
 
 
-@pytest.mark.parametrize("code",["22TP303","22MH301","22CN001","22LB001","22SL401","22OE301","22MT101"])
-def test_code_alone_never_exempts_teacher_or_proves_no_qualified_instructor(code):
+@pytest.mark.parametrize("code",["22TP303","22MH301","22CN001","22OE301","22MT101","IIC101","CC&CL"])
+def test_non_exception_courses_require_faculty_ownership_review(code):
     c=context(); c["competency"]={}
     d=component_diagnostic(source(subject_code=code),"L",c)
     assert d["category"]=="REQUIRES_FACULTY_OWNERSHIP_REVIEW"
+    assert d["staffing_requirement"]=="TEACHER_REQUIRED_UNLESS_SEPARATELY_APPROVED_POLICY_SAYS_OTHERWISE"
     assert d["primary_rejection_reason"]=="no_recorded_course_component_candidate"
     assert d["eligible_candidates_count"]==0
+
+
+@pytest.mark.parametrize("code",["22LB001","22SL401"])
+def test_library_and_sl_missing_mappings_are_reported_as_separate_exceptions(code):
+    c=context(); c["competency"]={}
+    d=component_diagnostic(source(subject_code=code),"L",c)
+    assert d["category"]=="CONFIGURED_EXCEPTION_NO_TEACHER_REQUIRED"
+    assert d["primary_rejection_reason"]=="library_or_self_learning_exception"
+    assert d["slots_needed"]==2
 
 
 def test_same_prefix_or_different_component_never_proves_eligibility():
@@ -146,6 +181,18 @@ def test_rebalance_does_not_recommend_unknown_availability():
 def test_rebalance_does_not_recommend_without_target_version():
     c=rebalance_context(); c["placements"]={}
     assert propose_rebalances(c)["recommended_moves"]==[]
+
+
+def test_rebalancer_does_not_infer_over_cap_or_surplus_from_unconverted_periods():
+    c=rebalance_context()
+    for p in c["profiles"].values():
+        p["workload_units_comparable"]=False
+        p["surplus"]=None
+    result=propose_rebalances(c)
+    assert result["capacity_assessment_status"]=="NOT_EVALUATED_PERIOD_TO_HOUR_CONVERSION_UNAPPROVED"
+    assert result["over_cap_count"]==0
+    assert result["under_cap_count"]==0
+    assert result["recommended_moves"]==[]
 
 
 def test_rebalance_checks_existing_busy_periods():
@@ -196,6 +243,8 @@ def database_fixture():
               "time_slot_id":2,"room_id":None,"faculty_ids":None,"day":"MON","period":2}]
     snapshot=build_roomless_class_placement_snapshot([
         (SimpleNamespace(**e),{"section_subject_record_id":10,"activity_type":"L",
+                               "section_id":e["section_id"],"subject_id":e["subject_id"],
+                               "time_slot_id":e["time_slot_id"],
                                "day":e["day"],"period":e["period"]}) for e in entries])
     return f,s,entries,snapshot
 

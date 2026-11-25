@@ -16,7 +16,9 @@ from sqlalchemy import select
 
 from app.models.academic_policy import AcademicPolicyEvent, AcademicPolicyVersion
 from app.schemas.academic_policy import PolicyTopic
-from app.services.academic_policy_service import APPROVERS, EDITORS
+from app.services.academic_policy_service import (
+    APPROVERS, EDITORS, policy_approval_provenance_status,
+)
 
 
 class IncompleteAcademicPolicy(ValueError):
@@ -46,6 +48,10 @@ def _verify_policy_chain(version: AcademicPolicyVersion, events: list[AcademicPo
 
     verifier = AcademicPolicyService(None, {"institution_id": version.institution_id, "sub": "compiler"})
     verifier._verify_history(version, events)
+    if policy_approval_provenance_status(version, events) == "AUTOMATED_SEED_PLACEHOLDERS_REQUIRE_OWNER_VERIFICATION":
+        raise IncompleteAcademicPolicy(
+            "Policy approval uses generic evidence from the automated seed script; owner verification is required"
+        )
     # The event chain proves what the P02 service recorded; enforce the same
     # authority separation at compile time as a defense against malformed or
     # manually seeded approval histories. Roles are captured in each immutable

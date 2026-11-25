@@ -54,7 +54,7 @@ class TestFacultyConsecutiveHoursRule:
         # Lunch break decouples morning and afternoon
         assert ConstraintRules.check_consecutive_teaching_hours([4, 5, 6, 7]) is True
 
-    def test_multi_agent_faculty_workload_agent_hard_veto_on_4_and_5_hours(self):
+    def test_multi_agent_faculty_workload_agent_soft_penalty_on_4_and_5_hours(self):
         # 1. User scenario: 5 consecutive hours (P1, P2 + morning break + P3, P4, P5)
         slots_5h = [
             {"day": "MON", "period": 1, "section": "SEC_A", "subject": "ML", "faculty": "Dr. Endurance"},
@@ -64,14 +64,14 @@ class TestFacultyConsecutiveHoursRule:
             {"day": "MON", "period": 5, "section": "SEC_A", "subject": "ML", "faculty": "Dr. Endurance"},
         ]
         critiques_5h = FacultyWorkloadAgent.audit(slots_5h)
-        vetoes_5h = [c for c in critiques_5h if c.severity == "HARD_VETO" and c.rule_id == "RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING"]
+        vetoes_5h = [c for c in critiques_5h if c.severity == "SOFT_PENALTY" and c.rule_id == "RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING"]
         assert len(vetoes_5h) == 1
         assert "5 consecutive teaching periods on MON (Periods 1-5)" in vetoes_5h[0].message
-        assert "violating statutory max 3-hour limit" in vetoes_5h[0].message
+        assert "violating recommended max 3-hour limit" in vetoes_5h[0].message
 
         vote_5h = FacultyWorkloadAgent.cast_vote(slots_5h)
-        assert vote_5h.vote == "REJECT"
-        assert vote_5h.violations_detected >= 1
+        assert vote_5h.vote == "APPROVE"
+        assert vote_5h.violations_detected == 0
 
         # 2. 4 consecutive hours: P1 to P4
         slots_4h = [
@@ -81,12 +81,12 @@ class TestFacultyConsecutiveHoursRule:
             {"day": "TUE", "period": 4, "section": "SEC_A", "subject": "OS", "faculty": "Dr. Speed"},
         ]
         critiques_4h = FacultyWorkloadAgent.audit(slots_4h)
-        vetoes_4h = [c for c in critiques_4h if c.severity == "HARD_VETO" and c.rule_id == "RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING"]
+        vetoes_4h = [c for c in critiques_4h if c.severity == "SOFT_PENALTY" and c.rule_id == "RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING"]
         assert len(vetoes_4h) == 1
         assert "4 consecutive teaching periods on TUE (Periods 1-4)" in vetoes_4h[0].message
 
         vote_4h = FacultyWorkloadAgent.cast_vote(slots_4h)
-        assert vote_4h.vote == "REJECT"
+        assert vote_4h.vote == "APPROVE"
 
     def test_multi_agent_multi_section_consecutive_aggregation(self):
         """Even if the faculty goes to multiple different sections, consecutive hours are strictly aggregated."""
@@ -97,12 +97,12 @@ class TestFacultyConsecutiveHoursRule:
             {"day": "WED", "period": 4, "section": "IV AIML-A", "subject": "CN", "faculty": "Dr. MultiSec"},
         ]
         critiques = FacultyWorkloadAgent.audit(slots_multi_sec)
-        vetoes = [c for c in critiques if c.severity == "HARD_VETO" and c.rule_id == "RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING"]
+        vetoes = [c for c in critiques if c.severity == "SOFT_PENALTY" and c.rule_id == "RULE_F11_EXCESSIVE_CONSECUTIVE_TEACHING"]
         assert len(vetoes) == 1
         assert "4 consecutive teaching periods on WED (Periods 1-4)" in vetoes[0].message
 
         vote = FacultyWorkloadAgent.cast_vote(slots_multi_sec)
-        assert vote.vote == "REJECT"
+        assert vote.vote == "APPROVE"
 
     def test_multi_agent_3_hours_approved_with_soft_penalty(self):
         """3 consecutive hours (e.g. 3-hour lab or 3 theory lectures) is legally permitted (approves vote)."""

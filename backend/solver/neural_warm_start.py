@@ -262,7 +262,7 @@ class HeterogeneousGNNWarmStarter:
         """
         Executes GNN forward pass and outputs CP-SAT warm start hints.
         """
-        start_t = time.time()
+        start_t = time.perf_counter()
         hints: List[Dict[str, Any]] = []
 
         if not sections or not section_subjects or not rooms:
@@ -368,7 +368,7 @@ class HeterogeneousGNNWarmStarter:
                             "confidence": round(best_prob, 3),
                         })
 
-            elapsed = round((time.time() - start_t) * 1000, 1)
+            elapsed = round(max(0.0, time.perf_counter() - start_t) * 1000, 1)
             logger.info("HeterogeneousGNNWarmStarter: Generated %d neural hints in %sms.", len(hints), elapsed)
             return hints
 

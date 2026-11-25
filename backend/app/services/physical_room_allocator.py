@@ -184,7 +184,10 @@ def preview_room_allocation(entries, rooms):
                 is_lab = is_practical(e)
                 successor = continuation.get(e["id"])
                 is_gpu = bool(e["gpu_required"] or (successor and successor["gpu_required"]))
-                is_virtual = e["entry_type"] in ("LIBRARY", "SL", "EL", "SELF_LEARNING") or e["subject_code"] == "22LB001" or ConstraintRules.is_self_directed_subject(e["slot_type"], e["subject_code"])
+                is_virtual = (
+                    ConstraintRules.is_self_directed_subject(e["entry_type"], e["subject_code"])
+                    or ConstraintRules.is_self_directed_subject(e["slot_type"], e["subject_code"])
+                )
 
                 if is_virtual:
                     excluded.add(e["id"])

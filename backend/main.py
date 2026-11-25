@@ -34,6 +34,32 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing VFSTR ACSE Timetable Backend Service (v%s)...", settings.VERSION)
     await ensure_database()
 
+    if engine.dialect.name == "postgresql":
+        try:
+            async with engine.connect() as conn:
+                res = await conn.execute(
+                    text(
+                        "SELECT "
+                        "to_regclass('public.substitute_offers') IS NOT NULL AS substitute_offers, "
+                        "to_regclass('public.solve_jobs') IS NOT NULL AS solve_jobs, "
+                        "to_regclass('public.academic_policy_versions') IS NOT NULL AS academic_policy_versions"
+                    )
+                )
+                row = res.mappings().first()
+                if row:
+                    missing = [
+                        table_name
+                        for table_name in ("substitute_offers", "solve_jobs", "academic_policy_versions")
+                        if not row.get(table_name)
+                    ]
+                    if missing:
+                        logger.error(
+                            "[Startup Schema Parity] Missing required migrated tables %s; run `alembic -c /app/alembic.ini upgrade head`.",
+                            missing,
+                        )
+        except Exception as exc:
+            logger.warning("[Startup Schema Parity] Could not verify migrated tables (%s)", type(exc).__name__)
+
     # PostgreSQL production data is populated through reviewed migrations and
     # explicit import/bootstrap workflows, never by a tenantless startup seed.
     # Keep SQLite development/test bootstrap behavior for local workflows.

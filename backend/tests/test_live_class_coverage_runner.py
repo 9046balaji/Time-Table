@@ -28,6 +28,24 @@ def test_production_run_id_and_outcome_contract_accepts_draft():
     assert runner.accepted_draft_version(draft(), "our-job") == 262
 
 
+def test_generation_payload_defaults_to_persisting_known_source_faculty():
+    payload = runner.generation_payload(["II AIML-A"], environ={})
+    assert payload["provisional_class_coverage"] is True
+    assert payload["provisional_use_known_faculty"] is True
+    assert payload["provisional_persist_known_faculty"] is True
+    assert payload["defer_room_assignment"] is True
+    assert payload["publish_if_complete"] is False
+
+
+def test_generation_payload_allows_explicit_staffing_opt_out():
+    payload = runner.generation_payload(["II AIML-A"], environ={
+        "PROVISIONAL_USE_KNOWN_FACULTY": "0",
+        "PROVISIONAL_PERSIST_KNOWN_FACULTY": "0",
+    })
+    assert payload["provisional_use_known_faculty"] is False
+    assert payload["provisional_persist_known_faculty"] is False
+
+
 @pytest.mark.parametrize("changes", [
     {"run_id": "other-job"}, {"institution_id": 2}, {"status": "published"},
     {"status": "failed"}, {"status": "cancelled"}, {"committed_version_id": None},
@@ -73,6 +91,26 @@ def source_fixture():
 def test_exact_source_component_demand_passes():
     source, placements = source_fixture()
     runner.verify_source_demand(placements, [source])
+
+
+def test_source_staffing_keeps_component_lead_and_practical_support_roles():
+    source, placements = source_fixture()
+    source.update(lecture_faculty_id=41, tutorial_faculty_id=41,
+                  lab_lead_faculty_id=41, lab_co_faculty_ids=[42, 41])
+    for placement in placements:
+        placement["faculty_ids"] = [41, 42] if placement["component_type"] == "P" else [41]
+    runner.verify_source_staffing(placements, [source], {41, 42})
+
+
+def test_source_staffing_rejects_wrong_component_lead_or_unmapped_support():
+    source, placements = source_fixture()
+    source.update(lecture_faculty_id=41, tutorial_faculty_id=41,
+                  lab_lead_faculty_id=41, lab_co_faculty_ids=[42, 999])
+    for placement in placements:
+        placement["faculty_ids"] = [41, 42] if placement["component_type"] == "P" else [41]
+    placements[-1]["faculty_ids"] = [41, 999]
+    with pytest.raises(RuntimeError, match="faculty differs from exact source roles"):
+        runner.verify_source_staffing(placements, [source], {41, 42})
 
 
 @pytest.mark.parametrize("field,value", [("section_subject_id", 99), ("institution_id", 2),

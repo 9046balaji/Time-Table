@@ -156,7 +156,7 @@ def test_academic_load_index_ali_cap_with_administrative_relief():
     critiques = FacultyWorkloadAgent.audit(slots, rank_map, admin_relief_map)
     ali_crits = [c for c in critiques if c.rule_id == "RULE_ENH_ALI_CAP_EXCEEDED"]
     assert len(ali_crits) >= 1
-    assert ali_crits[0].severity == "HARD_VETO"
+    assert ali_crits[0].severity == "SOFT_PENALTY"
     assert "Academic Load Index (ALI=18h" in ali_crits[0].message
 
 

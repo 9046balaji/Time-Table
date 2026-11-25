@@ -214,6 +214,145 @@ async def test_provisional_class_coverage_uses_live_demand_without_policy_or_fac
             )
 
 
+@pytest.mark.asyncio
+async def test_provisional_known_faculty_mode_uses_only_exact_component_lead(wizard_persistence_prerequisites, monkeypatch):
+    """Known mappings constrain their exact component without cross-section inference."""
+    from backend.solver.csat_solver import CPSATSolver
+    from wizard_persistence_support import configure_wizard_source_demand
+    from app.services import academic_policy_compiler
+
+    await configure_wizard_source_demand(
+        section_names=["II AIML-A"],
+        assignments=[{
+            "subject_code": "DS", "subject_name": "Data Structures", "subject_type": "L",
+            "faculty_name": "Dr. Faculty A", "weekly_hours": 1, "continuous_slots": 1,
+        }],
+    )
+    payload = _payload()
+    payload.update({
+        "assignments": [],
+        "provisional_class_coverage": True,
+        "provisional_use_known_faculty": True,
+        "publish_if_complete": False,
+    })
+
+    async def no_approved_policy(*_args, **_kwargs):
+        raise ValueError("synthetic test: no approved policy bundle")
+
+    monkeypatch.setattr(academic_policy_compiler, "compile_approved_policy_snapshot", no_approved_policy)
+    original_solve = CPSATSolver.solve
+    captured = []
+    captured_maps = []
+
+    def capture_solver_inputs(self, *args, **kwargs):
+        captured.extend(row.copy() for row in kwargs["section_subjects"])
+        captured_maps.append(dict(kwargs["faculty_subject_map"]))
+        return original_solve(self, *args, **kwargs)
+
+    monkeypatch.setattr(CPSATSolver, "solve", capture_solver_inputs)
+    response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["class_coverage_status"] == "COMPLETE_AGAINST_RECONCILED_SOURCE_DEMAND"
+    assert result["staffing_status"] == "UNVERIFIED"
+    assert result["persistence_status"] == "COMMITTED"
+    assert captured
+    ds_row = next(row for row in captured if row["subject_code"] == "DS")
+    assert ds_row["faculty_name"] == "Dr. Faculty A"
+    assert ds_row["faculty_id"] is not None
+    assert captured_maps == [{}]
+    scheduled_ds = [row for row in result["entries"] if row["subject_code"] == "DS"]
+    assert scheduled_ds
+    assert all(not row.get("faculty") and not row.get("faculty_name") for row in result["entries"])
+    assert any(item["status"] == "KNOWN_LEAD_FACULTY_CONSTRAINED" for item in result["staffing_findings"])
+
+    from app.core.database import async_session_factory
+    from app.models.timetable import TimetableEntry
+    from sqlalchemy import select
+    async with async_session_factory() as db:
+        rows = (await db.execute(select(TimetableEntry).where(
+            TimetableEntry.timetable_version_id == result["version_id"]
+        ))).scalars().all()
+        assert rows and all(row.faculty_ids is None for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_provisional_source_faculty_persists_lead_and_practical_cofaculty(wizard_persistence_prerequisites, monkeypatch):
+    """Source leads staff L/T/P; declared practical support stays co-faculty."""
+    from sqlalchemy import select
+    from app.core.database import async_session_factory
+    from app.models.faculty import Faculty
+    from app.models.timetable import TimetableEntry, TimetableVersion
+    from app.models.timetable_entry_faculty import TimetableEntryFaculty
+    from app.services import academic_policy_compiler
+    from app.services.timetable_service import TimetableService
+    from wizard_persistence_support import configure_wizard_source_demand
+
+    await configure_wizard_source_demand(
+        section_names=["II AIML-A"],
+        assignments=[
+            {"subject_code": "DS", "subject_name": "Data Structures", "subject_type": "L",
+             "weekly_hours": 1, "faculty_name": "Dr. Faculty A"},
+            {"subject_code": "DS", "subject_name": "Data Structures", "subject_type": "T",
+             "weekly_hours": 1, "faculty_name": "Dr. Faculty A"},
+            {"subject_code": "DS", "subject_name": "Data Structures", "subject_type": "P",
+             "weekly_hours": 2, "faculty_name": "Dr. Faculty A", "co_faculty": ["Dr. Faculty B"]},
+        ],
+    )
+
+    async def no_approved_policy(*_args, **_kwargs):
+        raise ValueError("synthetic test: no approved policy bundle")
+
+    monkeypatch.setattr(academic_policy_compiler, "compile_approved_policy_snapshot", no_approved_policy)
+    payload = _payload()
+    payload.update({
+        "assignments": [],
+        "provisional_class_coverage": True,
+        "provisional_use_known_faculty": True,
+        "provisional_persist_known_faculty": True,
+        "publish_if_complete": False,
+    })
+    response = client.post("/api/v1/solve/generate-from-wizard", json=payload)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["class_coverage_status"] == "COMPLETE_AGAINST_RECONCILED_SOURCE_DEMAND"
+    assert result["staffing_status"] == "UNVERIFIED"
+    assert result["publication_status"] == "DRAFT"
+    assert result["persistence_status"] == "COMMITTED"
+
+    async with async_session_factory() as db:
+        db.info["institution_id"] = 1
+        faculty_a = await db.scalar(select(Faculty).where(Faculty.name == "Dr. Faculty A"))
+        faculty_b = await db.scalar(select(Faculty).where(Faculty.name == "Dr. Faculty B"))
+        version = await db.get(TimetableVersion, result["version_id"])
+        rows = (await db.execute(select(TimetableEntry).where(
+            TimetableEntry.timetable_version_id == result["version_id"],
+        ))).scalars().all()
+        ds_rows = [row for row in rows if row.raw_subject_text in {"DS", "DS(T)", "DS(P)"}]
+        assert faculty_a is not None and faculty_b is not None and version is not None
+        assert version.is_current is False
+        assert version.constraint_config_snapshot["provisional_persist_known_faculty"] is True
+        assert sorted(row.entry_type for row in ds_rows) == ["L", "P", "P", "T"]
+        by_type = {kind: [row for row in ds_rows if row.entry_type == kind] for kind in ("L", "T", "P")}
+        assert all(row.faculty_ids == [faculty_a.id] for kind in ("L", "T") for row in by_type[kind])
+        assert all(row.faculty_ids == [faculty_a.id, faculty_b.id] for row in by_type["P"])
+        for row in ds_rows:
+            links = (await db.execute(select(TimetableEntryFaculty).where(
+                TimetableEntryFaculty.timetable_entry_id == row.id,
+            ))).scalars().all()
+            role_by_id = {link.faculty_id: link.role_type for link in links}
+            assert role_by_id[faculty_a.id] == "LEAD"
+            assert role_by_id.get(faculty_b.id) == ("CO_INSTRUCTOR" if row.entry_type == "P" else None)
+
+        readback = await TimetableService.get_version_timetable(
+            db, version_id=version.id, section_name="ALL", bypass_cache=True,
+        )
+        assert readback["class_placement_contract_status"] == "VERIFIED_ROOMLESS_CLASS_ONLY"
+        placement_by_id = {item["entry_id"]: item for item in readback["roomless_class_placement_snapshot"]["placements"]}
+        for row in ds_rows:
+            assert placement_by_id[row.id]["faculty_ids"] == row.faculty_ids
+
+
 def test_synthetic_venues_preserve_ordinary_and_joint_lab_domains():
     from app.schemas.wizard import TimetableGenerationRequest
     from app.services.class_coverage_draft import build_room_pending_solver_inputs
@@ -251,6 +390,25 @@ def test_synthetic_venues_preserve_ordinary_and_joint_lab_domains():
     )
     assert all(room["capacity"] > 41 for room in rooms)
     assert len(groups) == 1
+
+
+def test_counselling_receives_a_synthetic_room_in_roomless_class_coverage():
+    from app.services.class_coverage_draft import build_room_pending_solver_inputs
+
+    _, rows, rooms, _, synthetic_codes = build_room_pending_solver_inputs(
+        sections=[{"id": "II SYN-A", "section_record_id": 101, "name": "II SYN-A", "strength": 40}],
+        section_subjects=[{
+            "section_id": "II SYN-A", "subject_id": "counselling-101",
+            "subject_code": "22CN001", "subject_name": "Student Counselling",
+            "subject_type": "COUNSELLING", "activity_type": "L", "total_slots_needed": 1,
+        }],
+        combined_groups=[],
+    )
+
+    assert rows[0]["policy_allowed_room_codes"]
+    assert set(rows[0]["policy_allowed_room_codes"]).issubset(synthetic_codes)
+    assert rooms and all(room["code"] in synthetic_codes for room in rooms)
+    assert not any("VIRTUAL" in room["code"] for room in rooms)
 
 
 @pytest.mark.no_db

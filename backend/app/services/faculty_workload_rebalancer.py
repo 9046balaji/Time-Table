@@ -15,10 +15,12 @@ from app.services.faculty_shortage_diagnostics import (
 
 def propose_rebalances(context: dict[str, Any]) -> dict[str, Any]:
     profiles = context["profiles"]
-    over = sorted((p for p in profiles.values() if p["effective_cap"] is not None
+    over = sorted((p for p in profiles.values() if p.get("workload_units_comparable")
+                   and p["effective_cap"] is not None
                    and p["assigned"]>p["effective_cap"]),
                   key=lambda p:(-(p["assigned"]-p["effective_cap"]),p["id"]))
-    recipients = {fid for fid,p in profiles.items() if p["surplus"] is not None and p["surplus"]>0}
+    recipients = {fid for fid,p in profiles.items() if p.get("workload_units_comparable")
+                  and p["surplus"] is not None and p["surplus"]>0}
     simulated = {fid:dict(p) for fid,p in profiles.items()}
     busy = {fid:set(coords) for fid,coords in context["faculty_busy"].items()}
     moves, blocked = [], []
@@ -63,13 +65,21 @@ def propose_rebalances(context: dict[str, Any]) -> dict[str, Any]:
         "faculty_with_load":sum(p["assigned"]>0 for p in profiles.values()),
         "over_cap_count":len(over),"under_cap_count":len(recipients),
         "unverified_cap_count":sum(p["effective_cap"] is None for p in profiles.values()),
+        "workload_unit_unverified_count":sum(not p.get("workload_units_comparable",False)
+                                              for p in profiles.values()),
+        "capacity_assessment_status":(
+            "PARTIAL_APPROVED_UNIT_COMPARABILITY"
+            if any(p.get("workload_units_comparable",False) for p in profiles.values())
+            else "NOT_EVALUATED_PERIOD_TO_HOUR_CONVERSION_UNAPPROVED"
+        ),
         "rebalance_moves_count":len(moves),"recommended_moves":moves,
         "blocked_transfers":blocked,"assessment_status":"READ_ONLY_REVIEW_NOT_ASSIGNMENT",
         "timing_status":context["timing_status"],
         "load_basis":"ACTIVE_SECTION_ROLE_AND_CO_INSTRUCTOR_DEMAND; maximum of mapped load and observed version occupancy",
         "over_cap_details":[{"faculty_id":p["id"],"name":p["name"],
             "effective_cap":p["effective_cap"],"assigned_slots":p["assigned"],
-            "excess_hours":p["assigned"]-p["effective_cap"]} for p in over]}
+            "excess_periods":p["assigned"]-p["effective_cap"],
+            "workload_unit_status":p["workload_unit_status"]} for p in over]}
 
 
 class FacultyWorkloadRebalancer:

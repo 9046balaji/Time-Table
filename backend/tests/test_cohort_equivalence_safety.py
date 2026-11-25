@@ -28,6 +28,14 @@ def test_exact_directive_remains_authorized(monkeypatch):
     assert combined_cohorts.is_authorized_combined_cohort("A", "B", "22CS201", "22CS201")
 
 
+def test_joint_room_requires_the_directive_room(monkeypatch):
+    monkeypatch.setattr(combined_cohorts, "get_official_combined_groups", lambda: [
+        {"section_ids": ["A", "B"], "subject_ids": ["22CS201"], "room_id": "607"}
+    ])
+    assert combined_cohorts.is_authorized_combined_cohort("A", "B", "22CS201", "22CS201", room="607")
+    assert not combined_cohorts.is_authorized_combined_cohort("A", "B", "22CS201", "22CS201", room="608")
+
+
 def result(rows):
     return SimpleNamespace(fetchall=lambda: rows)
 

@@ -133,7 +133,7 @@ class AutomatedFacultyAllocator:
         family_to_indices: Dict[str, List[int]] = defaultdict(list)
         for r_idx, req in enumerate(curriculum_requirements):
             stype = req.get("subject_type", "L")
-            is_self_directed = stype in ("SL_EL", "M_H", "LIBRARY", "IIC") or "SL/EL" in req["subject_code"] or "MINOR" in req["subject_code"]
+            is_self_directed = ConstraintRules.is_self_directed_subject(stype, req["subject_code"])
             if not is_self_directed:
                 fam = self.get_course_family(req["subject_code"])
                 family_to_indices[fam].append(r_idx)
@@ -164,7 +164,7 @@ class AutomatedFacultyAllocator:
                 scode = req["subject_code"]
                 stype = req.get("subject_type", "L")
                 hours = req.get("weekly_hours", 1)
-                is_self_directed = stype in ("SL_EL", "M_H", "LIBRARY", "IIC") or "SL/EL" in scode or "MINOR" in scode
+                is_self_directed = ConstraintRules.is_self_directed_subject(stype, scode)
 
                 if is_self_directed:
                     continue  # Self-directed subjects do not require faculty allocation
@@ -332,7 +332,7 @@ class AutomatedFacultyAllocator:
                 stype = req.get("subject_type", "L")
                 hours = req.get("weekly_hours", 1)
                 c_slots = req.get("continuous_slots", 2 if stype in ("P", "LAB") else 1)
-                is_self_directed = stype in ("SL_EL", "M_H", "LIBRARY", "IIC") or "SL/EL" in scode or "MINOR" in scode
+                is_self_directed = ConstraintRules.is_self_directed_subject(stype, scode)
 
                 prim_fac = ""
                 co_facs: List[str] = []

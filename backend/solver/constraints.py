@@ -250,17 +250,10 @@ class ConstraintRules:
 
     @classmethod
     def is_self_directed_subject(cls, sub_type: Any, sub_code: Any) -> bool:
-        """Reliably identifies whether a subject assignment is self-directed or cohort-mentored."""
-        st = str(sub_type or "").strip().upper()
-        sc = str(sub_code or "").strip().upper()
-        if any(k in sc for k in ("CRT", "COUNSELL", "MENTOR", "IDP")) or any(k in st for k in ("CRT", "COUNSELL", "MENTOR", "IDP")):
-            return False
-        if sc.startswith("22SL") or sc.startswith("22LB") or sc.startswith("22MH") or sc.startswith("22OE"):
-            return True
-        if st in ("SL_EL", "LIBRARY", "LIB", "SL", "MINORS", "HONORS", "M_H", "OE", "IIC"):
-            return True
-        keywords = ("MINOR", "HONOR", "SL/EL", "SL_EL", "LIBRARY", "LIB", "IIC", "M_H", "OE", "SL", "EL")
-        return any(k in sc for k in keywords) or any(k in st for k in keywords) or sc in ("SL", "LIB", "EL", "22LB001", "22SL401", "22MH301", "22OE301", "22AM303")
+        """Only library and SL/SL-EL are exempt from ordinary class resources."""
+        from solver.activity_classification import is_self_directed_activity
+
+        return is_self_directed_activity(sub_type, sub_code)
 
     @classmethod
     def get_constraint_parameters(cls, constraint_code: str) -> Dict[str, Any]:
@@ -636,8 +629,6 @@ class ConstraintRules:
         normalized_scope = (scope_mode or "global").strip().lower()
         if is_minors_slot and not is_minors_code:
             if normalized_scope == "section_enrollment" and section_has_minors is False:
-                return True
-            if section_name and not any(p in section_name.upper() for p in ("III ", "III_", "III-", "YEAR_3", "3RD", "YEAR 3")):
                 return True
             return False
         if is_minors_code and not is_minors_slot:

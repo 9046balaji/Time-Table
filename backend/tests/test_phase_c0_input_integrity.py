@@ -193,3 +193,70 @@ async def test_wizard_requires_exact_ltp_component_faculty_mapping(async_test_en
         )
         with pytest.raises(CapturedSolverInput):
             await wizard_solve.generate_from_wizard(request)
+
+
+@pytest.mark.asyncio
+async def test_ordinary_wizard_preserves_year_four_22am201_ltp_demand(async_test_engine, monkeypatch):
+    """A historical course-code heuristic must not erase positive Year-4 L/T/P rows."""
+    from app.api.v1 import wizard_solve
+    from app.models.faculty import Faculty
+    from app.models.section import Section
+    from app.models.subject import Subject
+    from app.models.section_subject import SectionSubject
+    from app.schemas.wizard import TimetableGenerationRequest
+    from wizard_persistence_support import ensure_synthetic_calendar, seed_approved_policy_bundle
+
+    factory = async_sessionmaker(async_test_engine, expire_on_commit=False)
+    async with factory() as session:
+        await ensure_synthetic_calendar(session, institution_id=1, academic_year_id=1)
+        session.add(Section(id=1, institution_id=1, branch_id=1, academic_year_id=1,
+                            name='IV C0-A', label='A', year_level=4, strength=32))
+        session.add(Subject(id=1, institution_id=1, code='22AM201', full_name='Mathematics',
+                            lecture_hours=2, tutorial_hours=1, lab_hours=2))
+        session.add_all([
+            Faculty(id=1, institution_id=1, name='Dr Lecture'),
+            Faculty(id=2, institution_id=1, name='Dr Tutorial'),
+            Faculty(id=3, institution_id=1, name='Dr Practical'),
+        ])
+        session.add(SectionSubject(
+            institution_id=1, section_id=1, subject_id=1,
+            lecture_slots_needed=2, tutorial_slots_needed=1, lab_slots_needed=2,
+            lecture_faculty_id=1, tutorial_faculty_id=2, lab_lead_faculty_id=3,
+        ))
+        # Five source periods plus the explicit Year-4 SL exception (12).
+        await seed_approved_policy_bundle(
+            session, institution_id=1, academic_year_id=1, section_ids={1},
+            year_levels={4}, quota_by_section={1: 17},
+        )
+        await session.commit()
+
+    monkeypatch.setattr(wizard_solve, 'async_session_factory', factory)
+    from app.services import academic_policy_solver_bridge
+    monkeypatch.setattr(
+        academic_policy_solver_bridge, 'policy_topic_execution_coverage',
+        lambda *args, **kwargs: {
+            'status': 'CONNECTED', 'topics': [], 'blockers': [], 'combined_groups': []
+        },
+    )
+
+    class CapturedSolverInput(Exception):
+        pass
+
+    def capture(self, *args, **kwargs):
+        rows = kwargs['section_subjects']
+        math = [row for row in rows if row.get('section_subject_record_id') == 1]
+        assert len(math) == 3
+        assert {row['activity_type']: row['total_slots_needed'] for row in math} == {
+            'L': 2, 'T': 1, 'P': 2,
+        }
+        assert sum(row['total_slots_needed'] for row in rows
+                   if row.get('subject_type') == 'SL_EL') == 12
+        raise CapturedSolverInput
+
+    monkeypatch.setattr(wizard_solve.CPSATSolver, 'solve', capture)
+    request = TimetableGenerationRequest(
+        sections=['IV C0-A'], generation_mode='fresh', enforce_ltp_bundling=False,
+        rooms=[{'id': 1, 'code': '601', 'capacity': 70, 'room_type': 'classroom'}],
+    )
+    with pytest.raises(CapturedSolverInput):
+        await wizard_solve.generate_from_wizard(request)

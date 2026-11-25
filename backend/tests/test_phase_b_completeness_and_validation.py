@@ -416,8 +416,8 @@ def test_unauthorized_room_sharing_strictly_rejected():
     assert report.physical_room_clashes == 1
 
 
-def test_authorized_combined_cohort_passes():
-    """Authorized joint cohort (II CSBS + II DS-A in NB607) must be excused from physical room clash."""
+def test_label_only_combined_cohort_claim_is_rejected():
+    """Matching labels without exact solver binding must not excuse room/faculty overlap."""
     checker = ConflictChecker()
     slots = [
         {"section": "II CSBS", "day": "MON", "period": 3, "room": "NB607", "subject": "MATH-IV", "faculty": "Dr. Rao"},
@@ -426,9 +426,9 @@ def test_authorized_combined_cohort_passes():
 
     report = checker.detect(slots)
 
-    assert report.is_valid
-    assert report.physical_room_clashes == 0
-    assert report.joint_section_slots >= 1
+    assert not report.is_valid
+    assert report.physical_room_clashes == 1
+    assert report.faculty_clashes == 1
 
 
 # =========================================================================

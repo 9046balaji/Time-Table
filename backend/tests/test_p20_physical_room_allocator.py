@@ -61,7 +61,7 @@ asyncio.run(main())
 
 
 def test_faculty_workload_rebalancer_diagnostics():
-    """Verify FacultyWorkloadRebalancer identifies 21 over-cap faculty and generates rebalancing moves."""
+    """Verify live period loads are not compared to hour caps without conversion evidence."""
     code = """
 import asyncio, json
 from app.core.database import async_session_factory
@@ -76,12 +76,11 @@ asyncio.run(main())
 """
     result = _run_container_python(code)
     assert result["total_faculty"] >= 100
-    # The service now includes recorded co-instructor demand; the old 21
-    # lead-only baseline is not the same workload calculation.
     assert result["over_cap_count"] == len(result["over_cap_details"])
-    assert result["over_cap_count"] > 0
-    assert all(row["assigned_slots"] > row["effective_cap"] for row in result["over_cap_details"])
-    assert result["under_cap_count"] > 0
+    assert result["workload_unit_unverified_count"] == result["total_faculty"]
+    assert result["capacity_assessment_status"] == "NOT_EVALUATED_PERIOD_TO_HOUR_CONVERSION_UNAPPROVED"
+    assert result["over_cap_count"] == 0
+    assert result["under_cap_count"] == 0
     # No version/timing evidence was supplied: no actionable transfer is safe.
     assert result["rebalance_moves_count"] == 0
     assert result["recommended_moves"] == []
@@ -118,7 +117,7 @@ asyncio.run(main())
 
 
 def test_faculty_shortage_diagnostics_per_component_reasons():
-    """Verify FacultyShortageDiagnostics evaluates all 120 unstaffed components with specific rejection reasons."""
+    """Verify live unstaffed rows are categorized without guessing workload causes."""
     code = """
 import asyncio, json
 from app.core.database import async_session_factory
@@ -128,7 +127,12 @@ async def main():
     async with async_session_factory() as session:
         result = await FacultyShortageDiagnostics.diagnose_all_missing_mappings(session, institution_id=1)
         payload = {
-            "total_unstaffed": result["total_unstaffed_components"],
+            "total_unstaffed": result["teacher_required_missing_components"],
+            "periods": result["teacher_required_missing_periods"],
+            "total_missing_mappings": result["total_missing_mapping_components"],
+            "total_missing_mapping_periods": result["total_missing_mapping_periods"],
+            "exceptions": result["configured_exception_components"],
+            "exception_periods": result["configured_exception_periods"],
             "categories": result["category_summary"],
             "reasons": result["rejection_reason_summary"],
         }
@@ -137,9 +141,16 @@ async def main():
 asyncio.run(main())
 """
     result = _run_container_python(code)
-    assert result["total_unstaffed"] == 120
-    assert sum(result["categories"].values()) == 120
-    assert result["reasons"].get("institutional_self_directed", 0) == 0
+    # This is an environment-backed diagnostic; master-data changes must not
+    # invalidate a frozen numeric threshold. Verify its accounting invariants.
+    assert result["total_missing_mappings"] >= 0
+    assert result["exceptions"] >= 0
+    assert result["total_unstaffed"] == result["total_missing_mappings"] - result["exceptions"]
+    assert result["periods"] > 0
+    assert result["total_missing_mapping_periods"] == result["periods"] + result["exception_periods"]
+    assert sum(result["categories"].values()) == result["total_missing_mappings"]
+    assert sum(result["reasons"].values()) == result["total_unstaffed"]
+    assert result["reasons"].get("weekly_cap_reached", 0) == 0
 
 
 def test_confirmed_combined_cohort_equivalences():

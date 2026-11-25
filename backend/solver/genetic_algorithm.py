@@ -39,7 +39,7 @@ class GeneticAlgorithmOptimizer:
         Executes population generation, tournament selection, crossover, and mutation.
         Returns optimized entries dictionary with runtime and fitness metrics.
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
         if not initial_entries:
             return {
                 "algorithm": "GeneticAlgorithm",
@@ -58,7 +58,7 @@ class GeneticAlgorithmOptimizer:
         if base_candidate is None:
             return {
                 "algorithm": "GeneticAlgorithm",
-                "runtime_seconds": round(time.time() - start_time, 2),
+                "runtime_seconds": round(max(0.0, time.perf_counter() - start_time), 2),
                 "generations": 0,
                 "fitness_score": 0,
                 "hard_violations": 1,
@@ -116,7 +116,7 @@ class GeneticAlgorithmOptimizer:
 
             population = new_population
 
-        runtime = round(time.time() - start_time, 2)
+        runtime = round(max(0.0, time.perf_counter() - start_time), 2)
 
         # Enforce zero-hard-violation ConflictChecker validation gate (Risk D)
         checker = ConflictChecker()

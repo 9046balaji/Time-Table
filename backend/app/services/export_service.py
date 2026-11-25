@@ -684,14 +684,26 @@ class ExportService:
             for r in all_rooms
         }
 
+        # get_version_timetable projects each persisted entry as an occupied
+        # period row.  span_periods describes its source session and is not a
+        # duration to expand here: a two-period lab already has two rows.
+        # Multiple sections sharing a room in the same slot occupy it once.
+        seen_room_slots: set[tuple[str, str, int]] = set()
         for e in entries:
             rm = str(e.get("room", "")).strip()
             day = str(e.get("day", "")).strip().upper()
             if rm in room_stats:
-                span = max(1, int(e.get("span_periods") or e.get("span") or 1))
-                room_stats[rm]["total"] += span
+                try:
+                    period = int(e.get("period"))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Room utilization requires an explicit period for every room assignment") from exc
+                key = (rm, day, period)
+                if key in seen_room_slots:
+                    continue
+                seen_room_slots.add(key)
+                room_stats[rm]["total"] += 1
                 if day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
-                    room_stats[rm][day.lower()] += span
+                    room_stats[rm][day.lower()] += 1
 
         for idx, rm in enumerate(all_rooms, start=3):
             st = room_stats[rm]

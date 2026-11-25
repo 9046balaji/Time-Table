@@ -203,7 +203,7 @@ class LearnedLNSRepairSolver:
         source evidence. Without all three inputs, a solver-feasible result is
         returned only as an unaccepted candidate.
         """
-        started = time.time()
+        started = time.perf_counter()
         if not isinstance(all_entries, list) or any(not isinstance(entry, dict) for entry in all_entries):
             safe_entries = [dict(entry) for entry in all_entries if isinstance(entry, dict)] if isinstance(all_entries, list) else []
             return cls._rejected("NOT_EVALUATED", "Repair entries must be a list of mappings", safe_entries)
@@ -232,25 +232,25 @@ class LearnedLNSRepairSolver:
 
         calendar, calendar_error = cls._calendar(time_slots)
         if calendar_error:
-            return cls._rejected("NOT_EVALUATED", calendar_error, entries, time.time() - started)
+            return cls._rejected("NOT_EVALUATED", calendar_error, entries, max(0.0, time.perf_counter() - started))
 
         spans: dict[str, int] = {}
         seen_entry_ids: set[str] = set()
         for entry in entries:
             entry_id = str(entry.get("id") or "").strip()
             if not entry_id or entry_id in seen_entry_ids:
-                return cls._rejected("NOT_EVALUATED", "Every repair entry needs a unique stable ID", entries, time.time() - started)
+                return cls._rejected("NOT_EVALUATED", "Every repair entry needs a unique stable ID", entries, max(0.0, time.perf_counter() - started))
             seen_entry_ids.add(entry_id)
             span = cls._span(entry)
             if span is None:
-                return cls._rejected("REJECTED", f"Entry {entry_id or '<unknown>'} has invalid or over-limit session span", entries, time.time() - started)
+                return cls._rejected("REJECTED", f"Entry {entry_id or '<unknown>'} has invalid or over-limit session span", entries, max(0.0, time.perf_counter() - started))
             spans[entry_id] = span
 
         expected_demand = cls._expected_demand(required_demand)
         if expected_demand is None:
             acceptance_inputs_missing = "An authoritative exact required_demand map is required for repair acceptance"
         elif cls._actual_demand(entries) != expected_demand:
-            return cls._rejected("REJECTED", "Input schedule does not match the supplied exact required_demand map", entries, time.time() - started)
+            return cls._rejected("REJECTED", "Input schedule does not match the supplied exact required_demand map", entries, max(0.0, time.perf_counter() - started))
         else:
             acceptance_inputs_missing = None
 
@@ -263,7 +263,7 @@ class LearnedLNSRepairSolver:
             try:
                 start_period = int(entry.get("period"))
             except (TypeError, ValueError):
-                return cls._rejected("NOT_EVALUATED", "Frozen entry has no valid period", entries, time.time() - started)
+                return cls._rejected("NOT_EVALUATED", "Frozen entry has no valid period", entries, max(0.0, time.perf_counter() - started))
             section = cls._section_key(entry)
             room = cls._entry_room(entry)
             faculty = cls._faculty_keys(entry)
@@ -271,7 +271,7 @@ class LearnedLNSRepairSolver:
             for period in range(start_period, start_period + span):
                 coordinate = (day, period)
                 if coordinate not in calendar:
-                    return cls._rejected("REJECTED", f"Frozen session occupies absent or blocked tenant calendar period {day} P{period}", entries, time.time() - started)
+                    return cls._rejected("REJECTED", f"Frozen session occupies absent or blocked tenant calendar period {day} P{period}", entries, max(0.0, time.perf_counter() - started))
                 if room:
                     blocked_room.add((day, period, room))
                 if section:
@@ -296,18 +296,18 @@ class LearnedLNSRepairSolver:
             code = ConstraintRules.canonical_room_code(str(room.get("code") or room.get("roomCode") or room.get("id") or ""))
             if code:
                 if code in seen_room_codes:
-                    return cls._rejected("NOT_EVALUATED", f"Room inventory contains duplicate canonical code {code}", entries, time.time() - started)
+                    return cls._rejected("NOT_EVALUATED", f"Room inventory contains duplicate canonical code {code}", entries, max(0.0, time.perf_counter() - started))
                 seen_room_codes.add(code)
                 room_records.append((code, room))
         if not room_records:
-            return cls._rejected("NOT_EVALUATED", "No usable room inventory was supplied", entries, time.time() - started)
+            return cls._rejected("NOT_EVALUATED", "No usable room inventory was supplied", entries, max(0.0, time.perf_counter() - started))
 
         for index, entry in enumerate(active):
             entry_id = entry["_repair_id"]
             try:
                 orig_period = int(entry.get("period"))
             except (TypeError, ValueError):
-                return cls._rejected("NOT_EVALUATED", f"Active entry {entry_id} has no valid start period", entries, time.time() - started)
+                return cls._rejected("NOT_EVALUATED", f"Active entry {entry_id} has no valid start period", entries, max(0.0, time.perf_counter() - started))
             orig_day = cls._day(entry.get("day"))
             orig_room = cls._entry_room(entry)
             section = cls._section_key(entry)
@@ -364,7 +364,7 @@ class LearnedLNSRepairSolver:
                     objective.append(var * displacement)
 
             if not candidate_vars:
-                return cls._rejected("INFEASIBLE", f"No legal candidate placement for active entry {entry_id}", entries, time.time() - started)
+                return cls._rejected("INFEASIBLE", f"No legal candidate placement for active entry {entry_id}", entries, max(0.0, time.perf_counter() - started))
             model.add_exactly_one(candidate_vars)
 
         for resource_map in (active_room, active_section, active_faculty):
@@ -378,7 +378,7 @@ class LearnedLNSRepairSolver:
         solver.parameters.max_time_in_seconds = max(0.01, float(timeout_seconds))
         solver.parameters.num_search_workers = 4
         status = solver.solve(model)
-        runtime = time.time() - started
+        runtime = max(0.0, time.perf_counter() - started)
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             return cls._rejected("INFEASIBLE", f"CP-SAT repair status was {solver.status_name(status)}", entries, runtime)
 

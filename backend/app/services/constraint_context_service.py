@@ -109,6 +109,10 @@ class ConstraintContextService:
             classrooms = set()
             labs = set()
             gpu_labs = set()
+            canonical_classrooms = set()
+            canonical_labs = set()
+            canonical_gpu_labs = set()
+            room_aliases: Dict[str, str] = {}
             room_blocks = {}
             room_floors = {}
 
@@ -120,16 +124,22 @@ class ConstraintContextService:
 
                 if is_gpu:
                     gpu_labs.add(code_norm)
+                    canonical_gpu_labs.add(code_norm)
                     labs.add(code_norm)
+                    canonical_labs.add(code_norm)
                 elif is_practical:
                     labs.add(code_norm)
+                    canonical_labs.add(code_norm)
 
                 if not is_practical:
                     classrooms.add(code_norm)
+                    canonical_classrooms.add(code_norm)
 
-                # Track aliases if present
+                # Track aliases if present for membership lookups without inflating canonical counts
                 for alias in (r.aliases or []):
                     a_norm = str(alias).strip().upper()
+                    if a_norm and a_norm != code_norm:
+                        room_aliases[a_norm] = code_norm
                     if is_gpu:
                         gpu_labs.add(a_norm)
                         labs.add(a_norm)
@@ -167,6 +177,10 @@ class ConstraintContextService:
             state["classroom_rooms"] = classrooms
             state["lab_rooms"] = labs
             state["gpu_lab_rooms"] = gpu_labs
+            state["canonical_classroom_rooms"] = canonical_classrooms
+            state["canonical_lab_rooms"] = canonical_labs
+            state["canonical_gpu_lab_rooms"] = canonical_gpu_labs
+            state["room_aliases"] = room_aliases
             state["room_to_block"] = room_blocks
             state["room_to_floor"] = room_floors
 
@@ -282,9 +296,13 @@ class ConstraintContextService:
                 raise RuntimeError("Constraint definitions could not be loaded/compiled; solver configuration is unavailable") from ce
 
             cls._tenant_caches[institution_id] = state
+            classroom_alias_count = len(state["classroom_rooms"] - state["canonical_classroom_rooms"])
+            lab_alias_count = len(state["lab_rooms"] - state["canonical_lab_rooms"])
             logger.info(
-                "ConstraintContextService: Loaded %d classrooms, %d labs, %d anchors, %d combined cohorts, %d slot locks, %d constraints from PostgreSQL.",
-                len(state["classroom_rooms"]), len(state["lab_rooms"]), len(state["section_anchor_rooms"]),
+                "ConstraintContextService: Loaded %d classrooms (%d aliases), %d labs (%d aliases), %d anchors, %d combined cohorts, %d slot locks, %d constraints from PostgreSQL.",
+                len(state["canonical_classroom_rooms"]), classroom_alias_count,
+                len(state["canonical_lab_rooms"]), lab_alias_count,
+                len(state["section_anchor_rooms"]),
                 len(state["combined_cohorts"]), len(state["slot_locks"]), len(state.get("constraints_by_code", {}))
             )
         except Exception as ex:
@@ -331,6 +349,31 @@ class ConstraintContextService:
     @classmethod
     def get_gpu_lab_rooms(cls) -> Set[str]:
         return cls._state().get("gpu_lab_rooms", set())
+
+    @classmethod
+    def get_canonical_classroom_rooms(cls) -> Set[str]:
+        state = cls._state()
+        if "canonical_classroom_rooms" in state:
+            return state["canonical_classroom_rooms"]
+        return cls.get_classroom_rooms()
+
+    @classmethod
+    def get_canonical_lab_rooms(cls) -> Set[str]:
+        state = cls._state()
+        if "canonical_lab_rooms" in state:
+            return state["canonical_lab_rooms"]
+        return cls.get_lab_rooms()
+
+    @classmethod
+    def get_canonical_gpu_lab_rooms(cls) -> Set[str]:
+        state = cls._state()
+        if "canonical_gpu_lab_rooms" in state:
+            return state["canonical_gpu_lab_rooms"]
+        return cls.get_gpu_lab_rooms()
+
+    @classmethod
+    def get_room_aliases(cls) -> Dict[str, str]:
+        return cls._state().get("room_aliases", {})
 
     @classmethod
     def get_section_anchor_rooms(cls) -> Dict[str, str]:

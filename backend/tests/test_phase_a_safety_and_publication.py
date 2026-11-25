@@ -79,7 +79,9 @@ def test_authorized_combined_cohort_allows_shared_room_and_excuses_clash():
         }
     ]
     checker = ConflictChecker()
-    report = checker.detect(slots)
+    # This fixture represents the historical directive-only workbook audit.
+    # Operational acceptance requires an exact solver-bound shared session.
+    report = checker.detect(slots, context={"historical_cohort_inference": True})
     assert report.total_hard_violations == 0, f"Authorized joint class should not trigger hard violation, got {report.total_hard_violations}"
     assert report.physical_room_clashes == 0, f"Authorized joint class should not be a physical room clash, got {report.physical_room_clashes}"
 

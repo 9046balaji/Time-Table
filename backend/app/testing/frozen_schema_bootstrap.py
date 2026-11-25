@@ -18,7 +18,7 @@ BACKEND = Path(__file__).resolve().parents[2]
 BASELINE = BACKEND / "alembic" / "bootstrap" / "phase1_clone_20261111_schema.sql"
 MANIFEST = BACKEND / "alembic" / "bootstrap" / "phase1_clone_20261111_manifest.json"
 SOURCE_REVISION = "20261111_tenant_fk_integrity"
-BASELINE_SHA256 = "32d0ee0fe7cc02c7dc8d855b9c39b86838443107a592c7458feae16fa1b8c2a2"
+BASELINE_SHA256 = "6ce703b80db12770f8ffc4cd677db6e688e54ed1f5c388918fecd5c98c8a4fd7"
 
 
 MANIFEST_SQL = r"""

@@ -317,7 +317,22 @@ def test_bridge_expands_joint_coteaching_span_and_protected_annotation_without_d
     assert len(snapshot.sessions) == 2  # protected item remains in the canonical sidecar
     assert all(row.canonical_session_id == teaching.teaching_session_id for row in snapshot.legacy_rows)
     assert all(row.is_global_sync and row.span_periods == 1 for row in snapshot.legacy_rows)
-    checked = ConflictChecker().detect([row.as_legacy_dict() for row in snapshot.legacy_rows])
+    checked_entries = [
+        row.as_legacy_dict() | {"student_count": 30, "room_capacity": 80}
+        for row in snapshot.legacy_rows
+    ]
+    checked = ConflictChecker().detect(checked_entries, context={
+        "verified_solver_combined_groups": [{
+            "policy_exact_binding": True,
+            "section_ids": [101, 102],
+            "subject_ids_by_section": {"101": 12, "102": 12},
+            "subject_code": "22ST203",
+            "component_type": "L",
+            "shared_faculty_id": 501,
+            "capacity_needed": 60,
+            "room_id": "607",
+        }],
+    })
     assert checked.total_hard_violations == 0
 
     simulated_read = [row.as_legacy_dict() | {"id": 9000 + index} for index, row in enumerate(snapshot.legacy_rows)]

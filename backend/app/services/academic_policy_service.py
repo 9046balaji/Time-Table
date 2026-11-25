@@ -19,6 +19,33 @@ def content_digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
+def policy_approval_provenance_status(version, events) -> str:
+    """Distinguish recorded workflow state from the known bulk-seed placeholders.
+
+    Hash-valid role events prove what the application recorded; they do not
+    independently prove that the cited committee documents exist or were
+    reviewed. This exact signature identifies the legacy college seed script's
+    fabricated generic evidence so consumers do not treat it as owner approval.
+    """
+    if (
+        getattr(version, "rule_version", None) == "vfstr-acse-college-v1.1"
+        and getattr(version, "source_authority", None) == "VFSTR ACSE Academic Council & AICTE Norms"
+        and str(getattr(version, "proposal_reason", "")).startswith("Approved collegiate policy for topic ")
+        and any(
+            event.action == "REVIEWED"
+            and event.source_evidence == "VFSTR ACSE Academic Committee Minutes 2026"
+            for event in events
+        )
+        and any(
+            event.action == "APPROVED"
+            and event.source_evidence == "VFSTR Academic Regulations & AICTE Norms 2026"
+            for event in events
+        )
+    ):
+        return "AUTOMATED_SEED_PLACEHOLDERS_REQUIRE_OWNER_VERIFICATION"
+    return "RECORDED_EVENT_CHAIN_EXTERNAL_EVIDENCE_NOT_VERIFIED"
+
+
 class AcademicPolicyService:
     def __init__(self, db, user):
         self.db, self.user = db, user
@@ -201,6 +228,7 @@ class AcademicPolicyService:
         result = {name: getattr(version, name) for name in fields}
         result.update(status=history[-1].action if history else "MISSING_HISTORY",
             event_sequence=history[-1].sequence if history else 0, solver_effective=False,
+            approval_provenance_status=policy_approval_provenance_status(version, history),
             compiler_integration="PENDING_P05", history=[{name: getattr(e, name) for name in (
                 "sequence", "action", "actor_user_id", "actor_email", "actor_role", "reason", "source_evidence",
                 "previous_hash", "event_hash", "created_at")} for e in history])

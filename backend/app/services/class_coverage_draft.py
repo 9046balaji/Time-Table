@@ -81,12 +81,9 @@ def build_room_pending_solver_inputs(
         subject_name = row.get("subject_name") or row.get("name") or ""
 
         from backend.solver.csat_solver import CPSATSolver
-        is_virtual = (
-            CPSATSolver.is_self_directed_subject(subject_type, subject_code)
-            or CPSATSolver.is_counselling_subject(subject_code, subject_type, subject_name)
-        )
-        # Counselling/library/SL/OE modalities already use the solver's virtual
-        # activity domain. A physical allowlist would remove all their candidates.
+        is_virtual = CPSATSolver.is_self_directed_subject(subject_type, subject_code)
+        # Only library and SL/EL use the solver's virtual domain. Counselling is
+        # a scheduled class with a synthetic room in this roomless profile.
         row.pop("policy_allowed_room_codes", None)
         if is_virtual:
             continue

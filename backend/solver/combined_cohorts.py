@@ -148,6 +148,11 @@ def is_authorized_combined_cohort(
     for g in groups:
         g_secs = {_clean_alnum(s) for s in g.get("section_ids", [])}
         if norm_a in g_secs and norm_b in g_secs:
+            # A named physical room can only be exempted at the directive's
+            # designated room. Membership/course parity alone is insufficient.
+            group_room = ConstraintRules.canonical_room_code(g.get("room_id")) if g.get("room_id") else None
+            if canon_room and (not group_room or canon_room != group_room):
+                continue
             g_subs = {
                 _clean_alnum(
                     ConstraintRules.normalize_string(s)

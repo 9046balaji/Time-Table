@@ -108,6 +108,82 @@ def test_solver_section_scope_and_class_coverage_mode_keep_global_defaults(monke
     assert calls == []  # class-coverage mode does not attach the soft objective
 
 
+def test_class_coverage_objective_maximizes_periods_when_full_demand_is_impossible(monkeypatch):
+    """Class-only mode must prefer the maximum legal coverage over a partial zero-cost solution."""
+    minimize_calls = []
+    maximize_calls = []
+    original_minimize = cp_model.CpModel.minimize
+    original_maximize = cp_model.CpModel.maximize
+
+    def record_minimize(model, *args, **kwargs):
+        minimize_calls.append(True)
+        return original_minimize(model, *args, **kwargs)
+
+    def record_maximize(model, *args, **kwargs):
+        maximize_calls.append(True)
+        return original_maximize(model, *args, **kwargs)
+
+    monkeypatch.setattr(cp_model.CpModel, "minimize", record_minimize)
+    monkeypatch.setattr(cp_model.CpModel, "maximize", record_maximize)
+
+    result = CPSATSolver(SolverConfig(
+        algorithm="CP-SAT",
+        use_hierarchical=False,
+        timeout_seconds=5,
+        class_coverage_only=True,
+    )).solve(
+        sections=[{"id": "1", "name": "II SYN-A", "year_level": 2, "strength": 20}],
+        section_subjects=[
+            {"section_id": "1", "subject_id": "101", "subject_code": "CS101",
+             "subject_type": "L", "total_slots_needed": 2, "faculty_name": ""},
+            {"section_id": "1", "subject_id": "102", "subject_code": "CS102",
+             "subject_type": "L", "total_slots_needed": 2, "faculty_name": ""},
+        ],
+        rooms=[{"id": "R1", "code": "CLASS-1", "room_type": "classroom",
+                "capacity": 100, "is_available": True}],
+        time_slots=[{"id": 1, "day": "MON", "period": 3}],
+    )
+
+    assert result["status"] == "PARTIAL", result
+    assert len(result["entries"]) == 1, result["entries"]
+    assert result["demand_report"]["total_valid_covered_periods"] == 1
+    assert result["demand_report"]["total_unscheduled_periods"] == 3
+    assert minimize_calls == []
+    assert maximize_calls == [True]
+
+
+def test_minors_four_periods_can_use_two_reserved_periods_on_each_day():
+    """HC-09's four reserved cells must not be blocked by generic day spreading."""
+    result = CPSATSolver(SolverConfig(
+        algorithm="CP-SAT",
+        use_hierarchical=False,
+        timeout_seconds=5,
+        minors_honors_scope_mode="section_enrollment",
+        class_coverage_only=True,
+    )).solve(
+        sections=[{"id": "1", "name": "III SYN-A", "year_level": 3, "strength": 20}],
+        section_subjects=[{
+            "section_id": "1", "subject_id": "MH", "subject_code": "22MH301",
+            "subject_name": "Global Minors / Honours Slot", "subject_type": "MINORS",
+            "total_slots_needed": 4, "continuous_slots": 1, "faculty_name": "",
+        }],
+        rooms=[{"id": "R1", "code": "CLASS-1", "room_type": "classroom",
+                "capacity": 100, "is_available": True}],
+        time_slots=[
+            {"id": 1, "day": "WED", "period": 7},
+            {"id": 2, "day": "WED", "period": 8},
+            {"id": 3, "day": "THU", "period": 7},
+            {"id": 4, "day": "THU", "period": 8},
+        ],
+    )
+
+    assert result["status"] in {"OPTIMAL", "FEASIBLE"}, result
+    assert result["is_complete"] is True, result.get("demand_report")
+    assert {(row["day"], int(row["period"])) for row in result["entries"]} == {
+        ("WED", 7), ("WED", 8), ("THU", 7), ("THU", 8),
+    }
+
+
 def test_global_scope_still_blocks_nonminor_entries_in_reserved_windows():
     result = CPSATSolver(SolverConfig(
         algorithm="CP-SAT",

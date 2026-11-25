@@ -53,6 +53,7 @@ services:
       - DB_PORT=5432
       - DB_NAME=${POSTGRES_DB:-timetable_db}
       - AUTH_TYPE=scram-sha-256
+      - AUTH_QUERY=SELECT usename, passwd FROM pg_shadow WHERE usename=$$1
       - LISTEN_PORT=6432
       - POOL_MODE=transaction
       - MAX_CLIENT_CONN=5000
@@ -125,8 +126,8 @@ services:
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
-      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
@@ -211,8 +212,8 @@ services:
       - ./ACSE_TIMETABLE_V7.xlsx:/app/ACSE_TIMETABLE_V7.xlsx:ro
       - ./logs:/app/logs:rw
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
-      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      - DATABASE_URL=postgresql+asyncpg://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
+      - SYNC_DATABASE_URL=postgresql://${TIMETABLE_APP_USER:-timetable_app}:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD in .env}@pgbouncer:6432/${POSTGRES_DB:-timetable_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
@@ -352,8 +353,10 @@ services:
       - WAHA_ZIP_LOGS=false
       - WAHA_DASHBOARD_ENABLED=true
       - WHATSAPP_SWAGGER_ENABLED=false
+      - WHATSAPP_SWAGGER_USERNAME=${WAHA_DASHBOARD_USERNAME:-disabled}
+      - WHATSAPP_SWAGGER_PASSWORD=${WAHA_DASHBOARD_PASSWORD:?Set WAHA_DASHBOARD_PASSWORD in .env}
       - WHATSAPP_HOOK_URL=http://backend:8000/api/v1/agent/substitute/webhook
-      - WHATSAPP_HOOK_EVENTS=message,poll.vote,message.ack
+      - WHATSAPP_HOOK_EVENTS=message,poll.vote
       - WHATSAPP_HOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - WHATSAPP_DEFAULT_ENGINE=NOWEB
       - WAHA_NOWEB_WA_VERSION=auto-web

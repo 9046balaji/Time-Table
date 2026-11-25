@@ -246,7 +246,7 @@ class LayaDecisionEngine:
              - Attempts local safetensors in models/laya-typed-decisions.
              - Falls back gracefully to deterministic rule engine if none available.
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
         backend_preference = (
             os.getenv("DECISION_ENGINE_BACKEND") or
             os.getenv("DECISION_MODEL_BACKEND") or
@@ -283,7 +283,7 @@ class LayaDecisionEngine:
                         device_target = os.getenv("VON_DEVICE") or os.getenv("LAYA_DEVICE")
                         router = VonDecisionRouter(checkpoint_dir=von_weights_dir, device=device_target)
                         self._router = router
-                        load_ms = round((time.time() - start_time) * 1000)
+                        load_ms = round(max(0.0, time.perf_counter() - start_time) * 1000)
                         logger.info(
                             "System 1 Decision Engine loaded Von 1.3 (ModernBERT 395M) in %dms [Context: 8192, Device: %s].",
                             load_ms, router.device
@@ -326,7 +326,7 @@ class LayaDecisionEngine:
                         router.device = health.get("device", "cuda")
                         router.gpu_name = health.get("gpu_name", "GPU")
                         self._router = router
-                        load_ms = round((time.time() - start_time) * 1000)
+                        load_ms = round(max(0.0, time.perf_counter() - start_time) * 1000)
                         logger.info(
                             "Laya System 1 connected to GPU microservice at %s [%s: %s] in %dms.",
                             url, router.device, router.gpu_name, load_ms
@@ -385,7 +385,7 @@ class LayaDecisionEngine:
                     )
                     self._router = laya.load("convaiinnovations/laya-typed-decisions", device=device_target)
 
-                load_ms = round((time.time() - start_time) * 1000)
+                load_ms = round(max(0.0, time.perf_counter() - start_time) * 1000)
                 active_dev = getattr(self._router, "device", "unknown")
                 logger.info(
                     "Laya System 1 Decision Model initialized on device [%s] in %dms.", active_dev, load_ms

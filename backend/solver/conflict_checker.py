@@ -301,11 +301,32 @@ class ConflictChecker:
                     continue
                 if exact_ids.get(str(section_b)) != self._get_attr(slot_b, "subject_id"):
                     continue
-                if (group.get("room_id") and not (context or {}).get("rooms_deferred")
-                        and room_key != ConstraintRules.canonical_room_code(str(group["room_id"]))):
-                    continue
-                if (self._get_attr(slot_a, "faculty_id") != shared_faculty_id
-                        or self._get_attr(slot_b, "faculty_id") != shared_faculty_id):
+                if not (context or {}).get("rooms_deferred"):
+                    if not room_key:
+                        continue
+                    if group.get("room_id") and room_key != ConstraintRules.canonical_room_code(str(group["room_id"])):
+                        continue
+                def assigned_faculty_ids(slot: Any) -> set[int]:
+                    raw_ids = self._get_attr(slot, "faculty_ids")
+                    if raw_ids is None:
+                        raw_ids = self._get_attr(slot, "faculty_id")
+                    if raw_ids is None:
+                        raw_ids = self._get_attr(slot, "faculty")
+                    values = raw_ids if isinstance(raw_ids, (list, tuple, set)) else [raw_ids]
+                    result: set[int] = set()
+                    for value in values:
+                        if isinstance(value, bool):
+                            continue
+                        try:
+                            faculty_id = int(value)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if faculty_id > 0 and str(value).strip() == str(faculty_id):
+                            result.add(faculty_id)
+                    return result
+
+                if (shared_faculty_id not in assigned_faculty_ids(slot_a)
+                        or shared_faculty_id not in assigned_faculty_ids(slot_b)):
                     continue
                 enrollments = [
                     self._get_attr(slot_a, "student_count", self._get_attr(slot_a, "section_strength")),
@@ -316,7 +337,9 @@ class ConflictChecker:
                 if capacity < sum(enrollments):
                     continue
                 capacities = [self._get_attr(slot_a, "room_capacity"), self._get_attr(slot_b, "room_capacity")]
-                if any(value is not None and (type(value) is not int or value < capacity) for value in capacities):
+                if not (context or {}).get("rooms_deferred") and any(
+                    type(value) is not int or value < capacity for value in capacities
+                ):
                     continue
                 return True
             return False
@@ -553,15 +576,8 @@ class ConflictChecker:
             # 1. Bucket Room Occupancy (HC-01)
             # ---------------------------------------------------------
             room = ConstraintRules.canonical_room_code(str(self._get_attr(slot, "room", "") or ""))
-            is_minors = (
-                subject_type in ("MINORHONOR", "M_H", "MINORS", "HONORS", "MINORS/HONORS")
-                or "MINOR" in code_norm
-                or "HONOR" in code_norm
-                or "22MH" in code_norm
-            )
-
             is_virtual = "VIRTUAL" in room or room in self.IGNORED_ROOM_CODES
-            if room and not is_virtual and not is_minors:
+            if room and not is_virtual:
                 room_key = (day_norm, period, room)
                 if room_key not in room_map:
                     room_map[room_key] = []
@@ -593,7 +609,7 @@ class ConflictChecker:
             # ---------------------------------------------------------
             # 3. Bucket Student Section Assignments (HC-03)
             # ---------------------------------------------------------
-            if section and not is_minors:
+            if section:
                 sec_key = (day_norm, period, section)
                 if sec_key not in section_map:
                     section_map[sec_key] = []
@@ -636,16 +652,20 @@ class ConflictChecker:
                             or (room and "__CLASS_ONLY__" in room)
                             or (room and room.startswith("ROOM-PENDING"))
                         )
+                        # A bare directive or TAS policy does not establish the
+                        # actual shared instructor and capacity. Only an exact
+                        # solver binding may authorize a production overlap.
+                        # Historical workbook audits can explicitly request the
+                        # legacy inference, which must not be used for acceptance.
                         is_authorized_joint = (
-                            policy_authorizes_joint_pair(sa, sb, room)
-                            or solver_binding_authorizes_joint_pair(sa, sb, room)
-                            or is_authorized_combined_cohort(
+                            solver_binding_authorizes_joint_pair(sa, sb, room)
+                            or (bool((context or {}).get("historical_cohort_inference")) and is_authorized_combined_cohort(
                                 section_a=sec_a,
                                 section_b=sec_b,
                                 subject_a=sub_a_code,
                                 subject_b=sub_b_code,
                                 room=room,
-                            )
+                            ))
                         )
 
                         is_physical_clash = not (is_virtual_room or is_authorized_joint)
@@ -707,10 +727,8 @@ class ConflictChecker:
                         is_authorized_joint = bool(
                             same_resource and (
                                 solver_binding_authorizes_joint_pair(sa, sb, room_a)
-                                or (bool(room_a) and (
-                                    is_virtual or policy_authorizes_joint_pair(sa, sb, room_a)
-                                    or is_authorized_combined_cohort(sec_a, sec_b, sub_a_code, sub_b_code, room=room_a)
-                                ))
+                                or (bool(room_a) and bool((context or {}).get("historical_cohort_inference"))
+                                    and (is_virtual or is_authorized_combined_cohort(sec_a, sec_b, sub_a_code, sub_b_code, room=room_a)))
                             )
                         )
                         if is_authorized_joint:

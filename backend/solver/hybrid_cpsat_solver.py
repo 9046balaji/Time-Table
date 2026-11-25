@@ -127,7 +127,7 @@ class HybridCPSATSolver:
         """
         Builds and solves the hybrid interval-scheduling constraint model.
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
         model = cp_model.CpModel()
 
         room_intervals: Dict[Any, List[cp_model.IntervalVar]] = defaultdict(list)
@@ -161,7 +161,7 @@ class HybridCPSATSolver:
                 sub_code = str(ss.get("subject_code") or sub_id).upper()
                 sub_type = str(ss.get("subject_type") or "L").upper()
                 is_lab = sub_type in ("P", "LAB", "PRACTICAL")
-                is_self_directed = "LIBRARY" in sub_code or "SL" in sub_code or "EL" in sub_code
+                is_self_directed = ConstraintRules.is_self_directed_subject(sub_type, sub_code)
 
                 raw_continuous = ss.get("continuous_slots")
                 if raw_continuous:
@@ -494,7 +494,7 @@ class HybridCPSATSolver:
         params.log_search_progress = False
 
         status = solver.solve(model)
-        runtime = round(time.time() - start_time, 3)
+        runtime = round(max(0.0, time.perf_counter() - start_time), 3)
         status_name = solver.status_name(status)
         is_feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
 

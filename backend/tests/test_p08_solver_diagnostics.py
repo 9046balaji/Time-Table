@@ -518,10 +518,10 @@ def test_hc09_global_scope_propagates_to_relaxed_and_continuation_stages(monkeyp
     subjects = [
         {"id": 1, "institution_id": 1, "section_id": 1, "subject_id": 101,
          "subject_code": "22MH301", "subject_name": "Minors", "subject_type": "MINORS",
-         "total_slots_needed": 1, "continuous_slots": 1, "faculty_name": "Faculty Minors"},
+         "total_slots_needed": 2, "continuous_slots": 1, "faculty_name": "Faculty Minors"},
         {"id": 2, "institution_id": 1, "section_id": 2, "subject_id": 102,
          "subject_code": "CS201", "subject_name": "Algorithms", "subject_type": "L",
-         "total_slots_needed": 1, "continuous_slots": 1, "faculty_name": "Faculty Regular"},
+         "total_slots_needed": 2, "continuous_slots": 1, "faculty_name": "Faculty Regular"},
     ]
     time_slots = [
         {"id": day_idx * 8 + period, "day": day, "period": period, "slot_name": f"P{period}"}
@@ -537,7 +537,8 @@ def test_hc09_global_scope_propagates_to_relaxed_and_continuation_stages(monkeyp
         config=SolverConfig(timeout_seconds=5, use_hierarchical=True, algorithm="CP-SAT"),
     )
 
-    # Each of two stages calls the initial, relaxed retry, and continuation solver.
+    # Each fake stage covers one of two demanded periods, forcing the fallback
+    # and continuation paths. All child solvers must retain the global HC-09 scope.
     assert len(config_scope_observations) == 6
     assert all(config_scope_observations)
 

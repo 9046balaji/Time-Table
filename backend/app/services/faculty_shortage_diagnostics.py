@@ -29,16 +29,36 @@ def require_institution(institution_id: int) -> int:
     return institution_id
 
 
-def faculty_profile(row: dict[str, Any], assigned: int) -> dict[str, Any]:
-    """Use stored settings exactly; invalid values remain unverified."""
+def faculty_profile(row: dict[str, Any], assigned: int, *,
+                    workload_units_comparable: bool = False) -> dict[str, Any]:
+    """Use stored settings exactly and compare cap only with approved units.
+
+    Database caps are expressed in hours while curriculum demand is counted in
+    periods. Until an owner-approved period-to-hour conversion is supplied,
+    capacity and surplus remain unknown even when the numeric cap is valid.
+    """
     cap, relief, daily = row.get("max_hours_per_week"), row.get("relief_hours"), row.get("max_daily_classes")
     valid = (isinstance(cap, int) and not isinstance(cap, bool) and 1 <= cap <= 60
              and isinstance(relief, int) and not isinstance(relief, bool) and relief >= 0
              and isinstance(daily, int) and not isinstance(daily, bool) and daily > 0)
     effective = max(0, cap - relief) if valid else None
+    comparable = bool(valid and workload_units_comparable)
     return {**row, "assigned": assigned, "effective_cap": effective,
-            "surplus": max(0, effective - assigned) if valid else None,
+            "surplus": max(0, effective - assigned) if comparable else None,
+            "workload_units_comparable": comparable,
+            "workload_unit_status": (
+                "APPROVED_COMPARABLE" if comparable else "UNVERIFIED_PERIOD_TO_HOUR_CONVERSION"
+            ),
             "configuration_status": "VALID" if valid else "UNVERIFIED"}
+
+
+def apply_observed_version_load(profile: dict[str, Any], observed_periods: int) -> None:
+    """Merge persisted timetable occupancy without mixing hours and periods."""
+    profile["assigned"] = max(int(profile.get("assigned", 0)), int(observed_periods))
+    if profile.get("effective_cap") is not None and profile.get("workload_units_comparable", False):
+        profile["surplus"] = max(0, profile["effective_cap"] - profile["assigned"])
+    else:
+        profile["surplus"] = None
 
 
 def evaluate_candidate(profile: dict[str, Any], slots_needed: int,
@@ -50,6 +70,8 @@ def evaluate_candidate(profile: dict[str, Any], slots_needed: int,
     unchecked: list[str] = []
     if profile.get("configuration_status") != "VALID":
         unchecked.append("workload_configuration_unverified")
+    elif not profile.get("workload_units_comparable", False):
+        unchecked.append("workload_unit_conversion_unverified")
     elif profile["assigned"] + slots_needed > profile["effective_cap"]:
         reasons.append("weekly_cap_reached")
     if not placements or len(placements) != slots_needed:
@@ -91,7 +113,8 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
         FROM faculty WHERE institution_id=:inst ORDER BY id
     """), {"inst": institution_id})).fetchall()]
     sources = [dict(row._mapping) for row in (await db.execute(text("""
-        SELECT ss.*,s.name AS section_name,sub.code AS subject_code,sub.full_name AS subject_name
+        SELECT ss.*,s.name AS section_name,sub.code AS subject_code,
+               sub.full_name AS subject_name,sub.slot_type AS subject_type
         FROM section_subjects ss
         JOIN sections s ON s.id=ss.section_id AND s.institution_id=ss.institution_id
         JOIN subjects sub ON sub.id=ss.subject_id AND sub.institution_id=ss.institution_id
@@ -135,7 +158,9 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
         return context
     from app.services.roomless_class_placement_contract import RoomlessClassPlacementSnapshot
     typed = RoomlessClassPlacementSnapshot.model_validate(snapshot)
-    items = [p.model_dump(mode="json") for p in typed.placements]
+    # Snapshot hashing omits optional fields whose values are None. Recreate
+    # that exact canonical JSON shape after Pydantic validation.
+    items = [p.model_dump(mode="json", exclude_none=True) for p in typed.placements]
     digest = hashlib.sha256(json.dumps(items,sort_keys=True,separators=(",", ":"),ensure_ascii=True).encode()).hexdigest()
     if digest != typed.sha256:
         raise ValueError("Placement digest mismatch")
@@ -183,9 +208,7 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
     for fid, profile in profiles.items():
         # Actual co-teaching/additional assignments can exceed source mappings.
         # Never advertise more weekly capacity than either evidence source allows.
-        profile["assigned"] = max(profile["assigned"], len(context["faculty_busy"].get(fid, set())))
-        if profile["effective_cap"] is not None:
-            profile["surplus"] = max(0, profile["effective_cap"] - profile["assigned"])
+        apply_observed_version_load(profile, len(context["faculty_busy"].get(fid, set())))
     for (sid,day,period), ids in section_coords.items():
         if len(ids)>1:
             context["section_conflicts"][sid].add((day,period))
@@ -195,6 +218,17 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
 
 def component_diagnostic(source: dict[str, Any], modality: str, context: dict[str, Any]) -> dict[str, Any]:
     needed = int(source[COMPONENT_FIELDS[modality][0]])
+    from solver.activity_classification import is_self_directed_activity
+
+    if is_self_directed_activity(source.get("subject_type"), source.get("subject_code"), source.get("subject_name")):
+        return {"section_subject_id":source["id"],"section_name":source["section_name"],
+            "subject_code":source["subject_code"],"subject_name":source["subject_name"],"modality":modality,
+            "slots_needed":needed,"category":"CONFIGURED_EXCEPTION_NO_TEACHER_REQUIRED",
+            "primary_rejection_reason":"library_or_self_learning_exception",
+            "eligible_candidates_count":0,"rejected_candidates_count":0,
+            "not_evaluated_candidates_count":0,"eligible_candidates":[],"rejections":[],
+            "not_evaluated_candidates":[],
+            "notes":"Source demand is retained and reported separately; library and SL/SL-EL do not require a mapped instructor."}
     candidates: list[dict[str, Any]] = []
     for fid, profile in sorted(context["profiles"].items()):
         if (source["subject_code"],modality) not in context["competency"].get(fid,set()):
@@ -218,10 +252,29 @@ def component_diagnostic(source: dict[str, Any], modality: str, context: dict[st
     return {"section_subject_id":source["id"],"section_name":source["section_name"],
         "subject_code":source["subject_code"],"subject_name":source["subject_name"],"modality":modality,
         "slots_needed":needed,"category":"REQUIRES_FACULTY_OWNERSHIP_REVIEW",
+        "staffing_requirement":"TEACHER_REQUIRED_UNLESS_SEPARATELY_APPROVED_POLICY_SAYS_OTHERWISE",
         "primary_rejection_reason":reason,"eligible_candidates_count":len(eligible),
         "rejected_candidates_count":len(rejected),"not_evaluated_candidates_count":len(unchecked),
         "eligible_candidates":eligible,"rejections":rejected,"not_evaluated_candidates":unchecked,
         "notes":"Recorded exact course/component teaching is candidate evidence, not certified qualification. No code-based faculty exemption is inferred."}
+
+
+def summarize_missing_mapping_diagnostics(diagnostics: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep source-demand exceptions visible without calling them staffing gaps."""
+    exceptions = [d for d in diagnostics if d.get("category") == "CONFIGURED_EXCEPTION_NO_TEACHER_REQUIRED"]
+    teacher_required = [d for d in diagnostics if d.get("category") != "CONFIGURED_EXCEPTION_NO_TEACHER_REQUIRED"]
+    return {
+        "total_missing_mapping_components": len(diagnostics),
+        "total_missing_mapping_periods": sum(int(d["slots_needed"]) for d in diagnostics),
+        "configured_exception_components": len(exceptions),
+        "configured_exception_periods": sum(int(d["slots_needed"]) for d in exceptions),
+        "teacher_required_missing_components": len(teacher_required),
+        "teacher_required_missing_periods": sum(int(d["slots_needed"]) for d in teacher_required),
+        "total_unstaffed_components": len(teacher_required),
+        "total_unstaffed_demand_periods": sum(int(d["slots_needed"]) for d in teacher_required),
+        "category_summary": dict(Counter(d["category"] for d in diagnostics)),
+        "rejection_reason_summary": dict(Counter(d["primary_rejection_reason"] for d in teacher_required)),
+    }
 
 
 class FacultyShortageDiagnostics:
@@ -232,11 +285,9 @@ class FacultyShortageDiagnostics:
         diagnostics = [component_diagnostic(source,modality,context)
             for source in context["sources"] for modality,(needed,owner) in COMPONENT_FIELDS.items()
             if source[needed]>0 and source[owner] is None]
+        summary = summarize_missing_mapping_diagnostics(diagnostics)
         return {"institution_id":institution_id,"version_id":version_id,
             "assessment_status":"READ_ONLY_REVIEW_NOT_ASSIGNMENT",
             "timing_status":context["timing_status"],"qualification_status":"RECORDED_EXPERIENCE_ONLY",
-            "total_unstaffed_components":len(diagnostics),
-            "total_unstaffed_demand_periods":sum(d["slots_needed"] for d in diagnostics),
-            "category_summary":dict(Counter(d["category"] for d in diagnostics)),
-            "rejection_reason_summary":dict(Counter(d["primary_rejection_reason"] for d in diagnostics)),
+            **summary,
             "diagnostics":diagnostics}

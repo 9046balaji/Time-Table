@@ -189,7 +189,25 @@ class ExcelTimetableExporter:
                     explicit_span = int(m.get("span_periods") or m.get("spanPeriods") or 1)
                     span = 1
                     if explicit_span > 1 and p_num not in (2, 5, 8):
-                        span = min(explicit_span, 2)
+                        # A per-period row can carry the size of its parent
+                        # session. Never merge over a different occupied cell.
+                        following = [s for s in slots if
+                            (s.get("section") == sec_name or s.get("section_id") == sec_name)
+                            and s.get("day") == day and s.get("period") == p_num + 1]
+                        def same_assignment(other):
+                            other_subject = other.get("subject") or other.get("subjectCode") or other.get("subject_code") or ""
+                            other_room = other.get("room") or other.get("roomCode") or other.get("room_id") or ""
+                            other_span = int(other.get("span_periods") or other.get("spanPeriods") or 1)
+                            source_id = m.get("section_subject_id")
+                            other_source_id = other.get("section_subject_id")
+                            if source_id is not None and other_source_id != source_id:
+                                return False
+                            return (other_span > 1 and str(other_subject).strip() == str(subj).strip()
+                                    and str(other_room).strip() == str(room or "").strip())
+                        if (following and len(following) == 1 and same_assignment(following[0])) or (
+                            not following and m.get("representation") == "CANONICAL_SESSION"
+                        ):
+                            span = min(explicit_span, 2)
                     elif is_lab_session and p_num not in (2, 5, 8):
                         for test_offset in (1, 2):
                             if p_idx + test_offset < len(period_mapping):

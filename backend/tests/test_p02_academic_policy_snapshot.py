@@ -2,7 +2,7 @@
 import pytest
 import pytest_asyncio
 from datetime import date, time
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from app.models.base import BaseModel
@@ -12,6 +12,7 @@ from app.models.user import User
 from app.models.department import Department
 from app.models.branch import Branch
 from app.models.section import Section
+from app.models.academic_policy import AcademicPolicyVersion, AcademicPolicyEvent
 from app.schemas.academic_policy import PolicyTopic
 from app.services.academic_policy_snapshot_service import (
     get_acse_13_policy_definitions,
@@ -45,6 +46,8 @@ def test_build_acse_policy_proposals():
 
 
 def test_create_in_memory_policy_snapshot():
+    from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
+
     snapshot = create_in_memory_policy_snapshot(
         institution_id=1,
         academic_year_id=1,
@@ -52,9 +55,14 @@ def test_create_in_memory_policy_snapshot():
     )
     assert snapshot.institution_id == 1
     assert snapshot.academic_year_id == 1
+    assert not isinstance(snapshot, ApprovedAcademicPolicySnapshot)
+    assert snapshot.provenance == "unapproved_in_memory_candidate"
+    assert snapshot.status == "PROPOSED_UNAPPROVED"
     assert len(snapshot.policies) == 13
     assert len(snapshot.policy_sha256) == 64
     assert snapshot.get("COUNSELLING") is not None
+    assert snapshot.get("COUNSELLING")["approval_state"] == "PROPOSED_UNAPPROVED"
+    assert "proposer_user_id" not in snapshot.get("COUNSELLING")
     minors = snapshot.get("MINORS")
     assert minors is not None
     assert minors["parameters"]["weekdays"] in (["THU", "WED"], ["WED", "THU"])
@@ -95,20 +103,36 @@ async def policy_db():
             id=101, institution_id=1, email="coord@vfstr.ac.in",
             password_hash="not-a-login-hash", role="DEPT_COORDINATOR", is_active=True,
         )
-        approver = User(
-            id=102, institution_id=1, email="hod@vfstr.ac.in",
-            password_hash="not-a-login-hash", role="ADMIN", is_active=True,
-        )
-        db.add_all([proposer, approver])
+        db.add(proposer)
         await db.commit()
         yield db
     await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_seed_authoritative_policies_to_db(policy_db):
+async def test_policy_db_helper_defaults_to_read_only_candidates(policy_db):
+    sample_demand = {"681": 36, "682": 36, "697": 45}
+    result = await seed_authoritative_policies_to_db(
+        db=policy_db,
+        institution_id=1,
+        academic_year_id=1,
+        effective_from=date(2026, 6, 1),
+        effective_to=date(2026, 12, 31),
+        section_demand=sample_demand,
+        year2_section_ids={"681", "682"},
+    )
+
+    assert result["status"] == "READ_ONLY_CANDIDATES"
+    assert result["policies_proposed_count"] == 0
+    assert result["policies_approved_count"] == 0
+    assert len(result["candidate_proposals"]) == 13
+    assert (await policy_db.execute(select(AcademicPolicyVersion))).scalars().all() == []
+    assert (await policy_db.execute(select(AcademicPolicyEvent))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_policy_db_helper_can_only_create_pending_proposals(policy_db):
     proposer = {"sub": "coord@vfstr.ac.in", "institution_id": 1, "role": "DEPT_COORDINATOR"}
-    approver = {"sub": "hod@vfstr.ac.in", "institution_id": 1, "role": "ADMIN"}
 
     sample_demand = {"681": 36, "682": 36, "697": 45}
     result = await seed_authoritative_policies_to_db(
@@ -116,17 +140,21 @@ async def test_seed_authoritative_policies_to_db(policy_db):
         institution_id=1,
         academic_year_id=1,
         proposer_user=proposer,
-        approver_user=approver,
+        create_proposals=True,
         effective_from=date(2026, 6, 1),
         effective_to=date(2026, 12, 31),
         section_demand=sample_demand,
         year2_section_ids={"681", "682"},
     )
 
-    assert result["policies_approved_count"] == 13
-    readiness = result["readiness"]
-    assert readiness["approval_records_complete"] is True
-    assert readiness["missing_topics"] == []
-    assert len(readiness["approved_topics"]) == 13
-    assert readiness["compiler_ready"] is True
-    assert readiness["compiler_error"] is None
+    assert result["status"] == "PROPOSALS_CREATED_OWNER_REVIEW_REQUIRED"
+    assert result["policies_proposed_count"] == 13
+    assert result["policies_approved_count"] == 0
+    versions = (await policy_db.execute(select(AcademicPolicyVersion))).scalars().all()
+    assert len(versions) == 13
+    for version in versions:
+        events = (await policy_db.execute(select(AcademicPolicyEvent).where(
+            AcademicPolicyEvent.policy_version_id == version.id
+        ).order_by(AcademicPolicyEvent.sequence))).scalars().all()
+        assert [event.action for event in events] == ["PROPOSED"]
+        assert "UNVERIFIED CANDIDATE SOURCE CLAIM" in version.source_authority

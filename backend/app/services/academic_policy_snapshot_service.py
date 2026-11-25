@@ -1,10 +1,12 @@
-"""Formal academic policy snapshot service for Phase P02.
+"""Candidate parameter preparation for Phase P02; never an approval authority.
 
-Authoritative compilation and seeding of the 13 recovered ACSE policy decisions:
+This module may prepare unapproved candidates for the 13 ACSE policy topics:
 COUNSELLING, YEAR3_SL, YEAR4_SL, CREDITS, LIBRARY, SAT_P8, LAB_SPAN,
 WEEKLY_QUOTAS, MINORS, GPU_ROOMS, TAS, RELIEF, BELL_TIMES.
 
-Derived directly from ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx.
+Its source descriptions and parameter values are not independently verified.
+Only academic_policy_compiler may build solver-authoritative snapshots from
+persisted, verified approval records.
 """
 
 from __future__ import annotations
@@ -12,24 +14,20 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any, Mapping
 
 from app.schemas.academic_policy import (
-    PolicyDecision,
     PolicyProposal,
     PolicyScope,
     PolicyTopic,
 )
 from app.services.academic_policy_compiler import (
-    ApprovedAcademicPolicySnapshot,
     _validate_policy_parameters,
 )
-from app.services.academic_policy_service import (
-    AcademicPolicyService,
-    content_digest,
-)
+from app.services.academic_policy_service import AcademicPolicyService
 
 CANONICAL_DEMAND_PATH = Path("TIMETABLE_CANONICAL_CURRICULUM_DEMAND.csv")
 CANONICAL_DEMAND_SHA256 = (
@@ -37,6 +35,22 @@ CANONICAL_DEMAND_SHA256 = (
 )
 CANONICAL_COMPONENT_COUNT = 680
 CANONICAL_FACULTY_COUNT = 163
+
+
+@dataclass(frozen=True)
+class CandidateAcademicPolicySnapshot:
+    """In-memory candidate parameters, deliberately outside approved policy type."""
+
+    institution_id: int
+    academic_year_id: int
+    as_of: date
+    policies: dict[str, dict[str, Any]]
+    policy_sha256: str
+    provenance: str = "unapproved_in_memory_candidate"
+    status: str = "PROPOSED_UNAPPROVED"
+
+    def get(self, topic: str) -> dict[str, Any] | None:
+        return self.policies.get(topic.upper())
 
 
 def load_canonical_section_demand(
@@ -65,7 +79,7 @@ def get_acse_13_policy_definitions(
     component_manifest_sha256: str = CANONICAL_DEMAND_SHA256,
     faculty_count: int = CANONICAL_FACULTY_COUNT,
 ) -> dict[str, dict[str, Any]]:
-    """Return the authoritative dictionary of 13 policy parameters and metadata."""
+    """Return 13 candidate parameter sets with unverified source-description metadata."""
     demand = dict(section_demand or load_canonical_section_demand())
 
     # If year2_section_ids not provided, infer from section IDs (typically 681-690 for II AIML, etc.)
@@ -214,7 +228,7 @@ def build_acse_policy_proposals(
     component_manifest_sha256: str = CANONICAL_DEMAND_SHA256,
     faculty_count: int = CANONICAL_FACULTY_COUNT,
 ) -> list[PolicyProposal]:
-    """Generate the 13 verified Pydantic PolicyProposal objects."""
+    """Generate 13 Pydantic proposal objects explicitly marked as unapproved candidates."""
     defs = get_acse_13_policy_definitions(
         section_demand=section_demand,
         year2_section_ids=year2_section_ids,
@@ -233,8 +247,11 @@ def build_acse_policy_proposals(
             effective_from=effective_from,
             effective_to=effective_to,
             parameters=validated_params,
-            source_authority=meta["source_authority"],
-            reason=meta["reason"],
+            source_authority=(
+                "UNVERIFIED CANDIDATE SOURCE CLAIM; owner evidence required: "
+                f"{meta['source_authority']}"
+            ),
+            reason=f"Unapproved candidate policy; owner review required. {meta['reason']}",
             scope=PolicyScope(),
         )
         proposals.append(proposal)
@@ -250,8 +267,8 @@ def create_in_memory_policy_snapshot(
     component_count: int = CANONICAL_COMPONENT_COUNT,
     component_manifest_sha256: str = CANONICAL_DEMAND_SHA256,
     faculty_count: int = CANONICAL_FACULTY_COUNT,
-) -> ApprovedAcademicPolicySnapshot:
-    """Create a fully compiled ApprovedAcademicPolicySnapshot without requiring DB operations."""
+) -> CandidateAcademicPolicySnapshot:
+    """Create a non-authoritative candidate snapshot without DB operations."""
     defs = get_acse_13_policy_definitions(
         section_demand=section_demand,
         year2_section_ids=year2_section_ids,
@@ -264,20 +281,12 @@ def create_in_memory_policy_snapshot(
         meta = defs[topic.value]
         validated_params = _validate_policy_parameters(topic.value, meta["parameters"])
         compiled[topic.value] = {
-            "version_id": 1,
-            "revision": 1,
-            "rule_version": "acse-v5-reconciled",
-            "effective_from": as_of.isoformat(),
-            "effective_to": as_of.isoformat(),
+            "rule_version": "candidate-unapproved",
             "parameters": validated_params,
             "exceptions": [],
-            "source_authority": meta["source_authority"],
-            "proposal_reason": meta["reason"],
-            "proposer_user_id": 1,
-            "proposer_email": "admin@vfstr.ac.in",
-            "supersedes_id": None,
-            "content_hash": content_digest(validated_params),
-            "approval_state": "APPROVED",
+            "source_authority": f"UNVERIFIED CANDIDATE SOURCE CLAIM: {meta['source_authority']}",
+            "proposal_reason": f"Unapproved candidate; owner review required. {meta['reason']}",
+            "approval_state": "PROPOSED_UNAPPROVED",
         }
 
     canonical_policies = json.dumps(
@@ -285,13 +294,13 @@ def create_in_memory_policy_snapshot(
     )
     policy_digest = hashlib.sha256(canonical_policies.encode("utf-8")).hexdigest()
 
-    return ApprovedAcademicPolicySnapshot(
+    return CandidateAcademicPolicySnapshot(
         institution_id=institution_id,
         academic_year_id=academic_year_id,
         as_of=as_of,
         policies=compiled,
         policy_sha256=policy_digest,
-        provenance="acse_authoritative_reconciliation_20261118",
+        provenance="unapproved_in_memory_candidate",
     )
 
 
@@ -299,18 +308,15 @@ async def seed_authoritative_policies_to_db(
     db: Any,
     institution_id: int,
     academic_year_id: int,
-    proposer_user: dict[str, Any],
-    approver_user: dict[str, Any],
     effective_from: date,
     effective_to: date,
+    proposer_user: dict[str, Any] | None = None,
+    create_proposals: bool = False,
     rule_version: str = "acse-v5-reconciled",
     section_demand: Mapping[str, int] | None = None,
     year2_section_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Persist, review, and approve the 13 authoritative policy decisions using AcademicPolicyService."""
-    proposer_service = AcademicPolicyService(db, proposer_user)
-    approver_service = AcademicPolicyService(db, approver_user)
-
+    """Return candidate proposals by default; explicitly persist PROPOSED rows only."""
     proposals = build_acse_policy_proposals(
         academic_year_id=academic_year_id,
         effective_from=effective_from,
@@ -320,41 +326,29 @@ async def seed_authoritative_policies_to_db(
         year2_section_ids=year2_section_ids,
     )
 
-    seeded_records = []
+    if not create_proposals:
+        return {
+            "institution_id": institution_id,
+            "academic_year_id": academic_year_id,
+            "status": "READ_ONLY_CANDIDATES",
+            "policies_proposed_count": 0,
+            "policies_approved_count": 0,
+            "candidate_proposals": [proposal.model_dump(mode="json") for proposal in proposals],
+        }
+    if proposer_user is None:
+        raise ValueError("An active proposer identity is required to persist candidate proposals")
+
+    proposer_service = AcademicPolicyService(db, proposer_user)
+    proposed_records = []
     for proposal in proposals:
-        # 1. Propose
         created = await proposer_service.propose(proposal)
-        vid = created["id"]
-
-        # 2. Review
-        review_decision = PolicyDecision(
-            action="REVIEWED",
-            expected_sequence=1,
-            reason="Technical verification of parameter structure and constraint compliance",
-            source_evidence="ACSE Timetable Committee Evidence Package 2026-11-18",
-        )
-        await approver_service.decide(vid, review_decision)
-
-        # 3. Approve
-        approve_decision = PolicyDecision(
-            action="APPROVED",
-            expected_sequence=2,
-            reason="Official institutional approval for 2026-27 I Semester",
-            source_evidence="VFSTR Academic Council Notification ACSE/TT/2026/01",
-        )
-        approved_version = await approver_service.decide(vid, approve_decision)
-        seeded_records.append(approved_version)
-
-    # 4. Check readiness
-    readiness = await approver_service.readiness(
-        year_id=academic_year_id,
-        scope=PolicyScope(),
-        on_date=effective_from,
-    )
+        proposed_records.append(created)
 
     return {
         "institution_id": institution_id,
         "academic_year_id": academic_year_id,
-        "policies_approved_count": len(seeded_records),
-        "readiness": readiness,
+        "status": "PROPOSALS_CREATED_OWNER_REVIEW_REQUIRED",
+        "policies_proposed_count": len(proposed_records),
+        "policies_approved_count": 0,
+        "proposals": proposed_records,
     }

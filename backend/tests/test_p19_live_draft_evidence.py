@@ -17,6 +17,9 @@ import subprocess
 import pytest
 
 
+CANONICAL_CONTACT_PERIODS = 1622
+
+
 def _is_postgres_running() -> bool:
     try:
         res = subprocess.run(
@@ -40,6 +43,21 @@ def _run_psql_query(sql: str) -> str:
     return res.stdout.strip()
 
 
+def _latest_roomless_class_coverage_version_id() -> int:
+    """Resolve the newest provisional draft instead of pinning a mutable version ID."""
+    out = _run_psql_query("""
+        SELECT id
+        FROM timetable_versions
+        WHERE institution_id = 1
+          AND constraint_config_snapshot->>'provisional_class_coverage' = 'true'
+          AND constraint_config_snapshot->'roomless_class_placement_snapshot_v1' IS NOT NULL
+        ORDER BY id DESC
+        LIMIT 1;
+    """)
+    assert out, "No roomless class-coverage draft exists for institution 1"
+    return int(out)
+
+
 @pytest.mark.skipif(not _is_postgres_running(), reason="vfstr_postgres Docker container must be running")
 def test_live_44_active_sections():
     """Verify live database contains exactly 44 active sections for institution 1."""
@@ -48,8 +66,8 @@ def test_live_44_active_sections():
 
 
 @pytest.mark.skipif(not _is_postgres_running(), reason="vfstr_postgres Docker container must be running")
-def test_live_canonical_demand_1618_periods():
-    """Verify live section_subjects demand totals exactly 1,618 contact periods."""
+def test_live_canonical_demand_1622_periods():
+    """Verify the current reconciled 44-section curriculum has 1,622 contact periods."""
     sql = """
         SELECT SUM(ss.lecture_slots_needed + ss.tutorial_slots_needed + ss.lab_slots_needed)
         FROM section_subjects ss
@@ -57,7 +75,9 @@ def test_live_canonical_demand_1618_periods():
         WHERE s.institution_id = 1 AND s.is_active = true;
     """
     out = _run_psql_query(sql)
-    assert int(out) == 1618, f"Expected 1,618 canonical demand periods, got {out}"
+    assert int(out) == CANONICAL_CONTACT_PERIODS, (
+        f"Expected {CANONICAL_CONTACT_PERIODS} canonical demand periods, got {out}"
+    )
 
 
 @pytest.mark.skipif(not _is_postgres_running(), reason="vfstr_postgres Docker container must be running")
@@ -153,28 +173,34 @@ def test_live_26_combined_cohorts_directives():
 
 
 @pytest.mark.skipif(not _is_postgres_running(), reason="vfstr_postgres Docker container must be running")
-def test_live_v262_provisional_class_coverage_draft():
-    """Verify live institution-1 generation produced Version 262 with exactly 1,618 roomless entries."""
+def test_live_latest_provisional_class_coverage_draft():
+    """Verify the newest institution-1 class-coverage draft covers current demand."""
+    version_id = _latest_roomless_class_coverage_version_id()
     sql = """
         SELECT tv.is_current, count(te.id), count(distinct te.section_id),
                SUM(CASE WHEN te.room_id IS NULL THEN 1 ELSE 0 END)
         FROM timetable_versions tv
         LEFT JOIN timetable_entries te ON te.timetable_version_id = tv.id
-        WHERE tv.id = 262 AND tv.institution_id = 1
+        WHERE tv.id = {version_id} AND tv.institution_id = 1
         GROUP BY tv.id, tv.is_current;
-    """
+    """.format(version_id=version_id)
     out = _run_psql_query(sql)
-    assert out, "Version 262 must exist in live database"
+    assert out, f"Latest provisional version {version_id} must exist in live database"
     is_curr, entries, secs, null_rooms = out.split("|")
-    assert is_curr == "f", "V262 must be non-current (nonpublishable)"
-    assert int(entries) == 1618, f"Expected 1,618 entries in V262, got {entries}"
+    assert is_curr == "f", "Provisional class-coverage draft must be non-current (nonpublishable)"
+    assert int(entries) == CANONICAL_CONTACT_PERIODS, (
+        f"Expected {CANONICAL_CONTACT_PERIODS} entries in version {version_id}, got {entries}"
+    )
     assert int(secs) == 44, f"Expected 44 sections in V262, got {secs}"
-    assert int(null_rooms) == 1618, f"Expected 1,618 null rooms in V262, got {null_rooms}"
+    assert int(null_rooms) == CANONICAL_CONTACT_PERIODS, (
+        f"Expected {CANONICAL_CONTACT_PERIODS} null rooms in version {version_id}, got {null_rooms}"
+    )
 
 
 @pytest.mark.skipif(not _is_postgres_running(), reason="vfstr_postgres Docker container must be running")
-def test_live_v262_component_demand_parity():
-    """Compare persisted V262 placements with every live section-subject component quota."""
+def test_live_latest_class_coverage_component_demand_parity():
+    """Compare newest persisted draft placements with every live curriculum component quota."""
+    version_id = _latest_roomless_class_coverage_version_id()
     sql = """
         WITH placements AS (
             SELECT (placement->>'section_subject_id')::integer AS section_subject_id,
@@ -185,7 +211,7 @@ def test_live_v262_component_demand_parity():
                     -> 'roomless_class_placement_snapshot_v1'
                     -> 'placements'
             ) AS item(placement)
-            WHERE tv.id = 262 AND tv.institution_id = 1
+            WHERE tv.id = {version_id} AND tv.institution_id = 1
         ),
         actual AS (
             SELECT section_subject_id, component_type, count(*)::integer AS periods
@@ -218,19 +244,22 @@ def test_live_v262_component_demand_parity():
                coalesce(sum(expected_periods), 0),
                coalesce(sum(actual_periods), 0)
         FROM parity;
-    """
+    """.format(version_id=version_id)
     out = _run_psql_query(sql)
     mismatches, expected, actual = (int(value) for value in out.split("|"))
-    assert mismatches == 0, f"Expected exact component parity; got {mismatches} mismatches"
-    assert expected == 1618, f"Expected 1,618 source periods, got {expected}"
+    assert mismatches == 0, f"Expected exact component parity in version {version_id}; got {mismatches} mismatches"
+    assert expected == CANONICAL_CONTACT_PERIODS, (
+        f"Expected {CANONICAL_CONTACT_PERIODS} source periods, got {expected}"
+    )
     assert actual == expected, f"Expected {expected} scheduled periods, got {actual}"
 
 
 @pytest.mark.skipif(not _is_postgres_running(), reason="vfstr_postgres Docker container must be running")
-def test_live_v262_snapshot_binds_every_persisted_row():
+def test_live_latest_class_coverage_snapshot_binds_every_persisted_row():
     """Read-only acceptance of snapshot digest, source identity and persisted coordinates."""
     from app.services.roomless_class_placement_contract import verify_roomless_class_placement_snapshot
 
+    version_id = _latest_roomless_class_coverage_version_id()
     payload = json.loads(_run_psql_query("""
         SELECT jsonb_build_object(
             'is_current', tv.is_current,
@@ -247,8 +276,8 @@ def test_live_v262_snapshot_binds_every_persisted_row():
                 'id', ss.id, 'section_id', ss.section_id, 'subject_id', ss.subject_id,
                 'institution_id', ss.institution_id))
                 FROM section_subjects ss WHERE ss.institution_id = 1)
-        ) FROM timetable_versions tv WHERE tv.id = 262 AND tv.institution_id = 1;
-    """))
+        ) FROM timetable_versions tv WHERE tv.id = {version_id} AND tv.institution_id = 1;
+    """.format(version_id=version_id)))
     assert payload['is_current'] is False
     config = payload['config']
     assert config['publishable'] is False
@@ -275,5 +304,5 @@ def test_live_v262_snapshot_binds_every_persisted_row():
         coordinate = (placement['section_id'], placement['day'], placement['period'])
         assert coordinate not in coordinates, f'Duplicate section coordinate: {coordinate}'
         coordinates.add(coordinate)
-    assert len(coordinates) == len(rows) == 1618
+    assert len(coordinates) == len(rows) == CANONICAL_CONTACT_PERIODS
 

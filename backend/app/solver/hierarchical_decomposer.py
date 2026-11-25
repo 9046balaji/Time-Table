@@ -32,7 +32,7 @@ class HierarchicalDecomposer:
         """
         Executes hierarchical two-phase decomposition solving.
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
 
         # 1. Ingest baseline timetable entries
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
@@ -46,7 +46,7 @@ class HierarchicalDecomposer:
             return {
                 "status": "EMPTY",
                 "solver_engine": "Hierarchical Domain Decomposer V2",
-                "runtime_seconds": round(time.time() - start_time, 2),
+                "runtime_seconds": round(max(0.0, time.perf_counter() - start_time), 2),
                 "total_slots": 0,
                 "macro_locked_slots": 0,
                 "micro_solved_slots": 0,
@@ -141,7 +141,7 @@ class HierarchicalDecomposer:
         checker = ConflictChecker()
         report = checker.detect(final_entries)
 
-        elapsed_sec = round(time.time() - start_time, 2)
+        elapsed_sec = round(max(0.0, time.perf_counter() - start_time), 2)
         return {
             "status": "COMPLETED",
             "solver_engine": "Hierarchical Domain Decomposer V2",

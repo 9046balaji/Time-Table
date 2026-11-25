@@ -231,13 +231,13 @@ class TestWorkbookGapsRemediationSuite:
         assert len(consec_critiques) > 0
         assert "3 consecutive teaching periods on SAT (Periods 3-5)" in consec_critiques[0].message
 
-    def test_csat_solver_self_directed_nptel_and_internship_skip(self):
-        """Rules F-10, F-11, Y-04: NPTEL/MOOC treated as self-directed; full internship sections skipped."""
-        # 1. NPTEL / MOOC recognized as self-directed
-        assert CPSATSolver.is_self_directed_subject("L", "NPTEL-AI") is True
-        assert CPSATSolver.is_self_directed_subject("ONLINE", "MOOC-CLOUD") is True
-        assert CPSATSolver.is_self_directed_subject("L", "NCC") is True
-        assert CPSATSolver.is_self_directed_subject("L", "NSS") is True
+    def test_csat_solver_keeps_unapproved_activities_scheduled_and_skips_internship_sections(self):
+        """Only approved Library/SL activities bypass resources; internships remain excluded."""
+        # These labels alone do not establish an approved Library/SL exception.
+        assert CPSATSolver.is_self_directed_subject("L", "NPTEL-AI") is False
+        assert CPSATSolver.is_self_directed_subject("ONLINE", "MOOC-CLOUD") is False
+        assert CPSATSolver.is_self_directed_subject("L", "NCC") is False
+        assert CPSATSolver.is_self_directed_subject("L", "NSS") is False
 
         # 2. Solver skips full internship sections
         solver = CPSATSolver()

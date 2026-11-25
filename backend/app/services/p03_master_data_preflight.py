@@ -18,6 +18,7 @@ from typing import Any, Iterable
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from solver.activity_classification import is_self_directed_activity
 
 
 CURRICULUM_REQUIRED = {
@@ -482,10 +483,6 @@ def diagnose_missing_faculty_references(
                             selected_year_linked_load[cofaculty_id] += periods
 
     diagnostics: list[dict[str, Any]] = []
-    self_directed_types = {
-        "LIBRARY", "COUNSELLING", "COUNSELING", "MINORS", "HONORS",
-        "MINORS/HONORS", "M_H", "SL_EL", "IIC",
-    }
     for row in curriculum_rows:
         if str(row.get("faculty_id", "")).strip():
             continue
@@ -503,12 +500,8 @@ def diagnose_missing_faculty_references(
         subject = subjects_by_id.get(subject_id)
         subject_code = str(row.get("subject_code", getattr(subject, "code", ""))).strip()
         subject_type = str(getattr(subject, "slot_type", "")).strip().upper()
-        activity = str(row.get("activity_id", "")).strip().upper()
-        is_potential_self_directed = (
-            subject_type in self_directed_types
-            or any(token in subject_code.upper() for token in ("LIBRARY", "COUNSELL", "MINOR", "HONOR", "22MH", "22SL", "22LB", "22CN"))
-            or activity in self_directed_types
-        )
+        subject_name = str(getattr(subject, "full_name", "") or getattr(subject, "name", ""))
+        is_potential_self_directed = is_self_directed_activity(subject_type, subject_code, subject_name)
         role_candidates = sorted(candidates_by_subject_component.get((subject_id, component), set()))
         other_component_candidates = sorted(candidates_by_subject.get(subject_id, set()) - set(role_candidates))
         candidate_evidence = []

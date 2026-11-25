@@ -97,18 +97,18 @@ class TestConflictCheckerMathematicalGate:
         assert report.physical_room_clashes == 6
         assert report.total_hard_violations == 6
 
-    def test_hc01_vs_hc13_joint_cohort_not_violation(self):
-        """HC-13: Two sections taking SAME subject in SAME room is legitimate joint teaching, NOT a violation."""
+    def test_hc01_vs_hc13_label_only_claim_does_not_excuse_clash(self):
+        """Matching labels without exact binding remain a physical room clash."""
         slots = [
             MockSlot(section="II-CSBS", day="MON", period=4, subject="MATH-IV", room="NB607"),
             MockSlot(section="II-DS-A", day="MON", period=4, subject="MATH-IV", room="NB607"),
         ]
         report = self.checker.detect(slots)
         assert report.room_clashes == 1
-        assert report.physical_room_clashes == 0
-        assert report.joint_section_slots == 1
-        assert report.total_hard_violations == 0
-        assert report.is_valid
+        assert report.physical_room_clashes == 1
+        assert report.joint_section_slots == 0
+        assert report.total_hard_violations >= 1
+        assert not report.is_valid
 
     def test_hc02_faculty_double_booking(self):
         """HC-02: Same faculty in two distinct rooms at the same time must trigger faculty clash."""
@@ -131,15 +131,15 @@ class TestConflictCheckerMathematicalGate:
         assert report.faculty_clashes == 1
         assert report.total_hard_violations >= 1
 
-    def test_hc02_faculty_joint_teaching_exception(self):
-        """HC-02: Faculty teaching authorized joint cohort (same subject in same room) is NOT a clash."""
+    def test_hc02_faculty_joint_teaching_requires_exact_binding(self):
+        """Matching course and room labels alone do not excuse faculty double-booking."""
         slots = [
             MockSlot(section="II-CSBS", day="MON", period=4, subject="MATH-IV", room="NB607", faculty="Dr. Ramesh"),
             MockSlot(section="II-DS-A", day="MON", period=4, subject="MATH-IV", room="NB607", faculty="Dr. Ramesh"),
         ]
         report = self.checker.detect(slots)
-        assert report.faculty_clashes == 0
-        assert report.total_hard_violations == 0
+        assert report.faculty_clashes == 1
+        assert report.total_hard_violations >= 1
 
     def test_hc03_student_section_double_booking(self):
         """HC-03: Single section scheduled for two different subjects/rooms at same time."""

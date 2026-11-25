@@ -20,7 +20,7 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 _DB_COUNTS_CACHE: Dict[int, Dict[str, Any]] = {}
 _PROCESS = psutil.Process(os.getpid())
-_START_TIME = time.time()
+_START_TIME = time.monotonic()
 
 
 @router.websocket("/ws")
@@ -358,7 +358,7 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
     Redis status, database connection state, and live container uptime.
     """
     memory_info = _PROCESS.memory_info()
-    uptime_sec = int(time.time() - _START_TIME)
+    uptime_sec = max(0, int(time.monotonic() - _START_TIME))
     uptime_str = f"Up {uptime_sec // 60}m"
 
     redis_status = "UNKNOWN"

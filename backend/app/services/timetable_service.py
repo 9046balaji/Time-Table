@@ -16,8 +16,28 @@ logger = logging.getLogger(__name__)
 
 class TimetableService:
     @staticmethod
-    def count_occupied_periods(entries: List[Dict[str, Any]]) -> int:
-        """Count physical timetable periods represented by session records."""
+    def count_occupied_periods(entries: List[Dict[str, Any]], *, period_rows: bool = False) -> int:
+        """Count session durations or explicit period projections, as specified by caller.
+
+        Persisted timetable rows already represent a single occupied period;
+        their span field describes the originating session.  Duplicate times
+        count as one occupied period, not additional time available in a day.
+        """
+        if period_rows:
+            coordinates = set()
+            for entry in entries:
+                day = str(entry.get("day") or "").strip().upper()
+                period = entry.get("period")
+                if not day or isinstance(period, bool):
+                    raise ValueError("Period rows require an explicit day and period")
+                try:
+                    period = int(period)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Period rows require an explicit day and period") from exc
+                if period <= 0:
+                    raise ValueError("Period rows require a positive period")
+                coordinates.add((day, period))
+            return len(coordinates)
         return sum(
             max(1, int(entry.get("span_periods") or entry.get("spanPeriods") or 1))
             for entry in entries
@@ -511,7 +531,7 @@ class TimetableService:
                     "faculty_name": target_name or (fac_obj.name if fac_obj else "Faculty Member"),
                     "designation": fac_obj.designation if fac_obj else "Assistant Professor",
                     "max_hours_per_week": max_hours,
-                    "assigned_hours": TimetableService.count_occupied_periods(result),
+                    "assigned_hours": TimetableService.count_occupied_periods(result, period_rows=True),
                     "count": len(result),
                     "entries": result,
                     "slots": result
@@ -588,7 +608,9 @@ class TimetableService:
         # Seed schedules are available only to callers that explicitly opt
         # into offline mode by omitting the DB session.
         allow_seed_fallback = db is None or getattr(getattr(getattr(db, "bind", None), "dialect", None), "name", None) == "sqlite"
+        using_seed_rows = False
         if not result and allow_seed_fallback:
+            using_seed_rows = True
             from app.core.seed_cache import get_seed_data
             seed = get_seed_data()
             if not target_name and faculty_id:
@@ -604,7 +626,7 @@ class TimetableService:
                     result.append(e)
 
         max_hours = fac_obj.max_hours_per_week if fac_obj else 16
-        assigned_hours = TimetableService.count_occupied_periods(result)
+        assigned_hours = TimetableService.count_occupied_periods(result, period_rows=not using_seed_rows)
 
         return {
             "faculty_id": faculty_id,
@@ -654,7 +676,7 @@ class TimetableService:
             e for e in entries
             if is_room_match(norm_code, str(e.get("room", "") or e.get("roomCode", "")))
         ]
-        occupied_periods = TimetableService.count_occupied_periods(matched)
+        occupied_periods = TimetableService.count_occupied_periods(matched, period_rows=db is not None)
         return {
             "room_code": room_code,
             "occupied_slots": occupied_periods,

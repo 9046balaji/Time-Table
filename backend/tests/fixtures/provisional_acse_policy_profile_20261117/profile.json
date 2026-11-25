@@ -29,7 +29,7 @@
       "conflict_or_gap": "The curriculum row scope, fixed versus floating time, contact-hour treatment, and resource requirements are unresolved.",
       "owner_question": "For each section, is counselling required, when may it occur, and is it a teaching/contact period?",
       "decision_owner": "HoD / Timetable Committee",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A2:I2", "meaning": "Historical observations, conflicting lock, safe interpretation, approval status and owner."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A2:I2", "meaning": "Historical observations, conflicting lock, safe interpretation, approval status and owner."}]
     },
     "YEAR3_SL": {
       "status": "UNSET",
@@ -38,7 +38,7 @@
       "conflict_or_gap": "Exact sections, weekly duration, supervised status, allowable periods, and faculty/resource obligations are unresolved.",
       "owner_question": "Which sections require scheduled SL, how many periods, and does it consume teaching/resource capacity?",
       "decision_owner": "HoD / Curriculum Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A3:I3", "meaning": "Historical V7/database counts and unresolved Year-3 SL decision."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A3:I3", "meaning": "Historical V7/database counts and unresolved Year-3 SL decision."}]
     },
     "YEAR4_SL": {
       "status": "UNSET",
@@ -47,7 +47,7 @@
       "conflict_or_gap": "Protected free time, independent study, supervised scheduled learning, and credit-only learning are not equivalent; the +96 periods may double-count or manufacture demand.",
       "owner_question": "For every section, classify P1/P2 and Saturday slots as protected, independent, or supervised activity and define contact accounting.",
       "decision_owner": "HoD / Academic Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A4:I4", "meaning": "Historical V7 observations, +96 override and unresolved activity meaning."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A4:I4", "meaning": "Historical V7 observations, +96 override and unresolved activity meaning."}]
     },
     "CREDITS": {
       "status": "UNSET",
@@ -56,7 +56,7 @@
       "conflict_or_gap": "The 680 component rows lack approved unit semantics; credit-only and semester totals must not be translated into weekly periods by assumption.",
       "owner_question": "Approve the weekly/semester/credit-only meaning, duration and scheduled occupancy of each of the 680 component records.",
       "decision_owner": "Curriculum Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A5:I5", "meaning": "Recovered L/T/P/C conventions, counts and unresolved unit semantics."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A5:I5", "meaning": "Recovered L/T/P/C conventions, counts and unresolved unit semantics."}]
     },
     "LIBRARY": {
       "status": "UNSET",
@@ -65,7 +65,7 @@
       "conflict_or_gap": "Existing course demand may already satisfy some or all policy demand; exact per-section counts, eligible windows and supervision are unresolved.",
       "owner_question": "Set one approved section-wise total after deduplicating 22LB001 from policy-added Library demand; approve window and supervision.",
       "decision_owner": "Library / Academic Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A6:I6", "meaning": "Historical V7/database counts and double-counting risk."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A6:I6", "meaning": "Historical V7/database counts and double-counting risk."}]
     },
     "SAT_P8": {
       "status": "UNSET",
@@ -74,7 +74,7 @@
       "conflict_or_gap": "A global student restriction and room-specific maintenance are distinct and the evidence conflicts on a universal ban.",
       "owner_question": "Decide whether Saturday P8 is allowed globally, restricted by activity, or preferred empty, and separately identify room maintenance.",
       "decision_owner": "Timetable Committee",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A7:I7", "meaning": "Historical Saturday P8 occupancy and conflicting rule/resource locks."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A7:I7", "meaning": "Historical Saturday P8 occupancy and conflicting rule/resource locks."}]
     },
     "LAB_SPAN": {
       "status": "DRAFT/UNAPPROVED",
@@ -84,8 +84,8 @@
       "owner_question": "Approve the per-course block lengths, frequencies and any exceptions; explicitly confirm whether two periods is a universal maximum.",
       "decision_owner": "Lab Coordinator / Curriculum Coordinator",
       "provenance": [
-        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A8:I8", "meaning": "The evidence pack's V7 block count, conflicting rule descriptions and safe candidate interpretation."},
-        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "DB Constraint 64", "cells": "A1:H65", "meaning": "Historical configured constraint inventory; not current approval."}
+        {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A8:I8", "meaning": "The evidence pack's V7 block count, conflicting rule descriptions and safe candidate interpretation."},
+        {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "DB Constraint 64", "cells": "A1:H65", "meaning": "Historical configured constraint inventory; not current approval."}
       ]
     },
     "WEEKLY_QUOTAS": {
@@ -95,7 +95,7 @@
       "conflict_or_gap": "Exact section/component weekly demand, protected-activity accounting and hard daily ceilings require approval; fixed year constants are not an evidenced universal quota.",
       "owner_question": "Approve per-section required weekly periods and separate hard daily/weekly upper bounds, including treatment of protected activities.",
       "decision_owner": "Academic / Curriculum Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A9:I9", "meaning": "Raw section ranges, historical constants and explicit quota conflict."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A9:I9", "meaning": "Raw section ranges, historical constants and explicit quota conflict."}]
     },
     "MINORS": {
       "status": "DRAFT/UNAPPROVED",
@@ -105,8 +105,8 @@
       "owner_question": "Confirm the participating sections, common course and synchronized Wed/Thu window; resolve the conflicting Monday parameter.",
       "decision_owner": "Timetable Committee / Minors Coordinator",
       "provenance": [
-        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A10:I10", "meaning": "Historical pattern and conflicting HC-09 parameter; candidate window only."},
-        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Institutional Locks", "cells": "A1:H23", "meaning": "Historical persisted locks; scope does not itself establish current approval."}
+        {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A10:I10", "meaning": "Historical pattern and conflicting HC-09 parameter; candidate window only."},
+        {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Institutional Locks", "cells": "A1:H23", "meaning": "Historical persisted locks; scope does not itself establish current approval."}
       ]
     },
     "GPU_ROOMS": {
@@ -116,7 +116,7 @@
       "conflict_or_gap": "Equipment/software state, actual seating and eligible courses are unverified; room names or past use are not proof of capability.",
       "owner_question": "Verify each room's equipment, usable seats and downtime; approve course-to-room eligibility and alternatives.",
       "decision_owner": "Laboratory / Estates Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A11:I11", "meaning": "Historical room/config evidence and explicit equipment-verification gap."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A11:I11", "meaning": "Historical room/config evidence and explicit equipment-verification gap."}]
     },
     "TAS": {
       "status": "UNSET",
@@ -125,7 +125,7 @@
       "conflict_or_gap": "Applicable ratios, qualified TA identities, subject scope and aggregate load are unresolved.",
       "owner_question": "Approve attendance-based ratios, eligible subjects, TA identities and weekly/daily caps across all sections.",
       "decision_owner": "Lab / Faculty Allocation Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A12:I12", "meaning": "Historical TA/co-teaching evidence and missing approved assignment data."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A12:I12", "meaning": "Historical TA/co-teaching evidence and missing approved assignment data."}]
     },
     "RELIEF": {
       "status": "UNSET",
@@ -134,7 +134,7 @@
       "conflict_or_gap": "No complete current availability, administrative role, relief amount, effective date or approved individual cap is available.",
       "owner_question": "Approve each faculty member's effective weekly/daily limit, admin duty, relief formula and unavailable times.",
       "decision_owner": "HoD / Faculty Coordinator",
-      "provenance": [{"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A13:I13", "meaning": "Historical workload evidence and unresolved individual limits/availability."}]
+      "provenance": [{"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A13:I13", "meaning": "Historical workload evidence and unresolved individual limits/availability."}]
     },
     "BELL_TIMES": {
       "status": "UNSET",
@@ -144,9 +144,9 @@
       "owner_question": "Approve each program's effective term, working days, time boundaries, breaks, holidays and exception windows.",
       "decision_owner": "Academic Office",
       "provenance": [
-        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A14:I14", "meaning": "Historical bell-time description and unresolved boundaries."},
-        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Academic Time Slots", "cells": "A1:H55", "meaning": "Historical database slot coordinates, times, tea breaks and P7/P8 conflict notes."},
-        {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Academic Time Slots", "cells": "H9:H10", "meaning": "Exact historical GRID-11/12 P7/P8 boundary-conflict annotations."}
+        {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "13 Policy Decisions", "cells": "A14:I14", "meaning": "Historical bell-time description and unresolved boundaries."},
+        {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Academic Time Slots", "cells": "A1:H55", "meaning": "Historical database slot coordinates, times, tea breaks and P7/P8 conflict notes."},
+        {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "sheet": "Academic Time Slots", "cells": "H9:H10", "meaning": "Exact historical GRID-11/12 P7/P8 boundary-conflict annotations."}
       ]
     }
   },
@@ -307,8 +307,8 @@
     "Real approval must be created separately through the authenticated, scoped P02 proposal/review/approval workflow after an authorized owner supplies decisions."
   ],
   "sources": [
-    {"file": "ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "role": "Primary topic evidence, conflicts, decision owner and approval-status register; source rows show UNAPPROVED / OPEN with blank approved values/signatories/dates."},
-    {"file": "ACSE_REMAINING_MISSING_DATA_FROM_TIMETABLES_2026-11-17.xlsx", "sheet": "P02 13 Policies", "role": "Independent duplicate of the 13-topic recovery and open-approval register."},
+    {"file": "data/ACSE_SOURCE_RECOVERY_AND_POLICY_DECISIONS_2026-11-17.xlsx", "role": "Primary topic evidence, conflicts, decision owner and approval-status register; source rows show UNAPPROVED / OPEN with blank approved values/signatories/dates."},
+    {"file": "data/ACSE_REMAINING_MISSING_DATA_FROM_TIMETABLES_2026-11-17.xlsx", "sheet": "P02 13 Policies", "role": "Independent duplicate of the 13-topic recovery and open-approval register."},
     {"file": "ACSE_RECOVERED_ACADEMIC_DATA_AND_HIDDEN_RULES_2026-11-17.md", "role": "Recovery summary; explicitly states historical values are not new University approval."},
     {"file": "ACSE_REMAINING_DATA_RECOVERY_REPORT_2026-11-17.md", "role": "Follow-up recovery/gap report; explicitly states current approval and several operational inputs remain unobtained."},
     {"file": "backend/tests/wizard_persistence_support.py", "role": "Synthetic acceptance fallback reference only; it is not an academic source or policy authority."}

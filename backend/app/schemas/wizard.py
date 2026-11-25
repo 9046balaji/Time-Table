@@ -51,6 +51,22 @@ class TimetableGenerationRequest(BaseModel):
             "unverified, and the resulting draft cannot be published."
         ),
     )
+    provisional_use_known_faculty: bool = Field(
+        False,
+        description=(
+            "In provisional roomless class-coverage mode, constrain only the exact lead-faculty mapping "
+            "already stored on each selected section-component row. Unmapped rows remain unscheduled by "
+            "faculty and staffing stays unverified; no same-subject fallback or co-faculty pool is inferred."
+        ),
+    )
+    provisional_persist_known_faculty: bool = Field(
+        False,
+        description=(
+            "In provisional roomless class-coverage mode, persist exact source-mapped subject leads on "
+            "L/T/P periods and mapped practical co-faculty. Staffing remains unverified and the draft "
+            "remains nonpublishable. Requires provisional_use_known_faculty."
+        ),
+    )
     institution_id: Optional[int] = Field(None, description="Target institution ID; authenticated tenant context is authoritative")
 
     model_config = ConfigDict(from_attributes=True)
@@ -152,6 +168,10 @@ class WizardGenerationResponse(BaseModel):
     demand_report: Optional[Dict[str, Any]] = Field(
         None,
         description="Canonical section/subject/component demand ledger with required, covered, missing, excess, unmapped and duplicate periods.",
+    )
+    demand_stage_trace: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Observational hashes and period deltas across source, wizard, solver-ledger and API acceptance demand stages.",
     )
     candidate_assignment_periods: Optional[int] = Field(None, description="All solver candidate period rows before validation")
     valid_demand_covered_periods: Optional[int] = Field(None, description="Candidate rows credited once against exact canonical demand")
