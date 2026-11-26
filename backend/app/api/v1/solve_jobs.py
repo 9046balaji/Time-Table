@@ -22,7 +22,14 @@ def _institution_id(db: AsyncSession) -> int:
     return institution_id
 
 
-async def enqueue_wizard_job(req, db: AsyncSession, idempotency_key: str) -> dict:
+async def enqueue_wizard_job(
+    req,
+    db: AsyncSession,
+    idempotency_key: str,
+    *,
+    trace_mode: Optional[str] = None,
+    request_id: Optional[str] = None,
+) -> dict:
     institution_id = _institution_id(db)
     payload = req.model_dump(mode="json")
     # Tenant identity is always from authenticated membership, never request data.
@@ -31,12 +38,81 @@ async def enqueue_wizard_job(req, db: AsyncSession, idempotency_key: str) -> dic
         db, institution_id=institution_id, request_kind="wizard",
         request_snapshot=payload, idempotency_key=idempotency_key,
     )
-    job, dispatch_error = await ensure_job_dispatched(
-        db, institution_id, str(job.id), sender=dispatch_job,
-    )
+
+    trace_token = None
+    trace_sess = None
+    try:
+        from app.observability import (
+            TraceMode,
+            current_trace_session,
+            reset_trace_session,
+            resolve_requested_trace_mode,
+            sanitize_trace_data,
+            set_trace_session,
+            start_trace_session,
+        )
+
+        trace_sess = current_trace_session()
+        if trace_sess is None:
+            resolved_mode = resolve_requested_trace_mode(trace_mode)
+            if resolved_mode != TraceMode.OFF:
+                trace_sess = start_trace_session(
+                    mode=resolved_mode,
+                    institution_id=institution_id,
+                    durable_job_id=str(job.id),
+                    request_id=request_id,
+                )
+                trace_token = set_trace_session(trace_sess)
+        if trace_sess is not None:
+            trace_sess.update_header(institution_id=institution_id, durable_job_id=str(job.id))
+            trace_sess.sanitized_request = sanitize_trace_data(payload)
+            trace_sess.durable_job_events.append({
+                "stage": "enqueue",
+                "job_id": str(job.id),
+                "created": created,
+                "status": str(job.status),
+                "source_sha256": str(job.source_sha256),
+                "request_sha256": str(job.request_sha256),
+            })
+            trace_sess.mark_capability(
+                "CAP-SYS-04",
+                invoked=True,
+                completed=True,
+                output_produced=True,
+                runtime_caller="app.api.v1.solve_jobs.enqueue_wizard_job",
+                output_summary=f"job_id={job.id}, created={created}",
+            )
+            trace_sess.emit(
+                "INPUT_LOADED",
+                phase="api_request",
+                component="solve_jobs.enqueue_wizard_job",
+                function="enqueue_wizard_job",
+                entity_ids={"institution_id": institution_id, "durable_job_id": str(job.id)},
+                metadata={"created": created, "job_status": str(job.status)},
+            )
+    except Exception:
+        trace_sess = None
+
+    try:
+        job, dispatch_error = await ensure_job_dispatched(
+            db, institution_id, str(job.id), sender=dispatch_job,
+        )
+    finally:
+        if trace_token is not None:
+            from app.observability import reset_trace_session
+            reset_trace_session(trace_token)
+
     result = job_payload(job)
     result["created"] = created
     result["dispatch_warning"] = dispatch_error
+    if trace_sess is not None:
+        result["trace_id"] = trace_sess.trace_id
+        result["trace_artifact_dir"] = trace_sess.header.output_dir
+        trace_sess.sanitized_response = trace_sess.sanitized_response or {
+            "enqueue_status": result.get("status"),
+            "job_id": result.get("job_id"),
+            "dispatch_warning": dispatch_error,
+        }
     return result
 
 

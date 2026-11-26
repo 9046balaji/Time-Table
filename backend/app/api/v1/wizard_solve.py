@@ -316,16 +316,87 @@ async def generate_from_wizard(
     req: TimetableGenerationRequest,
     db: AsyncSession = Depends(get_db),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    x_trace_mode: Optional[str] = Header(None, alias="X-Timetable-Trace-Mode"),
+    x_request_id: Optional[str] = Header(None, alias="X-Request-Id"),
 ):
     """Persist a tenant-scoped wizard job and return immediately after dispatch."""
+    explicit_trace_mode = x_trace_mode if isinstance(x_trace_mode, str) else None
+    explicit_request_id = x_request_id if isinstance(x_request_id, str) else None
+
+    async def _run_direct_traced() -> Any:
+        from app.observability import (
+            TraceMode,
+            current_trace_session,
+            finalize_trace_bundle,
+            reset_trace_session,
+            resolve_requested_trace_mode,
+            sanitize_trace_data,
+            set_trace_session,
+            start_trace_session,
+        )
+
+        trace_sess = current_trace_session()
+        owns = False
+        token = None
+        if trace_sess is None:
+            mode = resolve_requested_trace_mode(explicit_trace_mode)
+            if mode != TraceMode.OFF:
+                trace_sess = start_trace_session(mode=mode, request_id=explicit_request_id)
+                token = set_trace_session(trace_sess)
+                owns = True
+        if trace_sess is not None:
+            try:
+                trace_sess.sanitized_request = sanitize_trace_data(req.model_dump(mode="json"))
+            except Exception:
+                pass
+        try:
+            res = await execute_wizard_generation(req)
+            if trace_sess is not None:
+                try:
+                    resp_dump = res.model_dump(mode="json") if hasattr(res, "model_dump") else res
+                    trace_sess.sanitized_response = sanitize_trace_data(resp_dump)
+                except Exception:
+                    pass
+            return res
+        except Exception as exc:
+            if trace_sess is not None:
+                detail = getattr(exc, "detail", str(exc))
+                trace_sess.sanitized_response = sanitize_trace_data({
+                    "status": "REJECTED",
+                    "error_type": type(exc).__name__,
+                    "detail": detail,
+                })
+                if not trace_sess.validation_outcome:
+                    trace_sess.validation_outcome = {
+                        "final_status": "REJECTED",
+                        "validation_status": "BLOCKED",
+                        "error_type": type(exc).__name__,
+                        "detail": detail,
+                    }
+                trace_sess.emit(
+                    "INPUT_REJECTED" if isinstance(exc, HTTPException) else "RUN_FAILED",
+                    phase="api_request",
+                    component="wizard_solve.generate_from_wizard",
+                    status="REJECTED" if isinstance(exc, HTTPException) else "FAILED",
+                    error_category=type(exc).__name__,
+                    exception_type=type(exc).__name__,
+                    decision_reason=str(detail)[:400],
+                )
+            raise
+        finally:
+            if owns and trace_sess is not None:
+                finalize_trace_bundle(trace_sess)
+                if token is not None:
+                    reset_trace_session(token)
+
     # Preserve direct helper calls and old SQLite-only tests/developer fixtures.
     # The deployed PostgreSQL API never uses this compatibility path.
     if not isinstance(db, AsyncSession):
-        return await execute_wizard_generation(req)
+        return await _run_direct_traced()
     bind = getattr(db, "bind", None)
     dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
     if dialect_name == "sqlite" and not idempotency_key:
-        result = await execute_wizard_generation(req)
+        result = await _run_direct_traced()
         try:
             payload = result.model_dump(mode="json") if hasattr(result, "model_dump") else result
         except Exception:
@@ -345,7 +416,13 @@ async def generate_from_wizard(
     if not idempotency_key:
         raise HTTPException(status_code=422, detail="Idempotency-Key header is required for wizard generation")
     from app.api.v1.solve_jobs import enqueue_wizard_job
-    return await enqueue_wizard_job(req, db, idempotency_key)
+    return await enqueue_wizard_job(
+        req,
+        db,
+        idempotency_key,
+        trace_mode=explicit_trace_mode,
+        request_id=explicit_request_id,
+    )
 
 
 async def _determine_next_version_label(db_session, institution_id: Optional[int] = None) -> str:
@@ -1813,6 +1890,20 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Authenticated institution calendar is missing; solver input was not constructed.",
             )
+    try:
+        from app.observability import record_calendar_and_rooms
+
+        record_calendar_and_rooms(
+            institution_id=active_inst_id,
+            rooms_list=rooms_list,
+            time_slots=time_slots,
+            blocked_calendar_intervals=blocked_calendar_intervals,
+            calendar_source_status=calendar_source_status,
+            provisional_class_coverage_mode=provisional_class_coverage_mode,
+        )
+    except Exception:
+        pass
+
     logger.info(
         "[Wizard Solve] Built tenant calendar domain: %d numbered teaching periods, %d blocked non-teaching intervals",
         len(time_slots), len(blocked_calendar_intervals),
@@ -2013,6 +2104,22 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     locked_sections = set()
     target_version_obj = None
 
+    try:
+        from app.observability import record_quota_and_normalization
+
+        record_quota_and_normalization(
+            institution_id=active_inst_id,
+            sections_list=sections_list,
+            sec_db_subjects=sec_db_subjects,
+            database_source_components=database_source_components,
+            canonical_source_demand_by_section=canonical_source_demand_by_section,
+            section_subjects=section_subjects,
+            faculty_map=faculty_map,
+            staffing_findings=staffing_findings,
+        )
+    except Exception:
+        pass
+
     gen_mode = getattr(req, "generation_mode", "incremental")
     is_incremental = getattr(req, "is_incremental", True) if gen_mode != "fresh" else False
     if gen_mode == "fresh":
@@ -2162,7 +2269,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     objective_priority = getattr(req, "objective_priority", None) or ""
     try:
         from app.services.laya_cpsat_integrator import LayaCPSATIntegrator as _LayaIntegrator
-        computed_weights = _LayaIntegrator.compute_objective_weights(objective_priority)
+        from app.services.laya_service import laya_engine as _laya_engine
+        computed_weights = _LayaIntegrator.compute_objective_weights(
+            objective_priority,
+            laya_router=getattr(_laya_engine, "_router", None),
+        )
         if isinstance(computed_weights, dict):
             solver_cfg.objective_weights = {str(wk): int(wv) for wk, wv in computed_weights.items()}
     except Exception as exc:
@@ -2342,6 +2453,34 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             result["status"] = "PARTIAL"
 
     elapsed = round(max(0.0, time.perf_counter() - start_time), 2)
+    try:
+        from app.observability import record_preflight_and_solver_prep, record_solver_and_demand_outcome
+
+        record_preflight_and_solver_prep(
+            topic_coverage=topic_coverage,
+            preflight=preflight,
+            warm_start_hints=warm_start_hints,
+            warm_start_hints_source=warm_start_hints_source,
+            wizard_solver_input_snapshot=wizard_solver_input_snapshot,
+            objective_weights=result.get("objective_weights"),
+            cfg_dict={
+                "algorithm": getattr(req, "algorithm", "CP-SAT"),
+                "timeout_seconds": calc_timeout,
+                "is_incremental": is_incremental,
+                "provisional_class_coverage_mode": provisional_class_coverage_mode,
+                "room_pending_mode": room_pending_mode,
+            },
+            sections_list=sections_list,
+            rooms_list=rooms_list,
+            time_slots=time_slots,
+        )
+        record_solver_and_demand_outcome(
+            result=result,
+            canonical_demand=locals().get("canonical_demand"),
+            elapsed_seconds=elapsed,
+        )
+    except Exception:
+        pass
     is_ok = result["status"] in ("OPTIMAL", "FEASIBLE")
     entries_list = result.get("entries", [])
     has_entries = len(entries_list) > 0
@@ -2879,6 +3018,27 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             created_at=now_ist(),
                         ))
                     await fail_session.commit()
+
+                try:
+                    from app.observability import record_validation_agents_and_persistence
+
+                    record_validation_agents_and_persistence(
+                        result=result,
+                        candidate_matrix=candidate_matrix,
+                        all_agent_votes=all_agent_votes,
+                        all_candidate_slots=all_candidate_slots,
+                        is_validated=is_validated,
+                        unanimous=unanimous,
+                        persistence_status="ROLLED_BACK",
+                        persistence_error="; ".join(rejection_details) or "Pre-commit validation failed",
+                        db_version_id=None,
+                        persisted_entry_count=0,
+                        is_current_val=False,
+                        provisional_class_coverage_mode=provisional_class_coverage_mode,
+                        room_pending_mode=room_pending_mode,
+                    )
+                except Exception:
+                    pass
 
                 return WizardGenerationResponse(
                     status="FAILED",
@@ -3589,6 +3749,27 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 )
                 response_warnings.append(persistence_error)
 
+    try:
+        from app.observability import record_validation_agents_and_persistence, verify_database_readback_parity
+
+        record_validation_agents_and_persistence(
+            result=result,
+            candidate_matrix=candidate_matrix,
+            all_agent_votes=all_agent_votes,
+            all_candidate_slots=all_candidate_slots,
+            is_validated=is_validated,
+            unanimous=unanimous,
+            persistence_status=persistence_status,
+            persistence_error=persistence_error,
+            db_version_id=db_version_id,
+            persisted_entry_count=persisted_entry_count,
+            is_current_val=is_current_val,
+            provisional_class_coverage_mode=provisional_class_coverage_mode,
+            room_pending_mode=room_pending_mode,
+        )
+    except Exception:
+        pass
+
     version_sec_timestamps: Dict[str, str] = {}
     locked_sections_info: List[Dict[str, Any]] = []
     ver_created_at_val = None
@@ -3598,6 +3779,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     if db_version_id:
         try:
             async with async_session_factory() as db_session:
+                await _safe_set_tenant_session(db_session, active_inst_id)
                 sec_ts_q = await db_session.execute(
                     select(
                         Section.name,
@@ -3628,6 +3810,19 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     ver_created_at_val = t_ver_obj.created_at
                     ver_updated_at_val = t_ver_obj.updated_at
                     ver_label_val = t_ver_obj.version_label
+                try:
+                    from app.observability import verify_database_readback_parity
+
+                    await verify_database_readback_parity(
+                        db_session=db_session,
+                        institution_id=active_inst_id,
+                        db_version_id=db_version_id,
+                        all_candidate_slots=all_candidate_slots,
+                        locked_sections=locked_sections,
+                        room_pending_mode=room_pending_mode,
+                    )
+                except Exception:
+                    pass
         except Exception as ex_ts:
             logger.warning("[Wizard Solve] Section Timestamps Read Warning: %s", ex_ts)
 

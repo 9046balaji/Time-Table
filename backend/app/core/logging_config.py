@@ -165,8 +165,8 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
         run_file_handler.setLevel(numeric_level)
         run_file_handler.setFormatter(file_formatter)
 
-        # Latest file handler (overwritten with fresh run header, then appended)
-        latest_file_handler = logging.FileHandler(str(latest_file), mode="w", encoding="utf-8")
+        # Latest file handler (append mode so multi-worker/Celery startups never truncate active logs)
+        latest_file_handler = logging.FileHandler(str(latest_file), mode="a", encoding="utf-8")
         latest_file_handler.setLevel(numeric_level)
         latest_file_handler.setFormatter(file_formatter)
 

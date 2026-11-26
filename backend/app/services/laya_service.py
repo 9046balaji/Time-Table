@@ -456,11 +456,28 @@ class LayaDecisionEngine:
         """Direct multi-choice prediction proxying to the underlying active neural router with graceful fallback."""
         if self._router is not None:
             try:
-                return self._router.predict(text, questions)
+                out = self._router.predict(text, questions)
+                try:
+                    from app.observability.solver_trace_hooks import record_laya_inference
+
+                    record_laya_inference(operation="predict", used_neural=True, fallback_reason=None, result_summary={"keys": list(questions.keys())})
+                except Exception:
+                    pass
+                return out
             except Exception as e:
                 logger.warning("Laya router predict failed (%s), falling back to heuristic choice.", e)
+                fb_reason = f"router_predict_failed:{type(e).__name__}"
+        else:
+            fb_reason = "router_unavailable"
         # Fallback heuristic
-        return {"answers": {"root_cause_conflict": {"choice": "VETO_0", "confidence": 0.85}}}
+        fb = {"answers": {"root_cause_conflict": {"choice": "VETO_0", "confidence": 0.85}}}
+        try:
+            from app.observability.solver_trace_hooks import record_laya_inference
+
+            record_laya_inference(operation="predict", used_neural=False, fallback_reason=fb_reason, result_summary={"keys": list(questions.keys())})
+        except Exception:
+            pass
+        return fb
 
 
     # -----------------------------------------------------------------

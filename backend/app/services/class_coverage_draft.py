@@ -114,12 +114,15 @@ def build_room_pending_solver_inputs(
         # Preserve the solver's normal candidate-type filters while making
         # these venues explicitly nonphysical. Shared groups aggregate every
         # bound member's modality below.
+        from backend.solver.constraints import ConstraintRules
         import re as _re
-        modality = (
-            "computer_lab"
-            if subject_type in {"P", "LAB", "PRACTICAL"} or "(P)" in subject_code or bool(_re.search(r"\bLAB\b", subject_code))
-            else "classroom"
+        is_practical_modality = (
+            subject_type in {"P", "LAB", "PRACTICAL"}
+            or "(P)" in subject_code
+            or bool(_re.search(r"\bLAB\b", subject_code))
+            or ConstraintRules.is_lab_subject(subject_code, subject_type)
         )
+        modality = "computer_lab" if is_practical_modality else "classroom"
         room_modalities.setdefault(normalized, set()).add(modality)
         row["policy_allowed_room_codes"] = [room_code]
         synthetic_rooms_by_code.setdefault(normalized, {

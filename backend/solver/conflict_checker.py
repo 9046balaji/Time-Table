@@ -1003,6 +1003,12 @@ class ConflictChecker:
                     section_a=witness["section"], subject_a=str(self._get_attr(entry, "subject_code", "")),
                     section_b="", subject_b="", message=f"[{evidence['source_code']}] Independent custom-rule violation: {witness}"))
         report.total_hard_violations += report.custom_rule_violations
+        try:
+            from app.observability.solver_trace_hooks import record_conflict_checker_outcome
+
+            record_conflict_checker_outcome(operation="detect", slots_count=len(slots), report=report)
+        except Exception:
+            pass
         return report
 
     def generate_constraint_satisfaction_matrix(
@@ -2250,7 +2256,7 @@ class ConflictChecker:
             hard_rules, rooms_deferred=bool((context or {}).get("rooms_deferred")),
         )
 
-        return {
+        matrix_out = {
             "is_valid": (
                 hard_rules_acceptable
                 and candidate_input_status == "PASS"
@@ -2286,6 +2292,18 @@ class ConflictChecker:
             "rules": rules,
             "report": report,
         }
+        try:
+            from app.observability.solver_trace_hooks import record_conflict_checker_outcome
+
+            record_conflict_checker_outcome(
+                operation="generate_constraint_satisfaction_matrix",
+                slots_count=raw_candidate_rows,
+                report=report,
+                matrix=matrix_out,
+            )
+        except Exception:
+            pass
+        return matrix_out
 
     def format_matrix_markdown(self, matrix: Dict[str, Any]) -> str:
         """Formats the constraint satisfaction matrix into clean GitHub-flavored markdown."""

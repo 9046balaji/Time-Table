@@ -512,6 +512,40 @@ async def compile_approved_policy_snapshot(
 
     missing = sorted({item.value for item in PolicyTopic} - set(selected))
     if missing:
+        try:
+            from app.observability import current_trace_session
+
+            sess = current_trace_session()
+            if sess is not None:
+                sess.update_header(institution_id=institution_id, academic_year_id=academic_year_id)
+                sess.policy_snapshot = {
+                    "status": "INCOMPLETE",
+                    "compile_error": f"Missing approved policy topics: {missing}",
+                    "approved_topics": sorted(selected.keys()),
+                    "missing_topics": missing,
+                }
+                sess.policy_execution_trace.append({
+                    "stage": "compile_approved_policy_snapshot",
+                    "status": "REJECTED",
+                    "approved_topics": sorted(selected.keys()),
+                    "missing_topics": missing,
+                })
+                sess.mark_capability(
+                    "CAP-SYS-01",
+                    invoked=True,
+                    failed=True,
+                    runtime_caller="app.services.academic_policy_compiler.compile_approved_policy_snapshot",
+                    reason=f"Missing approved policy topics: {missing}",
+                )
+                sess.emit(
+                    "INPUT_REJECTED",
+                    phase="policy_compilation",
+                    component="academic_policy_compiler.compile_approved_policy_snapshot",
+                    status="REJECTED",
+                    decision_reason=f"Missing approved policy topics: {missing}",
+                )
+        except Exception:
+            pass
         raise IncompleteAcademicPolicy(f"Missing approved policy topics: {missing}")
 
     compiled: dict[str, dict[str, Any]] = {}
@@ -535,10 +569,63 @@ async def compile_approved_policy_snapshot(
         "as_of": as_of.isoformat(),
         "policies": compiled,
     }
-    return ApprovedAcademicPolicySnapshot(
+    snapshot = ApprovedAcademicPolicySnapshot(
         institution_id=institution_id,
         academic_year_id=academic_year_id,
         as_of=as_of,
         policies=compiled,
         policy_sha256=_digest(digest_payload),
     )
+    try:
+        from app.observability import current_trace_session
+
+        sess = current_trace_session()
+        if sess is not None:
+            sess.update_header(
+                institution_id=institution_id,
+                academic_year_id=academic_year_id,
+                policy_snapshot_digest=snapshot.policy_sha256,
+            )
+            sess.policy_snapshot = {
+                "status": "APPROVED",
+                "institution_id": institution_id,
+                "academic_year_id": academic_year_id,
+                "as_of": as_of.isoformat(),
+                "policy_sha256": snapshot.policy_sha256,
+                "topics": {
+                    t: {
+                        "version_id": rec["version_id"],
+                        "revision": rec["revision"],
+                        "source_authority": rec["source_authority"],
+                        "applicable": (rec.get("parameters") or {}).get("applicable", True),
+                    }
+                    for t, rec in compiled.items()
+                },
+            }
+            for t, rec in compiled.items():
+                sess.policy_execution_trace.append({
+                    "topic": t,
+                    "status": "COMPILED",
+                    "version_id": rec["version_id"],
+                    "source_authority": rec["source_authority"],
+                    "applicable": (rec.get("parameters") or {}).get("applicable", True),
+                })
+            sess.mark_capability(
+                "CAP-SYS-01",
+                invoked=True,
+                completed=True,
+                output_produced=True,
+                output_consumed=True,
+                runtime_caller="app.services.academic_policy_compiler.compile_approved_policy_snapshot",
+                output_summary=f"{len(compiled)}/13 topics compiled, sha256={snapshot.policy_sha256[:12]}",
+            )
+            sess.emit(
+                "RULE_SELECTED",
+                phase="policy_compilation",
+                component="academic_policy_compiler.compile_approved_policy_snapshot",
+                applied_rules=sorted(compiled.keys()),
+                metadata={"policy_sha256": snapshot.policy_sha256},
+            )
+    except Exception:
+        pass
+    return snapshot

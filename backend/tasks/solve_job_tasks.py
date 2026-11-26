@@ -58,7 +58,12 @@ async def _heartbeat(institution_id: int, job_id: str, attempt_count: int, stop:
             logger.exception("Could not renew durable solve lease for %s", job_id)
 
 
-async def _execute(institution_id: int, job_id: str) -> dict:
+async def _execute(
+    institution_id: int,
+    job_id: str,
+    *,
+    trace_context: dict | None = None,
+) -> dict:
     from app.core.database import AsyncSessionLocal
     from app.services.durable_solve_jobs import (
         claim_job, get_job, transition_job, verify_source_fingerprint,
@@ -88,7 +93,79 @@ async def _execute(institution_id: int, job_id: str) -> dict:
             return {"run_id": job_id, "status": "failed", "error_code": code}
         request_kind = job.request_kind
         request_snapshot = dict(job.request_snapshot)
+        job_source_sha256 = str(job.source_sha256)
+        job_request_sha256 = str(job.request_sha256)
         # Store only safe lifecycle data in Celery state; the database is the replay log.
+
+    trace_sess = None
+    trace_token = None
+    owns_trace_session = False
+    try:
+        from app.observability import (
+            TraceMode,
+            attach_distributed_trace_context,
+            current_trace_session,
+            resolve_requested_trace_mode,
+            sanitize_trace_data,
+            set_trace_session,
+            start_trace_session,
+        )
+
+        trace_sess = current_trace_session()
+        if trace_sess is None:
+            if trace_context:
+                trace_sess = attach_distributed_trace_context(trace_context)
+                owns_trace_session = trace_sess is not None
+            elif resolve_requested_trace_mode() != TraceMode.OFF:
+                trace_sess = start_trace_session(
+                    institution_id=institution_id,
+                    durable_job_id=job_id,
+                    worker_attempt_id=attempt_count,
+                )
+                owns_trace_session = True
+            if trace_sess is not None:
+                trace_token = set_trace_session(trace_sess)
+        if trace_sess is not None:
+            trace_sess.update_header(
+                institution_id=institution_id,
+                durable_job_id=job_id,
+                worker_attempt_id=attempt_count,
+            )
+            trace_sess.sanitized_request = sanitize_trace_data(request_snapshot)
+            trace_sess.durable_job_events.extend([
+                {
+                    "stage": "claim",
+                    "job_id": job_id,
+                    "attempt_count": attempt_count,
+                    "request_kind": request_kind,
+                    "source_sha256": job_source_sha256,
+                    "request_sha256": job_request_sha256,
+                },
+                {
+                    "stage": "verify_source_fingerprint",
+                    "job_id": job_id,
+                    "status": "PASSED",
+                },
+            ])
+            trace_sess.mark_capability(
+                "CAP-SYS-04",
+                invoked=True,
+                completed=True,
+                output_produced=True,
+                runtime_caller="backend.tasks.solve_job_tasks._execute",
+                output_summary=f"claimed attempt={attempt_count}, fingerprint=PASSED",
+            )
+            trace_sess.emit(
+                "COMPONENT_STARTED",
+                phase="durable_worker",
+                component="solve_job_tasks._execute",
+                function="_execute",
+                entity_ids={"institution_id": institution_id, "durable_job_id": job_id, "attempt": attempt_count},
+                metadata={"request_kind": request_kind},
+            )
+    except Exception as trace_exc:
+        if trace_sess is not None:
+            trace_sess.record_observability_failure("solve_job_tasks._execute.init", trace_exc)
 
     from app.services.solve_job_context import set_solve_job_id, reset_solve_job_id
     token = set_solve_job_id(job_id, attempt_count)
@@ -168,11 +245,39 @@ async def _execute(institution_id: int, job_id: str) -> dict:
                                      error_message="Candidate did not pass the timetable acceptance and persistence gates.",
                                      payload={"validation_status": result_data.get("validation_status")},
                                      expected_attempt_count=attempt_count)
+        if trace_sess is not None:
+            trace_sess.durable_job_events.append({
+                "stage": "terminal_check",
+                "job_id": job_id,
+                "result_status": result_data.get("status"),
+                "persistence_status": result_data.get("persistence_status"),
+                "version_id": result_data.get("version_id"),
+            })
+            if not trace_sess.sanitized_response:
+                from app.observability import sanitize_trace_data
+                trace_sess.sanitized_response = sanitize_trace_data(result_data)
         return {"run_id": job_id, "status": result_data.get("status"),
-                "version_id": result_data.get("version_id")}
+                "version_id": result_data.get("version_id"),
+                **({"trace_id": trace_sess.trace_id, "trace_artifact_dir": trace_sess.header.output_dir} if trace_sess is not None else {})}
     except Exception as exc:
         logger.exception("Durable wizard solve failed for %s", job_id)
         code, message = _safe_error(exc)
+        if trace_sess is not None:
+            trace_sess.durable_job_events.append({
+                "stage": "worker_exception",
+                "job_id": job_id,
+                "error_code": code,
+                "message": message,
+            })
+            trace_sess.emit(
+                "RUN_FAILED",
+                phase="durable_worker",
+                component="solve_job_tasks._execute",
+                status="FAILED",
+                error_category=type(exc).__name__,
+                exception_type=type(exc).__name__,
+                decision_reason=message,
+            )
         try:
             async with AsyncSessionLocal() as db:
                 db.info["institution_id"] = institution_id
@@ -200,6 +305,16 @@ async def _execute(institution_id: int, job_id: str) -> dict:
             await asyncio.wait_for(heartbeat, timeout=5.0)
         except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
             heartbeat.cancel()
+        if trace_sess is not None and owns_trace_session:
+            try:
+                from app.observability import finalize_trace_bundle, reset_trace_session
+
+                finalize_trace_bundle(trace_sess)
+            except Exception as fin_exc:
+                trace_sess.record_observability_failure("solve_job_tasks.finalize", fin_exc)
+            if trace_token is not None:
+                from app.observability import reset_trace_session
+                reset_trace_session(trace_token)
 
 
 @celery_app.task(bind=True, name="execute_durable_solve_job", acks_late=True, reject_on_worker_lost=True)
@@ -210,4 +325,6 @@ def execute_durable_solve_job(self, institution_id: int, job_id: str) -> dict:
         raise ValueError("Solve job requires authenticated institution membership context")
     from backend.tasks.worker_runtime import run_worker_async
 
-    return run_worker_async(lambda: _execute(institution_id, job_id))
+    headers = getattr(self.request, "headers", None)
+    trace_context = headers.get("trace_context") if isinstance(headers, dict) else None
+    return run_worker_async(lambda: _execute(institution_id, job_id, trace_context=trace_context))

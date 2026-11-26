@@ -711,7 +711,7 @@ class HierarchicalBeamSearch:
             else "PARTIAL" if best.entries
             else "INFEASIBLE"
         )
-        return {
+        beam_res = {
             "status": overall_status,
             "entries": best.entries,
             "failed_stages": best.failed_stages,
@@ -720,3 +720,10 @@ class HierarchicalBeamSearch:
             "hard_violations": pre_confirm_clashes,
             "runtime_seconds": round(time.monotonic() - start_t, 3),
         }
+        try:
+            from app.observability.solver_trace_hooks import record_beam_search_outcome
+
+            record_beam_search_outcome(beam_width=self.beam_width, result=beam_res)
+        except Exception:
+            pass
+        return beam_res

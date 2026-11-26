@@ -262,14 +262,24 @@ async def dispatch_job(job: SolveJob) -> None:
         except (TypeError, ValueError):
             pass
         with Connection(settings.REDIS_URL, **conn_kwargs) as broker_connection:
-            publisher.send_task(
-                execute_durable_solve_job.name,
-                kwargs={"institution_id": int(job.institution_id), "job_id": str(job.id)},
-                task_id=str(job.id),
-                ignore_result=True,
-                retry=False,
-                connection=broker_connection,
-            )
+            send_kwargs: Dict[str, Any] = {
+                "kwargs": {"institution_id": int(job.institution_id), "job_id": str(job.id)},
+                "task_id": str(job.id),
+                "ignore_result": True,
+                "retry": False,
+                "connection": broker_connection,
+            }
+            try:
+                from app.observability import export_distributed_trace_context
+
+                trace_ctx = export_distributed_trace_context()
+                if trace_ctx:
+                    trace_ctx["institution_id"] = int(job.institution_id)
+                    trace_ctx["durable_job_id"] = str(job.id)
+                    send_kwargs["headers"] = {"trace_context": trace_ctx}
+            except Exception:
+                pass
+            publisher.send_task(execute_durable_solve_job.name, **send_kwargs)
 
     await asyncio.wait_for(asyncio.to_thread(publish), timeout=15.0)
 

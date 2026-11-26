@@ -481,7 +481,7 @@ class ConstraintRules:
             return room_is_classroom or (
                 room_is_lab and bool(subject_code) and cls.is_programming_tutorial(subject_code)
             )
-        if s_type in ("L", "THEORY", "LECTURE", "IDP", "MINORS", "HONORS", "M_H", "COUNSELLING", "CRT", "QALR", "IIC", "ADVISORY"):
+        if s_type in ("L", "THEORY", "LECTURE", "IDP", "OE", "MINORS", "HONORS", "M_H", "COUNSELLING", "CRT", "QALR", "IIC", "ADVISORY"):
             return room_is_classroom
         return False
 
@@ -685,6 +685,7 @@ class ConstraintRules:
         n = cls.normalize_string(name)
         return (
             c in ("SL", "SL/EL", "SL_EL", "SL-EL")
+            or c.startswith("22SL")
             or any(k in c for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in t for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in n for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
@@ -1465,7 +1466,7 @@ class ConstraintRules:
                         and next(iter(weekly_demands)) % expected_span == 1
                     )
                 if span_mismatch or (
-                    expected_span and duration != expected_span and not singleton_remainder
+                    expected_span and expected_span > 1 and duration != expected_span and not singleton_remainder
                 ):
                     observed_periods = [period for period in sorted_p]
                     expected_text = (

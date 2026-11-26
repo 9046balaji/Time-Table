@@ -589,7 +589,7 @@ class CPSATSolver:
             except ImportError:
                 from solver.hybrid_cpsat_solver import HybridCPSATSolver
             hybrid_solver = HybridCPSATSolver(timeout_seconds=getattr(self.config, "timeout_seconds", 30))
-            return hybrid_solver.solve(
+            hybrid_res = hybrid_solver.solve(
                 sections=sections,
                 section_subjects=section_subjects,
                 rooms=rooms,
@@ -598,6 +598,13 @@ class CPSATSolver:
                 faculty_subject_map=faculty_subject_map,
                 progress_callback=progress_callback
             )
+            try:
+                from app.observability.solver_trace_hooks import record_hybrid_solver_outcome
+
+                record_hybrid_solver_outcome(result=hybrid_res, sections_count=len(sections))
+            except Exception:
+                pass
+            return hybrid_res
 
         # Hierarchical decomposition routing (Yr 4 -> Yr 3 -> Yr 2)
         # Note: solve_hierarchically() delegates each stage to CPSATSolver.solve(),
@@ -1063,6 +1070,12 @@ class CPSATSolver:
                     combined_secondary_map.add(node)
                 else:
                     combined_secondary_map.discard(node)
+            try:
+                from app.observability.solver_trace_hooks import record_dsu_cohort_merge
+
+                record_dsu_cohort_merge(pairs_count=len(combined_sync_pairs))
+            except Exception:
+                pass
 
         # Propagate room sets across synchronized legacy partners so overlapping
         # directives (e.g., COMB_09 + COMB_15 or COMB_05 + COMB_16) never lock
@@ -1451,7 +1464,7 @@ class CPSATSolver:
                         p08_domains.exclude_slot(p08_component_key, "open_elective_period_1_ban", t, len(room_pool))
                         continue
 
-                    is_senior = is_fourth_year
+                    is_senior = is_fourth_year or ConstraintRules.is_blank_morning_cohort(s_id_str)
                     is_named_exception = ConstraintRules.is_named_blank_morning_exception(s_id_str, t_day, t_p, sub_code)
 
                     if is_named_exception:
@@ -2307,6 +2320,20 @@ class CPSATSolver:
                     model.add(sum(day_lab_starts) <= 1 + lab_day_slack)
                     obj_terms.append(lab_day_slack * 5000)
 
+        # 6.3b Strict Same-Subject Multi-Period Lab Isolation per Day (HC-07 / HC-08):
+        # When multiple days are available, never schedule 2 multi-period practical
+        # sessions (continuous_slots >= 2) of the SAME lab subject on the same day
+        # (prevents [P4-P5] + [P6-P7] from merging into a 4-period lunch-crossing block).
+        if num_distinct_days > 1:
+            multi_period_lab_bases = {
+                (ss["section_id"], str(ss.get("subject_code") or ss.get("subject_id") or "").replace("(P)", "").strip())
+                for ss in section_subjects
+                if int(ss.get("continuous_slots", 1) or 1) >= 2
+            }
+            for (s_id, base_code, lab_day), base_lab_starts in lab_starts_by_sec_base_day.items():
+                if len(base_lab_starts) > 1 and (s_id, base_code) in multi_period_lab_bases:
+                    model.add(sum(base_lab_starts) <= 1)
+
         # 6.4 Cross-Modality Same-Day Subject Isolation (SC-04 Theory + Lab Spreading with soft penalty)
         # Compact O(1) indicator formulation (avoids 1,000,000+ cross-product constraint explosion)
         for (s_id, base_code, lab_day), base_lab_starts in lab_starts_by_sec_base_day.items():
@@ -2860,16 +2887,48 @@ class CPSATSolver:
             except Exception as exc:  # noqa: BLE001 - optional warm-start integration
                 logger.debug("Warm-start hint generation failed", exc_info=exc)
 
+        def _resolve_hint_var(s_id: Any, sub_id: Any, sub_code: Any, r_id: Any, t_id: Any) -> Any:
+            var = x.get((s_id, sub_id, r_id, t_id))
+            if var is not None:
+                return var
+            is_room_pending = bool(getattr(self.config, "class_coverage_only", False))
+            for cand_ss in sec_subjs_by_sec.get(s_id, []):
+                if (
+                    cand_ss.get("subject_id") == sub_id
+                    or (sub_id is not None and cand_ss.get("_raw_subject_id") == sub_id)
+                    or (sub_id is not None and str(cand_ss.get("subject_record_id")) == str(sub_id))
+                    or (sub_code and str(cand_ss.get("subject_code") or "").strip().upper() == str(sub_code).strip().upper())
+                ):
+                    c_sub_id = cand_ss.get("subject_id")
+                    var = x.get((s_id, c_sub_id, r_id, t_id))
+                    if var is not None:
+                        return var
+                    if is_room_pending:
+                        for pr in (cand_ss.get("policy_allowed_room_codes") or []):
+                            var = x.get((s_id, c_sub_id, pr, t_id))
+                            if var is not None:
+                                return var
+            return None
+
+        mapped_hint_coords = []
         if warm_start_hints:
             for hint in warm_start_hints:
                 s_id = hint.get("section_id")
                 sub_id = hint.get("subject_id")
+                sub_code = hint.get("subject_code")
                 r_id = hint.get("room_id")
                 t_id = hint.get("time_slot_id")
-                var = x.get((s_id, sub_id, r_id, t_id))
+                var = _resolve_hint_var(s_id, sub_id, sub_code, r_id, t_id)
                 if var is not None:
                     model.add_hint(var, 1)
                     hinted_slots.add((s_id, t_id))
+                    mapped_hint_coords.append((s_id, sub_id, t_id))
+        if mapped_hint_coords:
+            try:
+                from app.observability.solver_trace_hooks import record_warm_start_mapping
+                record_warm_start_mapping(mapped_coords=mapped_hint_coords)
+            except Exception:
+                pass
 
         # Supplement unhinted slots with DSatur Graph Coloring Chromatic Upper Bounds
         try:
@@ -2885,8 +2944,9 @@ class CPSATSolver:
                 t_id = hint.get("time_slot_id")
                 if (s_id, t_id) not in hinted_slots:
                     sub_id = hint.get("subject_id")
+                    sub_code = hint.get("subject_code")
                     r_id = hint.get("room_id")
-                    var = x.get((s_id, sub_id, r_id, t_id))
+                    var = _resolve_hint_var(s_id, sub_id, sub_code, r_id, t_id)
                     if var is not None:
                         model.add_hint(var, 1)
                         hinted_slots.add((s_id, t_id))
@@ -3157,6 +3217,26 @@ class CPSATSolver:
             "model_variable_count": model_variable_count,
             "model_constraint_count": model_constraint_count,
         })
+        try:
+            from app.observability.solver_trace_hooks import record_cpsat_solve_stage
+
+            record_cpsat_solve_stage(
+                sections_count=len(sections),
+                subjects_count=len(section_subjects),
+                rooms_count=len(rooms),
+                status_str=status_str,
+                entries_count=len(entries),
+                runtime_seconds=runtime,
+                model_variable_count=model_variable_count,
+                model_constraint_count=model_constraint_count,
+                p08_domain_report=p08_domain_report,
+                solver_telemetry=solver_telemetry,
+                warm_start_hints_count=len(warm_start_hints or []),
+                custom_rules_count=len(custom_rules or []),
+                is_hierarchical_stage=False,
+            )
+        except Exception:
+            pass
         logger.info(
             "[CP-SAT Profile] pre_model_setup=%.3fs model_build=%.3fs variables=%s constraints=%s cp_sat_wall=%.3fs",
             solver_telemetry["pre_model_setup_seconds"],
@@ -4382,7 +4462,7 @@ class CPSATSolver:
                         "algorithm": "CP-SAT",
                         "use_hierarchical": False,
                         "timeout_seconds": retry_time,
-                        "total_sections": _n_total_secs,
+                        "total_sections": len(sections),
                         "global_minors_honors_scope": global_minors_honors_scope,
                     })
                     retry_solver = cls(retry_cfg)
@@ -4465,7 +4545,7 @@ class CPSATSolver:
                         continuation_cfg = cfg.model_copy(update={
                             "algorithm": "CP-SAT", "use_hierarchical": False,
                             "timeout_seconds": continuation_time,
-                            "total_sections": _n_total_secs,
+                            "total_sections": len(sections),
                             "global_minors_honors_scope": global_minors_honors_scope,
                         })
                         continuation_kwargs = {k: v for k, v in stage_kwargs.items() if k != "warm_start_hints"}
@@ -4864,8 +4944,9 @@ class CPSATSolver:
         # the starved stage together with up to 2 resource-sharing feasible stages
         # while keeping all other stages frozen and all HC-01..HC-15 intact.
         lns_remaining = deadline - time.monotonic()
+        has_partial_stage = any(m.get("status") == "PARTIAL" for m in stage_audit_manifest)
         if (
-            failed_stages_count > 0
+            (failed_stages_count > 0 or has_partial_stage)
             and len(stage_audit_manifest) >= 2
             and lns_remaining > 1.5
         ):
@@ -5006,7 +5087,7 @@ class CPSATSolver:
                         "use_hierarchical": False,
                         "timeout_seconds": lns_budget,
                         "enable_multi_start": False,
-                        "total_sections": _n_total_secs,
+                        "total_sections": len(sections),
                         "global_minors_honors_scope": global_minors_honors_scope,
                     })
                     lns_locked: List[Dict[str, Any]] = []
@@ -5117,6 +5198,8 @@ class CPSATSolver:
 
         # Phase 5: Post-Hierarchical Mathematical Conflict Gate & Targeted Local Repair
         clash_rep = None
+        clashes_before_repair = 0
+        clashes_after_repair = 0
         selected_numeric_section_ids = {
             int(sec.get("section_record_id", sec.get("id"))) for sec in sections
             if type(sec.get("section_record_id", sec.get("id"))) is int
@@ -5144,6 +5227,8 @@ class CPSATSolver:
                 from backend.solver.conflict_checker import ConflictChecker
                 checker = ConflictChecker()
                 clash_rep = checker.detect(all_entries, context=clash_context)
+                clashes_before_repair = int(clash_rep.faculty_clashes + clash_rep.physical_room_clashes)
+                clashes_after_repair = clashes_before_repair
                 if clash_rep.faculty_clashes > 0 or clash_rep.physical_room_clashes > 0:
                     logger.warning(
                         "[Hierarchical Solver] Post-Solve Clash Gate detected %d faculty clashes and %d room clashes. Triggering targeted conflict repair.",
@@ -5157,6 +5242,7 @@ class CPSATSolver:
                         context=clash_context,
                     )
                     clash_rep = checker.detect(all_entries, context=clash_context)
+                    clashes_after_repair = int(clash_rep.faculty_clashes + clash_rep.physical_room_clashes)
                     logger.info(
                         "[Hierarchical Solver] Post-Repair Verification: %d faculty clashes, %d physical room clashes.",
                         clash_rep.faculty_clashes, clash_rep.physical_room_clashes
@@ -5294,6 +5380,21 @@ class CPSATSolver:
         if hierarchical_input_snapshot is not None:
             reproducibility = solver_diagnostics.setdefault("reproducibility", {})
             reproducibility["hierarchical_input_snapshot"] = hierarchical_input_snapshot
+
+        try:
+            from app.observability.solver_trace_hooks import record_hierarchical_summary
+
+            record_hierarchical_summary(
+                stages_manifest=stage_audit_manifest,
+                final_status=final_status,
+                entries_count=len(all_entries),
+                failed_stages_count=failed_stages_count,
+                repaired_clashes_before=clashes_before_repair,
+                repaired_clashes_after=clashes_after_repair,
+                total_runtime=total_runtime,
+            )
+        except Exception:
+            pass
 
         return {
             "status": final_status,

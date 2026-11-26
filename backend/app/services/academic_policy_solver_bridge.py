@@ -886,3 +886,28 @@ def annotate_solver_subjects(
             item["policy_max_continuous_periods"] = approved_lab_cap
             current_span = int(item.get("continuous_slots", 2) or 2)
             item["continuous_slots"] = min(current_span, approved_lab_cap)
+
+    try:
+        from app.observability import current_trace_session
+
+        sess = current_trace_session()
+        if sess is not None:
+            gpu_annotated = sum(1 for item in section_subjects if item.get("policy_allowed_room_codes"))
+            lib_annotated = sum(1 for item in section_subjects if item.get("policy_library_allowed_days"))
+            lab_annotated = sum(1 for item in section_subjects if item.get("policy_max_continuous_periods") is not None)
+            sess.policy_execution_trace.append({
+                "stage": "annotate_solver_subjects",
+                "subjects_total": len(section_subjects),
+                "gpu_rooms_annotated": gpu_annotated,
+                "library_window_annotated": lib_annotated,
+                "lab_span_annotated": lab_annotated,
+            })
+            sess.emit(
+                "RULE_SELECTED",
+                phase="policy_compilation",
+                component="academic_policy_solver_bridge.annotate_solver_subjects",
+                applied_rules=["GPU_ROOMS", "LIBRARY", "LAB_SPAN"],
+                metadata={"gpu_annotated": gpu_annotated, "lib_annotated": lib_annotated, "lab_annotated": lab_annotated},
+            )
+    except Exception:
+        pass

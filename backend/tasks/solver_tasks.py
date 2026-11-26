@@ -226,6 +226,48 @@ def run_solver_task(
     algorithm = config_dict.get("algorithm", "CP-SAT")
     timeout = config_dict.get("timeout_seconds", 120)
     task_id = self.request.id or "default_task"
+    headers = getattr(self.request, "headers", None)
+    trace_context = headers.get("trace_context") if isinstance(headers, dict) else None
+    trace_sess = None
+    trace_token = None
+    owns_trace = False
+    try:
+        from app.observability import (
+            TraceMode,
+            attach_distributed_trace_context,
+            current_trace_session,
+            resolve_requested_trace_mode,
+            set_trace_session,
+            start_trace_session,
+        )
+
+        trace_sess = current_trace_session()
+        if trace_sess is None:
+            if trace_context:
+                trace_sess = attach_distributed_trace_context(trace_context)
+                owns_trace = trace_sess is not None
+            elif resolve_requested_trace_mode() != TraceMode.OFF:
+                trace_sess = start_trace_session(institution_id=institution_id, durable_job_id=str(task_id))
+                owns_trace = True
+            if trace_sess is not None:
+                trace_token = set_trace_session(trace_sess)
+        if trace_sess is not None:
+            trace_sess.mark_capability(
+                "CAP-SYS-04",
+                invoked=True,
+                completed=True,
+                runtime_caller="backend.tasks.solver_tasks.run_solver_task",
+                output_summary=f"algorithm={algorithm}, sections={len(sections)}",
+            )
+            trace_sess.emit(
+                "COMPONENT_STARTED",
+                phase="celery_worker",
+                component="solver_tasks.run_solver_task",
+                algorithm_or_tool=algorithm,
+                entity_ids={"institution_id": institution_id, "task_id": str(task_id)},
+            )
+    except Exception:
+        trace_sess = None
 
     r_client = None
     try:
@@ -414,6 +456,31 @@ def run_solver_task(
         "persisted_entry_count": 0,
     })
     publish_progress(complete_msg)
+
+    if trace_sess is not None:
+        try:
+            trace_sess.validation_outcome = {
+                "final_status": result.get("status"),
+                "validation_status": result.get("validation_status"),
+                "is_complete": result.get("is_complete"),
+                "valid_demand_covered_periods": result.get("valid_demand_covered_periods"),
+                "unscheduled_demand": result.get("unscheduled_demand"),
+            }
+            trace_sess.emit(
+                "RUN_COMPLETED" if result.get("is_complete") else "CANDIDATE_REJECTED",
+                phase="celery_worker",
+                component="solver_tasks.run_solver_task",
+                algorithm_or_tool=algorithm,
+                status=str(result.get("status")),
+                metadata=trace_sess.validation_outcome,
+            )
+            if owns_trace:
+                from app.observability import finalize_trace_bundle, reset_trace_session
+                finalize_trace_bundle(trace_sess)
+                if trace_token is not None:
+                    reset_trace_session(trace_token)
+        except Exception:
+            pass
 
     return result
 

@@ -234,6 +234,17 @@ class TimetableConflictGraph:
         res["max_allowed_slots"] = clique_report["max_available_slots"]
         res["max_clique"] = clique_report["clique_members"]
         res["chromatic_upper_bound"] = chromatic_upper_bound
+        try:
+            from app.observability.solver_trace_hooks import record_graph_feasibility_audit
+
+            record_graph_feasibility_audit(
+                sections_count=len(self.sections),
+                subjects_count=len(self.section_subjects),
+                rooms_count=0,
+                audit_result=res,
+            )
+        except Exception:
+            pass
         return res
 
     def generate_warm_start_hints(
@@ -260,4 +271,10 @@ class TimetableConflictGraph:
                 "day": h.get("day"),
                 "period": h.get("period"),
             })
+        try:
+            from app.observability.solver_trace_hooks import record_graph_warm_start_hints
+
+            record_graph_warm_start_hints(hints_count=len(formatted), source="dsatur_graph_coloring")
+        except Exception:
+            pass
         return formatted
