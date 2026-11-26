@@ -60,30 +60,41 @@ class ConfigureService:
         self.subject_repo = SubjectRepository(db)
         self.section_repo = SectionRepository(db)
 
+    def _tenant_id(self) -> Optional[int]:
+        return self._settings_tenant_id(self.db)
+
     @staticmethod
-    async def _invalidate_entity_caches(entity_type: str) -> None:
-        """Invalidate both solver context and API entity caches after mutations."""
+    async def _invalidate_entity_caches(entity_type: str, institution_id: Optional[int] = None) -> None:
+        """Invalidate both solver context and API entity caches across workers after mutations."""
         from app.services.constraint_context_service import ConstraintContextService
-        ConstraintContextService.invalidate_cache()
-        await RedisCacheManager.invalidate_entities_cache(entity_type)
+        await ConstraintContextService.invalidate_cache_shared(institution_id=institution_id)
+        await RedisCacheManager.invalidate_entities_cache(entity_type, institution_id=institution_id)
 
     async def _resolve_version_id(self, version_id: Optional[int] = None) -> Optional[int]:
         if version_id:
             return version_id
+        inst_id = self._tenant_id()
         try:
-            v_stmt = select(TimetableVersion.id).where(TimetableVersion.is_current == True).order_by(TimetableVersion.id.desc()).limit(1)
-            v_res = await self.db.execute(v_stmt)
-            vid = v_res.scalar()
-            if vid:
-                return vid
-            v_stmt2 = select(TimetableEntry.timetable_version_id).group_by(TimetableEntry.timetable_version_id).order_by(TimetableEntry.timetable_version_id.desc()).limit(1)
-            v_res2 = await self.db.execute(v_stmt2)
-            vid2 = v_res2.scalar()
-            if vid2:
-                return vid2
-            v_stmt3 = select(TimetableVersion.id).order_by(TimetableVersion.id.desc()).limit(1)
-            v_res3 = await self.db.execute(v_stmt3)
-            return v_res3.scalar()
+            async with self.db.begin_nested():
+                v_stmt = select(TimetableVersion.id).where(TimetableVersion.is_current == True)
+                if inst_id is not None:
+                    v_stmt = v_stmt.where(TimetableVersion.institution_id == inst_id)
+                vid = (await self.db.execute(v_stmt.order_by(TimetableVersion.id.desc()).limit(1))).scalar()
+                if vid:
+                    return vid
+                v_stmt2 = select(TimetableEntry.timetable_version_id)
+                if inst_id is not None:
+                    v_stmt2 = v_stmt2.where(TimetableEntry.institution_id == inst_id)
+                vid2 = (await self.db.execute(
+                    v_stmt2.group_by(TimetableEntry.timetable_version_id)
+                    .order_by(TimetableEntry.timetable_version_id.desc()).limit(1)
+                )).scalar()
+                if vid2:
+                    return vid2
+                v_stmt3 = select(TimetableVersion.id)
+                if inst_id is not None:
+                    v_stmt3 = v_stmt3.where(TimetableVersion.institution_id == inst_id)
+                return (await self.db.execute(v_stmt3.order_by(TimetableVersion.id.desc()).limit(1))).scalar()
         except Exception as ex:
             logger.warning(f"Failed to resolve active version in configure service: {ex}")
             return None
@@ -121,37 +132,80 @@ class ConfigureService:
             target_vid = await self._resolve_version_id(version_id)
             fac_stats: Dict[int, Dict[str, Any]] = {}
             if target_vid:
+                inst_id = self._tenant_id()
+                dialect_name = getattr(getattr(self.db.get_bind(), "dialect", None), "name", "")
                 try:
-                    agg_stmt = text("""
-                        SELECT subq.f_id::int AS faculty_id,
-                               SUM(COALESCE(te.span_periods, 1)) AS current_weekly_hours,
-                               ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
-                               ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
-                        FROM (
-                            SELECT tef.timetable_entry_id, tef.faculty_id::text AS f_id
-                            FROM timetable_entry_faculty tef
-                            JOIN timetable_entries te ON te.id = tef.timetable_entry_id
-                            WHERE te.timetable_version_id = :vid
-                            UNION
-                            SELECT te.id AS timetable_entry_id, jsonb_array_elements_text(te.faculty_ids) AS f_id
-                            FROM timetable_entries te
-                            WHERE te.timetable_version_id = :vid
-                              AND te.faculty_ids IS NOT NULL
-                              AND jsonb_typeof(te.faculty_ids) = 'array'
-                        ) subq
-                        JOIN timetable_entries te ON te.id = subq.timetable_entry_id
-                        LEFT JOIN subjects sub ON sub.id = te.subject_id
-                        LEFT JOIN sections sec ON sec.id = te.section_id
-                        WHERE subq.f_id ~ '^[0-9]+$'
-                        GROUP BY subq.f_id::int
-                    """)
-                    agg_data = await self.db.execute(agg_stmt, {"vid": target_vid})
-                    for r in agg_data:
-                        fac_stats[r.faculty_id] = {
-                            "current_weekly_hours": r.current_weekly_hours,
-                            "subjects_taught": [s for s in (r.subjects_taught or []) if s and str(s).strip()],
-                            "assigned_sections": [s for s in (r.assigned_sections or []) if s and str(s).strip()],
-                        }
+                    async with self.db.begin_nested():
+                        if dialect_name == "postgresql":
+                            tenant_clause = " AND te.institution_id = :inst_id" if inst_id is not None else ""
+                            agg_stmt = text(f"""
+                                SELECT subq.f_id::int AS faculty_id,
+                                       SUM(COALESCE(te.span_periods, 1)) AS current_weekly_hours,
+                                       ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
+                                       ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
+                                FROM (
+                                    SELECT tef.timetable_entry_id, tef.faculty_id::text AS f_id
+                                    FROM timetable_entry_faculty tef
+                                    JOIN timetable_entries te ON te.id = tef.timetable_entry_id
+                                    WHERE te.timetable_version_id = :vid{tenant_clause}
+                                    UNION
+                                    SELECT te.id AS timetable_entry_id, jsonb_array_elements_text(te.faculty_ids) AS f_id
+                                    FROM timetable_entries te
+                                    WHERE te.timetable_version_id = :vid{tenant_clause}
+                                      AND te.faculty_ids IS NOT NULL
+                                      AND jsonb_typeof(te.faculty_ids) = 'array'
+                                ) subq
+                                JOIN timetable_entries te ON te.id = subq.timetable_entry_id
+                                LEFT JOIN subjects sub ON sub.id = te.subject_id
+                                LEFT JOIN sections sec ON sec.id = te.section_id
+                                WHERE subq.f_id ~ '^[0-9]+$'
+                                GROUP BY subq.f_id::int
+                            """)
+                            params: Dict[str, Any] = {"vid": target_vid}
+                            if inst_id is not None:
+                                params["inst_id"] = inst_id
+                            agg_data = await self.db.execute(agg_stmt, params)
+                            for r in agg_data:
+                                fac_stats[r.faculty_id] = {
+                                    "current_weekly_hours": r.current_weekly_hours,
+                                    "subjects_taught": [s for s in (r.subjects_taught or []) if s and str(s).strip()],
+                                    "assigned_sections": [s for s in (r.assigned_sections or []) if s and str(s).strip()],
+                                }
+                        else:
+                            from app.models.timetable_entry_faculty import TimetableEntryFaculty
+                            from collections import defaultdict
+                            ent_stmt = select(TimetableEntry).where(TimetableEntry.timetable_version_id == target_vid)
+                            if inst_id is not None:
+                                ent_stmt = ent_stmt.where(TimetableEntry.institution_id == inst_id)
+                            entries = (await self.db.execute(ent_stmt)).scalars().all()
+                            tef_stmt = select(TimetableEntryFaculty).join(
+                                TimetableEntry, TimetableEntry.id == TimetableEntryFaculty.timetable_entry_id
+                            ).where(TimetableEntry.timetable_version_id == target_vid)
+                            if inst_id is not None:
+                                tef_stmt = tef_stmt.where(TimetableEntry.institution_id == inst_id)
+                            tefs = (await self.db.execute(tef_stmt)).scalars().all()
+                            entry_facs: Dict[int, set[int]] = defaultdict(set)
+                            for tef in tefs:
+                                entry_facs[int(tef.timetable_entry_id)].add(int(tef.faculty_id))
+                            hours_by_f: Dict[int, int] = defaultdict(int)
+                            subjs_by_f: Dict[int, set[str]] = defaultdict(set)
+                            secs_by_f: Dict[int, set[str]] = defaultdict(set)
+                            for e in entries:
+                                fids = set(entry_facs.get(e.id, set()))
+                                if isinstance(e.faculty_ids, list):
+                                    for v in e.faculty_ids:
+                                        if str(v).isdigit():
+                                            fids.add(int(v))
+                                for fid in fids:
+                                    hours_by_f[fid] += int(getattr(e, "span_periods", 1) or 1)
+                                    if getattr(e, "raw_subject_text", None):
+                                        subjs_by_f[fid].add(str(e.raw_subject_text).strip())
+                            for fid, hrs in hours_by_f.items():
+                                fac_stats[fid] = {
+                                    "current_weekly_hours": hrs,
+                                    "subjects_taught": sorted(subjs_by_f.get(fid, set())),
+                                    "assigned_sections": sorted(secs_by_f.get(fid, set())),
+                                }
                 except Exception as ex:
                     logger.warning(f"Error querying faculty timetable stats for version {target_vid}: {ex}")
 
@@ -348,23 +402,60 @@ class ConfigureService:
         return self._room_response(created)
 
     async def update_room(self, room_id: int, payload: RoomUpdate) -> RoomResponse:
-        if payload.code:
-            current_room = await self.room_repo.get_by_id(room_id, lock_for_update=True)
-            if current_room is None:
-                raise ResourceNotFoundException("Room venue", room_id)
+        current_room = await self.room_repo.get_by_id(room_id, lock_for_update=True)
+        if current_room is None:
+            raise ResourceNotFoundException("Room venue", room_id)
+        inst_id = self._tenant_id()
+        patch = payload.model_dump(exclude_unset=True)
+        new_code = patch.get("code") or current_room.code
+        new_available = patch.get("is_available", current_room.is_available)
+        new_capacity = patch.get("capacity", current_room.capacity)
+
+        if payload.code and payload.code != current_room.code:
             existing = await self.room_repo.get_by_code(payload.code)
             if existing and existing.id != room_id:
                 raise ConflictException(f"Room code '{payload.code}' already exists.")
-            cohorts = (await self.db.execute(select(CombinedCohort).where(or_(CombinedCohort.designated_room_id == room_id, func.upper(CombinedCohort.designated_room_code) == current_room.code.upper())).order_by(CombinedCohort.id).with_for_update())).scalars().all()
+
+        # Validate dependent active sections & combined cohorts before deactivating or downsizing
+        cohort_q = select(CombinedCohort).where(or_(
+            CombinedCohort.designated_room_id == room_id,
+            func.upper(CombinedCohort.designated_room_code) == current_room.code.upper(),
+        ))
+        section_q = select(Section).where(or_(
+            Section.anchor_room_id == room_id,
+            func.upper(Section.anchor_room_code) == current_room.code.upper(),
+        ))
+        if inst_id is not None:
+            cohort_q = cohort_q.where(CombinedCohort.institution_id == inst_id)
+            section_q = section_q.where(Section.institution_id == inst_id)
+        cohorts = (await self.db.execute(cohort_q.order_by(CombinedCohort.id).with_for_update())).scalars().all()
+        anchors = (await self.db.execute(section_q.order_by(Section.id).with_for_update())).scalars().all()
+
+        for section in anchors:
+            if section.is_active and (not new_available or int(new_capacity or 0) < int(section.strength or 0)):
+                raise ConflictException(
+                    f"Cannot modify venue {current_room.code}: active section {section.name} requires an available venue with capacity >= {section.strength}."
+                )
+        for cohort in cohorts:
+            if cohort.is_active and (not new_available or int(new_capacity or 0) < int(cohort.room_capacity_needed or 0)):
+                raise ConflictException(
+                    f"Cannot modify venue {current_room.code}: active combined cohort {cohort.code} requires an available venue with capacity >= {cohort.room_capacity_needed}."
+                )
+
+        if payload.code:
             for cohort in cohorts:
-                cohort.designated_room_code = payload.code
-            anchors = (await self.db.execute(select(Section).where(or_(Section.anchor_room_id == room_id, func.upper(Section.anchor_room_code) == current_room.code.upper())).order_by(Section.id).with_for_update())).scalars().all()
+                cohort.designated_room_code = new_code
             for section in anchors:
-                section.anchor_room_code = payload.code
-        updated = await self.room_repo.update(room_id, payload.model_dump(exclude_unset=True))
+                section.anchor_room_code = new_code
+
+        updated = await self.room_repo.update(room_id, patch)
         if not updated:
             raise ResourceNotFoundException("Room venue", room_id)
-        await self._invalidate_entity_caches("rooms")
+        await self._invalidate_entity_caches("rooms", institution_id=inst_id)
+        if cohorts:
+            await self._invalidate_entity_caches("combined_cohorts", institution_id=inst_id)
+        if anchors:
+            await self._invalidate_entity_caches("sections", institution_id=inst_id)
         return self._room_response(updated)
 
     async def delete_room(self, room_id: int) -> None:
@@ -550,8 +641,11 @@ class ConfigureService:
         return {**changes, "anchor_room_id": room.id if room else None, "anchor_room_code": room.code if room else None}
 
     async def create_section(self, payload: SectionCreate) -> SectionResponse:
-        existing = await self.section_repo.get_by_name(payload.name)
-        if existing:
+        inst_id = self._tenant_id()
+        dup_stmt = select(Section.id).where(func.lower(Section.name) == (payload.name or "").strip().lower())
+        if inst_id is not None:
+            dup_stmt = dup_stmt.where(Section.institution_id == inst_id)
+        if (await self.db.execute(dup_stmt)).scalar_one_or_none() is not None:
             raise ConflictException(f"Section name '{payload.name}' already exists.")
 
         data = payload.model_dump()
@@ -559,43 +653,56 @@ class ConfigureService:
         # Preserve explicit form/API selections. Infer from legacy section names
         # only when callers omitted these fields entirely.
         if "branch_id" not in payload.model_fields_set:
-            if "CSBS" in name_upper:
-                data["branch_id"] = 4
-            elif "IOT" in name_upper:
-                data["branch_id"] = 5
-            elif "DS" in name_upper or "DATA" in name_upper:
-                data["branch_id"] = 3
-            elif "AIML" in name_upper or "AI" in name_upper:
-                data["branch_id"] = 1
-            elif "CS" in name_upper:
-                data["branch_id"] = 2
+            import re as _re
+            inferred_code = None
+            if _re.search(r"\bCSBS\b", name_upper):
+                inferred_code = "CSBS"
+            elif _re.search(r"\bIOT\b", name_upper):
+                inferred_code = "IOT"
+            elif _re.search(r"\bDS\b|\bDATA\b", name_upper):
+                inferred_code = "DS"
+            elif _re.search(r"\bAIML\b|\bAI\b", name_upper):
+                inferred_code = "AIML"
+            elif _re.search(r"\bCS\b", name_upper):
+                inferred_code = "CS"
+            if inferred_code:
+                br_stmt = select(Branch.id).where(func.upper(Branch.code) == inferred_code)
+                if inst_id is not None:
+                    br_stmt = br_stmt.where(Branch.institution_id == inst_id)
+                found_br = (await self.db.execute(br_stmt)).scalar_one_or_none()
+                if found_br is not None:
+                    data["branch_id"] = found_br
 
         if "year_level" not in payload.model_fields_set:
-            if "IV " in name_upper or "4TH" in name_upper:
+            import re as _re
+            if _re.search(r"\b(?:IV|4TH)\b", name_upper):
                 data["year_level"] = 4
-            elif "III " in name_upper or "3RD" in name_upper:
+            elif _re.search(r"\b(?:III|3RD)\b", name_upper):
                 data["year_level"] = 3
-            elif "II " in name_upper or "2ND" in name_upper:
+            elif _re.search(r"\b(?:II|2ND)\b", name_upper):
                 data["year_level"] = 2
-            elif "I " in name_upper or "1ST" in name_upper:
+            elif _re.search(r"\b(?:I|1ST)\b", name_upper):
                 data["year_level"] = 1
 
         if await self.db.get(Branch, data["branch_id"]) is None:
             raise ResourceNotFoundException("Branch", data["branch_id"])
         if await self.db.get(AcademicYear, data["academic_year_id"]) is None:
             raise ResourceNotFoundException("Academic year", data["academic_year_id"])
-        duplicate_key = await self.db.execute(select(Section.id).where(
+        dup_key_stmt = select(Section.id).where(
             Section.branch_id == data["branch_id"],
             Section.year_level == data["year_level"],
             Section.label == data["label"],
             Section.academic_year_id == data["academic_year_id"],
-        ))
+        )
+        if inst_id is not None:
+            dup_key_stmt = dup_key_stmt.where(Section.institution_id == inst_id)
+        duplicate_key = await self.db.execute(dup_key_stmt)
         if duplicate_key.scalar_one_or_none() is not None:
             raise ConflictException("A section with the same branch, year, label, and academic period already exists.")
 
         data = await self._validated_section_anchor(data)
         created = await self.section_repo.create(data)
-        await self._invalidate_entity_caches("sections")
+        await self._invalidate_entity_caches("sections", institution_id=inst_id)
         return SectionResponse.model_validate(created)
 
     async def update_section(self, section_id: int, payload: SectionUpdate) -> SectionResponse:
@@ -639,7 +746,10 @@ class ConfigureService:
         updated = await self.section_repo.update(section_id, changes)
         if not updated:
             raise ResourceNotFoundException("Section", section_id)
-        await self._invalidate_entity_caches("sections")
+        inst_id = self._tenant_id()
+        await self._invalidate_entity_caches("sections", institution_id=inst_id)
+        if name and name.strip().lower() != current.name.strip().lower():
+            await self._invalidate_entity_caches("combined_cohorts", institution_id=inst_id)
         return SectionResponse.model_validate(updated)
 
     async def delete_section(self, section_id: int) -> None:
@@ -942,23 +1052,30 @@ class ConfigureService:
         if not raw_rows:
             return [], [], 0, ["CSV contains a header but no data rows."]
 
+        inst_id = self._tenant_id()
+
+        def _tscope(stmt, cls):
+            if inst_id is not None and hasattr(cls, "institution_id"):
+                return stmt.where(cls.institution_id == inst_id)
+            return stmt
+
         existing_codes: set[str] = set()
         existing_employee_ids: set[str] = set()
         existing_section_keys: set[tuple] = set()
         if entity == "rooms":
-            existing_codes = {value.strip().upper() for value in (await self.db.execute(select(Room.code))).scalars().all() if value}
+            existing_codes = {value.strip().upper() for value in (await self.db.execute(_tscope(select(Room.code), Room))).scalars().all() if value}
         elif entity == "subjects":
-            existing_codes = {value.strip().upper() for value in (await self.db.execute(select(Subject.code))).scalars().all() if value}
+            existing_codes = {value.strip().upper() for value in (await self.db.execute(_tscope(select(Subject.code), Subject))).scalars().all() if value}
         elif entity == "faculty":
-            existing_employee_ids = {value.strip().upper() for value in (await self.db.execute(select(Faculty.employee_id))).scalars().all() if value}
+            existing_employee_ids = {value.strip().upper() for value in (await self.db.execute(_tscope(select(Faculty.employee_id), Faculty))).scalars().all() if value}
         elif entity == "sections":
-            existing_section_keys = set((await self.db.execute(select(Section.branch_id, Section.year_level, Section.label, Section.academic_year_id))).all())
-        existing_section_names = {value.strip().lower() for value in (await self.db.execute(select(Section.name))).scalars().all()} if entity == "sections" else set()
+            existing_section_keys = set((await self.db.execute(_tscope(select(Section.branch_id, Section.year_level, Section.label, Section.academic_year_id), Section))).all())
+        existing_section_names = {value.strip().lower() for value in (await self.db.execute(_tscope(select(Section.name), Section))).scalars().all()} if entity == "sections" else set()
 
-        department_ids = set((await self.db.execute(select(Department.id))).scalars().all())
-        default_department_id = 1 if 1 in department_ids else None
-        branch_ids = set((await self.db.execute(select(Branch.id))).scalars().all())
-        academic_year_ids = set((await self.db.execute(select(AcademicYear.id))).scalars().all())
+        department_ids = set((await self.db.execute(_tscope(select(Department.id), Department))).scalars().all())
+        default_department_id = min(department_ids) if department_ids else None
+        branch_ids = set((await self.db.execute(_tscope(select(Branch.id), Branch))).scalars().all())
+        academic_year_ids = set((await self.db.execute(_tscope(select(AcademicYear.id), AcademicYear))).scalars().all())
         objects = []
         accepted_rows: List[int] = []
         errors: List[str] = []
@@ -1200,7 +1317,12 @@ class ConfigureService:
                 errors=[f"Import transaction failed: {error}"],
                 message="Nothing was imported because the database transaction failed.",
             )
-        await self._invalidate_entity_caches(normalized_type)
+        inst_id = self._tenant_id()
+        if normalized_type == "assignments":
+            await self._invalidate_entity_caches("sections", institution_id=inst_id)
+            await self._invalidate_entity_caches("subjects", institution_id=inst_id)
+        else:
+            await self._invalidate_entity_caches(normalized_type, institution_id=inst_id)
         return CSVImportResult(
             success=True,
             imported_count=len(objects),
@@ -1330,6 +1452,26 @@ class ConfigureService:
                 else:
                     candidate[key] = deepcopy(payload[key])
 
+        # Synchronize SC-XX soft constraint weights to constraint_definitions so solvers honor settings
+        if "soft_constraint_weights" in payload and isinstance(payload["soft_constraint_weights"], dict):
+            from app.models.constraint_definition import ConstraintDefinition
+            from sqlalchemy import update as _sa_update
+            for label, val in payload["soft_constraint_weights"].items():
+                code_prefix = str(label).strip().split()[0].upper()
+                if code_prefix.startswith("SC-") and isinstance(val, (int, float)) and not isinstance(val, bool):
+                    try:
+                        await self.db.execute(
+                            _sa_update(ConstraintDefinition)
+                            .where(
+                                ConstraintDefinition.institution_id == institution_id,
+                                ConstraintDefinition.code == code_prefix,
+                                ConstraintDefinition.is_custom.is_(False),
+                            )
+                            .values(weight=max(0, int(val)))
+                        )
+                    except Exception as _sync_exc:
+                        logger.warning("Failed syncing soft weight %s to constraint_definitions: %s", code_prefix, _sync_exc)
+
         try:
             if db_setting:
                 db_setting.value = candidate
@@ -1347,6 +1489,7 @@ class ConfigureService:
             raise
 
         type(self)._SETTINGS_CACHE_BY_TENANT[institution_id] = deepcopy(candidate)
+        await self._invalidate_entity_caches("constraints", institution_id=institution_id)
         return deepcopy(candidate)
 
 

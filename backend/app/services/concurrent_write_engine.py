@@ -124,9 +124,11 @@ class ConcurrentWriteEngine:
                     row.room_id = r_id
                 row.raw_room_text = str(mut["room"])
 
-            # Faculty updates if provided
+            # Faculty updates if provided (sync both array column and TimetableEntryFaculty join table)
+            new_fids: Optional[List[int]] = None
             if "faculty_ids" in mut and mut["faculty_ids"] is not None:
-                row.faculty_ids = [int(f) for f in mut["faculty_ids"]]
+                new_fids = [int(f) for f in mut["faculty_ids"]]
+                row.faculty_ids = new_fids
             elif "faculty" in mut and mut["faculty"] is not None:
                 raw_f = mut["faculty"]
                 f_list = [f.strip() for f in (raw_f.split(",") if isinstance(raw_f, str) else raw_f) if str(f).strip()]
@@ -137,7 +139,21 @@ class ConcurrentWriteEngine:
                     if fid and fid not in resolved_fids:
                         resolved_fids.append(fid)
                 if resolved_fids:
+                    new_fids = resolved_fids
                     row.faculty_ids = resolved_fids
+
+            if new_fids is not None:
+                from sqlalchemy import delete as sa_delete
+                await db.execute(
+                    sa_delete(TimetableEntryFaculty).where(TimetableEntryFaculty.timetable_entry_id == row.id)
+                )
+                for f_idx, fid in enumerate(new_fids):
+                    db.add(TimetableEntryFaculty(
+                        institution_id=getattr(row, "institution_id", None),
+                        timetable_entry_id=row.id,
+                        faculty_id=fid,
+                        role="LEAD" if f_idx == 0 else "CO_FACULTY",
+                    ))
 
             # Increment OCC version token
             if hasattr(row, "version_token"):

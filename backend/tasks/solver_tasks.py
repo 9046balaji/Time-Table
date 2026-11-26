@@ -315,7 +315,7 @@ def run_solver_task(
             expected_entries=len(initial_entries),
         )
     else:
-        cfg = SolverConfig(algorithm=algorithm, timeout_seconds=timeout)
+        cfg = SolverConfig.model_validate(config_dict)
         solver = CPSATSolver(cfg)
         result = solver.solve(
             sections=sections,
@@ -362,17 +362,17 @@ def run_solver_task(
             "demand_report": demand.to_dict(),
             "unscheduled_demand": demand.total_unscheduled_periods,
             "completion_rate": demand.overall_completion_rate,
-            "is_complete": demand.is_complete,
+            "is_complete": demand.is_complete and not calendar_errors,
             "candidate_assignment_periods": demand.total_candidate_assignment_periods,
             "valid_demand_covered_periods": demand.total_valid_covered_periods,
             "excess_assignment_periods": demand.total_excess_periods,
             "unmapped_assignment_periods": demand.total_unmapped_periods,
             "duplicate_assignment_periods": demand.total_duplicate_periods,
         })
-        integrity = (demand.total_unscheduled_periods + demand.total_excess_periods
-                     + demand.total_unmapped_periods + demand.total_duplicate_periods + len(calendar_errors))
-        if integrity:
-            result["hard_violations"] = int(result.get("hard_violations", 0)) + integrity
+        demand_integrity = (demand.total_unscheduled_periods + demand.total_excess_periods
+                            + demand.total_unmapped_periods + demand.total_duplicate_periods)
+        if demand_integrity:
+            result["hard_violations"] = int(result.get("hard_violations", 0)) + demand_integrity
             if result.get("status") in ("OPTIMAL", "FEASIBLE"):
                 result["status"] = "PARTIAL"
     except Exception:

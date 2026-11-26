@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import List, Dict, Any, Optional
 
 
@@ -11,7 +11,15 @@ class CourseAssignmentInput(BaseModel):
     faculty_name: str = Field(..., json_schema_extra={"example": "Dr. S. Srikantha Reddy"})  # Primary faculty
     co_faculty: List[str] = Field(default_factory=list, json_schema_extra={"example": ["P. Girija", "K. Nikhitha"]})  # Lab co-instructors
     weekly_hours: int = Field(3, ge=1, le=30)
-    continuous_slots: int = Field(1, ge=1, le=3, json_schema_extra={"example": 2})  # 1 for theory, 2 or 3 for continuous labs
+    continuous_slots: int = Field(1, ge=1, le=2, json_schema_extra={"example": 2})  # 1 for theory, 2 max for continuous labs
+
+    @field_validator("subject_type")
+    @classmethod
+    def _validate_subject_type(cls, value: str) -> str:
+        norm = str(value or "L").strip().upper()
+        if norm not in {"L", "P", "T", "IDP", "LIB", "SL", "EL", "MENTOR", "COUNSELLING"}:
+            return norm or "L"
+        return norm
 
     model_config = ConfigDict(from_attributes=True, extra="allow")
 
@@ -69,6 +77,21 @@ class TimetableGenerationRequest(BaseModel):
     )
     institution_id: Optional[int] = Field(None, description="Target institution ID; authenticated tenant context is authoritative")
 
+    @field_validator("linearization_level")
+    @classmethod
+    def _validate_linearization(cls, value: int) -> int:
+        if value not in (0, 1, 2):
+            raise ValueError("linearization_level must be 0, 1, or 2")
+        return value
+
+    @field_validator("generation_mode")
+    @classmethod
+    def _validate_generation_mode(cls, value: str) -> str:
+        norm = str(value or "incremental").strip().lower()
+        if norm not in {"incremental", "fresh"}:
+            raise ValueError("generation_mode must be 'incremental' or 'fresh'")
+        return norm
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -125,6 +148,8 @@ class WizardGenerationResponse(BaseModel):
     entries_count: int
     candidate_entries_count: Optional[int] = Field(None, description="Solver candidate rows before persistence, including locked and newly generated rows")
     hard_violations: int
+    hard_conflict_free: bool = Field(False, description="True only when ConflictChecker and hard-veto agents report zero hard violations")
+    demand_complete: bool = Field(False, description="True only when all requested curriculum demand is scheduled")
     hard_constraint_violations: Optional[int] = Field(
         None, description="Independent hard-rule failures, including exact demand completeness and checker conflicts"
     )

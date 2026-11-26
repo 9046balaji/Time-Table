@@ -740,7 +740,7 @@ class VenueBlockAgent:
             for i in range(len(moves) - 1):
                 p1, r1 = moves[i]
                 p2, r2 = moves[i + 1]
-                if p2 == p1 + 1 and p1 != 4:  # p1=4 is followed by lunch break (no sprint)
+                if p2 == p1 + 1 and p1 != 5:  # lunch follows P5 (morning break P2->P3 is only 15m, still a sprint)
                     b1 = _get_block(r1)
                     b2 = _get_block(r2)
                     if b1 != b2 and "UNKNOWN" not in (b1, b2):
@@ -1426,10 +1426,10 @@ class MasterArbiterAgent:
                         "unanimous": unanimous,
                         "runtime_seconds": elapsed_sec,
                     })
-                except Exception:
-                    pass
-            except Exception:
-                pass
+                except Exception as ws_exc:
+                    logger.debug("Agent websocket broadcast failed: %s", ws_exc)
+            except Exception as persist_exc:
+                logger.warning("MasterArbiter session persistence failed: %s", persist_exc)
 
         return {
             "status": "APPROVED" if unanimous else "HELD",

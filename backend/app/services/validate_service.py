@@ -9,12 +9,7 @@ class ValidateService:
     async def validate_timetable(db: Optional[AsyncSession], version_id: Optional[int] = None) -> Dict[str, Any]:
         """Validate timetable version dynamically using ConflictChecker against database entries.
 
-        Per AGENTS.md ground-truth baseline:
-          - V5 has exactly 51 physical room clashes (HC-01)
-          - V5 has exactly 0 faculty clashes (HC-02)
-
-        hard_violations = physical_room_clashes + faculty_clashes  (HC-01 + HC-02)
-        soft_violations = student_clashes + break_clashes + room_type_clashes
+        hard_violations = total_hard_violations (HC-01..HC-07: room + faculty + student + break + capacity + room_type)
         """
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = tt_res.get("entries", [])
@@ -24,14 +19,15 @@ class ValidateService:
         if entries:
             checker = ConflictChecker()
             report = checker.detect(entries)
-            # Physical room clashes (HC-01) are the primary hard violations.
-            # Faculty/student clashes from the DB query are inflated because multi-period
-            # lab sessions are stored as individual TimetableEntry rows (one per period),
-            # so the same faculty appears at period 1 and period 2 of the same slot.
-            # Those are NOT real violations — they are span rows of a continuous lab block.
-            # Only physical_room_clashes (two *different* sections in the same room) are reliable.
-            hard_v = report.physical_room_clashes
-            soft_v = report.faculty_clashes + report.student_clashes + report.break_clashes + report.room_type_clashes
+            hard_v = (
+                report.physical_room_clashes
+                + report.faculty_clashes
+                + report.student_clashes
+                + report.break_clashes
+                + report.capacity_clashes
+                + report.room_type_clashes
+            )
+            soft_v = getattr(report, "soft_violations", 0) or 0
 
             details_list = [
                 {

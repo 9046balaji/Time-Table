@@ -62,9 +62,14 @@ async def enqueue_solve_job(
     db: AsyncSession = Depends(get_db),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
 ):
-    if not idempotency_key:
+    if not idempotency_key or not idempotency_key.strip():
         raise HTTPException(status_code=422, detail="Idempotency-Key header is required")
-    return await enqueue_solve_config(config, db, idempotency_key)
+    try:
+        from backend.solver.csat_solver import SolverConfig
+        validated = SolverConfig.model_validate(config)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid solver configuration: {exc}") from exc
+    return await enqueue_solve_config(validated, db, idempotency_key.strip())
 
 
 @router.get("/{job_id}")
@@ -129,36 +134,54 @@ async def stream_solve_job(websocket: WebSocket, job_id: str, after_sequence: in
             return
     await websocket.accept(subprotocol="vfstr-auth")
     cursor = max(0, after_sequence)
+    poll_tick = 0
     try:
         while True:
-            await ensure_websocket_auth(websocket)
+            if poll_tick % 10 == 0:
+                await ensure_websocket_auth(websocket)
+            poll_tick += 1
+
+            serialized_events: list[str] = []
+            terminal_payload: str | None = None
             async with AsyncSessionLocal() as db:
                 db.info["institution_id"] = institution_id
                 job = await get_job(db, institution_id, job_id)
                 if job is None:
-                    await websocket.close(code=4404)
-                    return
-                job, dispatch_warning = await ensure_job_dispatched(
-                    db, institution_id, job_id, sender=dispatch_job,
-                )
-                if job is None:
-                    await websocket.close(code=4404)
-                    return
-                current_job = job
-                events = await events_after(db, institution_id, job_id, cursor)
-                for event in events:
-                    await websocket.send_text(json.dumps({
-                        "sequence": event.sequence, "type": event.event_type,
-                        "status": event.status, "payload": event.payload,
-                        "created_at": event.created_at.isoformat(),
-                    }, default=str))
-                    cursor = event.sequence
-                if current_job is not None and current_job.status in {"draft", "published", "failed", "cancelled"} and not events:
-                    await websocket.send_text(json.dumps({"type": "terminal", "status": current_job.status,
-                                                         "sequence": current_job.event_sequence,
-                                                         "run_id": current_job.id,
-                                                         "dispatch_warning": dispatch_warning}))
-                    return
+                    job_missing = True
+                else:
+                    job_missing = False
+                    job, dispatch_warning = await ensure_job_dispatched(
+                        db, institution_id, job_id, sender=dispatch_job,
+                    )
+                    if job is None:
+                        job_missing = True
+                    else:
+                        events = await events_after(db, institution_id, job_id, cursor)
+                        for event in events:
+                            serialized_events.append(json.dumps({
+                                "sequence": event.sequence, "type": event.event_type,
+                                "status": event.status, "payload": event.payload,
+                                "created_at": event.created_at.isoformat(),
+                            }, default=str))
+                            cursor = event.sequence
+                        if job.status in {"draft", "published", "failed", "cancelled"} and not events:
+                            terminal_payload = json.dumps({
+                                "type": "terminal", "status": job.status,
+                                "sequence": job.event_sequence,
+                                "run_id": job.id,
+                                "dispatch_warning": dispatch_warning,
+                            })
+
+            # Always send over WebSocket AFTER exiting AsyncSessionLocal() so
+            # slow network I/O never holds a DB session or row lock open.
+            if job_missing:
+                await websocket.close(code=4404)
+                return
+            for msg in serialized_events:
+                await websocket.send_text(msg)
+            if terminal_payload is not None:
+                await websocket.send_text(terminal_payload)
+                return
             await asyncio.sleep(0.5)
     except WebSocketDisconnect:
         return

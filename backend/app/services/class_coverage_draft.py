@@ -102,7 +102,8 @@ def build_room_pending_solver_inputs(
                 row_component = _key(row.get("activity_type") or row.get("subject_type") or row.get("subjectType"))
                 if group_component and row_component != group_component:
                     continue
-                if _key(section_id) in solver_group_sections and subject_code in group_codes:
+                base_code = subject_code.removesuffix("(P)").removesuffix("(T)").strip()
+                if _key(section_id) in solver_group_sections and (subject_code in group_codes or base_code in group_codes):
                     room_code = str(group.get("room_id"))
                     break
         if room_code is None:
@@ -113,7 +114,12 @@ def build_room_pending_solver_inputs(
         # Preserve the solver's normal candidate-type filters while making
         # these venues explicitly nonphysical. Shared groups aggregate every
         # bound member's modality below.
-        modality = "computer_lab" if subject_type in {"P", "LAB"} or "(P)" in subject_code or "LAB" in subject_code else "classroom"
+        import re as _re
+        modality = (
+            "computer_lab"
+            if subject_type in {"P", "LAB", "PRACTICAL"} or "(P)" in subject_code or bool(_re.search(r"\bLAB\b", subject_code))
+            else "classroom"
+        )
         room_modalities.setdefault(normalized, set()).add(modality)
         row["policy_allowed_room_codes"] = [room_code]
         synthetic_rooms_by_code.setdefault(normalized, {
@@ -187,7 +193,7 @@ def mark_room_rules_deferred(matrix: dict[str, Any]) -> dict[str, Any]:
         for code, rule in rules.items()
         if rule.get("category") == "HARD" and code not in ROOM_RULE_CODES
     )
-    candidate_integrity_valid = result.get("candidate_input_integrity", {}).get("status") == "PASS"
+    candidate_integrity_valid = (result.get("candidate_input_integrity") or {}).get("status") == "PASS"
     topic_execution = result.get("policy_topic_execution")
     topic_execution_valid = (
         not isinstance(topic_execution, dict)

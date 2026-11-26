@@ -39,7 +39,8 @@ class FastBulkIngester:
         # Use COPY only through the connection already carrying the caller's
         # transaction-local tenant setting. Opening a second connection here
         # would bypass that context and could publish rows outside the transaction.
-        if db.bind is not None and db.bind.dialect.name == "postgresql":
+        has_faculty_links = any(bool(e.get("faculty_ids")) for e in entries)
+        if not has_faculty_links and db.bind is not None and db.bind.dialect.name == "postgresql":
             connection = await db.connection()
             raw_connection = await connection.get_raw_connection()
             driver_connection = raw_connection.driver_connection
@@ -87,7 +88,9 @@ class FastBulkIngester:
                 return len(records)
 
         from app.models.timetable import TimetableEntry
+        from app.models.timetable_entry_faculty import TimetableEntryFaculty
         orm_entries = []
+        entry_faculty_lists: List[List[int]] = []
         for e in entries:
             sec_raw = str(e.get("section", "")).replace(" ", "").replace("-", "").upper()
             sec_id = section_map.get(sec_raw)
@@ -102,6 +105,8 @@ class FastBulkIngester:
             subj_raw = str(e.get("subject", "")).replace(" ", "").replace("-", "").upper()
             subj_id = subject_map.get(subj_raw)
 
+            fids = [int(f) for f in (e.get("faculty_ids") or []) if f is not None]
+            entry_faculty_lists.append(fids)
             orm_entries.append(
                 TimetableEntry(
                     institution_id=institution_id,
@@ -110,7 +115,7 @@ class FastBulkIngester:
                     subject_id=subj_id,
                     room_id=room_id,
                     time_slot_id=slot_id,
-                    faculty_ids=e.get("faculty_ids") or [],
+                    faculty_ids=fids,
                     entry_type=str(e.get("entry_type") or "L"),
                     span_periods=int(e.get("span_periods") or 1),
                     raw_subject_text=str(e.get("subject") or ""),
@@ -121,6 +126,20 @@ class FastBulkIngester:
         if orm_entries:
             db.add_all(orm_entries)
             await db.flush()
+            fac_links = []
+            for entry_obj, fids in zip(orm_entries, entry_faculty_lists):
+                for idx, fid in enumerate(fids):
+                    fac_links.append(
+                        TimetableEntryFaculty(
+                            institution_id=institution_id,
+                            timetable_entry_id=entry_obj.id,
+                            faculty_id=fid,
+                            role="LEAD" if idx == 0 else "CO_FACULTY",
+                        )
+                    )
+            if fac_links:
+                db.add_all(fac_links)
+                await db.flush()
             return len(orm_entries)
 
         return 0

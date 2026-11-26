@@ -1,5 +1,17 @@
 """Independent custom-rule evidence over candidate rows, never solver decisions."""
-from backend.solver.custom_rules import BanSlot, MinimumRoomCapacity, PreferSlot
+if __name__.startswith("backend."):
+    from backend.solver.custom_rules import (
+        BanFacultySlot, BanSlot, MinimumRoomCapacity, PreferSlot, RequireRoomType, rule_matches_target,
+    )
+else:
+    try:
+        from solver.custom_rules import (
+            BanFacultySlot, BanSlot, MinimumRoomCapacity, PreferSlot, RequireRoomType, rule_matches_target,
+        )
+    except ImportError:
+        from backend.solver.custom_rules import (
+            BanFacultySlot, BanSlot, MinimumRoomCapacity, PreferSlot, RequireRoomType, rule_matches_target,
+        )
 
 
 def _field(row, *names):
@@ -24,9 +36,23 @@ def evaluate_custom_rules(slots, compiled_rules):
     for compiled in compiled_rules:
         rule, evaluated, failures, unknown, penalty = compiled.rule, 0, [], [], 0
         for index, row in enumerate(slots):
-            witness = {"entry_index": index, "section": str(_field(row, "section", "sectionName", "section_id") or ""),
-                       "room": str(_field(row, "room", "roomCode", "room_id") or "")}
-            if isinstance(rule, MinimumRoomCapacity):
+            sec_val = str(_field(row, "section", "sectionName", "section_id") or "")
+            room_val = str(_field(row, "room", "roomCode", "room_id") or "")
+            sub_val = str(_field(row, "subject_code", "subjectCode", "subject") or "")
+            fac_val = str(_field(row, "faculty", "faculty_name", "facultyName") or "")
+            yr_val = _integer(_field(row, "year_level", "year"))
+            witness = {"entry_index": index, "section": sec_val, "room": room_val}
+            if not rule_matches_target(
+                rule,
+                section=sec_val,
+                year_level=yr_val,
+                subject_code=sub_val,
+                faculty_name=fac_val,
+                room_code=room_val,
+            ):
+                continue
+            rule_kind = getattr(rule, "kind", None)
+            if isinstance(rule, MinimumRoomCapacity) or rule_kind == "minimum_room_capacity":
                 capacity = _integer(_field(row, "room_capacity", "capacity"))
                 if capacity is None or capacity < 0:
                     unknown.append({**witness, "reason": "Missing or invalid actual room capacity"})
@@ -34,6 +60,14 @@ def evaluate_custom_rules(slots, compiled_rules):
                 evaluated += 1
                 if capacity < rule.minimum_capacity:
                     failures.append({**witness, "capacity": capacity, "minimum_capacity": rule.minimum_capacity})
+            elif isinstance(rule, RequireRoomType) or rule_kind == "require_room_type":
+                rtype = str(_field(row, "room_type", "roomType") or "").strip().lower()
+                if not rtype:
+                    unknown.append({**witness, "reason": "Missing room_type for RequireRoomType"})
+                    continue
+                evaluated += 1
+                if str(rule.room_type).strip().lower() not in rtype:
+                    failures.append({**witness, "room_type": rtype, "required_room_type": rule.room_type})
             else:
                 day = str(_field(row, "day") or "").strip().upper()
                 period = _integer(_field(row, "period"))
@@ -42,12 +76,14 @@ def evaluate_custom_rules(slots, compiled_rules):
                 if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"} or period is None or span is None or not (1 <= period <= 8 and 1 <= span <= 8 and period + span - 1 <= 8):
                     unknown.append({**witness, "reason": "Missing/invalid supported day, period or occupied span"})
                     continue
+                is_ban = isinstance(rule, (BanSlot, BanFacultySlot)) or rule_kind in ("ban_slot", "ban_faculty_slot")
+                is_prefer = isinstance(rule, PreferSlot) or rule_kind == "prefer_slot"
                 for occupied in range(period, period + span):
                     evaluated += 1
                     hit = (day, occupied) == (rule.day, rule.period)
-                    if (isinstance(rule, BanSlot) and hit) or (isinstance(rule, PreferSlot) and not hit):
+                    if (is_ban and hit) or (is_prefer and not hit):
                         failures.append({**witness, "day": day, "period": occupied})
-                        if isinstance(rule, PreferSlot):
+                        if is_prefer:
                             penalty += compiled.weight
         status = "FAIL" if failures else ("NOT_EVALUATED" if unknown or not slots else "PASS")
         evidence.append({"code": f"CUSTOM_RULE:{compiled.code}", "source_code": compiled.code,

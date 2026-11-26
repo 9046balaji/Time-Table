@@ -71,15 +71,22 @@ class ExecutiveTimetableSynthesizer:
         
         # 2. Agent Society Scorecard
         passed_agents = sum(1 for v in agent_votes if getattr(v, "vote", "") == "APPROVE")
-        unanimous = (passed_agents == len(agent_votes)) if agent_votes else True
-        
+        unanimous = (passed_agents == len(agent_votes)) if agent_votes else False
+        is_zero_clash = (getattr(conflict_report, "total_hard_violations", 1) == 0)
+        feasibility_line = (
+            f"Achieved 100% Zero-Clash mathematical feasibility ({conflict_report.physical_room_clashes} room, "
+            f"{conflict_report.faculty_clashes} faculty clashes)"
+            if is_zero_clash
+            else f"Detected {conflict_report.total_hard_violations} hard violation(s) "
+                 f"({conflict_report.physical_room_clashes} room, {conflict_report.faculty_clashes} faculty clashes)"
+        )
+
         # 3. High-level Executive Summary Narrative
         narrative = (
             f"Official Timetable Version #{version_id} generated across {len(sections)} section(s) "
             f"({', '.join(sections[:4])}{'...' if len(sections) > 4 else ''}) in {runtime_seconds:.2f}s. "
-            f"Achieved 100% Zero-Clash mathematical feasibility ({conflict_report.physical_room_clashes} room, "
-            f"{conflict_report.faculty_clashes} faculty clashes) across {total_slots} discrete periods. "
-            f"Autonomous 7-Agent Society reached {'UNANIMOUS' if unanimous else 'CONSENSUS'} approval ({passed_agents}/{len(agent_votes)} agents). "
+            f"{feasibility_line} across {total_slots} discrete periods. "
+            f"Autonomous 7-Agent Society reached {'UNANIMOUS' if unanimous else ('PENDING' if not agent_votes else 'CONSENSUS')} approval ({passed_agents}/{len(agent_votes)} agents). "
             f"Diurnal distribution achieved {morning_theory_pct}% core theoretical focus during morning cognitive peak (P1-P5), "
             f"routing {gpu_lab_hours} high-throughput lab hours to specialized AI/GPU facilities (AFTF-12..14). "
             f"Self-learning and mentoring are safely preserved in afternoon study blocks (P5-P8)."
@@ -87,7 +94,7 @@ class ExecutiveTimetableSynthesizer:
 
         return {
             "version_id": version_id,
-            "status": "APPROVED" if (conflict_report.total_hard_violations == 0 and unanimous) else "REVIEW",
+            "status": "APPROVED" if (is_zero_clash and unanimous) else "REVIEW",
             "runtime_seconds": runtime_seconds,
             "scheduled_slots": total_slots,
             "sections_count": len(sections),

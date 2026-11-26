@@ -25,11 +25,17 @@ class FacultyService:
         search: Optional[str] = None
     ) -> Dict[str, Any]:
         """Fetch all faculty members with workload stats and academic cadres from DB asynchronously."""
-        cache_source = "tenant-db" if db is not None and not _seed_fallback_allowed(db) else "offline-seed"
+        if db is None:
+            cache_source = "offline-seed"
+        elif _seed_fallback_allowed(db):
+            cache_source = "sqlite-db"
+        else:
+            cache_source = "tenant-db"
         cache_key = f"{cache_source}:{dept_id or 'all'}:{designation or 'all'}:{cadre or 'all'}:{is_external}:{search or 'all'}"
+        inst_id = (getattr(db, "info", {}) or {}).get("institution_id") if db is not None else None
         from app.core.redis_cache import RedisCacheManager
         try:
-            cached_data = await RedisCacheManager.get_entities_cache("faculty", cache_key)
+            cached_data = await RedisCacheManager.get_entities_cache("faculty", cache_key, institution_id=inst_id)
             if cached_data is not None:
                 return cached_data
         except Exception:
@@ -39,9 +45,14 @@ class FacultyService:
         if db is not None:
             try:
                 from sqlalchemy import func
-                total_db = (await db.execute(select(func.count(Faculty.id)))).scalar() or 0
+                cnt_stmt = select(func.count(Faculty.id))
+                if type(inst_id) is int and inst_id > 0:
+                    cnt_stmt = cnt_stmt.where(Faculty.institution_id == inst_id)
+                total_db = (await db.execute(cnt_stmt)).scalar() or 0
                 if total_db > 0:
                     stmt = select(Faculty)
+                    if type(inst_id) is int and inst_id > 0:
+                        stmt = stmt.where(Faculty.institution_id == inst_id)
                     if dept_id:
                         stmt = stmt.where(Faculty.dept_id == dept_id)
                     if designation:
@@ -73,7 +84,7 @@ class FacultyService:
                     ]
                     result = {"total": len(items), "count": len(items), "items": items}
                     try:
-                        await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600)
+                        await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600, institution_id=inst_id)
                     except Exception:
                         pass
                     return result
@@ -135,7 +146,7 @@ class FacultyService:
 
         result = {"total": len(items), "count": len(items), "items": items}
         try:
-            await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600)
+            await RedisCacheManager.set_entities_cache("faculty", result, cache_key, ttl_seconds=3600, institution_id=inst_id)
         except Exception:
             pass
         return result

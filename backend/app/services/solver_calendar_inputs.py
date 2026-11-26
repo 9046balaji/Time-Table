@@ -36,7 +36,7 @@ def validate_legacy_solver_time_slots(rows: Any) -> set[tuple[str, int]]:
         if not isinstance(row, dict):
             raise InvalidSolverCalendar(f"Solver time-slot row {index} must be a mapping")
         raw_day = str(row.get("day") or "").strip().upper()
-        day = _DAY_ALIASES.get(raw_day, raw_day[:3])
+        day = _DAY_ALIASES.get(raw_day, raw_day)
         if day not in SOLVER_DAY_ORDER:
             raise InvalidSolverCalendar(f"Legacy solver does not support weekday {raw_day!r}")
         raw_period = row.get("period")
@@ -128,6 +128,8 @@ def build_solver_calendar_inputs(institution: Any, rows: Sequence[Any]) -> Solve
             period = int(raw_period)
         except (TypeError, ValueError) as exc:
             raise InvalidSolverCalendar("Time slot periods must be integers") from exc
+        if str(raw_period).strip() not in {str(period), f"{period}.0"}:
+            raise InvalidSolverCalendar("Time slot periods must be exact integers")
         coordinate = (day, period)
         if coordinate not in expected:
             raise InvalidSolverCalendar(f"Time slot {coordinate!r} is outside the institution calendar")
@@ -138,6 +140,12 @@ def build_solver_calendar_inputs(institution: Any, rows: Sequence[Any]) -> Solve
     missing = sorted(expected - set(by_coordinate), key=lambda item: (SOLVER_DAY_ORDER.index(item[0]), item[1]))
     if missing:
         raise InvalidSolverCalendar(f"Institution calendar is missing persisted time slots: {missing[:8]}")
+
+    for teaching_row in by_coordinate.values():
+        teaching_start = getattr(teaching_row, "start_time", None)
+        teaching_end = getattr(teaching_row, "end_time", None)
+        if not isinstance(teaching_start, time) or not isinstance(teaching_end, time) or teaching_start >= teaching_end:
+            raise InvalidSolverCalendar("Teaching period rows need valid increasing time bounds")
 
     # A break/lunch row may be represented with a NULL period. Retain it as
     # blocked diagnostic input, and ensure its exact clock interval does not
@@ -150,10 +158,8 @@ def build_solver_calendar_inputs(institution: Any, rows: Sequence[Any]) -> Solve
         for (slot_day, _period), teaching_row in by_coordinate.items():
             if slot_day != day:
                 continue
-            teaching_start = getattr(teaching_row, "start_time", None)
-            teaching_end = getattr(teaching_row, "end_time", None)
-            if not isinstance(teaching_start, time) or not isinstance(teaching_end, time) or teaching_start >= teaching_end:
-                raise InvalidSolverCalendar("Teaching period rows need valid increasing time bounds")
+            teaching_start = getattr(teaching_row, "start_time")
+            teaching_end = getattr(teaching_row, "end_time")
             if max(break_start, teaching_start) < min(break_end, teaching_end):
                 raise InvalidSolverCalendar(
                     f"Blocked calendar interval {getattr(break_row, 'slot_label', '')!r} overlaps teaching periods on {day}"

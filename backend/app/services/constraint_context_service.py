@@ -12,14 +12,28 @@ Fetches all operational domain invariants directly from PostgreSQL:
 """
 
 import logging
+import re
+import time
 from typing import Dict, Set, List, Tuple, Optional, Any
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_factory
 from app.core.tenant_context import current_institution_id
 from backend.solver.custom_rules import CustomRule, compile_active_custom_rules
 
 logger = logging.getLogger(__name__)
+
+_DAY_ALIASES = {
+    "MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
+    "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT", "SUNDAY": "SUN",
+}
+_NON_CLASSROOM_TYPES = frozenset({"virtual", "virtual_room", "external", "activity_room"})
+_LAB_ROOM_TYPES = frozenset({"computer_lab", "gpu_lab", "project_room", "project_lab", "lab"})
+_LEADERSHIP_TOKEN_RE = re.compile(r"\b(?:DEAN|HOD|HEAD|LEAD|DIRECTOR|LEADERSHIP)\b")
+_BLOCK_NB_RE = re.compile(r"\b(?:NB|U-BLOCK|ARYABHATTA|BLOCK-VI)\b", re.IGNORECASE)
+_BLOCK_AF_RE = re.compile(r"\b(?:AF|AFTF|AFF|APPLIED)\b", re.IGNORECASE)
+_BLOCK_HB_RE = re.compile(r"\b(?:HB|H-BLOCK|DIVISIONAL)\b", re.IGNORECASE)
+_BLOCK_VIRTUAL_RE = re.compile(r"\b(?:VIRTUAL|LIBRARY)\b", re.IGNORECASE)
 
 
 # Baseline hard invariants are not runtime-disableable. Their current-semester
@@ -48,14 +62,62 @@ class ConstraintContextService:
     _slot_locks: List[Dict[str, Any]] = []
     _constraints_by_code: Dict[str, Dict[str, Any]] = {}
 
+    _CACHE_TTL_SECONDS: float = 60.0
+
     @classmethod
-    def invalidate_cache(cls) -> None:
+    def _resolve_institution_id(
+        cls, db: Optional[AsyncSession] = None, institution_id: Optional[int] = None,
+    ) -> Optional[int]:
+        if type(institution_id) is int and institution_id > 0:
+            return institution_id
+        if db is not None:
+            db_info = getattr(db, "info", None)
+            if isinstance(db_info, dict):
+                cand = db_info.get("institution_id")
+                if type(cand) is int and cand > 0:
+                    return cand
+        ctx_id = current_institution_id()
+        return ctx_id if type(ctx_id) is int and ctx_id > 0 else None
+
+    @classmethod
+    async def _shared_epoch(cls, institution_id: int) -> Optional[int]:
+        try:
+            from app.core.redis_cache import RedisCacheManager
+            payload = await RedisCacheManager.get_json(
+                "cache:constraint_context_epoch", institution_id=institution_id,
+            )
+            if isinstance(payload, dict) and isinstance(payload.get("epoch"), int):
+                return payload["epoch"]
+        except Exception:
+            pass
+        return None
+
+    @classmethod
+    def invalidate_cache(cls, institution_id: Optional[int] = None) -> None:
         """Call whenever rooms, sections, faculty, or cohort rules are mutated."""
-        institution_id = current_institution_id()
-        if institution_id is None:
+        target_id = cls._resolve_institution_id(institution_id=institution_id)
+        if target_id is None:
             cls._tenant_caches.clear()
         else:
-            cls._tenant_caches.pop(institution_id, None)
+            cls._tenant_caches.pop(target_id, None)
+
+    @classmethod
+    async def invalidate_cache_shared(cls, institution_id: Optional[int] = None) -> None:
+        """Invalidate local cache AND bump shared Redis epoch so peer workers refresh."""
+        target_id = cls._resolve_institution_id(institution_id=institution_id)
+        cls.invalidate_cache(institution_id=target_id)
+        if target_id is None:
+            return
+        try:
+            from app.core.redis_cache import RedisCacheManager
+            await RedisCacheManager.set_json(
+                "cache:constraint_context_epoch",
+                {"epoch": time.time_ns()},
+                ttl_seconds=86400,
+                institution_id=target_id,
+            )
+        except Exception:
+            pass
 
     @classmethod
     def _state(cls) -> Dict[str, Any]:
@@ -66,22 +128,41 @@ class ConstraintContextService:
 
     @classmethod
     async def refresh_if_needed(cls, db: Optional[AsyncSession] = None, force: bool = False) -> None:
-        """Loads all data from PostgreSQL tables if cache is cold or force is True."""
+        """Loads all data from PostgreSQL tables if cache is cold, stale, or force is True."""
         if db is not None:
-            institution_id = db.info.get("institution_id")
-            if not isinstance(institution_id, int) or institution_id < 1:
+            institution_id = cls._resolve_institution_id(db=db)
+            if institution_id is None:
                 raise ValueError("Constraint context refresh requires a tenant-scoped session")
-            if institution_id in cls._tenant_caches and not force:
-                return
+            if not force and institution_id in cls._tenant_caches:
+                entry = cls._tenant_caches[institution_id]
+                fresh = (time.monotonic() - float(entry.get("loaded_at", 0.0))) < cls._CACHE_TTL_SECONDS
+                if fresh:
+                    shared_epoch = await cls._shared_epoch(institution_id)
+                    if shared_epoch is None or shared_epoch == entry.get("shared_epoch"):
+                        return
             await cls._load_from_db(db)
         else:
             institution_id = current_institution_id()
-            if institution_id is None:
+            if not isinstance(institution_id, int) or institution_id < 1:
                 raise ValueError("Constraint context refresh requires an authenticated institution")
-            if institution_id in cls._tenant_caches and not force:
-                return
+            if not force and institution_id in cls._tenant_caches:
+                entry = cls._tenant_caches[institution_id]
+                fresh = (time.monotonic() - float(entry.get("loaded_at", 0.0))) < cls._CACHE_TTL_SECONDS
+                if fresh:
+                    shared_epoch = await cls._shared_epoch(institution_id)
+                    if shared_epoch is None or shared_epoch == entry.get("shared_epoch"):
+                        return
             async with async_session_factory() as session:
                 session.info["institution_id"] = institution_id
+                try:
+                    dialect = getattr(getattr(session.get_bind(), "dialect", None), "name", "")
+                    if dialect == "postgresql":
+                        await session.execute(
+                            text("SELECT set_config('app.current_institution_id', :tid, true)"),
+                            {"tid": str(institution_id)},
+                        )
+                except Exception as rls_exc:
+                    raise RuntimeError(f"Could not establish RLS tenant scope for institution {institution_id}") from rls_exc
                 await cls._load_from_db(session)
 
     @classmethod
@@ -118,9 +199,10 @@ class ConstraintContextService:
 
             for r in rooms:
                 code_norm = str(r.code).strip().upper()
-                rtype = str(r.room_type or "").lower()
+                rtype = str(r.room_type or "").strip().lower()
                 is_gpu = bool(getattr(r, "gpu_capable", False) or rtype == "gpu_lab")
-                is_practical = rtype in {"computer_lab", "gpu_lab", "project_room"}
+                is_practical = rtype in _LAB_ROOM_TYPES
+                is_non_classroom = rtype in _NON_CLASSROOM_TYPES
 
                 if is_gpu:
                     gpu_labs.add(code_norm)
@@ -131,32 +213,36 @@ class ConstraintContextService:
                     labs.add(code_norm)
                     canonical_labs.add(code_norm)
 
-                if not is_practical:
+                if not is_practical and not is_non_classroom:
                     classrooms.add(code_norm)
                     canonical_classrooms.add(code_norm)
 
-                # Track aliases if present for membership lookups without inflating canonical counts
+                # Track non-empty aliases for membership lookups without inflating canonical counts
+                valid_aliases = []
                 for alias in (r.aliases or []):
                     a_norm = str(alias).strip().upper()
-                    if a_norm and a_norm != code_norm:
+                    if not a_norm:
+                        continue
+                    valid_aliases.append(a_norm)
+                    if a_norm != code_norm:
                         room_aliases[a_norm] = code_norm
                     if is_gpu:
                         gpu_labs.add(a_norm)
                         labs.add(a_norm)
                     elif is_practical:
                         labs.add(a_norm)
-                    if not is_practical:
+                    if not is_practical and not is_non_classroom:
                         classrooms.add(a_norm)
 
                 # Blocks & Floors
-                blk = str(r.block or "NB")
-                if "Aryabhatta" in blk or "U-Block" in blk or "NB" in blk or "Block-VI" in blk:
+                blk = str(r.block or "NB").strip()
+                if _BLOCK_NB_RE.search(blk) or "Block-VI" in blk:
                     b_code = "NB"
-                elif "Applied" in blk or "AFTF" in blk or "AFF" in blk or "AF" in blk:
+                elif _BLOCK_AF_RE.search(blk):
                     b_code = "AF"
-                elif "Divisional" in blk or "H-Block" in blk:
+                elif _BLOCK_HB_RE.search(blk):
                     b_code = "HB"
-                elif "Central Library" in blk or "Library" in blk or "Virtual" in blk:
+                elif _BLOCK_VIRTUAL_RE.search(blk):
                     b_code = "VIRTUAL"
                 else:
                     b_code = "UNKNOWN"
@@ -164,12 +250,11 @@ class ConstraintContextService:
                 room_blocks[code_norm] = b_code
                 try:
                     f_int = int(str(r.floor).replace("Floor", "").strip())
-                except ValueError:
+                except (ValueError, TypeError):
                     f_int = None
                 if f_int is not None:
                     room_floors[code_norm] = f_int
-                for alias in (r.aliases or []):
-                    a_norm = str(alias).strip().upper()
+                for a_norm in valid_aliases:
                     room_blocks[a_norm] = b_code
                     if f_int is not None:
                         room_floors[a_norm] = f_int
@@ -226,20 +311,28 @@ class ConstraintContextService:
             facs = res_f.scalars().all()
             leaders = set()
             caps = {}
+            caps_by_id: Dict[int, int] = {}
             for f in facs:
                 fname = f.name.strip().upper()
-                caps[fname] = f.max_hours_per_week or 16
+                raw_max = getattr(f, "max_hours_per_week", None)
+                base_cap = int(raw_max) if raw_max is not None else 16
+                relief = max(0, int(getattr(f, "relief_hours", 0) or 0))
+                eff_cap = max(0, base_cap - relief)
+                caps[fname] = eff_cap
+                if getattr(f, "id", None) is not None:
+                    caps_by_id[int(f.id)] = eff_cap
                 admin = (f.admin_role or "").upper()
                 cadre = (f.cadre or "").upper()
                 desig = (f.designation or "").upper()
                 if (
-                    any(k in admin for k in ("DEAN", "HOD", "HEAD", "LEAD", "DIRECTOR"))
-                    or "LEADERSHIP" in cadre
-                    or any(k in desig for k in ("DEAN", "HOD", "HEAD"))
+                    _LEADERSHIP_TOKEN_RE.search(admin)
+                    or _LEADERSHIP_TOKEN_RE.search(cadre)
+                    or bool(re.search(r"\b(?:DEAN|HOD|HEAD)\b", desig))
                 ):
                     leaders.add(fname)
             state["leadership_faculty"] = leaders
             state["faculty_workload_caps"] = caps
+            state["faculty_workload_caps_by_id"] = caps_by_id
 
             # 6. Institutional Slot Locks
             sl_stmt = select(InstitutionalSlotLock).where(InstitutionalSlotLock.institution_id == institution_id, InstitutionalSlotLock.is_active == True)
@@ -248,7 +341,7 @@ class ConstraintContextService:
             state["slot_locks"] = [
                 {
                     "lock_type": l.lock_type,
-                    "day": l.day.upper(),
+                    "day": _DAY_ALIASES.get(str(l.day or "").strip().upper(), str(l.day or "").strip().upper()[:3]),
                     "period": l.period,
                     "target_year_level": l.target_year_level,
                     "description": l.description or ""
@@ -295,6 +388,8 @@ class ConstraintContextService:
             except Exception as ce:
                 raise RuntimeError("Constraint definitions could not be loaded/compiled; solver configuration is unavailable") from ce
 
+            state["loaded_at"] = time.monotonic()
+            state["shared_epoch"] = await cls._shared_epoch(institution_id)
             cls._tenant_caches[institution_id] = state
             classroom_alias_count = len(state["classroom_rooms"] - state["canonical_classroom_rooms"])
             lab_alias_count = len(state["lab_rooms"] - state["canonical_lab_rooms"])
@@ -484,32 +579,36 @@ class ConstraintContextService:
     def get_faculty_daily_cap(cls) -> int:
         """
         Dynamically fetches the hard daily teaching cap for instructors.
-        Checked from SC-02 / HC-09 parameter 'max_daily_classes', default 5.
+        Checked from SC-02 parameter 'max_daily_classes', default 5.
         """
         p_sc02 = cls.get_constraint_parameters("SC-02")
         if "max_daily_classes" in p_sc02:
-            return int(p_sc02["max_daily_classes"])
-        p_hc09 = cls.get_constraint_parameters("HC-09")
-        if "max_daily_classes" in p_hc09:
-            return int(p_hc09["max_daily_classes"])
+            try:
+                return int(p_sc02["max_daily_classes"])
+            except (TypeError, ValueError):
+                pass
         return 5
 
     @classmethod
     def get_faculty_fatigue_threshold(cls) -> int:
         """
         Dynamically fetches the soft daily fatigue threshold for instructors.
-        Checked from SC-02 parameter 'fatigue_threshold', default 4.
+        Checked from SC-02 parameter 'fatigue_threshold' or 'max_consecutive_periods', default 4.
         """
         p_sc02 = cls.get_constraint_parameters("SC-02")
-        if "fatigue_threshold" in p_sc02:
-            return int(p_sc02["fatigue_threshold"])
+        for key in ("fatigue_threshold", "max_consecutive_periods"):
+            if key in p_sc02:
+                try:
+                    return int(p_sc02[key])
+                except (TypeError, ValueError):
+                    pass
         return 4
 
     @classmethod
     def get_minors_honors_config(cls) -> Dict[str, Any]:
         """
         Dynamically fetches the allowed days and periods for Minors/Honors slots from HC-09.
-        Default: primary_slot and secondary_slot (THU, MON) or days config.
+        Canonical default: WED and THU P7-P8.
         """
         p_hc09 = cls.get_constraint_parameters("HC-09")
         days = []
@@ -521,10 +620,11 @@ class ConstraintContextService:
             days.append(p_hc09["secondary_slot"].get("day", "THU"))
             periods.extend(p_hc09["secondary_slot"].get("periods", [7, 8]))
         if not days:
-            days = p_hc09.get("days", ["WED", "THU"])
+            days = p_hc09.get("days", p_hc09.get("weekdays", ["WED", "THU"]))
         if not periods:
             periods = p_hc09.get("periods", [7, 8])
-        return {"days": [str(d).upper() for d in days], "periods": [int(p) for p in sorted(set(periods))]}
+        norm_days = [_DAY_ALIASES.get(str(d).strip().upper(), str(d).strip().upper()[:3]) for d in days]
+        return {"days": norm_days, "periods": [int(p) for p in sorted(set(periods))]}
 
     @classmethod
     def get_slel_config(cls) -> Dict[str, Any]:
@@ -533,21 +633,21 @@ class ConstraintContextService:
         Default: weekday morning periods [1, 2], saturday periods [6, 7, 8].
         """
         p_hc10 = cls.get_constraint_parameters("HC-10")
-        periods = p_hc10.get("periods", [1, 2])
-        sat_periods = p_hc10.get("sat_periods", [6, 7, 8])
+        periods = p_hc10.get("weekday_periods", p_hc10.get("periods", [1, 2]))
+        sat_periods = p_hc10.get("saturday_periods", p_hc10.get("sat_periods", [6, 7, 8]))
         return {"periods": [int(p) for p in periods], "sat_periods": [int(p) for p in sat_periods]}
 
     @classmethod
     def get_ghost_booking_config(cls) -> Dict[str, Any]:
         """
-        Dynamically fetches ghost booking reclaim parameters from VENUE-04.
+        Dynamically fetches ghost booking reclaim parameters from TELEMETRY-01 / VENUE-04.
         Default: headcount < 5, elapsed >= 10 mins, confidence_gate 0.92.
         """
-        p_v04 = cls.get_constraint_parameters("VENUE-04")
+        p_cfg = cls.get_constraint_parameters("TELEMETRY-01") or cls.get_constraint_parameters("VENUE-04")
         return {
-            "headcount_threshold": int(p_v04.get("headcount_threshold", 5)),
-            "elapsed_minutes_threshold": float(p_v04.get("elapsed_minutes_threshold", 10.0)),
-            "confidence_gate": float(p_v04.get("confidence_gate", 0.92)),
+            "headcount_threshold": int(p_cfg.get("headcount_threshold", 5)),
+            "elapsed_minutes_threshold": float(p_cfg.get("elapsed_minutes_threshold", 10.0)),
+            "confidence_gate": float(p_cfg.get("confidence_gate", 0.92)),
         }
 
     @classmethod

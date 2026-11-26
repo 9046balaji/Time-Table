@@ -65,7 +65,7 @@ def tokenize_name(name: Optional[str]) -> List[str]:
     s = re.sub(r'[\r\n].*', '', s).strip()
     s = s.rstrip('.').rstrip(':').rstrip(',').strip()
     s = re.sub(r'^\([A-Z&]+\)\s*:', '', s).strip()
-    s = re.sub(r'^(dr\.|dr|prof\.|prof|mr\.|mr|ms\.|ms|mrs\.|mrs)\s*', '', s, flags=re.IGNORECASE)
+    s = re.sub(r'^(?:dr\.|prof\.|mr\.|ms\.|mrs\.|(?:dr|prof|mr|ms|mrs)\s+)\s*', '', s, flags=re.IGNORECASE)
     s = re.sub(r'[^a-zA-Z\s]', ' ', s)
     return [t.lower() for t in s.split() if t.strip()]
 
@@ -230,7 +230,7 @@ def extract_lead_and_co_faculty(raw: Optional[str]) -> Tuple[str, List[str]]:
         if norm.strip().upper() in {'LAB', 'LABS', 'PRACTICAL', 'LECTURE', 'TUTORIAL', 'DEPARTMENT ELECTIVE', 'MINOR', 'HONOR'}:
             continue
         key = canonical_faculty_key(norm)
-        if key not in seen:
+        if key and key not in seen:
             seen.add(key)
             clean_names.append(norm)
 
@@ -310,9 +310,10 @@ def normalize_subject_code(subj_part: Optional[str]) -> Tuple[str, str]:
         return MASTER_ALIAS_TO_CODE[bare_clean], suffix
 
     # 2. Substring match across catalog aliases
-    for alias, code in MASTER_ALIAS_TO_CODE.items():
-        if len(alias) >= 4 and (alias in bare_clean or bare_clean in alias):
-            return code, suffix
+    if len(bare_clean) >= 3:
+        for alias, code in MASTER_ALIAS_TO_CODE.items():
+            if len(alias) >= 4 and (alias in bare_clean or bare_clean in alias):
+                return code, suffix
 
     # 3. Full-title map fallback
     for title, code in SUBJECT_TITLE_TO_CODE.items():

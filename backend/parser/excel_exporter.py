@@ -122,16 +122,23 @@ class ExcelTimetableExporter:
         faculty_lecture_map: Dict[str, str] = {}
         faculty_lab_map: Dict[str, str] = {}
 
-        # Build set of continuation periods (period 2 of 2-period lab block) to leave blank (B-01)
+        # Build set of continuation periods (period 2 of 2-period lab block) to leave blank (B-01).
+        # Sort by (day, period) and skip rows already marked as continuations so per-period rows
+        # carrying spanPeriods=2 do not chain-expand into subsequent periods.
         span_continuations = set()
-        for s in slots:
-            if (s.get("section") == sec_name or s.get("section_id") == sec_name):
-                span = s.get("spanPeriods", 1) or s.get("continuous_slots", 1) or 1
-                if span > 1:
-                    p = s.get("period", 0)
-                    day_s = s.get("day", "")
-                    for offset in range(1, span):
-                        span_continuations.add((day_s, p + offset))
+        sec_slots_sorted = sorted(
+            [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name)],
+            key=lambda s: (str(s.get("day", "")), int(s.get("period", 0) or 0)),
+        )
+        for s in sec_slots_sorted:
+            p = int(s.get("period", 0) or 0)
+            day_s = s.get("day", "")
+            if (day_s, p) in span_continuations:
+                continue
+            span = int(s.get("spanPeriods") or s.get("span_periods") or s.get("continuous_slots") or 1)
+            if span > 1 and p not in (2, 5, 8):
+                for offset in range(1, min(span, 2)):
+                    span_continuations.add((day_s, p + offset))
 
         period_col_map = {1: 2, 2: 3, 3: 5, 4: 6, 5: 7, 6: 9, 7: 10, 8: 11}
 

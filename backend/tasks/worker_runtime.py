@@ -8,6 +8,7 @@ reused by the next invocation's loop.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
@@ -20,6 +21,7 @@ async def _dispose_loop_bound_resources() -> None:
     """Close the active SQLAlchemy and Redis resources inside their owning loop."""
     try:
         import app.core.database as database
+        from sqlalchemy.pool import StaticPool
 
         engines = []
         maker = getattr(database, "_CURRENT_SESSION_MAKER", None)
@@ -28,6 +30,10 @@ async def _dispose_loop_bound_resources() -> None:
             if engine is not None and all(engine is not seen for seen in engines):
                 engines.append(engine)
         for engine in engines:
+            # Never dispose in-memory SQLite StaticPool connections; doing so destroys the fixture DB.
+            pool = getattr(engine, "pool", None)
+            if isinstance(pool, StaticPool):
+                continue
             try:
                 await engine.dispose()
             except Exception:
@@ -53,4 +59,11 @@ def run_worker_async(factory: Callable[[], Awaitable[T]]) -> T:
         finally:
             await _dispose_loop_bound_resources()
 
-    return asyncio.run(run_and_dispose())
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(run_and_dispose())
+
+    # Eager / inline Celery execution inside an already-running event loop must not crash.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, run_and_dispose()).result()

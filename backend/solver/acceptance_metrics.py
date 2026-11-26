@@ -8,6 +8,7 @@ def _demand_issue_count(report: Dict[str, Any]) -> int:
     return sum(int(report.get(key) or 0) for key in (
         "total_unscheduled_periods", "total_excess_periods",
         "total_unmapped_periods", "total_duplicate_periods",
+        "unexplained_demand_reductions",
     ))
 
 
@@ -29,7 +30,8 @@ def apply_canonical_demand_metrics(result: Dict[str, Any], demand_report: Any) -
     excess = int(demand_report.total_excess_periods)
     unmapped = int(demand_report.total_unmapped_periods)
     duplicates = int(demand_report.total_duplicate_periods)
-    demand_issues = unscheduled + excess + unmapped + duplicates
+    reductions = int(getattr(demand_report, "unexplained_demand_reductions", 0) or 0)
+    demand_issues = unscheduled + excess + unmapped + duplicates + reductions
 
     result["solver_reported_issue_count"] = solver_reported_issue_count
     result["solver_non_demand_findings"] = max(
@@ -37,7 +39,7 @@ def apply_canonical_demand_metrics(result: Dict[str, Any], demand_report: Any) -
     )
     result["failed_solver_stages"] = failed_stages
     result["demand_unscheduled_periods"] = unscheduled
-    result["demand_integrity_violations"] = excess + unmapped + duplicates
+    result["demand_integrity_violations"] = excess + unmapped + duplicates + reductions
     result["conflict_checker_hard_violations"] = 0
     result["hard_constraint_violations"] = demand_issues
     result["hard_violations"] = demand_issues

@@ -54,7 +54,8 @@ class InstitutionalConfigureService:
 
     def _tenant_id(self) -> int:
         """Return the authenticated tenant for calendar reads and mutations."""
-        session_tenant = self.db.info.get("institution_id")
+        info = getattr(self.db, "info", None)
+        session_tenant = info.get("institution_id") if isinstance(info, dict) else None
         context_tenant = current_institution_id()
         if session_tenant is not None and context_tenant is not None and session_tenant != context_tenant:
             raise ConflictException("Authenticated institution context does not match the database session.")
@@ -63,20 +64,33 @@ class InstitutionalConfigureService:
             raise ConflictException("An authenticated institution is required to manage time slots.")
         return tenant_id
 
-    async def _commit(self, entity_type: str) -> None:
+    async def _commit(self, entity_type: str, extra_caches: tuple[str, ...] = ()) -> None:
         try:
             await self.db.commit()
         except IntegrityError as error:
             await self.db.rollback()
             raise ConflictException("The record conflicts with an existing master-data value or reference.") from error
-        await ConfigureService._invalidate_entity_caches(entity_type)
+        tenant_id = self._tenant_id()
+        await ConfigureService._invalidate_entity_caches(entity_type, institution_id=tenant_id)
+        for extra in extra_caches:
+            await ConfigureService._invalidate_entity_caches(extra, institution_id=tenant_id)
+
+    def _scope_model(self, query, model: Type[Any]):
+        if hasattr(model, "institution_id"):
+            return query.where(model.institution_id == self._tenant_id())
+        return query
 
     async def _list(self, model: Type[Any]) -> List[Any]:
-        result = await self.db.execute(select(model).order_by(model.id.asc()))
+        stmt = self._scope_model(select(model), model).order_by(model.id.asc())
+        result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
     async def _get(self, model: Type[Any], row_id: int, label: str) -> Any:
-        row = await self.db.get(model, row_id, with_for_update=True)
+        if not hasattr(self.db, "execute") and hasattr(self.db, "get"):
+            row = await self.db.get(model, row_id, with_for_update=True)
+        else:
+            stmt = self._scope_model(select(model).where(model.id == row_id), model).with_for_update()
+            row = (await self.db.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise ResourceNotFoundException(label, row_id)
         return row
@@ -91,25 +105,40 @@ class InstitutionalConfigureService:
         if impacts:
             raise ConflictException(f"{label} cannot be deleted while referenced by {', '.join(impacts)}. Deactivate it or reassign those records first.")
         await self.db.delete(row)
-        await self._commit(label.lower().replace(" ", "_"))
+        cache_name_map = {
+            "Department": "departments",
+            "Branch": "branches",
+            "Academic year": "academic_years",
+            "Combined cohort": "combined_cohorts",
+            "Institutional slot lock": "institutional_slot_locks",
+        }
+        await self._commit(cache_name_map.get(label, label.lower().replace(" ", "_") + "s"))
 
     async def list_departments(self) -> List[DepartmentResponse]:
         return [DepartmentResponse.model_validate(row) for row in await self._list(Department)]
 
     async def create_department(self, payload: DepartmentCreate) -> DepartmentResponse:
-        if payload.head_faculty_id is not None and await self.db.get(Faculty, payload.head_faculty_id) is None:
-            raise ResourceNotFoundException("Department head faculty", payload.head_faculty_id)
-        row = Department(**payload.model_dump())
+        tenant_id = self._tenant_id()
+        if payload.head_faculty_id is not None:
+            fac = (await self.db.execute(select(Faculty).where(Faculty.id == payload.head_faculty_id, Faculty.institution_id == tenant_id))).scalar_one_or_none()
+            if fac is None:
+                raise ResourceNotFoundException("Department head faculty", payload.head_faculty_id)
+        data = payload.model_dump()
+        data["institution_id"] = tenant_id
+        row = Department(**data)
         self.db.add(row)
         await self._commit("departments")
         await self.db.refresh(row)
         return DepartmentResponse.model_validate(row)
 
     async def update_department(self, row_id: int, payload: DepartmentUpdate) -> DepartmentResponse:
+        tenant_id = self._tenant_id()
         row = await self._get(Department, row_id, "Department")
         changes = payload.model_dump(exclude_unset=True)
-        if changes.get("head_faculty_id") is not None and await self.db.get(Faculty, changes["head_faculty_id"]) is None:
-            raise ResourceNotFoundException("Department head faculty", changes["head_faculty_id"])
+        if changes.get("head_faculty_id") is not None:
+            fac = (await self.db.execute(select(Faculty).where(Faculty.id == changes["head_faculty_id"], Faculty.institution_id == tenant_id))).scalar_one_or_none()
+            if fac is None:
+                raise ResourceNotFoundException("Department head faculty", changes["head_faculty_id"])
         for key, value in changes.items():
             setattr(row, key, value)
         await self._commit("departments")
@@ -117,54 +146,66 @@ class InstitutionalConfigureService:
         return DepartmentResponse.model_validate(row)
 
     async def delete_department(self, row_id: int) -> None:
+        tenant_id = self._tenant_id()
         await self._delete_if_unreferenced(Department, row_id, "Department", [
-            ("branches", select(func.count()).select_from(Branch).where(Branch.dept_id == row_id)),
-            ("faculty records", select(func.count()).select_from(Faculty).where(Faculty.dept_id == row_id)),
-            ("course records", select(func.count()).select_from(Subject).where(Subject.dept_id == row_id)),
-            ("venue records", select(func.count()).select_from(Room).where(Room.dept_id == row_id)),
+            ("branches", select(func.count()).select_from(Branch).where(Branch.dept_id == row_id, Branch.institution_id == tenant_id)),
+            ("faculty records", select(func.count()).select_from(Faculty).where(Faculty.dept_id == row_id, Faculty.institution_id == tenant_id)),
+            ("course records", select(func.count()).select_from(Subject).where(Subject.dept_id == row_id, Subject.institution_id == tenant_id)),
+            ("venue records", select(func.count()).select_from(Room).where(Room.dept_id == row_id, Room.institution_id == tenant_id)),
         ])
 
     async def list_branches(self) -> List[BranchResponse]:
         return [BranchResponse.model_validate(row) for row in await self._list(Branch)]
 
     async def create_branch(self, payload: BranchCreate) -> BranchResponse:
-        if await self.db.get(Department, payload.dept_id) is None:
+        tenant_id = self._tenant_id()
+        dept = (await self.db.execute(select(Department).where(Department.id == payload.dept_id, Department.institution_id == tenant_id))).scalar_one_or_none()
+        if dept is None:
             raise ResourceNotFoundException("Department", payload.dept_id)
-        duplicate = await self.db.execute(select(Branch.id).where(func.upper(Branch.code) == payload.code.upper()))
+        duplicate = await self.db.execute(select(Branch.id).where(Branch.institution_id == tenant_id, func.upper(Branch.code) == payload.code.upper()))
         if duplicate.scalar_one_or_none() is not None:
             raise ConflictException(f"Branch code '{payload.code}' is already in use.")
-        row = Branch(**payload.model_dump())
+        data = payload.model_dump()
+        data["institution_id"] = tenant_id
+        row = Branch(**data)
         self.db.add(row)
         await self._commit("branches")
         await self.db.refresh(row)
         return BranchResponse.model_validate(row)
 
     async def update_branch(self, row_id: int, payload: BranchUpdate) -> BranchResponse:
+        tenant_id = self._tenant_id()
         row = await self._get(Branch, row_id, "Branch")
         changes = payload.model_dump(exclude_unset=True)
-        if changes.get("dept_id") is not None and await self.db.get(Department, changes["dept_id"]) is None:
-            raise ResourceNotFoundException("Department", changes["dept_id"])
+        if changes.get("dept_id") is not None:
+            dept = (await self.db.execute(select(Department).where(Department.id == changes["dept_id"], Department.institution_id == tenant_id))).scalar_one_or_none()
+            if dept is None:
+                raise ResourceNotFoundException("Department", changes["dept_id"])
         code = changes.get("code", row.code)
-        duplicate = await self.db.execute(select(Branch.id).where(func.upper(Branch.code) == code.upper(), Branch.id != row_id))
+        duplicate = await self.db.execute(select(Branch.id).where(Branch.institution_id == tenant_id, func.upper(Branch.code) == code.upper(), Branch.id != row_id))
         if duplicate.scalar_one_or_none() is not None:
             raise ConflictException(f"Branch code '{code}' is already in use.")
         for key, value in changes.items():
             setattr(row, key, value)
-        await self._commit("branches")
+        await self._commit("branches", extra_caches=("sections",))
         await self.db.refresh(row)
         return BranchResponse.model_validate(row)
 
     async def delete_branch(self, row_id: int) -> None:
+        tenant_id = self._tenant_id()
         await self._delete_if_unreferenced(Branch, row_id, "Branch", [
-            ("student sections", select(func.count()).select_from(Section).where(Section.branch_id == row_id)),
+            ("student sections", select(func.count()).select_from(Section).where(Section.branch_id == row_id, Section.institution_id == tenant_id)),
         ])
 
     async def list_academic_years(self) -> List[AcademicYearResponse]:
         return [AcademicYearResponse.model_validate(row) for row in await self._list(AcademicYear)]
 
     async def create_academic_year(self, payload: AcademicYearCreate) -> AcademicYearResponse:
+        tenant_id = self._tenant_id()
         await self._ensure_academic_year_unique(payload.year, payload.semester)
-        row = AcademicYear(**payload.model_dump())
+        data = payload.model_dump()
+        data["institution_id"] = tenant_id
+        row = AcademicYear(**data)
         if row.is_current:
             await self._clear_current_academic_year()
         self.db.add(row)
@@ -189,7 +230,9 @@ class InstitutionalConfigureService:
         return AcademicYearResponse.model_validate(row)
 
     async def _ensure_academic_year_unique(self, year: int, semester: int, except_id: int = -1) -> None:
+        tenant_id = self._tenant_id()
         result = await self.db.execute(select(AcademicYear.id).where(
+            AcademicYear.institution_id == tenant_id,
             AcademicYear.year == year,
             AcademicYear.semester == semester,
             AcademicYear.id != except_id,
@@ -198,33 +241,40 @@ class InstitutionalConfigureService:
             raise ConflictException(f"Academic year {year}, semester {semester} already exists.")
 
     async def _clear_current_academic_year(self, except_id: int = -1) -> None:
+        tenant_id = self._tenant_id()
         result = await self.db.execute(
-            select(AcademicYear).where(AcademicYear.is_current.is_(True), AcademicYear.id != except_id).order_by(AcademicYear.id.asc()).with_for_update()
+            select(AcademicYear).where(
+                AcademicYear.institution_id == tenant_id,
+                AcademicYear.is_current.is_(True),
+                AcademicYear.id != except_id,
+            ).order_by(AcademicYear.id.asc()).with_for_update()
         )
         for row in result.scalars().all():
             row.is_current = False
         await self.db.flush()
 
     async def delete_academic_year(self, row_id: int) -> None:
+        tenant_id = self._tenant_id()
         row = await self._get(AcademicYear, row_id, "Academic year")
         if row.is_current:
             raise ConflictException("Set another academic year as current before deleting this one.")
         await self._delete_if_unreferenced(AcademicYear, row_id, "Academic year", [
-            ("student sections", select(func.count()).select_from(Section).where(Section.academic_year_id == row_id)),
-            ("timetable versions", select(func.count()).select_from(TimetableVersion).where(TimetableVersion.academic_year_id == row_id)),
+            ("student sections", select(func.count()).select_from(Section).where(Section.academic_year_id == row_id, Section.institution_id == tenant_id)),
+            ("timetable versions", select(func.count()).select_from(TimetableVersion).where(TimetableVersion.academic_year_id == row_id, TimetableVersion.institution_id == tenant_id)),
         ])
 
     async def list_combined_cohorts(self) -> List[CombinedCohortResponse]:
         return [CombinedCohortResponse.model_validate(row) for row in await self._list(CombinedCohort)]
 
     async def _validate_cohort(self, values: Dict[str, Any], row_id: int | None = None) -> Dict[str, Any]:
+        tenant_id = self._tenant_id()
         primary = None
         if values.get("primary_section_id") is not None:
-            primary = await self.db.get(Section, values["primary_section_id"])
+            primary = (await self.db.execute(select(Section).where(Section.id == values["primary_section_id"], Section.institution_id == tenant_id))).scalar_one_or_none()
             if primary is None:
                 raise ResourceNotFoundException("Primary section", values["primary_section_id"])
         else:
-            result = await self.db.execute(select(Section).where(Section.name == values["primary_section_name"]))
+            result = await self.db.execute(select(Section).where(Section.institution_id == tenant_id, Section.name == values["primary_section_name"]))
             primary = result.scalar_one_or_none()
         if primary is not None:
             values["primary_section_id"] = primary.id
@@ -235,18 +285,20 @@ class InstitutionalConfigureService:
             raise ConflictException("A combined cohort requires a primary section and at least one secondary section.")
         if len(member_names) != len(set(member_names)):
             raise ConflictException("A section cannot appear more than once in the same combined cohort.")
-        known_result = await self.db.execute(select(Section.name).where(Section.name.in_(member_names)))
+        known_result = await self.db.execute(select(Section.name).where(Section.institution_id == tenant_id, Section.name.in_(member_names)))
         known_names = set(known_result.scalars().all())
         missing = sorted(set(member_names) - known_names)
         if missing:
             raise ConflictException(f"Combined cohort references unknown section(s): {', '.join(missing)}.")
 
-        subject = (await self.db.execute(select(Subject).where(func.upper(Subject.code) == values["subject_code"].upper()))).scalar_one_or_none()
+        subject = (await self.db.execute(select(Subject).where(Subject.institution_id == tenant_id, func.upper(Subject.code) == values["subject_code"].upper()))).scalar_one_or_none()
         if subject is None:
             raise ConflictException(f"Course '{values['subject_code']}' does not exist in the curriculum catalog.")
         values["subject_code"] = subject.code
         values["subject_name"] = subject.full_name
-        members = (await self.db.execute(select(Section).where(Section.name.in_(member_names)).order_by(Section.id.asc()).with_for_update())).scalars().all()
+        members = (await self.db.execute(select(Section).where(Section.institution_id == tenant_id, Section.name.in_(member_names)).order_by(Section.id.asc()).with_for_update())).scalars().all()
+        if values.get("is_active", True) and any(not section.is_active for section in members):
+            raise ConflictException("Combined cohort members must all be active sections.")
         enrollment = sum(section.strength for section in members)
         if values["room_capacity_needed"] < enrollment:
             raise ConflictException(f"Cohort capacity must cover all {enrollment} enrolled students.")
@@ -255,13 +307,13 @@ class InstitutionalConfigureService:
 
         room_id = values.get("designated_room_id")
         if room_id is None and values.get("designated_room_code"):
-            room = (await self.db.execute(select(Room).where(func.upper(Room.code) == values["designated_room_code"].upper()))).scalar_one_or_none()
+            room = (await self.db.execute(select(Room).where(Room.institution_id == tenant_id, func.upper(Room.code) == values["designated_room_code"].upper()))).scalar_one_or_none()
             if room is None:
                 raise ConflictException("The designated venue code does not exist.")
             room_id = room.id
             values["designated_room_id"] = room_id
         if room_id is not None:
-            room = await self.db.get(Room, room_id)
+            room = (await self.db.execute(select(Room).where(Room.id == room_id, Room.institution_id == tenant_id))).scalar_one_or_none()
             if room is None:
                 raise ResourceNotFoundException("Designated room", room_id)
             if not room.is_available:
@@ -271,7 +323,7 @@ class InstitutionalConfigureService:
             values["designated_room_code"] = room.code
 
         if values.get("is_active", True):
-            candidates = await self.db.execute(select(CombinedCohort).where(CombinedCohort.is_active.is_(True)))
+            candidates = await self.db.execute(select(CombinedCohort).where(CombinedCohort.institution_id == tenant_id, CombinedCohort.is_active.is_(True)))
             member_set = set(member_names)
             for candidate in candidates.scalars().all():
                 if candidate.id == row_id or not candidate.is_active or candidate.subject_code.upper() != values["subject_code"].upper():
@@ -286,6 +338,7 @@ class InstitutionalConfigureService:
 
     async def create_combined_cohort(self, payload: CombinedCohortCreate) -> CombinedCohortResponse:
         values = await self._validate_cohort(payload.model_dump())
+        values["institution_id"] = self._tenant_id()
         row = CombinedCohort(**values)
         self.db.add(row)
         await self._commit("combined_cohorts")
@@ -295,7 +348,12 @@ class InstitutionalConfigureService:
     async def update_combined_cohort(self, row_id: int, payload: CombinedCohortUpdate) -> CombinedCohortResponse:
         row = await self._get(CombinedCohort, row_id, "Combined cohort")
         values = {key: value for key, value in row.__dict__.items() if not key.startswith("_")}
-        values.update(payload.model_dump(exclude_unset=True))
+        patch = payload.model_dump(exclude_unset=True)
+        if "designated_room_code" in patch and "designated_room_id" not in patch:
+            values["designated_room_id"] = None
+        if "primary_section_name" in patch and "primary_section_id" not in patch:
+            values["primary_section_id"] = None
+        values.update(patch)
         values = await self._validate_cohort(values, row_id=row_id)
         for key in CombinedCohortCreate.model_fields:
             setattr(row, key, values[key])
@@ -313,6 +371,9 @@ class InstitutionalConfigureService:
 
     async def create_slot_lock(self, payload: InstitutionalSlotLockCreate) -> InstitutionalSlotLockResponse:
         values = payload.model_dump()
+        values["lock_type"] = str(values["lock_type"]).strip().upper()
+        values["day"] = str(values["day"]).strip().upper()
+        values["institution_id"] = self._tenant_id()
         self._validate_slot_lock_policy(values)
         await self._ensure_unique_slot_lock(values)
         row = InstitutionalSlotLock(**values)
@@ -325,10 +386,12 @@ class InstitutionalConfigureService:
         row = await self._get(InstitutionalSlotLock, row_id, "Institutional slot lock")
         values = {key: getattr(row, key) for key in InstitutionalSlotLockCreate.model_fields}
         values.update(payload.model_dump(exclude_unset=True))
+        values["lock_type"] = str(values["lock_type"]).strip().upper()
+        values["day"] = str(values["day"]).strip().upper()
         original_type = str(row.lock_type).strip().upper()
-        if original_type in self.HARD_SLOT_LOCK_TYPES and any(values[key] != getattr(row, key) for key in ("lock_type", "day", "period", "target_year_level", "is_active")):
+        if original_type in self.HARD_SLOT_LOCK_TYPES and any(values[key] != (str(getattr(row, key)).strip().upper() if key in ("lock_type", "day") else getattr(row, key)) for key in ("lock_type", "day", "period", "target_year_level", "is_active")):
             raise ConflictException("Protected institutional rule coordinates, scope and active state cannot be changed; only its description is editable.")
-        if original_type in self.HARD_SLOT_LOCK_TYPES and str(values["lock_type"]).strip().upper() != original_type:
+        if original_type in self.HARD_SLOT_LOCK_TYPES and values["lock_type"] != original_type:
             raise ConflictException(f"The {original_type.replace('_', ' ')} institutional lock cannot be reclassified.")
         self._validate_slot_lock_policy(values)
         await self._ensure_unique_slot_lock(values, except_id=row_id)
@@ -356,9 +419,11 @@ class InstitutionalConfigureService:
             raise ConflictException("Fourth-year Self-Learning / Experiential Learning is protected to periods 1-2 Monday-Saturday and Saturday periods 6-8.")
 
     async def _ensure_unique_slot_lock(self, values: Dict[str, Any], except_id: int = -1) -> None:
+        tenant_id = self._tenant_id()
         statement = select(InstitutionalSlotLock.id).where(
-            InstitutionalSlotLock.lock_type == values["lock_type"],
-            InstitutionalSlotLock.day == values["day"],
+            InstitutionalSlotLock.institution_id == tenant_id,
+            func.upper(InstitutionalSlotLock.lock_type) == str(values["lock_type"]).strip().upper(),
+            func.upper(InstitutionalSlotLock.day) == str(values["day"]).strip().upper(),
             InstitutionalSlotLock.period == values["period"],
             InstitutionalSlotLock.target_year_level == values["target_year_level"],
             InstitutionalSlotLock.id != except_id,
@@ -381,6 +446,7 @@ class InstitutionalConfigureService:
         return [TimeSlotResponse.model_validate(row) for row in rows]
 
     async def export_master_data(self) -> Dict[str, List[Dict[str, Any]]]:
+        tenant_id = self._tenant_id()
         models = {
             "departments": Department,
             "branches": Branch,
@@ -396,7 +462,10 @@ class InstitutionalConfigureService:
         }
         export: Dict[str, List[Dict[str, Any]]] = {}
         for key, model in models.items():
-            result = await self.db.execute(select(model).order_by(model.id.asc()))
+            stmt = select(model).order_by(model.id.asc())
+            if hasattr(model, "institution_id"):
+                stmt = stmt.where(model.institution_id == tenant_id)
+            result = await self.db.execute(stmt)
             export[key] = [
                 {column.name: getattr(row, column.name) for column in model.__table__.columns}
                 for row in result.scalars().all()

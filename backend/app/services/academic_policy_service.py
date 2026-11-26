@@ -51,9 +51,20 @@ class AcademicPolicyService:
         self.db, self.user = db, user
         self.tenant = user["institution_id"]
 
+    def _dialect_name(self) -> str:
+        if self.db is None:
+            return ""
+        bind = getattr(self.db, "bind", None)
+        if bind is None and hasattr(self.db, "get_bind"):
+            try:
+                bind = self.db.get_bind()
+            except Exception:
+                bind = None
+        return getattr(getattr(bind, "dialect", None), "name", "") or ""
+
     async def actor(self, allowed=EDITORS):
         """Bind every operation to current membership, even outside HTTP callers."""
-        if self.db.bind.dialect.name == "sqlite":
+        if self._dialect_name() == "sqlite":
             member = (await self.db.execute(select(User).where(
                 User.institution_id == self.tenant,
                 func.lower(User.email) == self.user["sub"].strip().lower(),
@@ -98,7 +109,7 @@ class AcademicPolicyService:
         return year
 
     async def _series(self, year_id, topic, scope_key, lock=False):
-        if lock and self.db.bind.dialect.name == "postgresql":
+        if lock and self._dialect_name() == "postgresql":
             # Serialize empty-series creation as well as decisions. A stable key
             # and sorted row locks prevent competing revisions/lost transitions.
             key = int(content_digest([self.tenant, year_id, topic, scope_key])[:15], 16)
@@ -293,6 +304,8 @@ class AcademicPolicyService:
             year_levels = {int(section.year_level) for section, _ in selected}
             if requested["section_ids"] and section_ids != set(requested["section_ids"]):
                 compiler_error = "Policy scope contains section IDs outside this tenant or academic year"
+            elif requested["cohort_years"] and not set(requested["cohort_years"]).issubset(year_levels):
+                compiler_error = "Policy scope contains cohort years absent from active tenant sections"
             elif not selected:
                 compiler_error = "Policy scope does not select any active sections in this academic year"
             else:

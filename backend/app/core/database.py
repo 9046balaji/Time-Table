@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base, Session as SyncSession
@@ -10,8 +11,17 @@ if "asyncpg" in settings.DATABASE_URL:
     is_pgbouncer = (
         "6432" in settings.DATABASE_URL
         or "pgbouncer" in settings.DATABASE_URL.lower()
+        or os.getenv("PGBOUNCER_MODE", "").strip().lower() in {"1", "true", "yes"}
     )
-    stmt_cache = 0 if is_pgbouncer else 512
+    # Default asyncpg statement_cache_size to 0 so PgBouncer / pooled proxies
+    # on any port or dynamic schema tests never hit InvalidSQLStatementNameError.
+    raw_cache_env = os.getenv("ASYNCPG_STATEMENT_CACHE_SIZE")
+    if is_pgbouncer:
+        stmt_cache = 0
+    elif raw_cache_env is not None and raw_cache_env.isdigit():
+        stmt_cache = int(raw_cache_env)
+    else:
+        stmt_cache = 0
     connect_args = {
         "statement_cache_size": stmt_cache,
         "prepared_statement_cache_size": stmt_cache,
@@ -300,7 +310,11 @@ async def tenant_session(institution_id: int):
 async def get_webhook_db():
     """Create a database session for external signature-verified webhooks (e.g. WAHA)."""
     async with AsyncSessionLocal() as session:
-        yield session
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
 
 
 async def authenticated_connection_user(connection: HTTPConnection, auth_db=None) -> Dict[str, Any]:

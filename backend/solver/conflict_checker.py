@@ -46,6 +46,17 @@ def _hard_rules_are_acceptable(hard_rules: list[dict[str, Any]], *, rooms_deferr
     )
 
 
+def _year_from_section_id(sid: Any) -> Optional[int]:
+    """Extract academic year (2, 3, or 4) from a section name using exact Roman numeral boundaries."""
+    if not sid:
+        return None
+    text = str(sid).strip().upper()
+    m = re.search(r"(?:^|[^A-Z])(IV|III|II)(?:$|[^A-Z])", text)
+    if not m:
+        return None
+    return {"II": 2, "III": 3, "IV": 4}.get(m.group(1))
+
+
 def faculty_identity_key(raw: Any) -> str:
     """
     Collapses a raw faculty name into a canonical identity key.
@@ -68,7 +79,7 @@ def faculty_identity_key(raw: Any) -> str:
     if any(key.startswith(p) for p in ("NB", "AFTF", "AFF", "NBL", "LIBLAB", "ROOM", "HALL")) and any(c.isdigit() for c in key):
         return ""
     # Section codes erroneously placed in faculty fields should not generate false faculty clashes
-    if any(key.startswith(p) for p in ("IIAIML", "IIIAIML", "IVAIML", "IICS", "IIICS", "IVCS", "IIDS", "IIIDS", "IVDS", "IICSBS", "IIICSBS", "IVCSBS")):
+    if any(key.startswith(p) for p in ("IIAIML", "IIIAIML", "IVAIML", "IICS", "IIICS", "IVCS", "IIDS", "IIIDS", "IVDS", "IICSBS", "IIICSBS", "IVCSBS", "IIIOT", "IIIIOT", "IVIOT", "IBS", "IIBS", "IMSC", "IIMTECH")):
         return ""
     return key
 
@@ -375,9 +386,9 @@ class ConflictChecker:
             assert day_norm is not None and period is not None
             position_valid_slots.append(slot)
 
-            section = self._get_attr(slot, "section", "") or ""
-            subject_code = self._get_attr(slot, "subject_code", "") or self._get_attr(slot, "subject", "") or ""
-            subject_type = self._get_attr(slot, "subject_type", "") or self._get_attr(slot, "type", "") or ""
+            section = str(self._get_attr(slot, "section", "") or "")
+            subject_code = str(self._get_attr(slot, "subject_code", "") or self._get_attr(slot, "subject", "") or "")
+            subject_type = str(self._get_attr(slot, "subject_type", "") or self._get_attr(slot, "type", "") or "").strip().upper()
             code_norm = ConstraintRules.normalize_string(subject_code)
 
             # ---------------------------------------------------------
@@ -540,9 +551,10 @@ class ConflictChecker:
                         report.special_slot_clashes += 1
 
                 # HC-10 4th Year & Senior SL/EL block (Rule G9 & G8)
+                is_4th_yr = _year_from_section_id(section) == 4
                 if ConstraintRules.is_constraint_active("HC-10"):
                     if not ConstraintRules.check_4th_year_slel_slot_protection(
-                        day_norm, period, subject_code, is_4th_year="IV" in section, section_name=section
+                        day_norm, period, subject_code, is_4th_year=is_4th_yr, section_name=section
                     ):
                         report.special_slot_clashes += 1
                         report.hc10_protection_clashes += 1
@@ -554,7 +566,7 @@ class ConflictChecker:
 
                 # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned for Yr 1-3)
                 if not ConstraintRules.check_oe_sl_not_first_period(
-                    period, subject_code, subject_type, is_4th_year="IV" in section, section_name=section, day=day_norm
+                    period, subject_code, subject_type, is_4th_year=is_4th_yr, section_name=section, day=day_norm
                 ):
                     report.special_slot_clashes += 1
                     report.details.append(
@@ -575,8 +587,21 @@ class ConflictChecker:
             # ---------------------------------------------------------
             # 1. Bucket Room Occupancy (HC-01)
             # ---------------------------------------------------------
-            room = ConstraintRules.canonical_room_code(str(self._get_attr(slot, "room", "") or ""))
-            is_virtual = "VIRTUAL" in room or room in self.IGNORED_ROOM_CODES
+            raw_room_obj = self._get_attr(slot, "room", "")
+            raw_room_str = (
+                self._get_attr(raw_room_obj, "code")
+                or self._get_attr(slot, "room_code")
+                or self._get_attr(slot, "roomCode")
+                or raw_room_obj
+            )
+            room = ConstraintRules.canonical_room_code(str(raw_room_str or ""))
+            is_virtual = (
+                "VIRTUAL" in room
+                or room in self.IGNORED_ROOM_CODES
+                or room in {"VIRTUAL", "VIRTUAL_LIBRARY", "AL/IL", "--"}
+                or "__CLASS_ONLY__" in room
+                or room.startswith("ROOM-PENDING")
+            )
             if room and not is_virtual:
                 room_key = (day_norm, period, room)
                 if room_key not in room_map:
@@ -589,17 +614,34 @@ class ConflictChecker:
             # ---------------------------------------------------------
             faculty_list = self._get_attr(slot, "faculty_list", None)
             if not faculty_list:
-                facs = self._get_attr(slot, "faculty", [])
+                facs = (
+                    self._get_attr(slot, "faculty", None)
+                    or self._get_attr(slot, "faculty_name", None)
+                    or self._get_attr(slot, "facultyName", None)
+                    or self._get_attr(slot, "facultyNames", None)
+                    or []
+                )
                 if isinstance(facs, str):
                     faculty_list = [f.strip() for f in facs.split(",") if f.strip()]
-                elif isinstance(facs, list):
+                elif isinstance(facs, (list, tuple)):
                     faculty_list = [str(f).strip() for f in facs if str(f).strip()]
+                else:
+                    faculty_list = []
+            else:
+                faculty_list = [str(f).strip() for f in faculty_list if str(f).strip()]
+            co_facs = self._get_attr(slot, "co_faculty", None)
+            if isinstance(co_facs, str):
+                faculty_list.extend(f.strip() for f in co_facs.split(",") if f.strip())
+            elif isinstance(co_facs, (list, tuple)):
+                faculty_list.extend(str(f).strip() for f in co_facs if str(f).strip())
 
             is_self_directed_study = ConstraintRules.is_self_directed_subject(subject_type, subject_code)
             if not is_self_directed_study and faculty_list:
+                seen_fac_ids = set()
                 for fac in faculty_list:
                     fac_id = faculty_identity_key(fac)
-                    if fac_id:
+                    if fac_id and fac_id not in seen_fac_ids:
+                        seen_fac_ids.add(fac_id)
                         fac_key = (day_norm, period, fac_id)
                         if fac_key not in faculty_map:
                             faculty_map[fac_key] = []
@@ -609,8 +651,9 @@ class ConflictChecker:
             # ---------------------------------------------------------
             # 3. Bucket Student Section Assignments (HC-03)
             # ---------------------------------------------------------
-            if section:
-                sec_key = (day_norm, period, section)
+            norm_sec = str(section or self._get_attr(slot, "section_id", "") or "").strip().upper()
+            if norm_sec:
+                sec_key = (day_norm, period, norm_sec)
                 if sec_key not in section_map:
                     section_map[sec_key] = []
                 section_map[sec_key].append(slot)
@@ -622,11 +665,10 @@ class ConflictChecker:
             if len(occupied_slots) <= 1:
                 continue
 
-            # Deduplicate by section to find distinct section collisions
-            distinct_slots_by_section: Dict[str, Any] = {}
+            # Deduplicate by normalized section to find distinct section collisions
             distinct_slots_by_section: Dict[str, Any] = {}
             for s in occupied_slots:
-                sec = self._get_attr(s, "section", "")
+                sec = str(self._get_attr(s, "section", "") or self._get_attr(s, "section_id", "") or "").strip().upper()
                 if sec not in distinct_slots_by_section:
                     distinct_slots_by_section[sec] = s
 
@@ -762,25 +804,26 @@ class ConflictChecker:
                     sa, sb = occupied_slots[i], occupied_slots[j]
                     sub_a_code = self._get_attr(sa, "subject_code", "") or self._get_attr(sa, "subject", "") or ""
                     sub_b_code = self._get_attr(sb, "subject_code", "") or self._get_attr(sb, "subject", "") or ""
-                    room_a = self._get_attr(sa, "room", "") or ""
-                    room_b = self._get_attr(sb, "room", "") or ""
+                    raw_room_a = self._get_attr(sa, "room", "") or self._get_attr(sa, "room_code", "") or ""
+                    raw_room_b = self._get_attr(sb, "room", "") or self._get_attr(sb, "room_code", "") or ""
+                    room_a = ConstraintRules.canonical_room_code(str(raw_room_a))
+                    room_b = ConstraintRules.canonical_room_code(str(raw_room_b))
 
-                    # Double booked if in different rooms/subjects
-                    if room_a != room_b or sub_a_code != sub_b_code:
-                        report.student_clashes += 1
-                        report.details.append(
-                            ClashDetail(
-                                clash_type="STUDENT",
-                                day=day,
-                                period=period,
-                                key=sec,
-                                section_a=sec,
-                                subject_a=sub_a_code,
-                                section_b=sec,
-                                subject_b=sub_b_code,
-                                message=f"[STUDENT_CLASH] {day} Period-{period}, Section {sec} double-booked in Room {room_a} ({sub_a_code}) AND Room {room_b} ({sub_b_code})",
-                            )
+                    # Double booked: same section cannot have two entries at the same (day, period)
+                    report.student_clashes += 1
+                    report.details.append(
+                        ClashDetail(
+                            clash_type="STUDENT",
+                            day=day,
+                            period=period,
+                            key=sec,
+                            section_a=sec,
+                            subject_a=sub_a_code,
+                            section_b=sec,
+                            subject_b=sub_b_code,
+                            message=f"[STUDENT_CLASH] {day} Period-{period}, Section {sec} double-booked in Room {room_a} ({sub_a_code}) AND Room {room_b} ({sub_b_code})",
                         )
+                    )
 
         # room_clashes counts every room overlap, including joint-section teaching
         # (two sections taking the same subject together in one room), which is
@@ -1290,7 +1333,7 @@ class ConflictChecker:
         # -------------------------------------------------------------
         # HC-10: 4th Year SL/EL Protection
         # -------------------------------------------------------------
-        iv_year_sections = [s for s in sections if "IV" in s.upper()]
+        iv_year_sections = [s for s in sections if _year_from_section_id(s) == 4]
         hc10_status = "NOT_APPLICABLE" if not iv_year_sections else (
             "FAIL" if report.hc10_protection_clashes > 0 else "PASS"
         )
@@ -1300,7 +1343,7 @@ class ConflictChecker:
             "category": "HARD",
             "status": hc10_status,
             "violations_count": report.hc10_protection_clashes,
-            "evaluated_items_count": sum(1 for s in dict_slots if "IV" in str(s.get("section", "")).upper()),
+            "evaluated_items_count": sum(1 for s in dict_slots if _year_from_section_id(s.get("section", "")) == 4),
             "evidence": f"Evaluated senior candidate periods; {report.hc10_protection_clashes} HC-10 placement violations across {len(iv_year_sections)} senior sections.",
             "details": [d.message for d in report.details if d.clash_type == "HC-10"][:10],
         }
@@ -1420,7 +1463,8 @@ class ConflictChecker:
                 malformed_member = False
                 for slot in dict_slots:
                     try:
-                        slot_section_id = int(slot.get("section_id"))
+                        raw_sec_id = slot.get("section_record_id") if slot.get("section_record_id") is not None else slot.get("section_id")
+                        slot_section_id = int(raw_sec_id)
                     except (TypeError, ValueError):
                         continue
                     if (slot_section_id in group_sections
@@ -1461,7 +1505,9 @@ class ConflictChecker:
                             continue
                     else:
                         rooms_at_coordinate = {
-                            str(row.get("room_id") or row.get("room") or "").strip().upper()
+                            ConstraintRules.canonical_room_code(
+                                str(row.get("room_code") or row.get("room") or row.get("room_id") or "")
+                            )
                             for row in rows_for_coordinate
                         }
                         if "" in rooms_at_coordinate or len(rooms_at_coordinate) != 1:
@@ -1566,7 +1612,7 @@ class ConflictChecker:
         # -------------------------------------------------------------
         # HC-14: Mid-Week Library Placement
         # -------------------------------------------------------------
-        ii_year_sections = [s for s in sections if "II" in s.upper() and "III" not in s.upper()]
+        ii_year_sections = [s for s in sections if _year_from_section_id(s) == 2]
         library_policy = approved_policy("LIBRARY")
         hc14_violations = []
         if library_policy:
@@ -1752,7 +1798,7 @@ class ConflictChecker:
         }
 
         lab_record, lab_params, lab_na, lab_reason = topic_policy_status("LAB_SPAN")
-        lab_maximum = min(2, int(lab_params.get("max_continuous_periods", 2))) if lab_record and not lab_na else 2
+        lab_maximum = min(2, int(lab_params.get("max_continuous_periods") or 2)) if lab_record and not lab_na else 2
         lab_groups: Dict[tuple, set[int]] = {}
         if lab_record and not lab_na:
             for row in dict_slots:
@@ -1804,8 +1850,8 @@ class ConflictChecker:
                         break
                 mapped_codes = gpu_map.get(course) or gpu_map.get(policy_course)
                 if mapped_codes:
-                    allowed = {str(code).strip().upper() for code in mapped_codes}
-                    room_code = str(row.get("room_code") or row.get("room") or "").strip().upper()
+                    allowed = {ConstraintRules.canonical_room_code(str(code)) for code in mapped_codes}
+                    room_code = ConstraintRules.canonical_room_code(str(row.get("room_code") or row.get("room") or ""))
                     if room_code not in allowed:
                         gpu_violations.append(f"{course} uses room {room_code or '<missing>'}; approved rooms are {sorted(allowed)}")
         rules["P02-GPU-ROOMS"] = {
@@ -2183,6 +2229,7 @@ class ConflictChecker:
                 rule.update(
                     status="NOT_EVALUATED",
                     evaluated_items_count=0,
+                    violations_count=0,
                     evidence="No timetable entries were supplied; schedule compliance was not evaluated.",
                     details=[],
                 )

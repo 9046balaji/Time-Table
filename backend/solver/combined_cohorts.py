@@ -70,11 +70,19 @@ def get_official_combined_groups() -> List[Dict[str, Any]]:
       - subject_ids: directive subject code and title only
       - room_id: designated_room (canonicalized)
     """
-    from solver.constraints import ConstraintRules
+    try:
+        from solver.constraints import ConstraintRules
+    except ImportError:
+        from backend.solver.constraints import ConstraintRules
     groups = []
     directives = get_official_combined_cohort_directives()
     for d in directives:
-        sec_ids = [d["primary_section"]] + list(d.get("secondary_sections", []))
+        if d.get("section_ids"):
+            sec_ids = list(d["section_ids"])
+        elif d.get("primary_section"):
+            sec_ids = [d["primary_section"]] + list(d.get("secondary_sections", []))
+        else:
+            continue
         raw_room = d.get("designated_room")
         canon_room = ConstraintRules.canonical_room_code(raw_room) if raw_room else None
         sub_code = d.get("subject_code", "")
@@ -112,7 +120,10 @@ def is_authorized_combined_cohort(
     if not section_a or not section_b:
         return False
 
-    from solver.constraints import ConstraintRules
+    try:
+        from solver.constraints import ConstraintRules
+    except ImportError:
+        from backend.solver.constraints import ConstraintRules
 
     norm_a = _clean_alnum(section_a)
     norm_b = _clean_alnum(section_b)
@@ -187,17 +198,23 @@ def get_section_anchor_room(section_name: str) -> Optional[str]:
         return None
     sec_norm = section_name.strip().upper()
 
-    from solver.constraints import ConstraintRules
+    try:
+        from solver.constraints import ConstraintRules
+    except ImportError:
+        from backend.solver.constraints import ConstraintRules
 
     # 1. Query dynamic PostgreSQL context
+    def _anchor_norm(s: str) -> str:
+        return re.sub(r"[\s_-]+", "-", s.strip().upper()).strip("-")
+
     try:
         from app.services.constraint_context_service import ConstraintContextService
         anchors = ConstraintContextService.get_section_anchor_rooms()
         if sec_norm in anchors:
             return ConstraintRules.canonical_room_code(anchors[sec_norm])
-        cleaned = sec_norm.replace(" ", "").replace("_", "-")
+        cleaned = _anchor_norm(sec_norm)
         for k, v in anchors.items():
-            if k.replace(" ", "").replace("_", "-") == cleaned:
+            if _anchor_norm(k) == cleaned:
                 return ConstraintRules.canonical_room_code(v)
     except Exception:
         pass
@@ -206,9 +223,9 @@ def get_section_anchor_room(section_name: str) -> Optional[str]:
     if sec_norm in SECTION_ANCHOR_ROOMS:
         return ConstraintRules.canonical_room_code(SECTION_ANCHOR_ROOMS[sec_norm])
 
-    # Try tokenized match (e.g. "II AIML - A" -> "II AIML-A")
-    cleaned = sec_norm.replace(" ", "").replace("_", "-")
+    # Try tokenized match (e.g. "II AIML - A", "II_AIML_A", "II AIML A" -> "II-AIML-A")
+    cleaned = _anchor_norm(sec_norm)
     for k, v in SECTION_ANCHOR_ROOMS.items():
-        if k.replace(" ", "").replace("_", "-") == cleaned:
+        if _anchor_norm(k) == cleaned:
             return ConstraintRules.canonical_room_code(v)
     return None

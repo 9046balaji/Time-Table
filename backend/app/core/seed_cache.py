@@ -17,8 +17,11 @@ def _normalize_entry_faculty(entries):
     """
     Ensure all assigned instructors on each seeded entry are retained for individual timetable lookup,
     splitting any multiline or comma-separated composite faculty cells into individual persons.
+    Returns copied entry dicts so shared @lru_cache payloads are never mutated in-place.
     """
-    for entry in entries or []:
+    normalized = []
+    for raw_entry in entries or []:
+        entry = dict(raw_entry)
         names = entry.get("faculty") or []
         if isinstance(names, str):
             names = extract_individual_faculty_names(names)
@@ -29,7 +32,8 @@ def _normalize_entry_faculty(entries):
             names = flat_names
         entry["faculty_candidates"] = list(names)
         entry["faculty"] = list(names) if names else []
-    return entries
+        normalized.append(entry)
+    return normalized
 
 def get_seed_data() -> Dict[str, Any]:
     global _SEED_CACHE
@@ -111,7 +115,9 @@ def get_seed_data() -> Dict[str, Any]:
     clean_secs = []
     for idx, sec in enumerate(raw_secs):
         sname = str(sec.get("name") or sec.get("id") or f"Section {idx+1}")
-        y_lvl = 2 if "II " in sname else (3 if "III " in sname else (4 if "IV " in sname else 1))
+        import re as _re
+        _ym = _re.search(r"(?:^|[^A-Z])(IV|III|II)(?:$|[^A-Z])", sname.upper())
+        y_lvl = {"II": 2, "III": 3, "IV": 4}.get(_ym.group(1), 1) if _ym else 1
         lbl = sname.split("-")[-1].strip() if "-" in sname else sname[-1]
         val_str = str(sec.get("strength") or "")
         sec_strength = int(val_str) if val_str.isdigit() else (66 if "501" not in sname else 30)

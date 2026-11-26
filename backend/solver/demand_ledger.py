@@ -504,7 +504,7 @@ class CurriculumDemandLedger:
             type_raw = str(e.get("entry_type") or e.get("type") or e.get("subject_type") or "L").upper()
             clean_sub = self._clean(sub_raw)
             clean_type = self._clean(type_raw)
-            if clean_type in ("LIBRARY", "LIB") or clean_sub == "LIBRARY":
+            if clean_type in ("LIBRARY", "LIB") or clean_sub in ("LIBRARY", "LIB") or clean_sub.startswith("22LB") or "LIBRARY" in clean_sub:
                 clean_type = "LIB"
             inst = e.get("institution_id", e.get("institutionId", self.institution_id))
             inst_key = self._clean(inst)
@@ -524,10 +524,16 @@ class CurriculumDemandLedger:
                 # 22AM302 in its lecture component, while wizard/solver output
                 # labels the same two-period block as IDP. Keep the exact
                 # section/course identity and allow only this explicit alias.
-                if (clean_type == "IDP" and self._clean(sub_raw) == "22AM302"
-                    and self._clean(item.subject_code) == "22AM302"
-                    and self._clean(item.activity_type) == "L"):
-                    activity_alias = "22AM302:IDP->L"
+                if (
+                    clean_type == "IDP"
+                    and self._clean(item.activity_type) == "L"
+                    and (
+                        self._clean(item.subject_code) in ("22AM302", "22AM306")
+                        or "IDP" in self._clean(item.subject_code)
+                        or "INTERDISCIPLINARY" in self._clean(item.subject_name)
+                    )
+                ):
+                    activity_alias = f"{self._clean(item.subject_code)}:IDP->L"
                 if (self._clean(item.institution_id) == inst_key
                     and bool(section_refs) and all(self._clean(ref) in sec_ids for ref in section_refs)
                     and bool(subjects) and subjects.issubset(subj_ids)
@@ -561,15 +567,16 @@ class CurriculumDemandLedger:
                                               "activity_type": type_raw, "institution_id": inst,
                                               "reason": "no unique exact demand identity match"})
                 continue
-            matched_item.assigned_periods += 1
-            if matched_alias:
-                e = {**e, "demand_identity_alias": matched_alias}
-                alias_key = (matched_item.section_name, matched_item.subject_code, matched_alias)
-                alias_counts[alias_key] = alias_counts.get(alias_key, 0) + 1
-            matched_item.assigned_slots.append(e)
             if duplicate:
                 matched_item.duplicate_periods += 1
                 duplicate_count += 1
+            else:
+                matched_item.assigned_periods += 1
+                if matched_alias:
+                    e = {**e, "demand_identity_alias": matched_alias}
+                    alias_key = (matched_item.section_name, matched_item.subject_code, matched_alias)
+                    alias_counts[alias_key] = alias_counts.get(alias_key, 0) + 1
+                matched_item.assigned_slots.append(e)
 
         # Compute unscheduled periods and discrepancies
         total_raw = sum(it.raw_required_periods for it in self.items)

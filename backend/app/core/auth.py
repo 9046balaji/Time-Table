@@ -92,7 +92,7 @@ async def _ensure_not_revoked(token: str, payload: Dict[str, Any]) -> None:
                 if isinstance(issued_at, datetime)
                 else int(float(issued_at) * 1000)
             )
-        user_revoked = user_revoked_at is not None and issued_at_ms <= int(user_revoked_at)
+        user_revoked = user_revoked_at is not None and issued_at_ms < int(user_revoked_at)
     except (TypeError, ValueError) as exc:
         logger.warning("Shared authentication session state is malformed")
         raise HTTPException(

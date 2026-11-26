@@ -353,7 +353,7 @@ def build_tas_solver_groups(
             code = str(room.get("code") or room.get("id") or "").strip().upper()
             room_type = str(room.get("room_type") or "").strip().lower()
             capacity = room.get("capacity")
-            if not code or "virtual" in code or room_type in {"virtual", "online"}:
+            if not code or "VIRTUAL" in code or room_type in {"virtual", "virtual_room", "online"}:
                 continue
             if required_room and ConstraintRules.canonical_room_code(code) != ConstraintRules.canonical_room_code(required_room):
                 continue
@@ -399,6 +399,7 @@ def policy_topic_execution_coverage(
     rooms: list[dict[str, Any]] | None = None,
     section_enrollments_by_id: dict[int, int] | None = None,
     eligible_faculty_by_id: dict[int, dict[str, str]] | None = None,
+    total_active_sections: int | None = None,
 ) -> dict[str, Any]:
     """Report topic-level execution and block applicable semantics not wired end to end.
 
@@ -467,8 +468,11 @@ def policy_topic_execution_coverage(
                 reason = "Policy is not applicable but selected curriculum contains counselling components consumed by the legacy CP-SAT lock."
         elif topic == "MINORS":
             has_minors = any(
-                "MINOR" in str(item.get("subject_code") or item.get("subject") or item.get("name") or "").upper()
-                or "HONOR" in str(item.get("subject_code") or item.get("subject") or item.get("name") or "").upper()
+                "MINOR" in str(item.get("subject_code") or item.get("subject") or item.get("subject_name") or item.get("name") or "").upper()
+                or "HONOR" in str(item.get("subject_code") or item.get("subject") or item.get("subject_name") or item.get("name") or "").upper()
+                or str(item.get("subject_code") or "").strip().upper().startswith("22MH")
+                or str(item.get("subject_code") or "").strip().upper() in {"MH", "M_H"}
+                or str(item.get("subject_type") or item.get("type") or "").strip().upper() in {"MINORS", "M_H"}
                 for item in section_subjects
             )
             if applicable(params):
@@ -607,17 +611,17 @@ def policy_topic_execution_coverage(
                     sl_rows = []
                     malformed_sl = False
                     for item in section_subjects:
-                        row_section_id = _selected_row_section_id(item, section_ids, section_ids_by_name)
-                        if row_section_id not in scoped_section_ids:
-                            continue
                         if not CPSATSolver.is_sl_subject(
                             item.get("subject_code") or item.get("subject"),
                             item.get("subject_type") or item.get("type"),
                             item.get("subject_name") or item.get("name"),
                         ):
                             continue
+                        row_section_id = _selected_row_section_id(item, section_ids, section_ids_by_name)
                         if row_section_id is None:
                             malformed_sl = True
+                            continue
+                        if row_section_id not in scoped_section_ids:
                             continue
                         sl_rows.append(item)
                         item["policy_sl_allowed_slots"] = [
@@ -650,9 +654,21 @@ def policy_topic_execution_coverage(
                     declared_count = params.get("component_count")
                     declared_digest = str(params.get("component_manifest_sha256") or "").upper()
                     actual_digest = credits_manifest_sha256(credits_source_manifest)
-                    is_partial_scope = bool(section_names and len(section_names) < 44)
-                    if is_partial_scope and len(credits_source_manifest) < (declared_count or 680):
-                        pass
+                    is_partial_scope = (
+                        total_active_sections is not None
+                        and total_active_sections > 0
+                        and len(section_ids) < total_active_sections
+                    )
+                    if is_partial_scope and len(credits_source_manifest) < (declared_count or 0):
+                        weekly_periods_by_key = {
+                            (item["section_id"], item["subject_code"], item["component_type"]): item["weekly_periods"]
+                            for item in credits_source_manifest
+                        }
+                        for item in section_subjects:
+                            row_section_id = _selected_row_section_id(item, section_ids, section_ids_by_name)
+                            identity = _component_identity(row_section_id or 0, item)
+                            if identity in weekly_periods_by_key:
+                                item["policy_credit_weekly_periods"] = weekly_periods_by_key[identity]
                     elif len(credits_source_manifest) != declared_count or actual_digest != declared_digest:
                         solver_status = independent_status = "UNWIRED"
                         reason = (
@@ -669,6 +685,15 @@ def policy_topic_execution_coverage(
                             row_section_id = _selected_row_section_id(item, section_ids, section_ids_by_name)
                             identity = _component_identity(row_section_id or 0, item)
                             item["policy_credit_weekly_periods"] = weekly_periods_by_key[identity]
+        elif topic == "LAB_SPAN":
+            if applicable(params):
+                maximum = params.get("max_continuous_periods")
+                if type(maximum) is not int or not 1 <= maximum <= 2:
+                    solver_status = independent_status = "UNWIRED"
+                    reason = (
+                        f"LAB_SPAN max_continuous_periods ({maximum!r}) exceeds the immutable "
+                        "HC-08 ceiling of 2 continuous practical periods."
+                    )
         elif topic == "TAS":
             if params.get("required_joint_sessions") and tas_resolution_error:
                 solver_status = "UNWIRED"
@@ -684,8 +709,12 @@ def policy_topic_execution_coverage(
                     reason = str(exc)
                 if solver_status == "CONNECTED":
                     actual_digest = relief_manifest_sha256(relief_source_manifest)
-                    is_partial_scope = bool(section_names and len(section_names) < 44)
-                    if is_partial_scope and len(relief_source_manifest) < (params.get("faculty_count") or 163):
+                    is_partial_scope = (
+                        total_active_sections is not None
+                        and total_active_sections > 0
+                        and len(section_ids) < total_active_sections
+                    )
+                    if is_partial_scope and len(relief_source_manifest) < (params.get("faculty_count") or 0):
                         pass
                     elif (not relief_source_manifest
                             or len(relief_source_manifest) != params.get("faculty_count")
@@ -773,27 +802,28 @@ def policy_topic_execution_coverage(
 def apply_sat_p8_policy_to_calendar(
     time_slots: list[dict[str, Any]], snapshot: ApprovedAcademicPolicySnapshot | None,
 ) -> None:
-    """Mark only the explicitly approved SAT_P8 coordinate as blocked.
-
-    Unblocked and approved not-applicable policies leave the calendar domain
-    untouched. Missing policy is rejected by execution coverage before solve.
-    """
+    """Enforce explicitly approved SAT_P8 blocked/unblocked state on the canonical calendar."""
     if snapshot is None:
         return
     record = snapshot.get("SAT_P8")
     if record is None:
         return
     params = record.get("parameters", {})
-    if params.get("applicable") is False or params.get("blocked") is not True:
+    if params.get("applicable") is False or type(params.get("blocked")) is not bool:
         return
     day = str(params.get("day", "")).strip().upper()
     period = params.get("period")
     if day != "SAT" or isinstance(period, bool) or not isinstance(period, int) or period != 8:
         return
+    should_block = params["blocked"]
     for slot in time_slots:
         if str(slot.get("day", "")).strip().upper()[:3] == day and slot.get("period") == period:
-            slot["is_blocked"] = True
-            slot["blocked_reason"] = "approved_sat_p8_policy"
+            if should_block:
+                slot["is_blocked"] = True
+                slot["blocked_reason"] = "approved_sat_p8_policy"
+            else:
+                slot["is_blocked"] = False
+                slot.pop("blocked_reason", None)
 
 
 def annotate_solver_subjects(
@@ -814,13 +844,16 @@ def annotate_solver_subjects(
     room_codes_by_course = gpu_params.get("course_room_codes", {}) if gpu_params.get("applicable") is not False else {}
     lab_record = snapshot.get("LAB_SPAN")
     lab_params = lab_record.get("parameters", {}) if lab_record else {}
-    approved_lab_cap = min(2, int(lab_params["max_continuous_periods"])) if lab_record else 2
+    if lab_record and lab_params.get("applicable") is not False and "max_continuous_periods" in lab_params:
+        approved_lab_cap = min(2, max(1, int(lab_params["max_continuous_periods"])))
+    else:
+        approved_lab_cap = 2
     library_record = snapshot.get("LIBRARY")
     library_params = library_record.get("parameters", {}) if library_record else {}
     library_required = library_params.get("required_periods_by_section", {})
     library_days = library_params.get("allowed_days", [])
     library_periods = library_params.get("allowed_periods", [])
-    section_ids = dict(section_ids_by_name or {})
+    section_ids = {str(k).strip().upper(): v for k, v in (section_ids_by_name or {}).items()}
     for item in section_subjects:
         subject_code = str(item.get("subject_code", "")).strip().upper()
         policy_code = _policy_course_code(subject_code)
@@ -831,11 +864,11 @@ def annotate_solver_subjects(
             or subject_type in {"LIB", "LIBRARY"}
             or "LIBRARY" in str(item.get("subject_name") or item.get("name") or "").upper()
         ):
-            raw_section = item.get("section_id") or item.get("section") or item.get("section_name")
+            raw_section = item.get("section_record_id") or item.get("section_id") or item.get("section") or item.get("section_name")
             try:
                 section_id = int(raw_section)
             except (TypeError, ValueError):
-                section_id = section_ids.get(str(raw_section))
+                section_id = section_ids.get(str(raw_section or "").strip().upper())
             if section_id is not None and str(section_id) in library_required:
                 item["policy_library_allowed_days"] = list(library_days)
                 item["policy_library_allowed_periods"] = list(library_periods)
@@ -849,7 +882,7 @@ def annotate_solver_subjects(
         allowed_rooms = room_codes_by_course.get(subject_code) or room_codes_by_course.get(policy_code)
         if is_practical_component and allowed_rooms:
             item["policy_allowed_room_codes"] = list(allowed_rooms)
-        if str(item.get("subject_type", "")).upper() in {"P", "LAB", "PRACTICAL"}:
+        if is_practical_component:
             item["policy_max_continuous_periods"] = approved_lab_cap
             current_span = int(item.get("continuous_slots", 2) or 2)
             item["continuous_slots"] = min(current_span, approved_lab_cap)

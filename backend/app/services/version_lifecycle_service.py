@@ -467,16 +467,22 @@ class VersionLifecycleService:
                 detail="SNAPSHOT_REQUIRED: Published timetable versions must possess immutable period and constraint configuration snapshots."
             )
 
-        # 3. Check section coverage
+        # 3. Check section coverage (strictly scoped to version's institution)
         if enforce_section_coverage:
             from app.models.section import Section
             total_active_secs = (await db.execute(
-                select(func.count(Section.id)).where(Section.is_active == True)
+                select(func.count(Section.id)).where(
+                    Section.is_active == True,
+                    Section.institution_id == version.institution_id,
+                )
             )).scalar() or 0
 
             sched_secs_count = (await db.execute(
                 select(func.count(func.distinct(TimetableEntry.section_id)))
-                .where(TimetableEntry.timetable_version_id == version_id)
+                .where(
+                    TimetableEntry.timetable_version_id == version_id,
+                    TimetableEntry.institution_id == version.institution_id,
+                )
             )).scalar() or 0
 
             if sched_secs_count < total_active_secs:
@@ -485,10 +491,38 @@ class VersionLifecycleService:
                     detail=f"INSUFFICIENT_COVERAGE: Cannot publish timetable version covering only {sched_secs_count}/{total_active_secs} active sections."
                 )
 
-        # 4. Atomically demote existing current versions
+        # 3b. Verify zero hard conflicts on actual DB entries before publishing
+        db_entry_count = (await db.execute(
+            select(func.count(TimetableEntry.id)).where(
+                TimetableEntry.timetable_version_id == version_id,
+                TimetableEntry.institution_id == version.institution_id,
+            )
+        )).scalar() or 0
+        if db_entry_count > 0:
+            from app.services.timetable_service import TimetableService
+            from solver.conflict_checker import ConflictChecker
+            tt_data = await TimetableService.get_version_timetable(
+                db, version_id=version_id, section_name="ALL"
+            )
+            tt_entries = tt_data.get("entries", [])
+            if tt_entries:
+                clash_report = ConflictChecker().detect(tt_entries)
+                if clash_report.total_hard_violations > 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"HARD_VIOLATIONS_PRESENT: Cannot publish version with {clash_report.total_hard_violations} hard constraint violation(s)."
+                    )
+
+        # 4. Atomically demote existing current versions within the same institution (and academic year if scoped)
+        demote_filters = [
+            TimetableVersion.id != version_id,
+            TimetableVersion.institution_id == version.institution_id,
+        ]
+        if getattr(version, "academic_year_id", None) is not None and hasattr(TimetableVersion, "academic_year_id"):
+            demote_filters.append(TimetableVersion.academic_year_id == version.academic_year_id)
         await db.execute(
             update(TimetableVersion)
-            .where(TimetableVersion.id != version_id)
+            .where(*demote_filters)
             .values(is_current=False)
         )
 
@@ -503,9 +537,9 @@ class VersionLifecycleService:
         await db.commit()
 
         try:
-            await RedisCacheManager.clear_pattern("cache:timetable:*")
-        except Exception:
-            pass
+            await RedisCacheManager.clear_pattern("cache:timetable:*", institution_id=version.institution_id)
+        except Exception as exc:
+            logger.warning("Failed to clear timetable cache after publishing version %s: %s", version_id, exc)
 
         return {
             "version_id": version.id,

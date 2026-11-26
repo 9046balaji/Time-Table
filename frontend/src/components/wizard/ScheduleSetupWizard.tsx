@@ -1492,10 +1492,18 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1 font-semibold">
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              {result?.validation_status === "VALIDATED" ? "Hard-rule validation passed" : result ? "Hard-rule validation not confirmed" : "Hard-rule validation not yet run"}
+              {result?.hard_conflict_free || result?.validation_status === "VALIDATED"
+                ? "Hard-conflict-free"
+                : result
+                ? "Hard-rule validation not confirmed"
+                : "Hard-rule validation not yet run"}
             </span>
             <span className="text-slate-500 dark:text-slate-400">
-              {resultOutcome === "complete" ? "Zero-clash complete" : resultOutcome === "saved" ? "Saved; completeness unconfirmed" : "No accepted version"}
+              {result?.demand_complete ?? resultOutcome === "complete"
+                ? "Demand complete"
+                : resultOutcome === "saved"
+                ? "Partial draft saved"
+                : "No accepted version"}
             </span>
           </div>
         </div>

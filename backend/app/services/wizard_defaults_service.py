@@ -26,18 +26,27 @@ class WizardDefaultsService:
         rather than an aggregated union across all branches.
         """
         async def _fetch_from_db(session: AsyncSession) -> Dict[str, Any]:
-            # 1. Fetch Clean Active Academic Sections (44 sections)
+            from app.core.tenant_context import current_institution_id
+            inst_id = (getattr(session, "info", {}) or {}).get("institution_id") or current_institution_id()
+            if type(inst_id) is not int or inst_id < 1:
+                raise ValueError("Wizard defaults requires an authenticated institution context")
+
+            # 1. Fetch Clean Active Academic Sections for this institution
             sec_res = await session.execute(
-                select(Section).where(Section.is_active == True).order_by(Section.year_level, Section.name)
+                select(Section).where(
+                    Section.institution_id == inst_id,
+                    Section.is_active == True,
+                ).order_by(Section.year_level, Section.name)
             )
             sec_rows = sec_res.scalars().all()
             section_names = [s.name for s in sec_rows if not s.name.startswith("SECTION")]
 
-            # 2. Fetch Active Faculty Pool
+            # 2. Fetch Active Faculty Pool for this institution
             fac_res = await session.execute(
-                select(Faculty).order_by(Faculty.name)
+                select(Faculty).where(Faculty.institution_id == inst_id).order_by(Faculty.name)
             )
             fac_rows = fac_res.scalars().all()
+            faculty_by_id = {f.id: f.name for f in fac_rows}
             faculty_list = []
             seen_facs = set()
             for f in fac_rows:
@@ -57,16 +66,19 @@ class WizardDefaultsService:
                         "designation": f.designation or "Assistant Professor"
                     })
 
-            # 3. Fetch Valid Physical Rooms
+            # 3. Fetch Valid Physical Rooms for this institution
             room_res = await session.execute(
-                select(Room).where(Room.is_available == True).order_by(Room.code)
+                select(Room).where(
+                    Room.institution_id == inst_id,
+                    Room.is_available == True,
+                ).order_by(Room.code)
             )
             room_rows = room_res.scalars().all()
             rooms_list = [
                 {
                     "id": r.code,
                     "code": r.code,
-                    "capacity": r.capacity or 66,
+                    "capacity": r.capacity if r.capacity is not None else 66,
                     "room_type": r.room_type or "classroom",
                     "block": getattr(r, "block", "Aryabhatta Bhavan / U-Block"),
                     "gpu_capable": bool(getattr(r, "gpu_capable", False))
@@ -93,15 +105,15 @@ class WizardDefaultsService:
                     fp.name as lab_faculty_name,
                     ss.lab_co_faculty_ids
                 FROM section_subjects ss
-                JOIN sections s ON ss.section_id = s.id
-                JOIN subjects sub ON ss.subject_id = sub.id
+                JOIN sections s ON ss.section_id = s.id AND s.institution_id = ss.institution_id
+                JOIN subjects sub ON ss.subject_id = sub.id AND sub.institution_id = ss.institution_id
                 LEFT JOIN faculty fl ON ss.lecture_faculty_id = fl.id AND ss.institution_id = fl.institution_id
                 LEFT JOIN faculty ft ON ss.tutorial_faculty_id = ft.id AND ss.institution_id = ft.institution_id
                 LEFT JOIN faculty fp ON ss.lab_lead_faculty_id = fp.id AND ss.institution_id = fp.institution_id
-                WHERE s.is_active = true
+                WHERE ss.institution_id = :inst_id AND s.is_active = true
                 ORDER BY s.year_level, s.name, sub.code;
             """)
-            c_rows = (await session.execute(curricula_query)).fetchall()
+            c_rows = (await session.execute(curricula_query, {"inst_id": inst_id})).fetchall()
 
             section_curricula: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
             section_core_counts: Dict[str, int] = {}
@@ -121,7 +133,6 @@ class WizardDefaultsService:
                 co_ids = r.lab_co_faculty_ids or []
                 if isinstance(co_ids, str):
                     co_ids = json.loads(co_ids)
-                faculty_by_id = {f.id: f.name for f in fac_rows}
                 co_faculty = [faculty_by_id[cid] for cid in co_ids if cid in faculty_by_id]
                 is_gpu = bool(r.gpu_required) or code in ("DL", "CV", "GENAI", "GEN AI")
                 override = int(r.lab_consecutive_override or 0)

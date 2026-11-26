@@ -78,11 +78,17 @@ class SectionService:
         year: Optional[int] = None,
         is_active: Optional[bool] = None
     ) -> Dict[str, Any]:
-        cache_source = "tenant-db" if db is not None and not _seed_fallback_allowed(db) else "offline-seed"
+        if db is None:
+            cache_source = "offline-seed"
+        elif _seed_fallback_allowed(db):
+            cache_source = "sqlite-db"
+        else:
+            cache_source = "tenant-db"
         cache_key = f"{cache_source}:{branch or 'all'}:{year or 'all'}:{is_active}"
+        inst_id = (getattr(db, "info", {}) or {}).get("institution_id") if db is not None else None
         from app.core.redis_cache import RedisCacheManager
         try:
-            cached_data = await RedisCacheManager.get_entities_cache("sections", cache_key)
+            cached_data = await RedisCacheManager.get_entities_cache("sections", cache_key, institution_id=inst_id)
             if cached_data is not None:
                 return cached_data
         except Exception:
@@ -92,10 +98,16 @@ class SectionService:
         total_db = 0
         if db is not None:
             try:
+                import re as _re
                 from sqlalchemy import func
-                total_db = (await db.execute(select(func.count(Section.id)))).scalar() or 0
+                cnt_stmt = select(func.count(Section.id))
+                if type(inst_id) is int and inst_id > 0:
+                    cnt_stmt = cnt_stmt.where(Section.institution_id == inst_id)
+                total_db = (await db.execute(cnt_stmt)).scalar() or 0
                 if total_db > 0:
                     stmt = select(Section).options(selectinload(Section.branch)).order_by(Section.name)
+                    if type(inst_id) is int and inst_id > 0:
+                        stmt = stmt.where(Section.institution_id == inst_id)
                     if is_active is not None:
                         stmt = stmt.where(Section.is_active == is_active)
                     res = await db.execute(stmt)
@@ -103,37 +115,39 @@ class SectionService:
                     for s in db_sections:
                         s_name = s.name or ""
                         clean_name = s_name.replace(" ", "").upper()
-                        if "BS(DS)" in clean_name:
+                        if s.branch and s.branch.code:
+                            b_code = s.branch.code
+                        elif "BS(DS)" in clean_name:
                             b_code = "BS(DS)"
                         elif "MSC(DS)" in clean_name:
                             b_code = "MSC(DS)"
                         elif "MTECH" in clean_name or "M.TECH" in clean_name:
                             b_code = "M.TECH"
-                        elif s.branch and s.branch.code:
-                            b_code = s.branch.code
-                        elif "CSBS" in clean_name:
+                        elif _re.search(r"\bCSBS\b", s_name.upper()):
                             b_code = "CSBS"
-                        elif "AIML" in clean_name:
+                        elif _re.search(r"\bAIML\b", s_name.upper()):
                             b_code = "AIML"
-                        elif "IOT" in clean_name:
+                        elif _re.search(r"\bIOT\b", s_name.upper()):
                             b_code = "IOT"
-                        elif "DS" in clean_name:
+                        elif _re.search(r"\bDS\b", s_name.upper()):
                             b_code = "DS"
-                        elif "CS" in clean_name:
+                        elif _re.search(r"\bCS\b", s_name.upper()):
                             b_code = "CS"
                         else:
                             b_code = "OTHER"
 
-                        if clean_name.startswith("IV"):
+                        if getattr(s, "year_level", None) in (1, 2, 3, 4):
+                            y_num = int(s.year_level)
+                        elif _re.match(r"^IV(?:\b|[\s\-])", s_name.strip().upper()):
                             y_num = 4
-                        elif clean_name.startswith("III"):
+                        elif _re.match(r"^III(?:\b|[\s\-])", s_name.strip().upper()):
                             y_num = 3
-                        elif clean_name.startswith("II"):
+                        elif _re.match(r"^II(?:\b|[\s\-])", s_name.strip().upper()):
                             y_num = 2
-                        elif clean_name.startswith("I"):
+                        elif _re.match(r"^I(?:\b|[\s\-])", s_name.strip().upper()):
                             y_num = 1
                         else:
-                            y_num = getattr(s, "year_level", 2) or 2
+                            y_num = 2
 
                         items.append({
                             "id": s.id,
@@ -155,9 +169,11 @@ class SectionService:
 
         filtered = items
         if branch and branch != "ALL":
-            filtered = [s for s in filtered if branch in str(s["branch"]) or str(s["branch"]) in branch]
+            b_target = branch.strip().upper()
+            filtered = [s for s in filtered if str(s.get("branch") or "").strip().upper() == b_target]
         if year and year != "ALL":
-            filtered = [s for s in filtered if str(year) in str(s["year"]) or str(s["year"]) in str(year)]
+            y_target = str(year).strip()
+            filtered = [s for s in filtered if str(s.get("year") or "").strip() == y_target]
         if is_active is not None:
             filtered = [s for s in filtered if s.get("is_active") == is_active]
 
@@ -167,7 +183,7 @@ class SectionService:
             "items": filtered
         }
         try:
-            await RedisCacheManager.set_entities_cache("sections", result, cache_key, ttl_seconds=3600)
+            await RedisCacheManager.set_entities_cache("sections", result, cache_key, ttl_seconds=3600, institution_id=inst_id)
         except Exception:
             pass
         return result

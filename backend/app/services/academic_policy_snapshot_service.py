@@ -337,6 +337,8 @@ async def seed_authoritative_policies_to_db(
         }
     if proposer_user is None:
         raise ValueError("An active proposer identity is required to persist candidate proposals")
+    if proposer_user.get("institution_id") != institution_id:
+        raise ValueError("Proposer institution_id does not match target institution_id")
 
     proposer_service = AcademicPolicyService(db, proposer_user)
     proposed_records = []

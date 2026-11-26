@@ -166,3 +166,44 @@ class CampusDigitalTwinService:
             ))
 
         return forecasts
+
+    @staticmethod
+    def kalman_filter_1d(
+        measurements: List[float],
+        q: float = 0.1,
+        r: float = 5.0,
+    ) -> Tuple[float, float]:
+        """
+        1D Discrete Kalman Filter (F=1.0, H=1.0, Q=0.1, R=5.0) for smoothing noisy
+        edge-camera headcount telemetry. Returns (final_estimate, final_covariance).
+        """
+        if not measurements:
+            return 0.0, 1.0
+        x_est = float(measurements[0])
+        p_cov = 1.0
+        for z in measurements:
+            x_pred = x_est
+            p_pred = p_cov + q
+            k_gain = p_pred / (p_pred + r)
+            x_est = x_pred + k_gain * (float(z) - x_pred)
+            p_cov = (1.0 - k_gain) * p_pred
+        return round(x_est, 2), round(p_cov, 4)
+
+    @classmethod
+    def ingest_telemetry(
+        cls,
+        raw_sensor_streams: Dict[str, List[float]],
+        scheduled_enrollments: Dict[str, int],
+        q: float = 0.1,
+        r: float = 5.0,
+    ) -> Tuple[Dict[str, float], List[PredictiveOccupancyForecast]]:
+        """
+        Ingests per-room raw sensor headcount time-series, filters optical noise
+        with the 1D Discrete Kalman Filter (Q=0.1, R=5.0), and computes forecasts.
+        """
+        smoothed_headcounts: Dict[str, float] = {}
+        for room_code, series in raw_sensor_streams.items():
+            est, _ = cls.kalman_filter_1d(series, q=q, r=r)
+            smoothed_headcounts[room_code.upper()] = est
+        forecasts = cls.forecast_occupancy(smoothed_headcounts, scheduled_enrollments)
+        return smoothed_headcounts, forecasts

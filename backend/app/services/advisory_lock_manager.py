@@ -6,17 +6,20 @@ Provides seamless fallback/pass-through on SQLite for local testing.
 """
 
 from contextlib import asynccontextmanager
+import hashlib
 import logging
-from typing import AsyncGenerator
-import zlib
+import re
+from typing import AsyncGenerator, Optional
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.tenant_context import current_institution_id
 
 logger = logging.getLogger(__name__)
 
 
 class RetryableVersionLockTimeout(RuntimeError):
-    """A bounded PostgreSQL statement timeout while waiting for a version lock."""
+    """A bounded PostgreSQL statement timeout while waiting for an advisory lock."""
 
 
 def _exception_has_sqlstate(exc: BaseException, codes: set[str]) -> bool:
@@ -54,78 +57,43 @@ class AdvisoryLockManager:
         return ""
 
     @staticmethod
-    def _compute_lock_key(namespace: str, identifier: str) -> int:
-        """Generates a stable 64-bit integer hash for pg_advisory_xact_lock."""
-        import re
-        norm_id = re.sub(r'\s+', ' ', identifier.strip().upper())
-        composite = f"{namespace.strip().lower()}:{norm_id}"
-        # zlib.crc32 returns an unsigned 32-bit int [0, 2^32-1] which fits safely in PostgreSQL bigint
-        hash_val = zlib.crc32(composite.encode("utf-8"))
-        return hash_val
+    def _resolve_institution_id(db: Optional[AsyncSession], institution_id: Optional[int] = None) -> Optional[int]:
+        if type(institution_id) is int and institution_id > 0:
+            return institution_id
+        if db is not None:
+            db_info = getattr(db, "info", None)
+            if isinstance(db_info, dict):
+                cand = db_info.get("institution_id")
+                if type(cand) is int and cand > 0:
+                    return cand
+        ctx_id = current_institution_id()
+        if type(ctx_id) is int and ctx_id > 0:
+            return ctx_id
+        return None
+
+    @staticmethod
+    def _compute_lock_key(namespace: str, identifier: str, institution_id: Optional[int] = None) -> int:
+        """Generates a stable non-negative 63-bit integer hash for pg_advisory_xact_lock."""
+        norm_id = re.sub(r"\s+", " ", str(identifier).strip().upper())
+        ns = str(namespace).strip().lower()
+        if type(institution_id) is int and institution_id > 0:
+            composite = f"inst:{institution_id}:{ns}:{norm_id}"
+        else:
+            composite = f"{ns}:{norm_id}"
+        digest = hashlib.sha256(composite.encode("utf-8")).digest()[:8]
+        # Non-negative 63-bit integer fits PostgreSQL signed bigint cleanly without 32-bit birthday collisions.
+        return int.from_bytes(digest, "big", signed=False) & ((1 << 63) - 1)
 
     @classmethod
-    @asynccontextmanager
-    async def acquire_timetable_generation_lock(
-        cls, db: AsyncSession, academic_year_id: int = 1, timeout_seconds: int = 20
-    ) -> AsyncGenerator[None, None]:
-        """
-        Acquires an exclusive transaction-scoped advisory lock for fresh or macro timetable generation.
-        Prevents competing solver runs from creating overlapping schedules or version label collisions.
-        """
-        lock_id = cls._compute_lock_key("timetable_generation", str(academic_year_id))
-        dialect_name = cls._get_dialect_name(db)
-
-        if dialect_name == "postgresql":
-            try:
-                res = await db.execute(
-                    text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
-                    {"lock_id": lock_id}
-                )
-                acquired = res.scalar()
-                if not acquired:
-                    await db.execute(text(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'"))
-                    await db.execute(
-                        text("SELECT pg_advisory_xact_lock(:lock_id)"),
-                        {"lock_id": lock_id}
-                    )
-            except Exception as e:
-                logger.warning(f"Failed to acquire advisory lock for timetable_generation (AY {academic_year_id}): {e}")
-
-        try:
-            yield
-        finally:
-            pass
-
-    @classmethod
-    @asynccontextmanager
-    async def acquire_version_lock(
-        cls, db: AsyncSession, version_id: int, timeout_seconds: int = 15
-    ) -> AsyncGenerator[None, None]:
-        """
-        Acquires an exclusive transaction-scoped advisory lock on a specific timetable version.
-        Serializes concurrent writes, incremental updates, and repairs on the version.
-        """
-        await cls.acquire_version_lock_now(db, version_id, timeout_seconds)
-
-        try:
-            yield
-        finally:
-            pass
-
-    @classmethod
-    async def acquire_version_lock_now(
-        cls, db: AsyncSession, version_id: int, timeout_seconds: int = 15
+    async def _acquire_xact_lock(
+        cls,
+        db: AsyncSession,
+        lock_id: int,
+        lock_label: str,
+        timeout_seconds: int = 10,
     ) -> None:
-        """Acquire the transaction-scoped version lock before validation reads.
-
-        PostgreSQL failures must abort the mutation. Silently proceeding without
-        the lock would turn schedule-wide conflict checks into a TOCTOU race.
-        SQLite deliberately remains a pass-through for unit tests; PostgreSQL
-        acceptance tests are required for concurrency claims.
-        """
         if cls._get_dialect_name(db) != "postgresql":
             return
-        lock_id = cls._compute_lock_key("timetable_version", str(version_id))
         try:
             res = await db.execute(
                 text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
@@ -133,159 +101,194 @@ class AdvisoryLockManager:
             )
             acquired = bool(res.scalar())
             if not acquired:
-                await db.execute(text(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'"))
+                prev_timeout: Optional[str] = None
+                try:
+                    prev_res = await db.execute(text("SELECT current_setting('statement_timeout', true)"))
+                    cand = prev_res.scalar() if prev_res is not None else None
+                    if isinstance(cand, str) and cand.strip():
+                        prev_timeout = cand.strip()
+                except Exception:
+                    prev_timeout = None
+                wait_ms = str(max(1, int(timeout_seconds)) * 1000)
+                await db.execute(
+                    text("SELECT set_config('statement_timeout', :ms, true)"),
+                    {"ms": wait_ms},
+                )
                 await db.execute(
                     text("SELECT pg_advisory_xact_lock(:lock_id)"),
                     {"lock_id": lock_id},
                 )
+                if prev_timeout is not None:
+                    await db.execute(
+                        text("SELECT set_config('statement_timeout', :prev, true)"),
+                        {"prev": prev_timeout},
+                    )
         except Exception as exc:
-            # A failed SQL statement leaves the session transaction unusable;
-            # rollback also releases any lock acquired earlier in this attempt.
             try:
                 await db.rollback()
             except Exception:
-                logger.exception("Rollback failed after version lock acquisition error")
-            logger.exception("Failed to acquire required timetable version lock %s", version_id)
+                logger.exception("Rollback failed after advisory lock acquisition error (%s)", lock_label)
+            logger.exception("Failed to acquire required %s", lock_label)
             if _exception_has_sqlstate(exc, {"57014"}):
-                # SQLSTATE 57014 is retryable here because this protected block
-                # only performs the version-lock acquisition / its bounded wait.
                 raise RetryableVersionLockTimeout(
-                    f"Timed out waiting for timetable version lock for version {version_id}"
+                    f"Timed out waiting for {lock_label}"
                 ) from exc
-            raise RuntimeError(f"Could not acquire timetable version lock for version {version_id}") from exc
+            raise RuntimeError(f"Could not acquire {lock_label}") from exc
+
+    @classmethod
+    @asynccontextmanager
+    async def acquire_timetable_generation_lock(
+        cls,
+        db: AsyncSession,
+        academic_year_id: int = 1,
+        timeout_seconds: int = 20,
+        institution_id: Optional[int] = None,
+    ) -> AsyncGenerator[None, None]:
+        """
+        Acquires an exclusive transaction-scoped advisory lock for generating or
+        rebuilding a full timetable for a specific institution & academic year.
+        """
+        inst_id = cls._resolve_institution_id(db, institution_id)
+        lock_id = cls._compute_lock_key("timetable_generation", str(academic_year_id), institution_id=inst_id)
+        await cls._acquire_xact_lock(
+            db,
+            lock_id,
+            f"timetable generation lock (AY {academic_year_id})",
+            timeout_seconds=timeout_seconds,
+        )
+        yield
+
+    @classmethod
+    @asynccontextmanager
+    async def acquire_version_lock(
+        cls,
+        db: AsyncSession,
+        version_id: int,
+        timeout_seconds: int = 20,
+        institution_id: Optional[int] = None,
+    ) -> AsyncGenerator[None, None]:
+        """
+        Acquires an exclusive transaction-scoped advisory lock for mutating a specific TimetableVersion.
+        Prevents concurrent updates/deletes to the same timetable version across Celery/API workers.
+        """
+        await cls.acquire_version_lock_now(
+            db,
+            version_id,
+            timeout_seconds=timeout_seconds,
+            institution_id=institution_id,
+        )
+        yield
+
+    @classmethod
+    async def acquire_version_lock_now(
+        cls,
+        db: AsyncSession,
+        version_id: int,
+        timeout_seconds: int = 20,
+        institution_id: Optional[int] = None,
+    ) -> None:
+        """
+        Acquire the required transaction-scoped PostgreSQL lock for version_id.
+
+        PostgreSQL failures must abort the mutation. Silently proceeding without
+        the lock would turn schedule-wide conflict checks into a TOCTOU race.
+        """
+        inst_id = cls._resolve_institution_id(db, institution_id)
+        lock_id = cls._compute_lock_key("timetable_version", str(version_id), institution_id=inst_id)
+        await cls._acquire_xact_lock(
+            db,
+            lock_id,
+            f"timetable version lock for version {version_id}",
+            timeout_seconds=timeout_seconds,
+        )
 
     @classmethod
     @asynccontextmanager
     async def acquire_multi_section_lock(
-        cls, db: AsyncSession, section_names: list, timeout_seconds: int = 10
+        cls,
+        db: AsyncSession,
+        section_names: list,
+        timeout_seconds: int = 10,
+        institution_id: Optional[int] = None,
     ) -> AsyncGenerator[None, None]:
         """
         Acquires exclusive transaction-scoped advisory locks on multiple sections in
         strictly sorted alphabetical order (Dijkstra resource ordering) to eliminate deadlocks.
         """
-        sorted_names = sorted(list(set(str(sn).strip() for sn in section_names if sn and str(sn).strip())))
-        dialect_name = cls._get_dialect_name(db)
-
-        if dialect_name == "postgresql":
-            for sname in sorted_names:
-                lock_id = cls._compute_lock_key("section", sname)
-                try:
-                    res = await db.execute(
-                        text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
-                        {"lock_id": lock_id}
-                    )
-                    acquired = res.scalar()
-                    if not acquired:
-                        await db.execute(text(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'"))
-                        await db.execute(
-                            text("SELECT pg_advisory_xact_lock(:lock_id)"),
-                            {"lock_id": lock_id}
-                        )
-                except Exception as e:
-                    logger.warning(f"Failed to acquire advisory lock for section {sname}: {e}")
-
-        try:
-            yield
-        finally:
-            pass
+        inst_id = cls._resolve_institution_id(db, institution_id)
+        sorted_names = sorted({str(sn).strip() for sn in section_names if sn and str(sn).strip()})
+        for sname in sorted_names:
+            lock_id = cls._compute_lock_key("section", sname, institution_id=inst_id)
+            await cls._acquire_xact_lock(
+                db,
+                lock_id,
+                f"section lock for {sname}",
+                timeout_seconds=timeout_seconds,
+            )
+        yield
 
     @classmethod
     @asynccontextmanager
     async def acquire_section_lock(
-        cls, db: AsyncSession, section_name: str, timeout_seconds: int = 5
+        cls,
+        db: AsyncSession,
+        section_name: str,
+        timeout_seconds: int = 5,
+        institution_id: Optional[int] = None,
     ) -> AsyncGenerator[None, None]:
         """
         Acquires an exclusive transaction-scoped advisory lock on an entire section schedule.
-        Automatically released upon transaction commit or rollback.
         """
-        lock_id = cls._compute_lock_key("section", section_name)
-        dialect_name = cls._get_dialect_name(db)
-        
-        if dialect_name == "postgresql":
-            try:
-                # Try non-blocking acquisition first
-                res = await db.execute(
-                    text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
-                    {"lock_id": lock_id}
-                )
-                acquired = res.scalar()
-                
-                if not acquired:
-                    # Fall back to waiting with local statement timeout
-                    await db.execute(text(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'"))
-                    await db.execute(
-                        text("SELECT pg_advisory_xact_lock(:lock_id)"),
-                        {"lock_id": lock_id}
-                    )
-            except Exception as e:
-                logger.warning(f"Failed to acquire advisory lock for section {section_name}: {e}")
-        
-        try:
-            yield
-        finally:
-            # Advisory transaction locks are released automatically on transaction commit/rollback
-            pass
+        inst_id = cls._resolve_institution_id(db, institution_id)
+        lock_id = cls._compute_lock_key("section", section_name, institution_id=inst_id)
+        await cls._acquire_xact_lock(
+            db,
+            lock_id,
+            f"section lock for {section_name}",
+            timeout_seconds=timeout_seconds,
+        )
+        yield
 
     @classmethod
     @asynccontextmanager
     async def acquire_room_lock(
-        cls, db: AsyncSession, room_code: str, timeout_seconds: int = 5
+        cls,
+        db: AsyncSession,
+        room_code: str,
+        timeout_seconds: int = 5,
+        institution_id: Optional[int] = None,
     ) -> AsyncGenerator[None, None]:
         """
         Acquires an exclusive transaction-scoped advisory lock on a physical room/venue.
         """
-        lock_id = cls._compute_lock_key("room", room_code)
-        dialect_name = cls._get_dialect_name(db)
-        
-        if dialect_name == "postgresql":
-            try:
-                res = await db.execute(
-                    text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
-                    {"lock_id": lock_id}
-                )
-                acquired = res.scalar()
-                if not acquired:
-                    await db.execute(text(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'"))
-                    await db.execute(
-                        text("SELECT pg_advisory_xact_lock(:lock_id)"),
-                        {"lock_id": lock_id}
-                    )
-            except Exception as e:
-                logger.warning(f"Failed to acquire advisory lock for room {room_code}: {e}")
-        
-        try:
-            yield
-        finally:
-            pass
+        inst_id = cls._resolve_institution_id(db, institution_id)
+        lock_id = cls._compute_lock_key("room", room_code, institution_id=inst_id)
+        await cls._acquire_xact_lock(
+            db,
+            lock_id,
+            f"room lock for {room_code}",
+            timeout_seconds=timeout_seconds,
+        )
+        yield
 
     @classmethod
     @asynccontextmanager
     async def acquire_faculty_lock(
-        cls, db: AsyncSession, faculty_name: str, timeout_seconds: int = 5
+        cls,
+        db: AsyncSession,
+        faculty_name: str,
+        timeout_seconds: int = 5,
+        institution_id: Optional[int] = None,
     ) -> AsyncGenerator[None, None]:
         """
         Acquires an exclusive transaction-scoped advisory lock on a faculty member.
         """
-        lock_id = cls._compute_lock_key("faculty", faculty_name)
-        dialect_name = cls._get_dialect_name(db)
-        
-        if dialect_name == "postgresql":
-            try:
-                res = await db.execute(
-                    text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
-                    {"lock_id": lock_id}
-                )
-                acquired = res.scalar()
-                if not acquired:
-                    await db.execute(text(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'"))
-                    await db.execute(
-                        text("SELECT pg_advisory_xact_lock(:lock_id)"),
-                        {"lock_id": lock_id}
-                    )
-            except Exception as e:
-                logger.warning(f"Failed to acquire advisory lock for faculty {faculty_name}: {e}")
-        
-        try:
-            yield
-        finally:
-            pass
+        inst_id = cls._resolve_institution_id(db, institution_id)
+        lock_id = cls._compute_lock_key("faculty", faculty_name, institution_id=inst_id)
+        await cls._acquire_xact_lock(
+            db,
+            lock_id,
+            f"faculty lock for {faculty_name}",
+            timeout_seconds=timeout_seconds,
+        )
+        yield

@@ -142,6 +142,7 @@ async def finish_dispatch(
 
 def publish_dispatch(institution_id: int, job_id: str, broker_url: str) -> None:
     """Publish only tenant/job identifiers; never load a request snapshot."""
+    import inspect
     from celery import Celery
     from backend.tasks.solve_job_tasks import execute_durable_solve_job
     from kombu import Connection
@@ -153,7 +154,21 @@ def publish_dispatch(institution_id: int, job_id: str, broker_url: str) -> None:
         set_as_current=False,
         fixups=[],
     )
-    with Connection(broker_url) as broker_connection:
+    if getattr(publisher, "conf", None) is not None:
+        publisher.conf.broker_transport_options = {
+            "socket_timeout": 5.0,
+            "socket_connect_timeout": 5.0,
+        }
+    conn_kwargs: dict[str, Any] = {}
+    try:
+        if "transport_options" in inspect.signature(Connection).parameters:
+            conn_kwargs["transport_options"] = {
+                "socket_timeout": 5.0,
+                "socket_connect_timeout": 5.0,
+            }
+    except (TypeError, ValueError):
+        pass
+    with Connection(broker_url, **conn_kwargs) as broker_connection:
         publisher.send_task(
             execute_durable_solve_job.name,
             kwargs={"institution_id": institution_id, "job_id": job_id},
@@ -182,7 +197,10 @@ async def dispatch_batch(
         attempt = int(item["dispatch_attempt"])
         error_code = None
         try:
-            await asyncio.to_thread(publisher, institution_id, job_id, broker_url)
+            await asyncio.wait_for(
+                asyncio.to_thread(publisher, institution_id, job_id, broker_url),
+                timeout=15.0,
+            )
         except Exception as exc:
             # Never persist/log the exception message: broker errors can embed
             # connection strings. Persist only a fixed, non-sensitive code.
@@ -223,7 +241,11 @@ async def run_forever(
         broker_url = settings.REDIS_URL
     if pool_factory is None:
         import asyncpg
-        pool_factory = asyncpg.create_pool
+
+        async def _default_pool(dsn: str) -> Any:
+            return await asyncpg.create_pool(dsn, statement_cache_size=0)
+
+        pool_factory = _default_pool
     pool = await pool_factory(_asyncpg_dsn(config.database_url))
     try:
         await validate_dispatcher_login(pool)

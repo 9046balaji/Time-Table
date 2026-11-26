@@ -363,7 +363,7 @@ class TimetableService:
                 class_placement_contract_status = "VERIFIED_ROOMLESS_CLASS_ONLY"
 
         # Always warm full version cache in Redis so all sections & faculty views are primed
-        hard_violations = 51 if version_label == "V5" else 0
+        hard_violations = 0
         if result:
             full_ret = {
                 "institution_id": tenant_id,
@@ -711,8 +711,10 @@ class TimetableService:
         if new_room_id:
             entry.room_id = new_room_id
 
-        # Validate with ConflictChecker inside transaction
-        all_tt = await TimetableService.get_version_timetable(db, version_id=entry.timetable_version_id, section_name="ALL")
+        # Validate with ConflictChecker inside transaction (bypass cache to avoid stale reads)
+        all_tt = await TimetableService.get_version_timetable(
+            db, version_id=entry.timetable_version_id, section_name="ALL", bypass_cache=True
+        )
         from backend.solver.conflict_checker import ConflictChecker
         checker = ConflictChecker()
         report = checker.detect(all_tt.get("entries", []))
@@ -811,7 +813,20 @@ class TimetableService:
             raise ValueError("Bulk timetable writes require one explicit target version.")
         await assert_legacy_mutation_supported(db, next(iter(version_ids)))
         from sqlalchemy import insert
-        stmt = insert(TimetableEntry)
-        await db.execute(stmt, entries_data)
+        stmt = insert(TimetableEntry).returning(TimetableEntry.id)
+        res = await db.execute(stmt, entries_data)
+        inserted_ids = list(res.scalars().all())
+        faculty_links = []
+        for idx, row in enumerate(entries_data):
+            fac_id = row.get("faculty_id")
+            if fac_id is not None and idx < len(inserted_ids):
+                faculty_links.append({
+                    "timetable_entry_id": inserted_ids[idx],
+                    "faculty_id": int(fac_id),
+                    "role": row.get("faculty_role") or "LEAD",
+                    "institution_id": row.get("institution_id"),
+                })
+        if faculty_links:
+            await db.execute(insert(TimetableEntryFaculty), faculty_links)
         await db.commit()
         return len(entries_data)

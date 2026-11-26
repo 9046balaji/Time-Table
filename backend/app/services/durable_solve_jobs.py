@@ -34,7 +34,7 @@ MAX_DISPATCH_ATTEMPTS = 5
 # Longer than Celery/Kombu's bounded broker publication retries so a second
 # API poll does not race a sender that is still resolving an outage.
 DISPATCH_LEASE_SECONDS = 300
-DISPATCH_CONFIRMATION_SECONDS = 60
+DISPATCH_CONFIRMATION_SECONDS = 900
 
 
 def canonical_hash(value: Any) -> str:
@@ -84,6 +84,7 @@ async def tenant_source_fingerprint(db: AsyncSession, institution_id: int) -> st
     from app.models.academic_policy import AcademicPolicyEvent, AcademicPolicyVersion
     from app.models.academic_year import AcademicYear
     from app.models.combined_cohort import CombinedCohort
+    from app.models.constraint_definition import ConstraintDefinition
     from app.models.faculty import Faculty
     from app.models.institution import Institution
     from app.models.institution_config import (
@@ -94,12 +95,12 @@ async def tenant_source_fingerprint(db: AsyncSession, institution_id: int) -> st
     from app.models.section_subject import SectionSubject
     from app.models.subject import Subject
     from app.models.time_slot import TimeSlot
-    from app.models.timetable import TimetableVersion
 
     models = (
         AcademicYear, Section, Subject, Faculty, Room, SectionSubject, CombinedCohort, TimeSlot,
+        ConstraintDefinition,
         InstitutionConstraintConfig, InstitutionPeriodConfig, InstitutionalMandatorySession,
-        AcademicPolicyVersion, AcademicPolicyEvent, TimetableVersion,
+        AcademicPolicyVersion, AcademicPolicyEvent,
         Institution,
     )
     material: Dict[str, Any] = {}
@@ -233,6 +234,7 @@ async def dispatch_job(job: SolveJob) -> None:
     from kombu import Connection
 
     def publish() -> None:
+        import inspect
         # The module-level Celery app may have been created before runtime
         # settings were loaded (and may carry a stale broker URL). Create an
         # isolated publisher from the authoritative broker setting for this
@@ -245,7 +247,21 @@ async def dispatch_job(job: SolveJob) -> None:
             set_as_current=False,
             fixups=[],
         )
-        with Connection(settings.REDIS_URL) as broker_connection:
+        if getattr(publisher, "conf", None) is not None:
+            publisher.conf.broker_transport_options = {
+                "socket_timeout": 5.0,
+                "socket_connect_timeout": 5.0,
+            }
+        conn_kwargs: Dict[str, Any] = {}
+        try:
+            if "transport_options" in inspect.signature(Connection).parameters:
+                conn_kwargs["transport_options"] = {
+                    "socket_timeout": 5.0,
+                    "socket_connect_timeout": 5.0,
+                }
+        except (TypeError, ValueError):
+            pass
+        with Connection(settings.REDIS_URL, **conn_kwargs) as broker_connection:
             publisher.send_task(
                 execute_durable_solve_job.name,
                 kwargs={"institution_id": int(job.institution_id), "job_id": str(job.id)},
@@ -255,7 +271,7 @@ async def dispatch_job(job: SolveJob) -> None:
                 connection=broker_connection,
             )
 
-    await asyncio.to_thread(publish)
+    await asyncio.wait_for(asyncio.to_thread(publish), timeout=15.0)
 
 
 async def _claim_dispatch(db: AsyncSession, institution_id: int, job_id: str) -> tuple[SolveJob | None, int | None]:
@@ -269,11 +285,12 @@ async def _claim_dispatch(db: AsyncSession, institution_id: int, job_id: str) ->
     if job.dispatch_next_at is not None and _utc(job.dispatch_next_at) > now:
         return job, None
     if int(job.dispatch_attempts) >= MAX_DISPATCH_ATTEMPTS:
-        job.dispatch_error = "DISPATCH_RETRIES_EXHAUSTED"
-        job.dispatch_next_at = None
-        job.dispatch_lease_expires_at = None
-        job.updated_at = now
-        await db.commit()
+        if job.dispatch_error != "DISPATCH_RETRIES_EXHAUSTED":
+            job.dispatch_error = "DISPATCH_RETRIES_EXHAUSTED"
+            job.dispatch_next_at = None
+            job.dispatch_lease_expires_at = None
+            _event(db, job, "dispatch_exhausted", {"attempt": int(job.dispatch_attempts)})
+            await db.commit()
         return job, None
     job.dispatch_attempts += 1
     job.dispatch_sent_at = None
@@ -420,7 +437,9 @@ async def events_after(db: AsyncSession, institution_id: int, job_id: str, curso
 
 def job_payload(job: SolveJob) -> dict:
     now = _now()
-    if job.dispatch_lease_expires_at is not None and _utc(job.dispatch_lease_expires_at) > now:
+    if str(job.status) in TERMINAL_STATES:
+        dispatch_status = "SUBMITTED" if job.dispatch_sent_at is not None else "TERMINATED"
+    elif job.dispatch_lease_expires_at is not None and _utc(job.dispatch_lease_expires_at) > now:
         dispatch_status = "PUBLISHING"
     elif job.dispatch_sent_at is not None and job.status == "queued":
         dispatch_status = "SUBMITTED_WAITING_FOR_WORKER"
@@ -515,7 +534,7 @@ async def transition_job(
         return None
     if expected_attempt_count is not None:
         assert_current_attempt(job, expected_attempt_count)
-    if str(job.status) in TERMINAL_STATES and status != str(job.status):
+    if str(job.status) in TERMINAL_STATES:
         return job
     if status != str(job.status) and status not in ALLOWED_TRANSITIONS.get(str(job.status), set()):
         raise HTTPException(status_code=409, detail=f"Invalid solve job transition: {job.status} to {status}")
@@ -568,11 +587,14 @@ async def retry_job(db: AsyncSession, institution_id: int, job_id: str) -> Optio
     )
     dispatch_failed = str(job.status) == "queued" and job.lease_expires_at is None and (
         job.dispatch_error == "DISPATCH_RETRIES_EXHAUSTED"
-        or job.dispatch_next_at is not None
+        or job.dispatch_error is not None
         or job.celery_task_id is None
+        or (job.dispatch_sent_at is None and job.dispatch_next_at is not None)
     )
     if str(job.status) != "failed" and not stale_worker_attempt and not dispatch_failed:
         raise HTTPException(status_code=409, detail="Only failed, undispatched, or lease-expired jobs can be retried")
+    if job.cancel_requested and str(job.status) != "failed":
+        raise HTTPException(status_code=409, detail="Cannot retry a job with pending cancellation")
     if int(job.attempt_count) >= int(job.max_attempts):
         raise HTTPException(status_code=409, detail="Solve job retry limit has been reached")
     job.status = "queued"

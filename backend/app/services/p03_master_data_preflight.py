@@ -136,6 +136,9 @@ def audit_master_data(
             component = str(row["component"]).strip().upper()
             if component not in {"L", "T", "P"}:
                 raise ValueError(f"component must be L, T or P in row {key}")
+            faculty_id = str(row.get("faculty_id", "")).strip()
+            if faculty_id:
+                _int(faculty_id, "faculty_id", row, minimum=1)
         except ValueError as exc:
             invalid_rows.append({"canonical_key": key, "reason": str(exc)})
             continue
@@ -164,10 +167,8 @@ def audit_master_data(
             "reason": "CSV approval claims are not trusted; verify the reference against an approved P02 record and its signed event history.",
         })
 
-        faculty_id = str(row.get("faculty_id", "")).strip()
         state = str(row.get("faculty_state", "")).strip().upper()
         if faculty_id:
-            _int(faculty_id, "faculty_id", row, minimum=1)
             faculty_counts["STAFFED_REFERENCE"] += 1
         elif state not in MISSING_FACULTY_STATES:
             faculty_counts["UNRESOLVED"] += 1
@@ -787,7 +788,11 @@ async def compare_snapshot_with_database(
             "P": ("lab_slots_needed", "lab_lead_faculty_id"),
         }
         fields = field_by_component.get(component)
-        if fields is None or int(getattr(assignment, fields[0])) != int(row.get("database_requirement_value", -1)):
+        try:
+            recorded_req = int(row.get("database_requirement_value", -1))
+        except (TypeError, ValueError):
+            recorded_req = -1
+        if fields is None or recorded_req < 0 or int(getattr(assignment, fields[0])) != recorded_req:
             issue("ASSIGNMENT_VALUE_MISMATCH", key, "Component and recorded database demand do not match the linked assignment.")
             continue
         source_faculty = str(row.get("faculty_id", "")).strip()
@@ -825,6 +830,8 @@ async def compare_snapshot_with_database(
 
     for row in cohort_rows:
         code = str(row.get("code", "")).strip()
+        if "institution_id" in row and str(row.get("institution_id", "")).strip() not in ("", str(institution_id)):
+            raise HTTPException(status_code=422, detail="Cohort snapshot contains rows outside the authenticated institution.")
         cohort = cohorts_by_code.get(code)
         if cohort is None:
             issue("COHORT_NOT_FOUND_IN_TENANT", code, "Combined directive must resolve within this institution.")
@@ -833,20 +840,27 @@ async def compare_snapshot_with_database(
             source_members = json.loads(row["sections"])
         except (KeyError, TypeError, json.JSONDecodeError):
             source_members = []
+        try:
+            row_room_id = int(row["room_id"])
+            row_attendance = int(row["declared_attendance"])
+            row_recorded_cap = int(row["recorded_capacity"])
+        except (KeyError, TypeError, ValueError):
+            issue("COHORT_SNAPSHOT_MISMATCH", code, "Combined directive numeric fields (room_id, declared_attendance, recorded_capacity) are invalid.")
+            continue
         db_members = [cohort.primary_section_name, *(cohort.secondary_section_names or [])]
         if (sorted(str(value).strip() for value in source_members) != sorted(str(value).strip() for value in db_members)
                 or cohort.subject_code.strip().casefold() != str(row.get("subject_code", "")).strip().casefold()
-                or cohort.designated_room_id != int(row["room_id"])
-                or cohort.room_capacity_needed != int(row["declared_attendance"])):
+                or cohort.designated_room_id != row_room_id
+                or cohort.room_capacity_needed != row_attendance):
             issue("COHORT_SNAPSHOT_MISMATCH", code, "Combined directive membership, subject, room or required attendance differs from tenant records.")
         for name in source_members if isinstance(source_members, list) else []:
             if str(name) not in sections_by_name:
                 issue("COHORT_SECTION_NOT_FOUND_IN_TENANT", code, "A named combined section is unavailable in this institution and academic period.")
             elif section_name_counts[str(name)] != 1:
                 issue("COHORT_SECTION_NAME_AMBIGUOUS", code, "A combined section name maps to multiple section IDs in this academic period.")
-        room = rooms_by_id.get(int(row["room_id"]))
+        room = rooms_by_id.get(row_room_id)
         if (room is None or room.code.strip().casefold() != str(row.get("room_code", "")).strip().casefold()
-                or room.capacity != int(row["recorded_capacity"]) or not room.is_available):
+                or room.capacity != row_recorded_cap or not room.is_available):
             issue("ROOM_NOT_FOUND_OR_MISMATCH_IN_TENANT", code, "Room must be available and its ID, code and recorded capacity must match a room in this institution.")
         if str(row.get("subject_code", "")).strip().casefold() not in subjects_by_code:
             issue("COHORT_SUBJECT_NOT_FOUND_IN_TENANT", code, "Combined directive subject must resolve within this institution.")
@@ -868,15 +882,31 @@ async def compare_snapshot_with_database(
         except (ValueError, TypeError, HTTPException):
             policy_evidence.append({"canonical_key": key, "status": "UNAVAILABLE", "reason": "Policy reference is not available to this tenant."})
             continue
-        section_id = int(row["section_id"])
-        component = str(row["component"]).strip().upper()
+        try:
+            section_id = int(row["section_id"])
+        except (KeyError, TypeError, ValueError):
+            policy_evidence.append({"canonical_key": key, "policy_reference": policy_id, "status": "PENDING_OR_SCOPE_MISMATCH", "reason": "Snapshot section_id is not a valid integer."})
+            continue
+        component = str(row.get("component", "")).strip().upper()
         scoped_section_ids = policy["scope"].get("section_ids", [])
         scoped_components = policy["scope"].get("components", [])
-        component_periods = policy["parameters"].get("component_contact_periods", {})
-        expected_periods = component_periods.get(key) if isinstance(component_periods, dict) else None
-        try:
-            policy_value_matches = expected_periods is not None and int(expected_periods) == int(row.get("approved_contact_periods", -1))
-        except (TypeError, ValueError):
+        scope_covers_section = not scoped_section_ids or section_id in scoped_section_ids
+        scope_covers_component = not scoped_components or component in scoped_components
+        params = policy["parameters"]
+        component_periods = params.get("component_contact_periods", {})
+        if isinstance(component_periods, dict) and key in component_periods:
+            try:
+                policy_value_matches = int(component_periods[key]) == int(row.get("approved_contact_periods", -1))
+            except (TypeError, ValueError):
+                policy_value_matches = False
+        elif params.get("unit") == "weekly_periods" and params.get("component_manifest_sha256"):
+            try:
+                approved_val = int(row.get("approved_contact_periods", -1))
+                db_val = int(row.get("database_requirement_value", -2))
+                policy_value_matches = approved_val >= 0 and approved_val == db_val
+            except (TypeError, ValueError):
+                policy_value_matches = False
+        else:
             policy_value_matches = False
         valid = (
             policy["institution_id"] == institution_id
@@ -884,8 +914,8 @@ async def compare_snapshot_with_database(
             and policy["topic"] == "CREDITS"
             and policy["status"] == "APPROVED"
             and policy["effective_from"] <= policy_as_of <= policy["effective_to"]
-            and section_id in scoped_section_ids
-            and component in scoped_components
+            and scope_covers_section
+            and scope_covers_component
             and policy_value_matches
         )
         status_value = "APPROVED_MATCH" if valid else "PENDING_OR_SCOPE_MISMATCH"

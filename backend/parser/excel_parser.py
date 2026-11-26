@@ -562,7 +562,14 @@ class ExcelTimetableParser:
             first_val = non_empty[0].capitalize()
             if first_val in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]:
                 day_norm = self.DAY_NORM_MAP.get(first_val.upper(), first_val[:3].upper())
+                # Map non-break/lunch header columns sequentially to periods 1..8
+                period_num = 0
                 for c_idx in range(1, min(len(headers), len(row_vals))):
+                    h_time = headers[c_idx] if c_idx < len(headers) else ""
+                    h_upper = h_time.upper()
+                    if "BREAK" in h_upper or "LUNCH" in h_upper:
+                        continue
+                    period_num += 1
                     val = row_vals[c_idx]
                     if not val:
                         continue
@@ -570,8 +577,7 @@ class ExcelTimetableParser:
                     if not val_str or val_str.upper() in ["BREAK", "LUNCH"]:
                         continue
 
-                    period = c_idx
-                    h_time = headers[c_idx] if c_idx < len(headers) else ""
+                    period = period_num
 
                     rm_match = re.search(r'\[(N-[\w\-]+|AFTF-[\w\-]+|\d{3}\w?)\]|\((N-[\w\-]+|AFTF-[\w\-]+|\d{3}\w?)\)', val_str)
                     if rm_match:
@@ -706,11 +712,14 @@ class ExcelTimetableParser:
     def _parse_day_row(self, sheet: Any, r: int, section: str, day: str, sheet_name: str,
                        merged_map: Dict[Tuple[int, int], Tuple[int, int]],
                        all_slots: List[ParsedSlot], section_slots: List[ParsedSlot]):
-        # G07 FIX: Use day-specific column map when Monday extra column is detected
-        if day == "MON" and self._detect_monday_extra_col(sheet, r):
-            col_map = self.COL_PERIOD_MAP_MONDAY
-        else:
-            col_map = self.COL_PERIOD_MAP
+        # G07 FIX: Scan upward to locate the section's header row before checking for Monday's extra column
+        is_mon_extra = False
+        if day == "MON":
+            for hdr_r in range(r - 1, max(0, r - 8), -1):
+                if self._detect_monday_extra_col(sheet, hdr_r):
+                    is_mon_extra = True
+                    break
+        col_map = self.COL_PERIOD_MAP_MONDAY if is_mon_extra else self.COL_PERIOD_MAP
 
         for col, period in col_map.items():
             cell_val = self._get_cell_value(sheet, r, col, merged_map)
@@ -767,9 +776,9 @@ class ExcelTimetableParser:
 
         stype = "L"
         subj_upper = subj.upper()
-        if "(P)" in subj or "LAB" in subj_upper:
+        if "(P)" in subj_upper or "(T&P)" in subj_upper or "LAB" in subj_upper:
             stype = "P"
-        elif "(T)" in subj:
+        elif "(T)" in subj_upper:
             stype = "T"
         elif "LIBRARY" in subj_upper or "LIB" == subj_upper:
             stype = "LIBRARY"
@@ -790,6 +799,9 @@ class ExcelTimetableParser:
         """Parse a legend line like 'Data Structures(L): Dr. Name, Dr. Name2'
         and populate faculty_map with ALL relevant normalised keys."""
         if ":" not in line:
+            return
+        # Skip time-range header strings like "8:15-9:05" or "12:40 - 1:30"
+        if re.match(r"^\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}[:.]\d{2}", line.strip()):
             return
         parts = line.split(":", 1)
         subj_part = parts[0].strip()

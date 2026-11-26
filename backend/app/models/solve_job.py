@@ -72,7 +72,7 @@ class SolveJob(Base):
         Index("ix_solve_jobs_dispatch_due", "status", "dispatch_next_at", "dispatch_lease_expires_at"),
     )
 
-    events = relationship("SolveJobEvent", back_populates="job", cascade="all, delete-orphan")
+    events = relationship("SolveJobEvent", back_populates="job", passive_deletes=True)
 
 
 class SolveJobEvent(Base):
@@ -82,7 +82,7 @@ class SolveJobEvent(Base):
     institution_id = Column(Integer, nullable=False)
     job_id = Column(String(36), nullable=False)
     sequence = Column(Integer, nullable=False)
-    event_type = Column(String(24), nullable=False)
+    event_type = Column(String(40), nullable=False)
     status = Column(String(20), nullable=False)
     payload = Column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False)

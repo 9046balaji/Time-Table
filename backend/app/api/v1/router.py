@@ -19,7 +19,11 @@ from app.api.v1.analytics import router as analytics_router
 from app.api.v1.calendar import router as calendar_router
 from app.api.v1.scenario import router as scenario_router
 from app.api.v1.substitute import router as substitute_router
-from app.api.v1.constraints import router as constraints_router
+from app.api.v1.constraints import (
+    constraints_admin_router,
+    constraints_read_router,
+    router as constraints_router,
+)
 from app.api.v1.academic_policy import router as academic_policy_router
 from app.api.v1.master_data_preflight import router as master_data_preflight_router
 from app.api.v1.solve_jobs import router as solve_jobs_router
@@ -33,7 +37,8 @@ api_v1_router.include_router(auth_router, prefix="/auth", tags=["Authentication"
 tenant_dependencies = [Depends(establish_tenant_context)]
 api_v1_router.include_router(academic_policy_router, prefix="/academic-policies", tags=["Academic Policy Approvals"], dependencies=tenant_dependencies)
 api_v1_router.include_router(master_data_preflight_router, prefix="/master-data", tags=["Master Data Preflight"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
-api_v1_router.include_router(constraints_router, prefix="/constraints", tags=["Rules & Constraints Engine"], dependencies=tenant_dependencies)
+api_v1_router.include_router(constraints_read_router, prefix="/constraints", tags=["Rules & Constraints Engine"], dependencies=tenant_dependencies)
+api_v1_router.include_router(constraints_admin_router, prefix="/constraints", tags=["Rules & Constraints Engine"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
 api_v1_router.include_router(sections_router, prefix="/sections", tags=["Sections"], dependencies=tenant_dependencies)
 api_v1_router.include_router(faculty_router, prefix="/faculty", tags=["Faculty"], dependencies=tenant_dependencies)
 api_v1_router.include_router(rooms_router, prefix="/rooms", tags=["Rooms"], dependencies=tenant_dependencies)

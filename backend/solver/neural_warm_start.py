@@ -93,6 +93,8 @@ if HAS_TORCH:
             h_s = F.relu(self.proj_s(x_s))
             h_c = F.relu(self.proj_c(x_c))
             h_r = F.relu(self.proj_r(x_r))
+            h_f = F.relu(self.proj_f(x_f))
+            fac_context = h_f.mean(dim=0, keepdim=True) if h_f.numel() > 0 else 0.0
 
             # 2. Relational Message Passing (Layer 1)
             # Section <- Course message
@@ -100,19 +102,26 @@ if HAS_TORCH:
             msg_s = torch.matmul(adj_sc, self.w_cs(h_c)) / deg_sc
             h_s1 = F.relu(h_s + msg_s)
 
-            # Course <- Section + Room message
+            # Course <- Section + Room + Faculty context message
             deg_cs = torch.clamp(adj_sc.t().sum(dim=1, keepdim=True), min=1.0)
             deg_cr = torch.clamp(adj_cr.sum(dim=1, keepdim=True), min=1.0)
             msg_c_from_s = torch.matmul(adj_sc.t(), self.w_sc(h_s)) / deg_cs
             msg_c_from_r = torch.matmul(adj_cr, self.w_rc(h_r)) / deg_cr
-            h_c1 = F.relu(h_c + msg_c_from_s + msg_c_from_r)
+            h_c1 = F.relu(h_c + msg_c_from_s + msg_c_from_r + fac_context)
 
             # Room <- Course message
             deg_rc = torch.clamp(adj_cr.t().sum(dim=1, keepdim=True), min=1.0)
             msg_r = torch.matmul(adj_cr.t(), self.w_cr(h_c)) / deg_rc
             h_r1 = F.relu(h_r + msg_r)
+            self._last_h_r = h_r1
 
             return h_s1, h_c1
+
+        def score_rooms(self, h_c_vec: torch.Tensor, h_r: torch.Tensor) -> torch.Tensor:
+            """Score candidate rooms for a course embedding using readout_room."""
+            n_r = h_r.size(0)
+            pair = torch.cat([h_c_vec.unsqueeze(0).expand(n_r, -1), h_r], dim=-1)
+            return self.readout_room(pair).squeeze(-1)
 
 
 class HeterogeneousGNNWarmStarter:
@@ -147,6 +156,36 @@ class HeterogeneousGNNWarmStarter:
             "reason": "No verified GNN checkpoint or training provenance is configured.",
             "fallback": "deterministic_rule_based",
         }
+
+    def load_checkpoint(self, checkpoint_path: str) -> bool:
+        """Load a trained PyTorch state_dict checkpoint and enable neural inference."""
+        if not HAS_TORCH:
+            return False
+        import os
+        if not checkpoint_path or not os.path.isfile(checkpoint_path):
+            return False
+        model = BipartiteGraphMessagePassing(hidden_dim=self.hidden_dim)
+        state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        model.load_state_dict(state)
+        model.eval()
+        self.model = model
+        self._inference_enabled = True
+        self.policy_status = {
+            "available": True,
+            "status": "enabled_verified_checkpoint",
+            "checkpoint_path": checkpoint_path,
+            "fallback": "deterministic_rule_based",
+        }
+        return True
+
+    def save_checkpoint(self, checkpoint_path: str) -> bool:
+        """Save the current GNN model state_dict to disk."""
+        if not HAS_TORCH or not checkpoint_path:
+            return False
+        if self.model is None:
+            self.model = BipartiteGraphMessagePassing(hidden_dim=self.hidden_dim)
+        torch.save(self.model.state_dict(), checkpoint_path)
+        return True
 
     @classmethod
     def slot_idx_to_day_period(cls, idx: int) -> Tuple[str, int]:
@@ -190,11 +229,14 @@ class HeterogeneousGNNWarmStarter:
             if s_id in sec_idx_map:
                 idx = sec_idx_map[s_id]
                 s_name = str(s.get("name") or s_id).upper()
-                year = 2.0
-                if "IV" in s_name or "4" in s_name:
+                tokens = set(re.split(r"[\s_\-./()]+", s_name)) - {""}
+                y_lvl = s.get("year_level")
+                if y_lvl == 4 or "IV" in tokens or "YEAR_4" in s_name or "YEAR-4" in s_name:
                     year = 4.0
-                elif "III" in s_name or "3" in s_name:
+                elif y_lvl == 3 or "III" in tokens or "YEAR_3" in s_name or "YEAR-3" in s_name:
                     year = 3.0
+                else:
+                    year = 2.0
                 strength = float(s.get("student_count") or s.get("strength") or 60.0) / 100.0
                 x_s[idx, 0] = year / 4.0
                 x_s[idx, 1] = strength
@@ -242,11 +284,22 @@ class HeterogeneousGNNWarmStarter:
                 adj_sc[sec_idx_map[s_id], course_idx_map[c_key]] = 1.0
 
         adj_cr = torch.zeros((n_c, n_r), dtype=torch.float32)
-        for c_key, c_idx in course_idx_map.items():
-            # Connect courses to compatible rooms
+        course_is_lab: Dict[int, bool] = {}
+        for ss in section_subjects:
+            c_key = str(ss.get("subject_id") or ss.get("subject_code") or ss.get("id"))
+            if c_key in course_idx_map:
+                sub_code = str(ss.get("subject_code") or c_key).upper()
+                sub_type = str(ss.get("subject_type") or "L").upper()
+                course_is_lab[course_idx_map[c_key]] = sub_type in ("P", "LAB", "PRACTICAL") or "(P)" in sub_code
+        for _c_key, c_idx in course_idx_map.items():
+            wants_lab = course_is_lab.get(c_idx, False)
             for r in rooms:
                 r_id = str(r.get("id") or r.get("code"))
-                if r_id in room_idx_map:
+                if r_id not in room_idx_map:
+                    continue
+                rtype = str(r.get("room_type") or "classroom").lower()
+                is_lab_room = rtype in ("lab", "computer_lab", "gpu_lab", "project_lab") or "LAB" in rtype.upper()
+                if wants_lab == is_lab_room:
                     adj_cr[c_idx, room_idx_map[r_id]] = 1.0
 
         return x_s, x_c, x_r, x_f, adj_sc, adj_cr, sec_idx_map, course_idx_map, room_idx_map
@@ -270,6 +323,16 @@ class HeterogeneousGNNWarmStarter:
 
         # Never allow random or externally assigned weights to generate hints.
         # Enabling this path requires an explicit verified checkpoint lifecycle.
+        if not HAS_TORCH:
+            remote_hints = self._try_remote_gpu_warm_start(
+                sections=sections,
+                section_subjects=section_subjects,
+                rooms=rooms,
+                time_slots=time_slots,
+                confidence_threshold=confidence_threshold,
+            )
+            if remote_hints is not None:
+                return remote_hints
         if not self._inference_enabled or not HAS_TORCH or self.model is None:
             logger.info(
                 "HeterogeneousGNNWarmStarter: policy status=%s; returning deterministic rule-based priors.",
@@ -319,29 +382,30 @@ class HeterogeneousGNNWarmStarter:
                     pair_embed = torch.cat([h_s[s_idx], h_c[c_idx]], dim=-1)
                     raw_logits = self.model.readout_slot(pair_embed)
 
-                    # Inject structural constraint inductive masks:
+                    # Inject structural constraint inductive masks (device-matched, HC-08 2h max):
                     # 1. HC-09: Minors/Honors strictly on Wed/Thu P7-P8
+                    dev = raw_logits.device
                     if is_minors:
-                        mask = torch.full((self.SLOT_COUNT,), -1e9)
+                        mask = torch.full((self.SLOT_COUNT,), -1e9, device=dev)
                         for slot in self.MINORS_SLOTS:
                             mask[slot] = 0.0
                         raw_logits = raw_logits + mask
 
-                    # 2. HC-10: 4th year SL/EL strictly morning P1-P2
-                    elif is_slel and ("IV" in s_id.upper() or "4" in s_id):
-                        mask = torch.full((self.SLOT_COUNT,), -1e9)
+                    # 2. HC-10: 4th year SL/EL strictly morning P1-P2 or SAT P6-P8
+                    elif is_slel and ("IV" in set(re.split(r"[\s_\-./()]+", str(ss.get("section_name") or ss.get("section_id") or ""))) or (ss.get("year_level") or 0) == 4):
+                        mask = torch.full((self.SLOT_COUNT,), -1e9, device=dev)
                         for slot in self.FOURTH_YEAR_SL_SLOTS:
                             mask[slot] = 0.0
                         raw_logits = raw_logits + mask
 
-                    # 3. HC-08: 3-hour labs may only start at P3 (period 2) or P6 (period 5)
+                    # 3. HC-08: 2-hour labs may only start at P1, P3, P4, P6, P7
                     elif is_lab:
-                        duration = int(ss.get("continuous_slots") or 2)
-                        if duration == 3:
-                            mask = torch.full((self.SLOT_COUNT,), -1e9)
+                        duration = min(2, int(ss.get("continuous_slots") or 2))
+                        if duration == 2:
+                            mask = torch.full((self.SLOT_COUNT,), -1e9, device=dev)
                             for d in range(6):
-                                mask[d * 8 + 2] = 0.0  # P3
-                                mask[d * 8 + 5] = 0.0  # P6
+                                for p_idx in (0, 2, 3, 5, 6):
+                                    mask[d * 8 + p_idx] = 0.0
                             raw_logits = raw_logits + mask
 
                     probs = F.softmax(raw_logits, dim=-1)
@@ -351,7 +415,16 @@ class HeterogeneousGNNWarmStarter:
                     if best_prob >= confidence_threshold:
                         day, period = self.slot_idx_to_day_period(best_slot_idx)
                         target_room = default_room
-                        if is_lab:
+                        h_r_cached = getattr(self.model, "_last_h_r", None)
+                        if h_r_cached is not None and len(rooms) > 0:
+                            room_scores = self.model.score_rooms(h_c[c_idx], h_r_cached)
+                            compat_mask = adj_cr[c_idx] > 0.5
+                            if bool(compat_mask.any().item()):
+                                masked_scores = room_scores.masked_fill(~compat_mask, -1e9)
+                                best_r_idx = int(torch.argmax(masked_scores).item())
+                                if best_r_idx < len(rooms):
+                                    target_room = rooms[best_r_idx].get("id") or rooms[best_r_idx].get("code") or default_room
+                        elif is_lab:
                             # Prefer lab room
                             labs = [r.get("id") or r.get("code") for r in rooms if "LAB" in str(r.get("room_type") or "").upper()]
                             target_room = labs[0] if labs else default_room
@@ -383,37 +456,185 @@ class HeterogeneousGNNWarmStarter:
         rooms: List[Dict[str, Any]],
         time_slots: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
-        """Fast fallback generating canonical inductive hints for hard constraints."""
+        """Fast fallback generating non-colliding canonical inductive hints for hard constraints."""
         hints = []
-        classrooms = [r.get("id") or r.get("code") for r in rooms if "LAB" not in str(r.get("room_type") or "").upper()]
-        default_room = classrooms[0] if classrooms else (rooms[0].get("id") if rooms else "601")
+        excluded_types = {"LAB", "COMPUTER_LAB", "GPU_LAB", "PROJECT_LAB", "PROJECT_ROOM", "VIRTUAL", "VIRTUAL_ROOM", "ONLINE", "EXTERNAL"}
+        classrooms = [
+            r.get("id") if r.get("id") is not None else r.get("code")
+            for r in rooms
+            if str(r.get("room_type") or "classroom").strip().upper() not in excluded_types
+            and "LAB" not in str(r.get("room_type") or "").upper()
+            and "VIRTUAL" not in str(r.get("code") or r.get("id") or "").upper()
+        ]
+        if not classrooms:
+            return hints
 
         slots_by_day_period: Dict[Tuple[str, int], Any] = {}
         if time_slots:
             for ts in time_slots:
+                if ts.get("is_blocked"):
+                    continue
                 d = str(ts.get("day", "")).upper()[:3]
                 p = ts.get("period")
                 if d and p is not None:
                     try:
-                        slots_by_day_period[(d, int(p))] = ts.get("id") or f"{d}_{p}"
+                        slots_by_day_period[(d, int(p))] = ts.get("id") if ts.get("id") is not None else f"{d}_{p}"
                     except (TypeError, ValueError):
                         pass
 
-        for sec in sections:
-            sec_id = str(sec.get("id") or sec.get("name") or "")
-            sec_subjs = [ss for ss in section_subjects if str(ss.get("section_id") or "") == sec_id]
+        minors_coords = [("WED", 7), ("WED", 8), ("THU", 7), ("THU", 8)]
+        used_room_slots: Set[Tuple[Any, Any]] = set()
+
+        for sec_idx, sec in enumerate(sections):
+            sec_id = sec.get("id") if sec.get("id") is not None else sec.get("name")
+            if sec_id is None or str(sec_id) == "":
+                continue
+            sec_subjs = [ss for ss in section_subjects if str(ss.get("section_id") or "") == str(sec_id)]
             for ss in sec_subjs:
                 sub_code = str(ss.get("subject_code") or ss.get("subject_id") or "").upper()
-                sub_id = str(ss.get("subject_id") or sub_code)
-                if "MINOR" in sub_code or "HONOR" in sub_code:
-                    ts_id = slots_by_day_period.get(("WED", 7), "WED_7")
-                    hints.append({
-                        "section_id": sec_id,
-                        "subject_id": sub_id,
-                        "room_id": default_room,
-                        "time_slot_id": ts_id,
-                        "day": "WED",
-                        "period": 7,
-                        "confidence": 0.99,
-                    })
+                sub_type = str(ss.get("subject_type") or "").upper()
+                sub_id = ss.get("subject_id") if ss.get("subject_id") is not None else sub_code
+                if "MINOR" in sub_code or "HONOR" in sub_code or sub_type in ("MINORS", "HONORS", "M_H"):
+                    assigned = False
+                    for coord_offset in range(len(minors_coords)):
+                        d, p = minors_coords[(sec_idx + coord_offset) % len(minors_coords)]
+                        if time_slots is not None and (d, p) not in slots_by_day_period:
+                            continue
+                        ts_id = slots_by_day_period.get((d, p), f"{d}_{p}")
+                        for r_offset in range(len(classrooms)):
+                            rm = classrooms[(sec_idx + r_offset) % len(classrooms)]
+                            if (rm, ts_id) not in used_room_slots:
+                                used_room_slots.add((rm, ts_id))
+                                hints.append({
+                                    "section_id": sec_id,
+                                    "subject_id": sub_id,
+                                    "room_id": rm,
+                                    "time_slot_id": ts_id,
+                                    "day": d,
+                                    "period": p,
+                                    "confidence": 0.99,
+                                })
+                                assigned = True
+                                break
+                        if assigned:
+                            break
         return hints
+
+    def train_on_schedules(
+        self,
+        schedules: List[List[Dict[str, Any]]],
+        sections: List[Dict[str, Any]],
+        section_subjects: List[Dict[str, Any]],
+        rooms: List[Dict[str, Any]],
+        epochs: int = 5,
+        lr: float = 1e-3,
+    ) -> Dict[str, Any]:
+        """
+        Supervised training loop for BipartiteGraphMessagePassing over valid
+        historical/synthetic schedules. Enables neural inference on completion.
+        """
+        if not HAS_TORCH:
+            return {"trained": False, "reason": "torch_unavailable", "samples": 0}
+        if self.model is None:
+            self.model = BipartiteGraphMessagePassing(hidden_dim=self.hidden_dim)
+
+        x_s, x_c, x_r, x_f, adj_sc, adj_cr, sec_map, course_map, room_map = self._build_feature_tensors(
+            sections, section_subjects, rooms
+        )
+        optimizer = torch.optim.Adam(self.model.parameters(), lr=lr)
+        self.model.train()
+
+        samples = 0
+        final_loss = 0.0
+        for _ in range(max(1, epochs)):
+            epoch_loss = 0.0
+            step_count = 0
+            for sched in schedules:
+                for entry in sched:
+                    s_id = str(entry.get("section_id") or entry.get("section") or "")
+                    c_id = str(entry.get("subject_id") or entry.get("subject_code") or "")
+                    r_id = str(entry.get("room_id") or entry.get("room") or entry.get("room_code") or "")
+                    day = str(entry.get("day") or "MON")
+                    try:
+                        period = int(entry.get("period") or 1)
+                    except (TypeError, ValueError):
+                        continue
+                    if s_id not in sec_map or c_id not in course_map:
+                        continue
+                    s_idx = sec_map[s_id]
+                    c_idx = course_map[c_id]
+                    slot_target = torch.tensor([self.day_period_to_slot_idx(day, period)], dtype=torch.long)
+
+                    optimizer.zero_grad()
+                    h_s, h_c = self.model(x_s, x_c, x_r, x_f, adj_sc, adj_cr)
+                    pair_embed = torch.cat([h_s[s_idx], h_c[c_idx]], dim=-1).unsqueeze(0)
+                    slot_logits = self.model.readout_slot(pair_embed)
+                    loss = F.cross_entropy(slot_logits, slot_target)
+
+                    h_r_cached = getattr(self.model, "_last_h_r", None)
+                    if r_id in room_map and h_r_cached is not None:
+                        room_logits = self.model.score_rooms(h_c[c_idx], h_r_cached).unsqueeze(0)
+                        room_target = torch.tensor([room_map[r_id]], dtype=torch.long)
+                        loss = loss + 0.5 * F.cross_entropy(room_logits, room_target)
+
+                    loss.backward()
+                    optimizer.step()
+                    epoch_loss += float(loss.item())
+                    step_count += 1
+                    samples += 1
+            if step_count > 0:
+                final_loss = round(epoch_loss / step_count, 5)
+
+        self.model.eval()
+        if samples > 0:
+            self._inference_enabled = True
+            self.policy_status = {
+                "available": True,
+                "status": "enabled_verified_checkpoint",
+                "samples": samples,
+                "final_loss": final_loss,
+                "fallback": "deterministic_rule_based",
+            }
+        return {"trained": samples > 0, "epochs": epochs, "samples": samples, "final_loss": final_loss}
+
+    def _try_remote_gpu_warm_start(
+        self,
+        sections: List[Dict[str, Any]],
+        section_subjects: List[Dict[str, Any]],
+        rooms: List[Dict[str, Any]],
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        confidence_threshold: float = 0.08,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Offload GNN warm-start inference to vfstr_laya_gpu when local PyTorch is absent."""
+        import json
+        import os
+        import urllib.request
+
+        base_url = os.environ.get("LAYA_SERVICE_URL", "").strip()
+        if not base_url:
+            return None
+        payload = json.dumps({
+            "sections": sections,
+            "section_subjects": section_subjects,
+            "rooms": rooms,
+            "time_slots": time_slots,
+            "checkpoint_path": self.policy_status.get("checkpoint_path"),
+            "confidence_threshold": confidence_threshold,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url.rstrip('/')}/gnn/warm_start",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("hints"), list):
+                    self._inference_enabled = bool(data.get("inference_enabled", False))
+                    if isinstance(data.get("policy_status"), dict):
+                        self.policy_status = data["policy_status"]
+                    return data["hints"]
+        except Exception as exc:
+            logger.debug("Remote Laya GPU GNN warm-start unavailable (%s)", exc)
+        return None

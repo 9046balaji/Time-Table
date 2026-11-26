@@ -395,6 +395,8 @@ export interface WizardGenerationResponse {
   status: string;
   solver_status?: string | null;
   validation_status?: string | null;
+  hard_conflict_free?: boolean;
+  demand_complete?: boolean;
   publication_status?: string | null;
   room_assignment_status?: "ASSIGNED" | "PENDING" | "OUT_OF_SCOPE" | string | null;
   class_coverage_status?: "COMPLETE" | "INCOMPLETE" | string | null;

@@ -57,27 +57,30 @@ class SeedService:
 
 
     @staticmethod
-    async def auto_seed_if_empty(db: AsyncSession, force: bool = False) -> bool:
+    async def auto_seed_if_empty(db: AsyncSession, force: bool = False, institution_id: int = 1) -> bool:
         if not force:
-            # Check if sections, faculty, rooms, subjects, and section_subjects tables have full records
-            res_sec = await db.execute(select(func.count(Section.id)))
+            # Check if sections, faculty, rooms, subjects, and section_subjects tables have full records for this institution
+            res_sec = await db.execute(select(func.count(Section.id)).where(Section.institution_id == institution_id))
             sec_count = res_sec.scalar() or 0
 
-            res_fac = await db.execute(select(func.count(Faculty.id)))
+            res_fac = await db.execute(select(func.count(Faculty.id)).where(Faculty.institution_id == institution_id))
             fac_count = res_fac.scalar() or 0
 
-            res_rm = await db.execute(select(func.count(Room.id)))
+            res_rm = await db.execute(select(func.count(Room.id)).where(Room.institution_id == institution_id))
             room_count = res_rm.scalar() or 0
 
-            res_sub = await db.execute(select(func.count(Subject.id)))
+            res_sub = await db.execute(select(func.count(Subject.id)).where(Subject.institution_id == institution_id))
             sub_count = res_sub.scalar() or 0
 
-            res_ss = await db.execute(select(func.count(SectionSubject.id)))
+            res_ss = await db.execute(select(func.count(SectionSubject.id)).where(SectionSubject.institution_id == institution_id))
             ss_count = res_ss.scalar() or 0
 
             reference_counts = []
             for model in (Department, Branch, AcademicYear, TimetableVersion):
-                reference_counts.append((await db.execute(select(func.count(model.id)))).scalar() or 0)
+                if hasattr(model, "institution_id"):
+                    reference_counts.append((await db.execute(select(func.count(model.id)).where(model.institution_id == institution_id))).scalar() or 0)
+                else:
+                    reference_counts.append((await db.execute(select(func.count(model.id)))).scalar() or 0)
 
             if any((sec_count, fac_count, room_count, sub_count, ss_count, *reference_counts)):
                 print("[Auto-Seed] Existing institutional/master data found. Preserving records and timetable history.")
@@ -85,18 +88,15 @@ class SeedService:
 
             print("[Auto-Seed] Empty database detected. Initializing the baseline master dataset.")
         
-        await db.execute(delete(TimetableEntryFaculty))
-        await db.execute(delete(TimetableEntry))
-        await db.execute(delete(TimetableVersion))
-        await db.execute(delete(SectionSubject))
-        await db.execute(delete(ClashReport))
-        await db.execute(delete(CombinedCohort))
-        await db.execute(delete(BlockTransitCost))
-        await db.execute(delete(InstitutionalSlotLock))
-        await db.execute(delete(Section))
-        await db.execute(delete(Faculty))
-        await db.execute(delete(Room))
-        await db.execute(delete(Subject))
+        for model in (
+            TimetableEntryFaculty, TimetableEntry, TimetableVersion, SectionSubject,
+            ClashReport, CombinedCohort, BlockTransitCost, InstitutionalSlotLock,
+            Section, Faculty, Room, Subject,
+        ):
+            if hasattr(model, "institution_id"):
+                await db.execute(delete(model).where(model.institution_id == institution_id))
+            else:
+                await db.execute(delete(model))
         await db.commit()
 
 
@@ -699,7 +699,9 @@ class SeedService:
             else:
                 bcode = "AIML"
 
-            ylevel = s_info.get("year_level") or (2 if "II " in sname else (3 if "III " in sname else (4 if "IV " in sname else 1)))
+            import re as _re
+            _ym = _re.search(r"(?:^|[^A-Z])(IV|III|II)(?:$|[^A-Z])", sname.upper())
+            ylevel = s_info.get("year_level") or ({"II": 2, "III": 3, "IV": 4}.get(_ym.group(1), 1) if _ym else 1)
             label = s_info.get("label") or (sname.split("-")[-1].strip() if "-" in sname else sname[-1])
             strength = s_info.get("strength") or (66 if "501" not in sname else 30)
             brid = branch_map.get(bcode, list(branch_map.values())[0])

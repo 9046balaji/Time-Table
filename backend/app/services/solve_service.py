@@ -152,120 +152,118 @@ class SolveService:
                     from app.services.constraint_context_service import ConstraintContextService
 
                     await ConstraintContextService.refresh_if_needed(session, force=True)
-                    # Acquire transaction advisory lock for solver concurrency (PostgreSQL only)
-                    try:
-                        bind = session.get_bind()
-                        if getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
-                            await session.execute(text("SELECT pg_advisory_xact_lock(847291);"))
-                    except Exception:
-                        pass
-                    sec_q = await session.execute(select(Section).where(
-                        Section.institution_id == institution_id,
-                        Section.is_active.is_(True),
-                    ))
-                    db_secs = sec_q.scalars().all()
-                    if db_secs:
-                        sections_raw = [
-                            {
-                                "id": str(s.name),
-                                "name": str(s.name),
-                                "student_count": getattr(s, "strength", getattr(s, "student_count", 60)),
-                                "year_level": getattr(s, "year_level", 2)
-                            }
-                            for s in db_secs
-                        ]
+                    from app.services.advisory_lock_manager import AdvisoryLockManager
+                    async with AdvisoryLockManager.acquire_timetable_generation_lock(
+                        session, academic_year_id=1, institution_id=institution_id
+                    ):
+                        sec_q = await session.execute(select(Section).where(
+                            Section.institution_id == institution_id,
+                            Section.is_active.is_(True),
+                        ))
+                        db_secs = sec_q.scalars().all()
+                        if db_secs:
+                            sections_raw = [
+                                {
+                                    "id": str(s.name),
+                                    "name": str(s.name),
+                                    "student_count": getattr(s, "strength", getattr(s, "student_count", 60)),
+                                    "year_level": getattr(s, "year_level", 2)
+                                }
+                                for s in db_secs
+                            ]
 
-                    r_q = await session.execute(select(Room).where(
-                        Room.institution_id == institution_id,
-                        Room.is_available.is_(True),
-                    ))
-                    db_rms = r_q.scalars().all()
-                    if db_rms:
-                        rooms_to_solve = [
-                            {
-                                "id": str(r.code),
-                                "code": str(r.code),
-                                "capacity": r.capacity,
-                                "room_type": r.room_type,
-                                "block": r.block,
-                                "gpu_capable": r.gpu_capable
-                            }
-                            for r in db_rms
-                        ]
+                        r_q = await session.execute(select(Room).where(
+                            Room.institution_id == institution_id,
+                            Room.is_available.is_(True),
+                        ))
+                        db_rms = r_q.scalars().all()
+                        if db_rms:
+                            rooms_to_solve = [
+                                {
+                                    "id": str(r.code),
+                                    "code": str(r.code),
+                                    "capacity": r.capacity,
+                                    "room_type": r.room_type,
+                                    "block": r.block,
+                                    "gpu_capable": r.gpu_capable
+                                }
+                                for r in db_rms
+                            ]
 
-                    ss_q = await session.execute(
-                        select(SectionSubject).options(
-                            selectinload(SectionSubject.section),
-                            selectinload(SectionSubject.subject),
-                            selectinload(SectionSubject.lecture_faculty),
-                            selectinload(SectionSubject.tutorial_faculty),
-                            selectinload(SectionSubject.lab_lead_faculty),
-                        ).where(SectionSubject.institution_id == institution_id)
-                    )
-                    db_ss = ss_q.scalars().all()
-                    if db_ss:
-                        for ss_item in db_ss:
-                            sec_name = ss_item.section.name if ss_item.section else ""
-                            sub_code = ss_item.subject.code if ss_item.subject else ""
-                            if not sec_name or not sub_code:
-                                continue
+                        ss_q = await session.execute(
+                            select(SectionSubject).options(
+                                selectinload(SectionSubject.section),
+                                selectinload(SectionSubject.subject),
+                                selectinload(SectionSubject.lecture_faculty),
+                                selectinload(SectionSubject.tutorial_faculty),
+                                selectinload(SectionSubject.lab_lead_faculty),
+                            ).where(SectionSubject.institution_id == institution_id)
+                        )
+                        db_ss = ss_q.scalars().all()
+                        if db_ss:
+                            for ss_item in db_ss:
+                                sec_name = ss_item.section.name if ss_item.section else ""
+                                sub_code = ss_item.subject.code if ss_item.subject else ""
+                                if not sec_name or not sub_code:
+                                    continue
 
-                            is_idp = any(k in sub_code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL"))
+                                import re as _re
+                                is_idp = bool(_re.search(r"\b(?:IDP|INTERDISCIPLINARY|INTER-DEPARTMENTAL)\b", sub_code.upper()))
 
-                            if is_idp:
-                                fac_obj = ss_item.lecture_faculty or ss_item.lab_lead_faculty
-                                idp_fac = str(fac_obj.name) if fac_obj else ""
-                                section_subjects.append({
-                                    "section_id": sec_name,
-                                    "subject_id": f"{sec_name}_{sub_code}_IDP",
-                                    "subject_code": sub_code,
-                                    "subject_type": "IDP",
-                                    "total_slots_needed": 2,
-                                    "continuous_slots": 2,
-                                    "faculty_name": idp_fac
-                                })
-                                if idp_fac:
-                                    faculty_map.setdefault(idp_fac, []).append(sub_code)
-                            else:
-                                if ss_item.lecture_slots_needed > 0:
-                                    fac_name = str(ss_item.lecture_faculty.name) if ss_item.lecture_faculty else ""
+                                if is_idp:
+                                    fac_obj = ss_item.lecture_faculty or ss_item.lab_lead_faculty
+                                    idp_fac = str(fac_obj.name) if fac_obj else ""
                                     section_subjects.append({
                                         "section_id": sec_name,
-                                        "subject_id": f"{sec_name}_{sub_code}_L",
+                                        "subject_id": f"{sec_name}_{sub_code}_IDP",
                                         "subject_code": sub_code,
-                                        "subject_type": "L",
-                                        "total_slots_needed": ss_item.lecture_slots_needed,
-                                        "faculty_name": fac_name
+                                        "subject_type": "IDP",
+                                        "total_slots_needed": 2,
+                                        "continuous_slots": 2,
+                                        "faculty_name": idp_fac
                                     })
-                                    if fac_name:
-                                        faculty_map.setdefault(fac_name, []).append(sub_code)
+                                    if idp_fac:
+                                        faculty_map.setdefault(idp_fac, []).append(sub_code)
+                                else:
+                                    if ss_item.lecture_slots_needed > 0:
+                                        fac_name = str(ss_item.lecture_faculty.name) if ss_item.lecture_faculty else ""
+                                        section_subjects.append({
+                                            "section_id": sec_name,
+                                            "subject_id": f"{sec_name}_{sub_code}_L",
+                                            "subject_code": sub_code,
+                                            "subject_type": "L",
+                                            "total_slots_needed": ss_item.lecture_slots_needed,
+                                            "faculty_name": fac_name
+                                        })
+                                        if fac_name:
+                                            faculty_map.setdefault(fac_name, []).append(sub_code)
 
-                                if ss_item.tutorial_slots_needed > 0:
-                                    fac_name = str(ss_item.tutorial_faculty.name) if ss_item.tutorial_faculty else ""
-                                    section_subjects.append({
-                                        "section_id": sec_name,
-                                        "subject_id": f"{sec_name}_{sub_code}_T",
-                                        "subject_code": f"{sub_code}(T)",
-                                        "subject_type": "T",
-                                        "total_slots_needed": ss_item.tutorial_slots_needed,
-                                        "faculty_name": fac_name
-                                    })
-                                    if fac_name:
-                                        faculty_map.setdefault(fac_name, []).append(sub_code)
+                                    if ss_item.tutorial_slots_needed > 0:
+                                        fac_name = str(ss_item.tutorial_faculty.name) if ss_item.tutorial_faculty else ""
+                                        section_subjects.append({
+                                            "section_id": sec_name,
+                                            "subject_id": f"{sec_name}_{sub_code}_T",
+                                            "subject_code": f"{sub_code}(T)",
+                                            "subject_type": "T",
+                                            "total_slots_needed": ss_item.tutorial_slots_needed,
+                                            "faculty_name": fac_name
+                                        })
+                                        if fac_name:
+                                            faculty_map.setdefault(fac_name, []).append(sub_code)
 
-                                if ss_item.lab_slots_needed > 0:
-                                    fac_name = str(ss_item.lab_lead_faculty.name) if ss_item.lab_lead_faculty else ""
-                                    section_subjects.append({
-                                        "section_id": sec_name,
-                                        "subject_id": f"{sec_name}_{sub_code}_P",
-                                        "subject_code": f"{sub_code}(P)",
-                                        "subject_type": "P",
-                                        "total_slots_needed": ss_item.lab_slots_needed,
-                                        "faculty_name": fac_name,
-                                        "continuous_slots": ss_item.lab_consecutive_override or 2
-                                    })
-                                    if fac_name:
-                                        faculty_map.setdefault(fac_name, []).append(sub_code)
+                                    if ss_item.lab_slots_needed > 0:
+                                        fac_name = str(ss_item.lab_lead_faculty.name) if ss_item.lab_lead_faculty else ""
+                                        section_subjects.append({
+                                            "section_id": sec_name,
+                                            "subject_id": f"{sec_name}_{sub_code}_P",
+                                            "subject_code": f"{sub_code}(P)",
+                                            "subject_type": "P",
+                                            "total_slots_needed": ss_item.lab_slots_needed,
+                                            "faculty_name": fac_name,
+                                            "continuous_slots": min(2, max(1, int(ss_item.lab_consecutive_override or 2))),
+                                        })
+                                        if fac_name:
+                                            faculty_map.setdefault(fac_name, []).append(sub_code)
             except Exception as ex:
                 import logging
                 logging.getLogger(__name__).warning("[SolveService DB Load Warning] %s", ex)
@@ -292,19 +290,23 @@ class SolveService:
                     {"id": "II AIML-C", "student_count": 60},
                 ]
 
-            scope_str = str(getattr(config, "scope", "ALL") or "ALL")
+            import re as _re
+            scope_str = str(getattr(config, "scope", "ALL") or "ALL").strip()
             def _sec_label(s: Dict[str, Any]) -> str:
                 return str(s.get("name") or s.get("id") or "")
 
-            if scope_str != "ALL" and "II" in scope_str:
-                sections_to_solve = [s for s in sections_raw if "II " in _sec_label(s)]
-            elif scope_str != "ALL" and "III" in scope_str:
-                sections_to_solve = [s for s in sections_raw if "III " in _sec_label(s)]
-            elif scope_str != "ALL" and "IV" in scope_str:
-                sections_to_solve = [s for s in sections_raw if "IV " in _sec_label(s)]
-            elif scope_str != "ALL" and isinstance(getattr(config, "scope", None), (list, set, tuple)):
+            def _has_year_token(label: str, token: str) -> bool:
+                return bool(_re.match(rf"^{_re.escape(token)}(?:\b|[\s\-_])", label.strip().upper()))
+
+            if isinstance(getattr(config, "scope", None), (list, set, tuple)):
                 allowed = set(config.scope)
                 sections_to_solve = [s for s in sections_raw if _sec_label(s) in allowed or str(s.get("id")) in allowed]
+            elif scope_str.upper() != "ALL" and _re.search(r"\bIV\b", scope_str.upper()):
+                sections_to_solve = [s for s in sections_raw if _has_year_token(_sec_label(s), "IV")]
+            elif scope_str.upper() != "ALL" and _re.search(r"\bIII\b", scope_str.upper()):
+                sections_to_solve = [s for s in sections_raw if _has_year_token(_sec_label(s), "III")]
+            elif scope_str.upper() != "ALL" and _re.search(r"\bII\b", scope_str.upper()):
+                sections_to_solve = [s for s in sections_raw if _has_year_token(_sec_label(s), "II")]
             else:
                 sections_to_solve = sections_raw
 
@@ -526,6 +528,44 @@ class SolveService:
                     "message": f"Solver run failed: {str(err)}",
                     "error": str(err)
                 })
+        finally:
+            if solver_run_record_id is not None:
+                try:
+                    from app.core.database import AsyncSessionLocal
+                    from datetime import datetime, timezone
+                    mem = cls._solver_runs_memory.get(run_id, {})
+                    final_status = str(mem.get("status") or "FAILED")
+                    async with AsyncSessionLocal() as db_upd:
+                        db_upd.info["institution_id"] = institution_id
+                        rec = (await db_upd.execute(
+                            select(SolverRun).where(
+                                SolverRun.id == solver_run_record_id,
+                                SolverRun.institution_id == institution_id,
+                            )
+                        )).scalar_one_or_none()
+                        if rec is not None:
+                            rec.status = final_status
+                            if mem.get("hard_violations") is not None:
+                                rec.hard_violations = int(mem["hard_violations"])
+                            if mem.get("soft_violations") is not None:
+                                rec.soft_violations = int(mem["soft_violations"])
+                            if mem.get("fitness_score") is not None:
+                                rec.fitness_score = float(mem["fitness_score"])
+                            if mem.get("version_id") is not None:
+                                rec.version_id = int(mem["version_id"])
+                            if final_status in {"COMPLETED", "FAILED", "CANCELLED", "ABORTED"}:
+                                rec.completed_at = datetime.now(timezone.utc)
+                            await db_upd.commit()
+                except Exception as _upd_exc:
+                    import logging
+                    logging.getLogger(__name__).warning("[SolveService] Could not update SolverRun %s: %s", solver_run_record_id, _upd_exc)
+            if len(cls._solver_runs_memory) > 500:
+                finished = [
+                    k for k, v in cls._solver_runs_memory.items()
+                    if v.get("status") in {"COMPLETED", "FAILED", "CANCELLED", "ABORTED"} and k != run_id
+                ]
+                for stale_id in finished[:max(0, len(cls._solver_runs_memory) - 500)]:
+                    cls._solver_runs_memory.pop(stale_id, None)
 
     @classmethod
     def get_run_status(cls, run_id: str, institution_id: int) -> Optional[Dict[str, Any]]:

@@ -10,15 +10,28 @@ def now_ist() -> datetime:
     return datetime.now(IST_TIMEZONE)
 
 
+def _parse_iso_if_str(dt: Optional[Union[datetime, date, str]]) -> Optional[Union[datetime, date]]:
+    if isinstance(dt, str):
+        raw = dt.strip()
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return date.fromisoformat(raw[:10])
+    return dt
+
+
 def format_indian_12h(
-    dt: Optional[Union[datetime, date]], 
+    dt: Optional[Union[datetime, date, str]], 
     include_tz: bool = False
 ) -> Optional[str]:
     """
     Format a datetime object into Indian 12-hour format:
     e.g., '02-10-2026, 09:24:55 PM' (or '... PM IST' if include_tz=True).
-    Handles naive datetimes (assumed UTC) and timezone-aware datetimes cleanly.
+    Handles naive datetimes (assumed UTC), ISO strings, and timezone-aware datetimes cleanly.
     """
+    dt = _parse_iso_if_str(dt)
     if dt is None:
         return None
     if isinstance(dt, date) and not isinstance(dt, datetime):
@@ -33,11 +46,12 @@ def format_indian_12h(
     return ist_dt.strftime(f"%d-%m-%Y, %I:%M:%S %p{tz_suffix}")
 
 
-def format_indian_date(dt: Optional[Union[datetime, date]]) -> Optional[str]:
+def format_indian_date(dt: Optional[Union[datetime, date, str]]) -> Optional[str]:
     """
     Format a date or datetime object into Indian date format:
     e.g., '02-10-2026'.
     """
+    dt = _parse_iso_if_str(dt)
     if dt is None:
         return None
     if isinstance(dt, datetime):

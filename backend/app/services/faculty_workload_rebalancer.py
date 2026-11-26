@@ -59,6 +59,7 @@ def propose_rebalances(context: dict[str, Any]) -> dict[str, Any]:
                 "reason":"Recipient passes configured-cap, availability, daily and fixed-coordinate conflict checks; academic review remains required."})
             receiver["assigned"]+=slots
             receiver["surplus"]=max(0,receiver["effective_cap"]-receiver["assigned"])
+            simulated[donor["id"]]["assigned"] = max(0, simulated[donor["id"]]["assigned"] - slots)
             busy.setdefault(fid,set()).update((p["day"],p["period"]) for p in placements)
             deficit-=slots
     return {"total_faculty":len(profiles),

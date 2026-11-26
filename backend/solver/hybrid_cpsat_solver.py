@@ -56,11 +56,41 @@ class HybridCPSATSolver:
         ["NB601", "NB602", "NB603"],
         ["607", "608", "609"],
         ["NB607", "NB608", "NB609"],
-        ["611", "612", "613"],
-        ["NB611", "NB612", "NB613"],
+        ["611", "612"],
+        ["NB611", "NB612"],
         ["AFTF-12", "AFTF-13", "AFTF-14"],
         ["AFTF12", "AFTF13", "AFTF14"],
     ]
+    _PLACEHOLDER_FACULTY: Set[str] = {
+        "NONE", "NULL", "UNASSIGNED", "TBD", "TBA", "NA", "N/A", "NOTASSIGNED", "NOT ASSIGNED", "--", "-", ""
+    }
+
+    @staticmethod
+    def _fac_identity_key(raw: Any) -> str:
+        s = str(raw or "").strip().upper()
+        if not s or s in HybridCPSATSolver._PLACEHOLDER_FACULTY:
+            return ""
+        s_no_title = re.sub(r"^(?:DR|PROF|MR|MS|MRS)\.?\s+", "", s).strip()
+        return re.sub(r"[^A-Z0-9]", "", s_no_title or s)
+
+    @staticmethod
+    def _parse_year_level(sec: Dict[str, Any]) -> Optional[int]:
+        y_lvl = sec.get("year_level")
+        if isinstance(y_lvl, int) and not isinstance(y_lvl, bool) and 1 <= y_lvl <= 5:
+            return y_lvl
+        raw_name = str(sec.get("name") or sec.get("id") or "").upper().strip()
+        tokens = set(re.split(r"[\s_\-./()]+", raw_name)) - {""}
+        if tokens & {"MSC", "MTECH", "MCA", "POSTGRADUATE"} or "M.SC" in raw_name or "M.TECH" in raw_name:
+            return 5
+        if "IV" in tokens or "YEAR_4" in raw_name or "YEAR-4" in raw_name or "4TH" in tokens:
+            return 4
+        if "III" in tokens or "YEAR_3" in raw_name or "YEAR-3" in raw_name or "3RD" in tokens:
+            return 3
+        if "II" in tokens or "YEAR_2" in raw_name or "YEAR-2" in raw_name or "2ND" in tokens:
+            return 2
+        if "I" in tokens or "YEAR_1" in raw_name or "YEAR-1" in raw_name or "1ST" in tokens:
+            return 1
+        return None
 
     def __init__(
         self,
@@ -143,6 +173,23 @@ class HybridCPSATSolver:
         room_by_id = {r["id"]: r for r in rooms}
         room_by_code = {str(r.get("code") or r["id"]).upper(): r for r in rooms}
 
+        # Leadership & Minors global scope detection
+        leadership_names = {
+            ConstraintRules.normalize_string(n)
+            for n in (kwargs.get("leadership_faculty_names") or set())
+        } | set(ConstraintRules.LEADERSHIP_FACULTY_NAMES)
+        has_minors_scope = any(
+            ConstraintRules.check_minors_honors_slot_protection("MON", 1, ss.get("subject_code")) is False
+            for ss in section_subjects
+        )
+        has_counselling_scope = any(
+            "COUNSELL" in str(ss.get("subject_code") or "").upper()
+            or "COUNSEL" in str(ss.get("subject_code") or "").upper()
+            or "MENTOR" in str(ss.get("subject_code") or "").upper()
+            or str(ss.get("subject_type") or "").upper() in ("COUNSELLING", "COUNSEL", "MENTORING")
+            for ss in section_subjects
+        )
+
         # -------------------------------------------------------------------
         # 1. Task Interval Variable Creation
         # -------------------------------------------------------------------
@@ -150,6 +197,9 @@ class HybridCPSATSolver:
             s_id = sec["id"]
             sec_name = sec.get("name") or str(s_id)
             sec_capacity = sec.get("student_count") or sec.get("strength") or 60
+            sec_yr = self._parse_year_level(sec)
+            is_4th_year = sec_yr == 4
+            is_3rd_year = sec_yr == 3
 
             sec_subjs = [
                 ss for ss in section_subjects
@@ -159,17 +209,26 @@ class HybridCPSATSolver:
             for ss in sec_subjs:
                 sub_id = ss["subject_id"]
                 sub_code = str(ss.get("subject_code") or sub_id).upper()
+                sub_name = str(ss.get("name") or ss.get("subject_name") or "")
                 sub_type = str(ss.get("subject_type") or "L").upper()
-                is_lab = sub_type in ("P", "LAB", "PRACTICAL")
-                is_self_directed = ConstraintRules.is_self_directed_subject(sub_type, sub_code)
+                is_self_directed = ConstraintRules.is_self_directed_subject(sub_type, sub_code, sub_name)
+                is_lab = ConstraintRules.is_lab_subject(sub_code, sub_type) and not is_self_directed
+                is_minors = (
+                    "MINOR" in sub_code or "HONOR" in sub_code
+                    or sub_code.startswith("22MH") or sub_type in ("MINORS", "HONORS", "M_H")
+                )
+                is_slel = ConstraintRules.is_sl_subject(sub_code, sub_type, sub_name)
+                is_lib = ConstraintRules.is_library_subject(sub_code, sub_type, sub_name)
+                is_counselling = (
+                    sub_code.startswith("22CN")
+                    or any(k in sub_code for k in ("COUNSEL", "MENTOR", "ADVISORY"))
+                    or sub_type in ("COUNSEL", "COUNSELLING", "MENTORING")
+                )
 
                 raw_continuous = ss.get("continuous_slots")
                 if raw_continuous:
                     duration = int(raw_continuous)
                 elif is_lab:
-                    # Project policy caps practical sessions at two continuous
-                    # periods. Course-name heuristics must not silently create
-                    # a three-period session in this opt-in formulation.
                     duration = 2
                 else:
                     duration = 1
@@ -182,44 +241,85 @@ class HybridCPSATSolver:
                     raise ValueError(
                         f"Negative slot demand for section {s_id}, subject {sub_id}: {total_needed}"
                     )
+                if is_lib and (is_3rd_year or is_4th_year):
+                    total_needed = 0
                 if duration < 1 or duration > 2:
                     raise ValueError(
                         f"Invalid continuous duration for section {s_id}, subject {sub_id}: {duration}; "
                         "the supported maximum is 2 periods"
                     )
-                if total_needed % duration:
+                if total_needed == 0:
+                    continue
+                if total_needed % duration != 0:
                     raise ValueError(
-                        f"Slot demand {total_needed} for section {s_id}, subject {sub_id} "
+                        f"Total demand {total_needed} for section {s_id}, subject {sub_id} "
                         f"is not divisible by continuous duration {duration}"
                     )
-                # Zero demand is a valid no-op. Do not synthesize a task for it.
-                num_tasks = total_needed // duration
-                if num_tasks == 0:
-                    continue
+                span_tasks = total_needed // duration
+                task_durations = [duration] * span_tasks
 
-                fac_name = str(ss.get("faculty_name") or ss.get("faculty") or "").strip()
-                co_facs = [str(f).strip() for f in ss.get("co_faculty", []) if str(f).strip()]
-                all_facs = [fac_name] + co_facs if fac_name else co_facs
+                raw_fac_candidates = [
+                    ss.get("faculty_name"),
+                    ss.get("faculty"),
+                    ss.get("facultyName"),
+                    ss.get("faculty_id"),
+                ]
+                fac_name = ""
+                for cand in raw_fac_candidates:
+                    if cand is not None and str(cand).strip().upper() not in self._PLACEHOLDER_FACULTY:
+                        fac_name = str(cand).strip()
+                        break
+                extra_facs = []
+                for key in ("co_faculty", "facultyNames"):
+                    for f in (ss.get(key) or []):
+                        fs = str(f or "").strip()
+                        if fs and fs.upper() not in self._PLACEHOLDER_FACULTY and fs != fac_name:
+                            extra_facs.append(fs)
+                if not fac_name and not is_self_directed and faculty_subject_map:
+                    for fm_name, codes in faculty_subject_map.items():
+                        if sub_code in set(codes or []):
+                            fac_name = fm_name
+                            break
+                raw_all_facs = ([fac_name] if fac_name else []) + extra_facs
+                fac_keys = []
+                seen_fkeys = set()
+                for f_item in raw_all_facs:
+                    fk = self._fac_identity_key(f_item)
+                    if fk and fk not in seen_fkeys:
+                        seen_fkeys.add(fk)
+                        fac_keys.append(fk)
+
+                is_leadership_fac = any(
+                    ConstraintRules.is_leadership_faculty(f_item)
+                    or ConstraintRules.normalize_string(f_item) in leadership_names
+                    for f_item in raw_all_facs
+                )
 
                 # Filter compatible rooms upfront, retaining exclusion causes for P08.
+                excluded_non_classroom_types = ConstraintRules.LAB_ROOM_TYPES | {
+                    "virtual", "virtual_room", "online", "external", "project_lab",
+                }
                 if is_self_directed:
-                    type_eligible_rooms = rooms[:1]  # Legacy virtual/any-room behavior.
+                    type_eligible_rooms = [{"id": "VIRTUAL_LIBRARY", "code": "VIRTUAL_LIBRARY", "room_type": "virtual_room", "capacity": 999}]
                 elif is_lab:
                     type_eligible_rooms = [
                         r for r in rooms
-                        if str(r.get("room_type") or "").strip().lower()
-                        in ("lab", "computer_lab", "gpu_lab")
+                        if str(r.get("room_type") or "").strip().lower() in ConstraintRules.LAB_ROOM_TYPES
+                    ]
+                elif sub_type in ("T", "TUTORIAL") and ConstraintRules.is_programming_tutorial(sub_code):
+                    type_eligible_rooms = [
+                        r for r in rooms
+                        if str(r.get("room_type") or "").strip().lower() not in {"virtual", "virtual_room", "online", "external"}
                     ]
                 else:
                     type_eligible_rooms = [
                         r for r in rooms
-                        if str(r.get("room_type") or "").strip().lower()
-                        not in ("lab", "computer_lab", "gpu_lab")
+                        if str(r.get("room_type") or "").strip().lower() not in excluded_non_classroom_types
                     ]
                 compat_rooms = (
                     type_eligible_rooms if is_self_directed else [
                         r for r in type_eligible_rooms
-                        if int(r.get("capacity", 60)) >= sec_capacity
+                        if int(r.get("capacity") or 60) >= sec_capacity
                     ]
                 )
                 if not compat_rooms:
@@ -229,27 +329,49 @@ class HybridCPSATSolver:
                         f"for section {s_id}, subject {sub_id}"
                     )
 
-                # Valid start period indices
-                if duration == 1:
-                    valid_day_starts = [0, 1, 2, 3, 4, 5, 6, 7]
-                elif duration == 2:
-                    valid_day_starts = [0, 2, 3, 5, 6]  # Excludes P2 (idx 1) and P5 (idx 4)
-                else:
-                    valid_day_starts = [0]
+                def _valid_starts_for_dur(t_dur: int) -> List[int]:
+                    day_starts = [0, 1, 2, 3, 4, 5, 6, 7] if t_dur == 1 else [0, 2, 3, 5, 6]
+                    v_days = [0, 1, 2, 3, 4] if is_lab else [0, 1, 2, 3, 4, 5]
+                    cand_starts = [
+                        d * self.PERIODS_PER_DAY + p
+                        for d in v_days for p in day_starts
+                        if (d * self.PERIODS_PER_DAY + p + t_dur) <= self.SLOT_COUNT
+                    ]
+                    out_starts = []
+                    for st in cand_starts:
+                        if available_calendar_slots is not None and not all(
+                            (st + off) in available_calendar_slots for off in range(t_dur)
+                        ):
+                            continue
+                        coords = [self.slot_index_to_day_period(st + off) for off in range(t_dur)]
+                        # HC-09, HC-10, HC-11, HC-14, HC-15 checks across all spanned periods
+                        valid_coord = True
+                        for c_day, c_p in coords:
+                            if is_minors and not (c_day in ("WED", "THU") and c_p in (7, 8)):
+                                valid_coord = False; break
+                            if not is_minors and has_minors_scope and c_day in ("WED", "THU") and c_p in (7, 8):
+                                valid_coord = False; break
+                            if is_4th_year:
+                                if is_slel and not (c_p in (1, 2) or (c_day == "SAT" and c_p in (6, 7, 8))):
+                                    valid_coord = False; break
+                                if not is_slel and c_p in (1, 2) and not ConstraintRules.is_named_blank_morning_exception(sec_name, c_day, c_p, sub_code):
+                                    valid_coord = False; break
+                            elif is_slel and c_p in (1, 2, 3, 4):
+                                valid_coord = False; break
+                            if is_leadership_fac and c_p in (1, 2):
+                                valid_coord = False; break
+                            if is_lib and c_p in (1, 2, 6, 7, 8):
+                                valid_coord = False; break
+                            if is_counselling and not (c_day == "WED" and c_p == 5):
+                                valid_coord = False; break
+                            if has_counselling_scope and not is_counselling and not is_lib and c_day == "WED" and c_p == 5:
+                                valid_coord = False; break
+                        if valid_coord:
+                            out_starts.append(st)
+                    return out_starts
 
-                # Saturday lab prohibition
-                valid_days = [0, 1, 2, 3, 4] if is_lab else [0, 1, 2, 3, 4, 5]
-                valid_global_starts = [
-                    d * self.PERIODS_PER_DAY + p
-                    for d in valid_days for p in valid_day_starts
-                    if (d * self.PERIODS_PER_DAY + p + duration) <= self.SLOT_COUNT
-                ]
-                valid_global_starts = [
-                    start for start in valid_global_starts
-                    if (available_calendar_slots is None or all(
-                        start + offset in available_calendar_slots for offset in range(duration)
-                    ))
-                ]
+                valid_global_starts = _valid_starts_for_dur(duration)
+                num_tasks = len(task_durations)
 
                 # P08 counts the builder's candidate room/start pairs, not CP-SAT
                 # variables or propagation. The baseline is the actual 6x8 domain;
@@ -258,12 +380,14 @@ class HybridCPSATSolver:
                     s_id, sub_id, sub_type, len(rooms), self.SLOT_COUNT, num_tasks
                 )
                 valid_start_set = set(valid_global_starts)
+                _p08_day_starts = [0, 1, 2, 3, 4, 5, 6, 7] if duration == 1 else [0, 2, 3, 5, 6]
+                _p08_valid_days = [0, 1, 2, 3, 4] if is_lab else [0, 1, 2, 3, 4, 5]
                 for start in range(self.SLOT_COUNT):
                     if start in valid_start_set:
                         continue
                     day, period = self.slot_index_to_day_period(start)
                     if start not in (
-                        d * self.PERIODS_PER_DAY + p for d in valid_days for p in valid_day_starts
+                        d * self.PERIODS_PER_DAY + p for d in _p08_valid_days for p in _p08_day_starts
                     ):
                         reason = "duration_boundary_or_break_template"
                     elif is_lab and day == "SAT":
@@ -296,49 +420,50 @@ class HybridCPSATSolver:
                     p08_key, len(compat_rooms) * len(valid_global_starts) * num_tasks
                 )
 
-                for task_idx in range(num_tasks):
+                for task_idx, t_dur in enumerate(task_durations):
+                    task_starts = valid_global_starts if t_dur == duration else _valid_starts_for_dur(t_dur)
                     task_prefix = f"tsk_{s_id}_{sub_id}_{task_idx}"
 
-                    start_var = model.new_int_var(0, self.SLOT_COUNT - duration, f"{task_prefix}_start")
-                    end_var = model.new_int_var(duration, self.SLOT_COUNT, f"{task_prefix}_end")
-                    model.add(end_var == start_var + duration)
+                    start_var = model.new_int_var(0, self.SLOT_COUNT - t_dur, f"{task_prefix}_start")
+                    end_var = model.new_int_var(t_dur, self.SLOT_COUNT, f"{task_prefix}_end")
+                    model.add(end_var == start_var + t_dur)
 
                     # Allowed assignment domain for start periods
-                    # An empty table deliberately makes the task infeasible when
-                    # the supplied institution calendar has no legal start.
-                    model.add_allowed_assignments([start_var], [[s] for s in valid_global_starts])
+                    model.add_allowed_assignments([start_var], [[s] for s in task_starts])
 
                     # Cohort interval (Section Exclusivity HC-03)
                     sec_interval = model.new_interval_var(
-                        start_var, duration, end_var, f"{task_prefix}_sec_interval"
+                        start_var, t_dur, end_var, f"{task_prefix}_sec_interval"
                     )
                     sec_intervals[s_id].append(sec_interval)
 
-                    # Faculty intervals (Faculty Exclusivity HC-02)
-                    for f in all_facs:
-                        fac_interval = model.new_interval_var(
-                            start_var, duration, end_var, f"{task_prefix}_fac_{f}"
-                        )
-                        fac_intervals[f].append(fac_interval)
+                    # Faculty intervals (Faculty Exclusivity HC-02; skip self-directed)
+                    if not is_self_directed:
+                        for fk in fac_keys:
+                            fac_interval = model.new_interval_var(
+                                start_var, t_dur, end_var, f"{task_prefix}_fac_{fk}"
+                            )
+                            fac_intervals[fk].append(fac_interval)
 
-                    # Room allocation via Optional Intervals (Room Exclusivity HC-01)
+                    # Room allocation via Optional Intervals (Room Exclusivity HC-01; virtual exempt)
                     room_presence_vars: List[cp_model.IntVar] = []
                     room_var_map: Dict[Any, cp_model.IntVar] = {}
 
-                    for r in compat_rooms:
-                        r_id = r["id"]
-                        is_in_room = model.new_bool_var(f"{task_prefix}_in_rm_{r_id}")
-                        room_presence_vars.append(is_in_room)
-                        room_var_map[r_id] = is_in_room
+                    if not is_self_directed:
+                        for r in compat_rooms:
+                            r_id = r["id"]
+                            is_in_room = model.new_bool_var(f"{task_prefix}_in_rm_{r_id}")
+                            room_presence_vars.append(is_in_room)
+                            room_var_map[r_id] = is_in_room
 
-                        interval = model.new_optional_interval_var(
-                            start_var, duration, end_var, is_in_room, f"{task_prefix}_interval_rm_{r_id}"
-                        )
-                        room_intervals[r_id].append(interval)
+                            interval = model.new_optional_interval_var(
+                                start_var, t_dur, end_var, is_in_room, f"{task_prefix}_interval_rm_{r_id}"
+                            )
+                            room_intervals[r_id].append(interval)
 
-                    # Exactly one room must be selected for this task
-                    if room_presence_vars:
-                        model.add_exactly_one(room_presence_vars)
+                        # Exactly one room must be selected for this task
+                        if room_presence_vars:
+                            model.add_exactly_one(room_presence_vars)
 
                     task_meta_list.append({
                         "task_prefix": task_prefix,
@@ -349,10 +474,12 @@ class HybridCPSATSolver:
                         "subject_code": sub_code,
                         "subject_type": sub_type,
                         "faculty": fac_name,
-                        "all_faculty": all_facs,
-                        "duration": duration,
+                        "all_faculty": raw_all_facs,
+                        "duration": t_dur,
                         "start_var": start_var,
                         "end_var": end_var,
+                        "valid_starts": set(task_starts),
+                        "is_self_directed": is_self_directed,
                         "room_var_map": room_var_map,
                     })
 
@@ -412,10 +539,17 @@ class HybridCPSATSolver:
             sub_type = tsk["subject_type"]
             is_lab = sub_type in ("P", "LAB")
 
-            # Morning preference for theory (SC-09)
-            if not is_lab:
-                # Prefer middle of morning (periods 2..4: slot % 8 in [2, 3, 4])
-                pass
+            # SC-09 / SC-12: Penalize Period 8 for theory/tutorials via mod-8 indicator
+            if not is_lab and not tsk.get("is_self_directed"):
+                period_var = model.new_int_var(0, self.PERIODS_PER_DAY - 1, f"{tsk['task_prefix']}_p_mod")
+                model.add_modulo_equality(period_var, s_var, self.PERIODS_PER_DAY)
+                is_p8 = model.new_bool_var(f"{tsk['task_prefix']}_is_p8")
+                model.add(period_var == 7).only_enforce_if(is_p8)
+                model.add(period_var != 7).only_enforce_if(is_p8.negated())
+                obj_terms.append(is_p8 * 15)
+
+        if obj_terms:
+            model.minimize(sum(obj_terms))
 
         # -------------------------------------------------------------------
         # 4.5. Warm-Start Variable Hints (ML4CO §3.1)
@@ -458,18 +592,22 @@ class HybridCPSATSolver:
                     if m:
                         slot_idx = self.day_period_to_slot_index(m.group(1), int(m.group(2)))
 
-                if slot_idx is not None and 0 <= slot_idx <= 47:
+                if slot_idx is not None and slot_idx in target_tsk.get("valid_starts", set()):
                     model.add_hint(target_tsk["start_var"], slot_idx)
                     applied_hints += 1
 
                 hint_room = str(h.get("room_id") or h.get("room") or h.get("room_code") or "").strip().upper()
-                if hint_room:
-                    for r_id, b_var in target_tsk["room_var_map"].items():
-                        r_code = str(room_by_id.get(r_id, {}).get("code") or r_id).upper()
-                        if hint_room in (str(r_id).upper(), r_code):
-                            model.add_hint(b_var, 1)
-                        else:
-                            model.add_hint(b_var, 0)
+                if hint_room and target_tsk["room_var_map"]:
+                    matched_rid = next(
+                        (
+                            r_id for r_id in target_tsk["room_var_map"]
+                            if hint_room in (str(r_id).upper(), str(room_by_id.get(r_id, {}).get("code") or r_id).upper())
+                        ),
+                        None,
+                    )
+                    if matched_rid is not None:
+                        for r_id, b_var in target_tsk["room_var_map"].items():
+                            model.add_hint(b_var, 1 if r_id == matched_rid else 0)
 
             logger.info("HybridCPSATSolver: Applied %d warm-start hints to CpModel", applied_hints)
 
@@ -505,14 +643,18 @@ class HybridCPSATSolver:
                 duration = tsk["duration"]
 
                 # Find selected room
-                assigned_room_id = None
-                assigned_room_code = "601"
-                for r_id, b_var in tsk["room_var_map"].items():
-                    if solver.value(b_var) == 1:
-                        assigned_room_id = r_id
-                        rm = room_by_id.get(r_id, {})
-                        assigned_room_code = str(rm.get("code") or rm.get("id") or r_id)
-                        break
+                if tsk.get("is_self_directed"):
+                    assigned_room_id = "VIRTUAL_LIBRARY"
+                    assigned_room_code = "VIRTUAL_LIBRARY"
+                else:
+                    assigned_room_id = None
+                    assigned_room_code = "601"
+                    for r_id, b_var in tsk["room_var_map"].items():
+                        if solver.value(b_var) == 1:
+                            assigned_room_id = r_id
+                            rm = room_by_id.get(r_id, {})
+                            assigned_room_code = str(rm.get("code") or rm.get("id") or r_id)
+                            break
 
                 for offset in range(duration):
                     cur_slot = start_val + offset

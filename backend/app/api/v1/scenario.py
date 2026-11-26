@@ -50,7 +50,7 @@ async def simulate_what_if_scenario(
 
     baseline_clashes = 0
     if version:
-        c_stmt = select(func.count(ClashReport.id)).where(ClashReport.version_id == version.id)
+        c_stmt = select(func.count(ClashReport.id)).where(ClashReport.timetable_version_id == version.id)
         c_res = await db.execute(c_stmt)
         baseline_clashes = c_res.scalar() or 0
 

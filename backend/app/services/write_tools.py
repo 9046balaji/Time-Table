@@ -191,14 +191,29 @@ def _repair_faculty_ids(entry: Dict[str, Any], maps: Dict[str, Any]) -> Optional
     return resolved
 
 
+def _resolve_room_id(entry: Dict[str, Any], maps: Dict[str, Any]) -> Optional[int]:
+    """Resolve room PK via canonical room code first; only use numeric room_id as PK when unmapped."""
+    room_code = entry.get("room") or entry.get("roomCode")
+    if room_code is not None:
+        mapped = maps["rooms"].get(normalize_code(room_code))
+        if mapped is not None:
+            return mapped
+    raw_id = entry.get("room_id")
+    if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+        return raw_id
+    if raw_id is not None:
+        mapped = maps["rooms"].get(normalize_code(raw_id))
+        if mapped is not None:
+            return mapped
+        if str(raw_id).isdigit():
+            return int(raw_id)
+    return None
+
+
 def _repair_semantic_state(entry: Dict[str, Any], maps: Dict[str, Any]) -> tuple:
     """Return fields whose change constitutes a timetable mutation."""
     faculty_ids = _repair_faculty_ids(entry, maps)
-    room_raw = entry.get("room") or entry.get("roomCode") or entry.get("room_id")
-    try:
-        room_key = int(room_raw) if room_raw is not None and str(room_raw).isdigit() else maps["rooms"].get(normalize_code(room_raw))
-    except (TypeError, ValueError):
-        room_key = maps["rooms"].get(normalize_code(room_raw))
+    room_key = _resolve_room_id(entry, maps)
     subject = entry.get("subject_id") or entry.get("subject") or entry.get("subject_code") or entry.get("subjectCode")
     try:
         subject_key = int(subject) if subject is not None and str(subject).isdigit() else maps["subjects"].get(normalize_code(subject))
@@ -567,7 +582,7 @@ async def apply_timetable_change(
             row.time_slot_id = slot_id
         if candidate_state[1] != source_state[1]:
             room_raw = entry.get("room") or entry.get("roomCode") or entry.get("room_id")
-            room_id = int(room_raw) if room_raw is not None and str(room_raw).isdigit() else maps["rooms"].get(normalize_code(room_raw))
+            room_id = _resolve_room_id(entry, maps)
             if room_id is None:
                 await db.rollback()
                 raise ValueError("Repair candidate room could not be resolved; no changes were applied.")

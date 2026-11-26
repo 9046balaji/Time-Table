@@ -108,12 +108,20 @@ def preview_room_allocation(entries, rooms):
         if len({(e["section_id"], e["day"], e["period"]) for e in entries}) != len(entries):
             raise ValueError("Section overlap in allocation input")
         def is_practical(e):
-            kind = str(e.get("entry_type") or "").upper()
-            return kind in ("P", "LAB") if kind in ("L", "T", "P", "LAB", "THEORY", "TUTORIAL") else e.get("slot_type") in ("P", "LAB")
+            kind = str(e.get("entry_type") or "").strip().upper()
+            st = str(e.get("slot_type") or "").strip().upper()
+            code = str(e.get("subject_code") or "").strip().upper()
+            if kind in ("P", "LAB", "PRACTICAL"):
+                return True
+            if kind in ("L", "T", "THEORY", "TUTORIAL"):
+                return code.endswith("(P)")
+            return st in ("P", "LAB", "PRACTICAL") or bool(e.get("is_lab"))
 
-        # Pools
-        lab_rooms = [r for r in rooms if r["room_type"] in ("computer_lab", "gpu_lab")]
-        classrooms = [r for r in rooms if r["room_type"] == "classroom"]
+        # Pools (normalize room_type to lowercase and align with ConstraintRules)
+        lab_types = {"lab", "computer_lab", "gpu_lab", "project_lab"}
+        classroom_types = {"classroom", "lecture_hall", "seminar_hall"}
+        lab_rooms = [r for r in rooms if str(r.get("room_type") or "").strip().lower() in lab_types]
+        classrooms = [r for r in rooms if str(r.get("room_type") or "").strip().lower() in classroom_types]
 
         slot_entries = defaultdict(list)
         for e in entries:
@@ -138,9 +146,9 @@ def preview_room_allocation(entries, rooms):
                 else:
                     runs.append([e])
             for run in runs:
-                if len(run)>2 or (len(run)==2 and run[0]["period"] not in (1,3,4,6,7)):
+                if len(run) > 2 or (len(run) >= 1 and run[0]["period"] not in (1, 3, 4, 6, 7)):
                     invalid_labs.update(e["id"] for e in run)
-                elif len(run)==2:
+                elif len(run) == 2:
                     continuation[run[0]["id"]] = run[1]
                     predecessor[run[1]["id"]] = run[0]["id"]
         allocated_rooms: Dict[int, int] = {}
@@ -183,10 +191,15 @@ def preview_room_allocation(entries, rooms):
                 e = e_by_key[s_key]
                 is_lab = is_practical(e)
                 successor = continuation.get(e["id"])
-                is_gpu = bool(e["gpu_required"] or (successor and successor["gpu_required"]))
+                is_gpu = bool(e.get("gpu_required") or (successor and successor.get("gpu_required")))
+                entry_type = str(e.get("entry_type") or "").strip().upper()
+                slot_type = str(e.get("slot_type") or "").strip().upper()
+                sub_code = str(e.get("subject_code") or "").strip().upper()
+                sec_count = e.get("student_count")
+                req_cap = int(sec_count) if isinstance(sec_count, (int, float)) and not isinstance(sec_count, bool) else 0
                 is_virtual = (
-                    ConstraintRules.is_self_directed_subject(e["entry_type"], e["subject_code"])
-                    or ConstraintRules.is_self_directed_subject(e["slot_type"], e["subject_code"])
+                    ConstraintRules.is_self_directed_subject(entry_type, sub_code)
+                    or ConstraintRules.is_self_directed_subject(slot_type, sub_code)
                 )
 
                 if is_virtual:
@@ -198,18 +211,31 @@ def preview_room_allocation(entries, rooms):
                     adj[s_key] = []
                     continue
 
+                def _cap_ok(r: Dict[str, Any]) -> bool:
+                    rcap = r.get("capacity")
+                    if not isinstance(rcap, (int, float)) or isinstance(rcap, bool):
+                        return req_cap == 0
+                    return rcap >= req_cap
+
                 candidate_rooms: List[Dict[str, Any]] = []
                 if is_gpu:
-                    candidate_rooms = [r for r in avail_labs if r["gpu_capable"] and r["capacity"] >= e["student_count"]]
+                    candidate_rooms = [r for r in avail_labs if r.get("gpu_capable") and _cap_ok(r)]
                 elif is_lab:
-                    candidate_rooms = [r for r in avail_labs if r["capacity"] >= e["student_count"]]
+                    candidate_rooms = [r for r in avail_labs if _cap_ok(r)]
                 else:
                     anchor_code = ConstraintRules.canonical_room_code(e.get("anchor_room_code"))
                     anchor_r = room_by_code.get(anchor_code) if anchor_code else None
-                    if anchor_r and anchor_r["room_type"] == "classroom" and anchor_r["id"] not in used_room_ids_in_slot and anchor_r["capacity"] >= e["student_count"]:
-                        candidate_rooms = [anchor_r] + [r for r in avail_classrooms if r["id"] != anchor_r["id"] and r["capacity"] >= e["student_count"]]
+                    is_prog_tut = entry_type in ("T", "TUTORIAL") and ConstraintRules.is_programming_tutorial(sub_code)
+                    fallback_pool = (avail_classrooms + avail_labs) if is_prog_tut else avail_classrooms
+                    if (
+                        anchor_r
+                        and str(anchor_r.get("room_type") or "").strip().lower() in classroom_types
+                        and anchor_r["id"] not in used_room_ids_in_slot
+                        and _cap_ok(anchor_r)
+                    ):
+                        candidate_rooms = [anchor_r] + [r for r in fallback_pool if r["id"] != anchor_r["id"] and _cap_ok(r)]
                     else:
-                        candidate_rooms = [r for r in avail_classrooms if r["capacity"] >= e["student_count"]]
+                        candidate_rooms = [r for r in fallback_pool if _cap_ok(r)]
 
                 successor = continuation.get(e["id"])
                 candidate_rooms = [r for r in candidate_rooms if (r["id"],day,period) not in reserved and (successor is None or (r["id"],day,successor["period"]) not in reserved)]

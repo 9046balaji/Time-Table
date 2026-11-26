@@ -212,7 +212,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         id: 'action-solver',
         category: 'AI Actions',
         title: 'Execute CP-SAT AI Solver Engine',
-        description: 'Run OR-Tools parallel portfolio engine to generate 100% clash-free timetable',
+        description: 'Run OR-Tools CP-SAT engine to generate a validated timetable candidate',
         icon: <Zap className="w-4 h-4 text-amber-500" />,
         action: () => navigateTo('/schedule?action=solve', 'AI Solver'),
       },

@@ -27,11 +27,14 @@ SPECIAL_CATEGORY_EXEMPTIONS = {
 
 def resolve_data_path(filename: str) -> Path:
     """Resolve file across host repo root, local data folder, and Docker /app/data mount."""
+    repo_root = Path(__file__).resolve().parents[3]
     candidates = [
         Path("data") / filename,
+        repo_root / "data" / filename,
+        repo_root / "Time Table Data" / filename,
         Path("/app/data") / filename,
         Path(__file__).resolve().parents[2] / filename,
-        Path(__file__).resolve().parents[3] / filename,
+        repo_root / filename,
         Path(filename),
     ]
     for candidate in candidates:
@@ -53,32 +56,35 @@ def load_confirmed_32_ids(
         return {}
 
     wb = openpyxl.load_workbook(path, data_only=True)
-    if "Confirmed 32 IDs" not in wb.sheetnames:
-        return {}
+    try:
+        if "Confirmed 32 IDs" not in wb.sheetnames:
+            return {}
 
-    ws = wb["Confirmed 32 IDs"]
-    confirmed: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for row in ws.iter_rows(values_only=True, min_row=2):
-        if not row or not row[0]:
-            continue
-        sec = str(row[0]).strip().upper()
-        scode = str(row[1]).strip().upper()
-        comp = str(row[3]).strip().upper()
-        cand_name = str(row[8]).strip() if row[8] is not None else ""
-        cand_id = str(row[9]).strip() if row[9] is not None else ""
+        ws = wb["Confirmed 32 IDs"]
+        confirmed: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for row in ws.iter_rows(values_only=True, min_row=2):
+            if not row or not row[0]:
+                continue
+            sec = str(row[0]).strip().upper()
+            scode = str(row[1]).strip().upper()
+            comp = str(row[3]).strip().upper()
+            cand_name = str(row[8]).strip() if row[8] is not None else ""
+            cand_id = str(row[9]).strip() if row[9] is not None else ""
 
-        key = (sec, scode, comp)
-        confirmed[key] = {
-            "candidate_faculty_id": cand_id,
-            "historical_teacher_name": cand_name,
-            "source_subject": str(row[7]).strip() if row[7] is not None else "",
-            "source_sheet": str(row[11]).strip() if row[11] is not None else "",
-            "source_row": str(row[12]).strip() if row[12] is not None else "",
-            "source_ltpc": str(row[13]).strip() if row[13] is not None else "",
-            "review_category": str(row[14]).strip() if row[14] is not None else "",
-            "action": str(row[15]).strip() if row[15] is not None else "",
-        }
-    return confirmed
+            key = (sec, scode, comp)
+            confirmed[key] = {
+                "candidate_faculty_id": cand_id,
+                "historical_teacher_name": cand_name,
+                "source_subject": str(row[7]).strip() if row[7] is not None else "",
+                "source_sheet": str(row[11]).strip() if row[11] is not None else "",
+                "source_row": str(row[12]).strip() if row[12] is not None else "",
+                "source_ltpc": str(row[13]).strip() if row[13] is not None else "",
+                "review_category": str(row[14]).strip() if row[14] is not None else "",
+                "action": str(row[15]).strip() if row[15] is not None else "",
+            }
+        return confirmed
+    finally:
+        wb.close()
 
 
 def load_faculty_139_leads(
@@ -94,25 +100,28 @@ def load_faculty_139_leads(
         return {}
 
     wb = openpyxl.load_workbook(path, data_only=True)
-    if "Faculty 139 Leads" not in wb.sheetnames:
-        return {}
+    try:
+        if "Faculty 139 Leads" not in wb.sheetnames:
+            return {}
 
-    ws = wb["Faculty 139 Leads"]
-    leads: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for row in ws.iter_rows(values_only=True, min_row=2):
-        if not row or not row[0]:
-            continue
-        sec = str(row[0]).strip().upper()
-        scode = str(row[1]).strip().upper()
-        comp = str(row[3]).strip().upper()
-        key = (sec, scode, comp)
-        leads[key] = {
-            "review_category": str(row[14]).strip() if row[14] is not None else "",
-            "candidate_interpretation": str(row[10]).strip() if row[10] is not None else "",
-            "candidate_faculty_ids": str(row[9]).strip() if row[9] is not None else None,
-            "action": str(row[15]).strip() if row[15] is not None else "",
-        }
-    return leads
+        ws = wb["Faculty 139 Leads"]
+        leads: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for row in ws.iter_rows(values_only=True, min_row=2):
+            if not row or not row[0]:
+                continue
+            sec = str(row[0]).strip().upper()
+            scode = str(row[1]).strip().upper()
+            comp = str(row[3]).strip().upper()
+            key = (sec, scode, comp)
+            leads[key] = {
+                "review_category": str(row[14]).strip() if row[14] is not None else "",
+                "candidate_interpretation": str(row[10]).strip() if row[10] is not None else "",
+                "candidate_faculty_ids": str(row[9]).strip() if row[9] is not None else None,
+                "action": str(row[15]).strip() if row[15] is not None else "",
+            }
+        return leads
+    finally:
+        wb.close()
 
 
 def load_26_cohort_candidates(
@@ -238,7 +247,7 @@ def generate_master_data_reconciliation_report(
     )
     total_components = len(reconciled_curriculum)
 
-    cohort_candidates = load_26_cohort_candidates()
+    cohort_candidates = [dict(c) for c in cohort_rows] if cohort_rows is not None else load_26_cohort_candidates()
 
     return {
         "summary": {

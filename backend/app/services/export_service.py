@@ -85,7 +85,10 @@ class ExportService:
                 c_filter = cohort_key.replace("_", " ").upper()
                 for e in tt_res.get("entries", []):
                     sec = str(e.get("section", "")).upper()
-                    is_match = (c_filter in sec) or (cohort_key == "YEAR_2" and "II " in sec) or (cohort_key == "YEAR_3" and "III " in sec) or (cohort_key == "YEAR_4" and "IV " in sec)
+                    import re as _re
+                    _ym = _re.search(r"(?:^|[^A-Z])(IV|III|II)(?:$|[^A-Z])", sec.upper())
+                    _yr_tag = _ym.group(1) if _ym else ""
+                    is_match = (c_filter in sec) or (cohort_key == "YEAR_2" and _yr_tag == "II") or (cohort_key == "YEAR_3" and _yr_tag == "III") or (cohort_key == "YEAR_4" and _yr_tag == "IV")
                     if is_match:
                         fac = e.get("faculty")
                         fac_str = ", ".join(fac) if isinstance(fac, list) else str(fac or "")
@@ -417,102 +420,6 @@ class ExportService:
 
         doc.build(elements)
         return buffer.getvalue()
-
-    @staticmethod
-    async def generate_single_faculty_excel(db: Any = None, faculty_id: int = 1, version_id: int = 5) -> bytes:
-        """Generate an individual styled Excel (.xlsx) schedule spreadsheet for a specific faculty member."""
-        import openpyxl  # type: ignore
-        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
-        from app.services.timetable_service import TimetableService
-
-        fac_timetable = await TimetableService.get_faculty_timetable(db, faculty_id=faculty_id, version_id=version_id)
-        fname = fac_timetable.get("faculty_name", "Faculty Member")
-        desig = fac_timetable.get("designation", "Assistant Professor")
-        assigned_hrs = fac_timetable.get("assigned_hours", 0)
-        max_hrs = fac_timetable.get("max_hours_per_week", 16)
-        entries = fac_timetable.get("entries", [])
-
-        wb = openpyxl.Workbook()
-        ws: Any = wb.active
-        if ws is None:
-            ws = wb.create_sheet(title=f"Schedule_{faculty_id}")
-        else:
-            ws.title = f"Schedule_{faculty_id}"
-        ws.sheet_properties.tabColor = "1E40AF"
-
-        # University Header
-        ws.merge_cells("A1:K1")
-        ws["A1"] = "VIGNAN'S FOUNDATION FOR SCIENCE, TECHNOLOGY & RESEARCH"
-        ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
-        ws["A1"].fill = PatternFill(start_color="1E40AF", end_color="1E40AF", fill_type="solid")
-        ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
-        ws.row_dimensions[1].height = 28
-
-        # Title
-        ws.merge_cells("A2:I2")
-        ws["A2"] = f"DEPARTMENT OF ACSE — FACULTY INDIVIDUAL SCHEDULE: {fname} ({desig})"
-        ws["A2"].font = Font(name="Calibri", size=11, bold=True, color="1E293B")
-        ws["A2"].alignment = Alignment(horizontal="center", vertical="center")
-        ws.row_dimensions[2].height = 22
-
-        headers = ['Day / Period', 'P1 (08:15)', 'P2 (09:05)', 'P3 (10:10)', 'P4 (11:00)', 'P5 (11:50)', 'P6 (13:40)', 'P7 (14:30)', 'P8 (15:20)']
-        ws.append(headers)
-        header_row = 3
-        ws.row_dimensions[header_row].height = 24
-
-        thin_side = Side(style='thin', color='CBD5E1')
-        thin_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
-
-        for col_idx in range(1, 10):
-            c = ws.cell(row=header_row, column=col_idx)
-            c.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-            c.fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
-            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            c.border = thin_border
-
-        days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
-        curr_row = 4
-        for d in days:
-            ws.cell(row=curr_row, column=1, value=d).font = Font(bold=True, color="1E40AF")
-            ws.cell(row=curr_row, column=1).alignment = Alignment(horizontal="center", vertical="center")
-            ws.cell(row=curr_row, column=1).fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
-            ws.cell(row=curr_row, column=1).border = thin_border
-            ws.row_dimensions[curr_row].height = 36
-
-            for p in range(1, 9):
-                match = [e for e in entries if e.get("day") == d and e.get("period") == p]
-                c = ws.cell(row=curr_row, column=p + 1)
-                c.border = thin_border
-                c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-                if match:
-                    entry = match[0]
-                    subj = entry.get("subject", "")
-                    sec = entry.get("section", "")
-                    room = entry.get("room", "")
-                    c.value = f"{subj}\n{sec}\n({room})" if room else f"{subj}\n{sec}"
-                    c.font = Font(name="Calibri", size=9, bold=True, color="0F172A")
-                    c.fill = PatternFill(start_color="EFF6FF", end_color="EFF6FF", fill_type="solid")
-                else:
-                    c.value = "—"
-                    c.font = Font(name="Calibri", size=9, color="94A3B8")
-            curr_row += 1
-
-        # Workload footer
-        ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=9)
-        footer_cell = ws.cell(row=curr_row, column=1)
-        footer_cell.value = f"Workload: {assigned_hrs} / {max_hrs} hrs/week | Department: School of Computing & Informatics, VFSTR"
-        footer_cell.font = Font(italic=True, size=9, color="64748B")
-        footer_cell.alignment = Alignment(horizontal="left", vertical="center")
-        ws.row_dimensions[curr_row].height = 20
-
-        # Adjust column widths
-        ws.column_dimensions['A'].width = 14
-        for col_letter in ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']:
-            ws.column_dimensions[col_letter].width = 18
-
-        buf = io.BytesIO()
-        wb.save(buf)
-        return buf.getvalue()
 
     @staticmethod
     async def generate_faculty_pdfs(db: Any = None, version_id: int = 5) -> bytes:
@@ -1178,7 +1085,7 @@ class ExportService:
             try:
                 from sqlalchemy import select
                 from app.models.room import Room
-                res = await db.execute(select(Room).where(Room.is_active == True).order_by(Room.code))
+                res = await db.execute(select(Room).where(Room.is_available == True).order_by(Room.code))
                 db_rooms = res.scalars().all()
                 if db_rooms:
                     return [{"code": r.code, "room_type": r.room_type, "capacity": r.capacity} for r in db_rooms]
@@ -1220,7 +1127,7 @@ class ExportService:
             textColor=colors.HexColor('#334155'), alignment=1, spaceAfter=12
         )
 
-        ver_label = "V3 (13-Jul-2026)" if version_id == 3 else "V5 (15-Jul-2026)"
+        ver_label = f"V{version_id}"
         elements.append(Paragraph("VIGNAN'S FOUNDATION FOR SCIENCE, TECHNOLOGY & RESEARCH", title_style))
         elements.append(Paragraph(f"DEPARTMENT OF ACSE — VENUE OCCUPANCY SCHEDULE: <b>ROOM {room_code.upper()}</b> ({ver_label})", subtitle_style))
 
@@ -1403,7 +1310,7 @@ class ExportService:
             textColor=colors.HexColor('#334155'), alignment=1, spaceAfter=12
         )
 
-        ver_label = "V3 (13-Jul-2026)" if version_id == 3 else "V5 (15-Jul-2026)"
+        ver_label = f"V{version_id}"
         row_periods = ["Period", "1", "2", "TEA BREAK", "3", "4", "5", "LUNCH BREAK", "6", "7", "8"]
         row_times = ["Day/Hour", "8:15-9:05", "9:05-09:55", "09:55 - 10:10", "10:10-11:00", "11:00-11:50", "11:50-12:40", "12:40 - 1:40", "1:40-2:30", "2:30-3:20", "3:20-4:05"]
         days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]

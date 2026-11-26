@@ -47,10 +47,11 @@ async def lifespan(app: FastAPI):
                 )
                 row = res.mappings().first()
                 if row:
+                    row_dict: dict = dict(row)  # cast RowMapping → plain dict for type checker
                     missing = [
                         table_name
                         for table_name in ("substitute_offers", "solve_jobs", "academic_policy_versions")
-                        if not row.get(table_name)
+                        if not row_dict.get(table_name)
                     ]
                     if missing:
                         logger.error(

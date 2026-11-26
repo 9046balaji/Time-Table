@@ -79,10 +79,16 @@ class VenueSpec:
         }
 
 
-from solver.seed_loader import (
-    load_physical_venues_seed,
-    load_master_subject_catalog_seed,
-)
+try:
+    from solver.seed_loader import (
+        load_physical_venues_seed,
+        load_master_subject_catalog_seed,
+    )
+except ImportError:
+    from backend.solver.seed_loader import (
+        load_physical_venues_seed,
+        load_master_subject_catalog_seed,
+    )
 
 _RAW_VENUES = load_physical_venues_seed()
 
@@ -122,29 +128,68 @@ for _k, _data in _RAW_VENUES.items():
 
 
 def get_venue_spec(room_code: str) -> Optional[VenueSpec]:
-    """Retrieves the VenueSpec for a room code or short code."""
+    """Retrieves the VenueSpec for a room code or short code, honoring DB room overrides."""
     if not room_code:
         return None
     code_upper = room_code.upper().strip()
-    if code_upper in PHYSICAL_VENUES_39:
-        return PHYSICAL_VENUES_39[code_upper]
-    alias = _SHORT_CODE_ALIASES.get(code_upper)
-    if alias and alias in PHYSICAL_VENUES_39:
-        return PHYSICAL_VENUES_39[alias]
 
-    # Canonical room normalization
     try:
+        from solver.constraints import ConstraintRules
+    except ImportError:
         from backend.solver.constraints import ConstraintRules
-        canon = ConstraintRules.canonical_room_code(code_upper)
-        if canon in PHYSICAL_VENUES_39:
-            return PHYSICAL_VENUES_39[canon]
-        canon_alias = _SHORT_CODE_ALIASES.get(canon)
-        if canon_alias and canon_alias in PHYSICAL_VENUES_39:
-            return PHYSICAL_VENUES_39[canon_alias]
+
+    canon = code_upper
+    try:
+        canon = ConstraintRules.canonical_room_code(code_upper) or code_upper
     except Exception:
         pass
 
-    return None
+    spec = (
+        PHYSICAL_VENUES_39.get(code_upper)
+        or PHYSICAL_VENUES_39.get(_SHORT_CODE_ALIASES.get(code_upper, ""))
+        or PHYSICAL_VENUES_39.get(canon)
+        or PHYSICAL_VENUES_39.get(_SHORT_CODE_ALIASES.get(canon, ""))
+    )
+
+    try:
+        from app.services.constraint_context_service import ConstraintContextService
+        gpu_rooms = ConstraintContextService.get_canonical_gpu_lab_rooms()
+        lab_rooms = ConstraintContextService.get_canonical_lab_rooms()
+        cls_rooms = ConstraintContextService.get_canonical_classroom_rooms()
+        blocks = ConstraintContextService.get_room_to_block()
+        floors = ConstraintContextService.get_room_to_floor()
+
+        in_db_gpu = canon in gpu_rooms or code_upper in gpu_rooms
+        in_db_lab = canon in lab_rooms or code_upper in lab_rooms
+        in_db_cls = canon in cls_rooms or code_upper in cls_rooms
+
+        if in_db_gpu or in_db_lab or in_db_cls:
+            if in_db_gpu:
+                vtype = VenueType.GPU_LAB
+                mods = {"P", "L", "T"}
+            elif in_db_lab:
+                vtype = spec.venue_type if (spec and spec.venue_type in (VenueType.PROJECT_LAB, VenueType.GPU_LAB)) else VenueType.LAB
+                mods = {"P", "L", "T"}
+            else:
+                vtype = spec.venue_type if (spec and spec.venue_type == VenueType.SMALL_CLASSROOM) else VenueType.CLASSROOM
+                mods = {"L", "T"}
+            blk = blocks.get(canon) or blocks.get(code_upper) or (spec.block if spec else "NB")
+            flr = floors.get(canon) or floors.get(code_upper) or (spec.floor if spec else 6)
+            cap = spec.capacity if spec else 60
+            desc = spec.description if spec else f"DB Venue {canon}"
+            return VenueSpec(
+                code=spec.code if spec else canon,
+                block=str(blk),
+                floor=int(flr),
+                capacity=int(cap),
+                venue_type=vtype,
+                compatible_modalities=mods,
+                description=desc,
+            )
+    except Exception:
+        pass
+
+    return spec
 
 
 def is_venue_compatible_with_modality(
@@ -165,9 +210,12 @@ def is_venue_compatible_with_modality(
 
     spec = get_venue_spec(room_code)
     if not spec:
-        r_upper = room_code.upper()
+        r_upper = room_code.upper().strip()
         if m in ("P", "LAB", "PRACTICAL"):
-            return "LAB" in r_upper or "AF" in r_upper
+            return (
+                bool(re.search(r"(?:^|[^A-Z0-9])LAB(?:$|[^A-Z0-9])", r_upper))
+                or r_upper.startswith(("AFTF", "AFF"))
+            )
         return True
 
     if m in ("P", "LAB", "PRACTICAL"):
@@ -254,14 +302,29 @@ def infer_typology_from_code(subject_code: str) -> CourseTypology:
         typology, _ = classify_course_typology(l, t, p, sl)
         return typology
 
-    # 2. Heuristic fallback based on standard curriculum prefixes & categories
-    if any(k in sc for k in ("IIC", "IDP", "AGENTIC", "ENVIRONMENTAL", "PROJECT", "22TP1", "22TP2", "22SA")):
+    # 2. Heuristic fallback based on tokenized/anchored curriculum prefixes & categories
+    clean_sc = re.sub(r"\s*[\(\[](?:L|T|P|L&T|P&T|T&P)[\)\]]", "", sc).strip()
+    tokens = set(re.findall(r"[A-Z0-9]+", clean_sc))
+    if (
+        tokens & {"IIC", "IDP", "AGENTIC", "ENVIRONMENTAL", "PROJECT"}
+        or clean_sc.startswith(("22TP1", "22TP2", "22SA"))
+    ):
         return CourseTypology.EXPERIENTIAL_MICRO
-    elif any(k in sc for k in ("QALR", "APTITUDE", "REASONING", "22EN")):
+    elif (
+        tokens & {"QALR", "APTITUDE", "REASONING"}
+        or clean_sc.startswith("22EN")
+    ):
         return CourseTypology.PROFESSIONAL_ANALYTICAL
-    elif any(k in sc for k in ("DMS", "DISCRETE", "MFCS", "KRR", "MATHEMATICAL", "22MT")):
+    elif (
+        tokens & {"DMS", "DISCRETE", "MFCS", "KRR", "MATHEMATICAL"}
+        or clean_sc.startswith("22MT")
+    ):
         return CourseTypology.PURE_THEORETICAL
-    elif any(k in sc for k in ("DS", "DATA STRUCTURES", "DBMS", "DATABASE", "OOP", "OOPS", "22CS201", "22CS203")):
+    elif (
+        tokens & {"DS", "DBMS", "DATABASE", "OOP", "OOPS"}
+        or "DATA STRUCTURES" in clean_sc
+        or clean_sc.startswith(("22CS201", "22CS203"))
+    ):
         return CourseTypology.CORE_COMPREHENSIVE
     else:
         return CourseTypology.STANDARD_APPLIED

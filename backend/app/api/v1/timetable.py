@@ -160,7 +160,7 @@ async def list_timetable_versions(
             "updated_at_ist": format_indian_12h(getattr(v, "updated_at", None)),
             "is_active": v.is_current,
             "is_current": bool(v.is_current),
-            "hard_violations_count": getattr(v, "hard_violations_count", 51 if v.version_label == "V5" else 0),
+            "hard_violations_count": getattr(v, "hard_violations_count", 0) or 0,
             "notes": f"{v.notes or ''} ({cnt} slots)".strip(),
             "slots_count": cnt
         }
@@ -252,7 +252,8 @@ async def batch_permanently_delete_archived_versions(
 @router.delete("/versions/archived/{backup_id}/permanent")
 async def permanently_delete_archived_version(
     backup_id: int,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "TIMETABLE_COMMITTEE"])),
 ):
     """
     Permanently purges a backup record from timetable_versions_backup.
@@ -264,7 +265,8 @@ async def permanently_delete_archived_version(
 @router.delete("/versions/{version_id}")
 async def delete_timetable_version(
     version_id: int,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "TIMETABLE_COMMITTEE"])),
 ):
     """
     Safely archives a specific timetable version, all its entries, and faculty mappings
@@ -537,7 +539,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                     from solver.conflict_checker import ConflictChecker
                 checker = ConflictChecker()
                 report = checker.detect(all_tt.get("entries", []))
-                baseline_tolerance = 51 if version_id == 5 else 0
+                baseline_tolerance = 0
                 if report.total_hard_violations > baseline_tolerance:
                     await db.rollback()
                     return {
@@ -777,7 +779,8 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
 async def delete_timetable_slot(
     entry_id: int,
     version_id: Optional[int] = Query(None),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "TIMETABLE_COMMITTEE"])),
 ):
     """
     Safely deletes a timetable entry and its associated faculty mappings.

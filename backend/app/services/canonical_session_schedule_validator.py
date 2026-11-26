@@ -250,10 +250,11 @@ def validate_canonical_session_schedule(
                     session_ids=(sid,), resource_type="FACULTY", resource_id=str(assignment.faculty_id),
                     weekday_key=session.weekday_key)
                 session_bindings_valid = False
-        if session.venue_id is None or venue_counts[session.venue_id] != 1:
-            session_bindings_valid = False
-        if session.venue_id is not None and venue_kinds.get(session.venue_id) not in {"PHYSICAL", "VIRTUAL"}:
-            session_bindings_valid = False
+        if session.venue_id is not None:
+            if venue_counts[session.venue_id] != 1:
+                session_bindings_valid = False
+            elif venue_kinds.get(session.venue_id) not in {"PHYSICAL", "VIRTUAL"}:
+                session_bindings_valid = False
         if session_bindings_valid:
             valid_sessions.append(session)
 

@@ -61,14 +61,16 @@ async def _heartbeat(institution_id: int, job_id: str, attempt_count: int, stop:
 async def _execute(institution_id: int, job_id: str) -> dict:
     from app.core.database import AsyncSessionLocal
     from app.services.durable_solve_jobs import (
-        claim_job, transition_job, verify_source_fingerprint,
+        claim_job, get_job, transition_job, verify_source_fingerprint,
     )
+    from fastapi import HTTPException
 
+    solver_run_record_id: int | None = None
     async with AsyncSessionLocal() as db:
         db.info["institution_id"] = institution_id
         job = await claim_job(db, institution_id, job_id)
         if job is None:
-            current = await _load_job(institution_id, job_id)
+            current = await get_job(db, institution_id, job_id)
             return {"run_id": job_id, "status": current.status if current else "NOT_FOUND",
                     "duplicate_delivery": True}
         attempt_count = int(job.attempt_count)
@@ -122,27 +124,32 @@ async def _execute(institution_id: int, job_id: str) -> dict:
                 db.add_all([agent_session, run])
                 await db.flush()
                 agent_session_id = int(agent_session.id)
+                solver_run_record_id = int(run.id)
                 current_job = (await db.execute(select(SolveJob).where(
                     SolveJob.id == job_id, SolveJob.institution_id == institution_id,
                 ).with_for_update())).scalar_one_or_none()
                 if (current_job is None or int(current_job.attempt_count) != attempt_count
                         or str(current_job.status) not in {"running", "candidate", "validating"}):
                     raise RuntimeError("Stale solve worker attempt")
-                current_job.solver_run_id = int(run.id)
+                current_job.solver_run_id = solver_run_record_id
                 await db.commit()
             SolveService._solver_runs_memory[job_id] = {
                 "run_id": job_id, "institution_id": institution_id, "status": "RUNNING",
+                "solver_run_record_id": solver_run_record_id,
                 "algorithm": config.algorithm, "generation": 0,
                 "hard_violations": None, "soft_violations": None,
                 "metrics_status": "NOT_MEASURED", "persistence_status": "NOT_ATTEMPTED",
             }
-            await SolveService._execute_solver_async(job_id, config, institution_id, agent_session_id)
+            await SolveService._execute_solver_async(
+                job_id, config, institution_id, agent_session_id,
+                solver_run_record_id=solver_run_record_id,
+            )
             result_data = dict(SolveService.get_run_status(job_id, institution_id) or {})
         else:
             raise ValueError("Unsupported durable solve request kind")
         async with AsyncSessionLocal() as db:
             db.info["institution_id"] = institution_id
-            current = await _load_job(institution_id, job_id)
+            current = await get_job(db, institution_id, job_id)
             if current is None or current.status in {"draft", "published", "failed", "cancelled"}:
                 return {"run_id": job_id, "status": current.status if current else "NOT_FOUND"}
             if result_data.get("persistence_status") == "COMMITTED" and result_data.get("version_id"):
@@ -166,25 +173,33 @@ async def _execute(institution_id: int, job_id: str) -> dict:
     except Exception as exc:
         logger.exception("Durable wizard solve failed for %s", job_id)
         code, message = _safe_error(exc)
-        async with AsyncSessionLocal() as db:
-            db.info["institution_id"] = institution_id
-            current = await _load_job(institution_id, job_id)
-            # If the wizard's DB transaction committed just before its ACK was lost,
-            # its same-transaction terminal job state wins over this exception path.
-            if current is not None and current.status not in {"draft", "published", "failed", "cancelled"}:
-                if current.cancel_requested:
-                    await transition_job(db, institution_id, job_id, "cancelled", event_type="cancelled",
-                                         payload={"cancelled_before_commit": True},
+        try:
+            async with AsyncSessionLocal() as db:
+                db.info["institution_id"] = institution_id
+                current = await get_job(db, institution_id, job_id)
+                # If the wizard's DB transaction committed just before its ACK was lost,
+                # its same-transaction terminal job state wins over this exception path.
+                if current is not None and current.status not in {"draft", "published", "failed", "cancelled"}:
+                    if current.cancel_requested:
+                        await transition_job(db, institution_id, job_id, "cancelled", event_type="cancelled",
+                                             payload={"cancelled_before_commit": True},
+                                             expected_attempt_count=attempt_count)
+                        return {"run_id": job_id, "status": "cancelled"}
+                    await transition_job(db, institution_id, job_id, "failed", event_type="failed",
+                                         error_code=code, error_message=message, payload={"code": code},
                                          expected_attempt_count=attempt_count)
-                    return {"run_id": job_id, "status": "cancelled"}
-                await transition_job(db, institution_id, job_id, "failed", event_type="failed",
-                                     error_code=code, error_message=message, payload={"code": code},
-                                     expected_attempt_count=attempt_count)
+        except HTTPException as conflict_exc:
+            if conflict_exc.status_code == 409:
+                return {"run_id": job_id, "status": "STALE_ATTEMPT", "duplicate_delivery": True}
+            raise
         return {"run_id": job_id, "status": "failed", "error_code": code}
     finally:
-        stop.set()
-        await heartbeat
         reset_solve_job_id(token)
+        stop.set()
+        try:
+            await asyncio.wait_for(heartbeat, timeout=5.0)
+        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+            heartbeat.cancel()
 
 
 @celery_app.task(bind=True, name="execute_durable_solve_job", acks_late=True, reject_on_worker_lost=True)

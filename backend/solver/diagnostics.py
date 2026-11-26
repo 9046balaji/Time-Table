@@ -448,7 +448,11 @@ def aggregate_stage_solver_diagnostics(
                 "attempt": int(attempt.get("attempt", index + 1)),
                 "input_snapshot_sha256": (reproducibility or {}).get("input_snapshot_sha256"),
             })
-            if selected_index == index:
+            if selected_index == index or (
+                isinstance(selected_index, int)
+                and selected_index >= len(attempts)
+                and int(attempt.get("attempt", index + 1)) == selected_index
+            ):
                 domain = (diagnostics or {}).get("domain") if isinstance(diagnostics, dict) else None
                 if isinstance(domain, dict):
                     selected_domain_records.append((record, domain))

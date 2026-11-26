@@ -47,7 +47,7 @@ class CohortParityReconciler:
             SELECT cc.id, cc.code, cc.primary_section_name, cc.secondary_section_names,
                    cc.subject_code, sub.full_name as subject_name
             FROM combined_cohorts cc
-            LEFT JOIN subjects sub ON sub.code = cc.subject_code AND sub.institution_id = :inst_id
+            LEFT JOIN subjects sub ON LOWER(sub.code) = LOWER(cc.subject_code) AND sub.institution_id = :inst_id
             WHERE cc.institution_id = :inst_id AND cc.is_active = true
             ORDER BY cc.code
         """), {"inst_id": institution_id})
@@ -76,14 +76,18 @@ class CohortParityReconciler:
                     FROM section_subjects ss
                     JOIN sections sec ON sec.id = ss.section_id
                     JOIN subjects sub ON sub.id = ss.subject_id
-                    WHERE sec.name = :sec_name AND sec.institution_id = :inst_id AND sec.is_active = true
+                    WHERE LOWER(sec.name) = LOWER(:sec_name) AND sec.institution_id = :inst_id AND sec.is_active = true
                       AND ss.institution_id = :inst_id AND sub.institution_id = :inst_id
                       AND (ss.lecture_slots_needed > 0 OR ss.tutorial_slots_needed > 0 OR ss.lab_slots_needed > 0)
                 """), {"sec_name": m, "inst_id": institution_id})
                 member_courses[m] = {r.code: r.full_name for r in sub_res.fetchall()}
 
-            # Check exact code match across all members
-            exact_match = len(all_members) >= 2 and all(c.subject_code in member_courses[m] for m in all_members)
+            target_cf = str(c.subject_code or "").strip().casefold()
+            # Check exact code match (case-insensitive) across all members
+            exact_match = len(all_members) >= 2 and all(
+                any(str(code).strip().casefold() == target_cf for code in member_courses[m])
+                for m in all_members
+            )
             if exact_match:
                 passing_count += 1
                 findings.append(CohortReconciliationFinding(
@@ -105,7 +109,7 @@ class CohortParityReconciler:
 
             # Filter out generic institutional codes from recommendation
             institutional_codes = {"22CN001", "22LB001", "22SL401", "22OE301", "22MH301"}
-            academic_shared = [code for code in shared_codes if code not in institutional_codes]
+            academic_shared = [code for code in shared_codes if code.strip().upper() not in institutional_codes]
 
             if academic_shared:
                 aligned_count += 1

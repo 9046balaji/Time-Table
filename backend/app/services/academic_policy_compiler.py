@@ -105,24 +105,53 @@ async def resolve_policy_scope_dimensions(db, section_rows, candidate_rows=None)
     from app.models.section_subject import SectionSubject
     from app.models.subject import Subject
 
+    inst_ids = {
+        int(row.institution_id) for row in section_rows
+        if getattr(row, "institution_id", None) is not None
+    }
+    if not inst_ids:
+        cand = getattr(db, "info", {}).get("institution_id")
+        if type(cand) is int and cand > 0:
+            inst_ids.add(cand)
+
     branch_ids = {int(row.branch_id) for row in section_rows if getattr(row, "branch_id", None) is not None}
     program_codes: set[str] = set()
     if branch_ids:
-        values = (await db.execute(select(Branch.code).where(Branch.id.in_(branch_ids)))).scalars().all()
+        branch_stmt = select(Branch.code).where(Branch.id.in_(branch_ids))
+        if inst_ids:
+            branch_stmt = branch_stmt.where(Branch.institution_id.in_(inst_ids))
+        values = (await db.execute(branch_stmt)).scalars().all()
         program_codes = {str(value).strip().upper() for value in values if value and str(value).strip()}
 
     section_ids = {int(row.id) for row in section_rows if getattr(row, "id", None) is not None}
     components: set[str] = set()
     if section_ids:
-        values = (await db.execute(
-            select(Subject.slot_type)
+        ss_stmt = (
+            select(
+                Subject.slot_type,
+                SectionSubject.lecture_slots_needed,
+                SectionSubject.tutorial_slots_needed,
+                SectionSubject.lab_slots_needed,
+            )
             .join(SectionSubject, SectionSubject.subject_id == Subject.id)
             .where(SectionSubject.section_id.in_(section_ids))
-        )).scalars().all()
-        components.update(
-            str(value).strip().upper() if str(value).strip().upper() in {"L", "T", "P"} else "ACTIVITY"
-            for value in values if value
         )
+        if inst_ids:
+            ss_stmt = ss_stmt.where(
+                SectionSubject.institution_id.in_(inst_ids),
+                Subject.institution_id.in_(inst_ids),
+            )
+        rows = (await db.execute(ss_stmt)).all()
+        for slot_type, lec, tut, lab in rows:
+            st = str(slot_type or "").strip().upper()
+            if lec and int(lec) > 0:
+                components.add(st if st in {"L", "T", "P"} else "ACTIVITY")
+            if tut and int(tut) > 0:
+                components.add("T")
+            if lab and int(lab) > 0:
+                components.add("P")
+            if st and not ((lec or 0) or (tut or 0) or (lab or 0)):
+                components.add(st if st in {"L", "T", "P"} else "ACTIVITY")
     for row in candidate_rows or []:
         raw = (row.get("entry_type") or row.get("subject_type") or row.get("type")) if isinstance(row, dict) else None
         token = str(raw or "").strip().upper()
@@ -178,7 +207,42 @@ def _validate_policy_parameters(topic: str, parameters: Any) -> dict[str, Any]:
         raise IncompleteAcademicPolicy(
             "MINORS scope_mode must be exactly 'global' or 'section_enrollment'"
         )
-    if topic == "MINORS":
+    if topic == "COUNSELLING":
+        day_raw = params.get("day")
+        period = params.get("period")
+        supported_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
+        if not isinstance(day_raw, str) or not day_raw.strip():
+            raise IncompleteAcademicPolicy("COUNSELLING day must be a valid weekday string")
+        day_norm = day_raw.strip().upper()[:3]
+        if day_norm not in supported_days:
+            raise IncompleteAcademicPolicy(f"COUNSELLING day {day_raw!r} is not a supported weekday")
+        if type(period) is not int or not 1 <= period <= 8:
+            raise IncompleteAcademicPolicy("COUNSELLING period must be an integer from 1 through 8")
+        params["day"] = day_norm
+    elif topic == "WEEKLY_QUOTAS":
+        pbs = params.get("periods_by_section")
+        if not isinstance(pbs, dict) or not pbs:
+            raise IncompleteAcademicPolicy("WEEKLY_QUOTAS periods_by_section must be a non-empty mapping")
+        for sec_key, sec_val in pbs.items():
+            if not isinstance(sec_key, str) or not sec_key.strip() or type(sec_val) is not int or sec_val < 0:
+                raise IncompleteAcademicPolicy("WEEKLY_QUOTAS periods_by_section must map section keys to non-negative integers")
+    elif topic == "LIBRARY":
+        req = params.get("required_periods_by_section")
+        days = params.get("allowed_days")
+        periods = params.get("allowed_periods")
+        supported_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
+        if not isinstance(req, dict):
+            raise IncompleteAcademicPolicy("LIBRARY required_periods_by_section must be a mapping")
+        for sec_key, sec_val in req.items():
+            if not isinstance(sec_key, str) or not sec_key.strip() or type(sec_val) is not int or sec_val < 0:
+                raise IncompleteAcademicPolicy("LIBRARY required_periods_by_section values must be non-negative integers")
+        if (not isinstance(days, list) or not days
+                or any(not isinstance(d, str) or d.strip().upper()[:3] not in supported_days for d in days)):
+            raise IncompleteAcademicPolicy("LIBRARY allowed_days must be a non-empty list of supported weekdays")
+        if (not isinstance(periods, list) or not periods
+                or any(type(p) is not int or not 1 <= p <= 8 for p in periods)):
+            raise IncompleteAcademicPolicy("LIBRARY allowed_periods must be a non-empty list of periods 1..8")
+    elif topic == "MINORS":
         weekdays = params.get("weekdays")
         periods = params.get("periods")
         supported_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}

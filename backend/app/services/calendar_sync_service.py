@@ -196,24 +196,33 @@ class CalendarSyncService:
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         all_entries = tt_res.get("entries", [])
 
+        import re as _re
+        def _sec_yr_tok(sec_str: Any) -> Optional[str]:
+            m = _re.search(r"(?:^|[^A-Z])(IV|III|II)(?:$|[^A-Z])", str(sec_str or "").upper())
+            return m.group(1) if m else None
+
         c_key = cohort_key.upper()
-        if "2" in c_key or "II" in c_key:
-            cohort_entries = [e for e in all_entries if "II " in str(e.get("section", ""))]
-            label = "2nd Year Cohort"
-        elif "3" in c_key or "III" in c_key:
-            cohort_entries = [e for e in all_entries if "III " in str(e.get("section", ""))]
-            label = "3rd Year Cohort"
-        elif "4" in c_key or "IV" in c_key:
-            cohort_entries = [e for e in all_entries if "IV " in str(e.get("section", ""))]
+        _ck_yr = _sec_yr_tok(c_key)
+        if _ck_yr == "IV" or "4" in c_key:
+            cohort_entries = [e for e in all_entries if _sec_yr_tok(e.get("section")) == "IV"]
             label = "4th Year Cohort"
+            year_token = "IV"
+        elif _ck_yr == "III" or "3" in c_key:
+            cohort_entries = [e for e in all_entries if _sec_yr_tok(e.get("section")) == "III"]
+            label = "3rd Year Cohort"
+            year_token = "III"
+        elif _ck_yr == "II" or "2" in c_key:
+            cohort_entries = [e for e in all_entries if _sec_yr_tok(e.get("section")) == "II"]
+            label = "2nd Year Cohort"
+            year_token = "II"
         else:
             cohort_entries = all_entries
             label = "All Cohorts"
+            year_token = None
 
         snapshot = CalendarSyncService._require_verified_snapshot(tt_res)
         from app.services.session_compatibility_bridge import SessionContractSnapshot
         typed = SessionContractSnapshot.model_validate(snapshot)
-        year_token = "II" if "2" in c_key or "II" in c_key else "III" if "3" in c_key or "III" in c_key else "IV" if "4" in c_key or "IV" in c_key else None
         year_level = 2 if year_token == "II" else 3 if year_token == "III" else 4 if year_token == "IV" else None
         if year_level is not None and any(binding.year_level is None for binding in typed.entity_bindings.sections):
             raise ValueError("canonical cohort export is unavailable: one or more section bindings lack explicit year_level")

@@ -36,43 +36,53 @@ async def list_cohort_groups():
     ]
 
 
+def _safe_filename_part(val: Any) -> str:
+    """Sanitize path/query values before interpolating into Content-Disposition headers."""
+    import re
+    return re.sub(r"[^A-Za-z0-9._-]", "_", str(val or ""))
+
+
 @router.api_route("/excel/cohort/{cohort_key}", methods=["GET", "POST", "HEAD"])
 async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_excel_export(db, cohort_key=cohort_key, version_id=version_id)
+    safe_cohort = _safe_filename_part(cohort_key)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Cohort_{cohort_key}_Timetable.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Cohort_{safe_cohort}_Timetable.xlsx"}
     )
 
 
 @router.api_route("/pdf/cohort/{cohort_key}", methods=["GET", "POST", "HEAD"])
 async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_pdf(db, cohort_key=cohort_key, version_id=version_id)
+    safe_cohort = _safe_filename_part(cohort_key)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Cohort_{cohort_key}_Timetables.pdf"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Cohort_{safe_cohort}_Timetables.pdf"}
     )
 
 
 @router.api_route("/excel/year/{year_level}", methods=["GET", "POST", "HEAD"])
 async def export_year_excel_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_excel(db, year_level=year_level, version_id=version_id)
+    safe_year = _safe_filename_part(year_level)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{year_level}_Timetable.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{safe_year}_Timetable.xlsx"}
     )
 
 
 @router.api_route("/pdf/year/{year_level}", methods=["GET", "POST", "HEAD"])
 async def export_year_pdf_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_pdf(db, year_level=year_level, version_id=version_id)
+    safe_year = _safe_filename_part(year_level)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{year_level}_Timetables.pdf"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{safe_year}_Timetables.pdf"}
     )
 
 
@@ -83,10 +93,11 @@ async def export_single_section_excel(
     db: AsyncSession = Depends(get_db)
 ):
     content = await ExportService.generate_single_section_excel(db, section_id=section_identifier, version_id=version_id)
+    safe_sec = _safe_filename_part(section_identifier)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_{section_identifier}_Timetable.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_{safe_sec}_Timetable.xlsx"}
     )
 
 

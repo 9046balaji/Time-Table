@@ -41,10 +41,10 @@ def faculty_profile(row: dict[str, Any], assigned: int, *,
     valid = (isinstance(cap, int) and not isinstance(cap, bool) and 1 <= cap <= 60
              and isinstance(relief, int) and not isinstance(relief, bool) and relief >= 0
              and isinstance(daily, int) and not isinstance(daily, bool) and daily > 0)
-    effective = max(0, cap - relief) if valid else None
+    effective: int | None = (max(0, cap - relief) if (isinstance(cap, int) and isinstance(relief, int)) else None) if valid else None
     comparable = bool(valid and workload_units_comparable)
     return {**row, "assigned": assigned, "effective_cap": effective,
-            "surplus": max(0, effective - assigned) if comparable else None,
+            "surplus": (max(0, effective - assigned) if effective is not None and isinstance(assigned, int) else None) if comparable else None,
             "workload_units_comparable": comparable,
             "workload_unit_status": (
                 "APPROVED_COMPARABLE" if comparable else "UNVERIFIED_PERIOD_TO_HOUR_CONVERSION"
@@ -87,7 +87,7 @@ def evaluate_candidate(profile: dict[str, Any], slots_needed: int,
         daily_new = Counter(day for day, _ in coords)
         daily_existing = Counter(day for day, _ in faculty_busy)
         daily_limit = profile.get("max_daily_classes")
-        if profile.get("configuration_status") == "VALID" and any(
+        if profile.get("configuration_status") == "VALID" and daily_limit is not None and any(
                 daily_existing[day] + count > daily_limit for day, count in daily_new.items()):
             reasons.append("daily_limit_reached")
         availability = profile.get("availability")
@@ -106,7 +106,8 @@ def evaluate_candidate(profile: dict[str, Any], slots_needed: int,
 
 
 async def load_diagnostic_context(db: AsyncSession, institution_id: int,
-                                  version_id: int | None = None) -> dict[str, Any]:
+                                  version_id: int | None = None,
+                                  *, workload_units_comparable: bool = False) -> dict[str, Any]:
     require_institution(institution_id)
     faculty = [dict(row._mapping) for row in (await db.execute(text("""
         SELECT id,name,designation,cadre,max_hours_per_week,max_daily_classes,relief_hours,availability
@@ -132,6 +133,11 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
         # movable lead-role assignment, but must not disappear from recipients'
         # load/experience profiles.
         co_ids = source.get("lab_co_faculty_ids") or []
+        if isinstance(co_ids, str):
+            try:
+                co_ids = json.loads(co_ids)
+            except (TypeError, ValueError):
+                co_ids = []
         if isinstance(co_ids, list) and source["lab_slots_needed"] > 0:
             lead_id = source.get("lab_lead_faculty_id")
             for fid in sorted({int(value) for value in co_ids
@@ -139,7 +145,10 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
                                and value > 0 and value != lead_id}):
                 loads[fid] += source["lab_slots_needed"]
                 competency[fid].add((source["subject_code"], "P"))
-    profiles = {int(f["id"]): faculty_profile(f, loads[int(f["id"])]) for f in faculty}
+    profiles = {
+        int(f["id"]): faculty_profile(f, loads[int(f["id"])], workload_units_comparable=workload_units_comparable)
+        for f in faculty
+    }
     context: dict[str, Any] = {"sources": sources, "profiles": profiles, "competency": competency,
         "placements": {}, "faculty_busy": defaultdict(set), "section_conflicts": defaultdict(set),
         "version_id": version_id, "timing_status": "NOT_EVALUATED_NO_VERSION"}
@@ -171,6 +180,30 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
     """), {"inst": institution_id, "vid": version_id})).fetchall()]
     by_entry = {r["id"]: r for r in rows}
     by_source = {s["id"]: s for s in sources}
+    missing_source_ids = sorted({
+        int(p["section_subject_id"]) for p in items
+        if p.get("section_subject_id") is not None and int(p["section_subject_id"]) not in by_source
+    })
+    if missing_source_ids:
+        inactive_rows = [dict(row._mapping) for row in (await db.execute(text("""
+            SELECT ss.*,s.name AS section_name,sub.code AS subject_code,
+                   sub.full_name AS subject_name,sub.slot_type AS subject_type
+            FROM section_subjects ss
+            JOIN sections s ON s.id=ss.section_id AND s.institution_id=ss.institution_id
+            JOIN subjects sub ON sub.id=ss.subject_id AND sub.institution_id=ss.institution_id
+            WHERE ss.institution_id=:inst AND ss.id = ANY(:ids)
+        """), {"inst": institution_id, "ids": missing_source_ids})).fetchall()] if False else []
+        # Cross-dialect fallback for SQLite/PostgreSQL: load all institution sources only if needed.
+        extra_rows = [dict(row._mapping) for row in (await db.execute(text("""
+            SELECT ss.*,s.name AS section_name,sub.code AS subject_code,
+                   sub.full_name AS subject_name,sub.slot_type AS subject_type
+            FROM section_subjects ss
+            JOIN sections s ON s.id=ss.section_id AND s.institution_id=ss.institution_id
+            JOIN subjects sub ON sub.id=ss.subject_id AND sub.institution_id=ss.institution_id
+            WHERE ss.institution_id=:inst ORDER BY ss.id
+        """), {"inst": institution_id})).fetchall()]
+        for s in extra_rows:
+            by_source.setdefault(s["id"], s)
     if len(rows) != len(items) or len(by_entry) != len(rows):
         raise ValueError("Placement/persisted row count mismatch")
     section_coords: dict[tuple[int, str, int], list[int]] = defaultdict(list)
@@ -204,7 +237,7 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
         WHERE ef.institution_id=:inst AND te.timetable_version_id=:vid
     """), {"inst": institution_id, "vid": version_id})).fetchall()
     for link in links:
-        context["faculty_busy"][int(link.faculty_id)].add((link.day,link.period))
+        context["faculty_busy"][int(link.faculty_id)].add((str(link.day or "").strip().upper(), int(link.period)))
     for fid, profile in profiles.items():
         # Actual co-teaching/additional assignments can exceed source mappings.
         # Never advertise more weekly capacity than either evidence source allows.

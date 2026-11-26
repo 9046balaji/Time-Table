@@ -8,14 +8,15 @@ from app.schemas.constraint import (
     ConstraintCreate, ConstraintUpdate, ConstraintLockToggle, ConstraintResponse, ConstraintSummaryStats
 )
 
-router = APIRouter()
+constraints_read_router = APIRouter()
+constraints_admin_router = APIRouter()
 
 
 def get_constraint_service(db: AsyncSession = Depends(get_db)) -> ConstraintService:
     return ConstraintService(db)
 
 
-@router.get(
+@constraints_read_router.get(
     "",
     response_model=List[ConstraintResponse],
     summary="List all constraints & rules",
@@ -38,7 +39,7 @@ async def list_constraints(
     )
 
 
-@router.get(
+@constraints_read_router.get(
     "/stats",
     response_model=ConstraintSummaryStats,
     summary="Get constraint summary statistics",
@@ -50,7 +51,7 @@ async def get_summary_stats(
     return await service.get_summary_stats()
 
 
-@router.get(
+@constraints_read_router.get(
     "/{code}",
     response_model=ConstraintResponse,
     summary="Get constraint details",
@@ -63,7 +64,7 @@ async def get_constraint(
     return await service.get_constraint(code)
 
 
-@router.put(
+@constraints_admin_router.put(
     "/{code}",
     response_model=ConstraintResponse,
     summary="Update constraint specifications",
@@ -77,7 +78,7 @@ async def update_constraint(
     return await service.update_constraint(code, payload)
 
 
-@router.post(
+@constraints_admin_router.post(
     "/{code}/lock",
     response_model=ConstraintResponse,
     summary="Toggle constraint lock status",
@@ -91,7 +92,7 @@ async def toggle_lock(
     return await service.toggle_lock(code, payload)
 
 
-@router.post(
+@constraints_admin_router.post(
     "",
     response_model=ConstraintResponse,
     status_code=status.HTTP_201_CREATED,
@@ -109,7 +110,7 @@ async def create_custom_constraint(
     return await service.create_custom_constraint(payload)
 
 
-@router.delete(
+@constraints_admin_router.delete(
     "/{code}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a custom constraint rule",
@@ -123,7 +124,7 @@ async def delete_custom_constraint(
     return None
 
 
-@router.post(
+@constraints_admin_router.post(
     "/reset/baseline",
     response_model=List[ConstraintResponse],
     summary="Reset constraints to institutional baseline",
@@ -133,3 +134,8 @@ async def reset_to_baseline(
     service: ConstraintService = Depends(get_constraint_service)
 ):
     return await service.reset_to_baseline()
+
+
+router = APIRouter()
+router.routes.extend(constraints_read_router.routes)
+router.routes.extend(constraints_admin_router.routes)

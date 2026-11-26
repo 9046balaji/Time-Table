@@ -129,22 +129,36 @@ class ConstraintRules:
     RESERVED_ROOM_CODES: Set[str] = _DYNAMIC_RESERVED_ROOMS | {"219", "NB219", "NB-219"}
 
     @classmethod
-    @lru_cache(maxsize=1024)
     def canonical_room_code(cls, room_code: Optional[str]) -> str:
         """
         Authoritative Canonicalizer for all room references.
         Ensures 'NB601', 'NB-601', '601', 'ROOM 601' all resolve to the EXACT SAME physical room '601'.
-        Prevents duplicate room records and phantom room clashes.
+        Prevents duplicate room records and phantom room clashes, honoring dynamic DB aliases.
         """
         if not room_code:
             return ""
         norm = cls.normalize_string(room_code)
         clean = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', norm).strip()
 
-        # Hyphen normalization for sub-rooms: 514A -> 514-A, 514B -> 514-B, 501A -> 501-A, 619A -> 619-A, 519A -> 519-A
+        # Hyphen normalization for sub-rooms (514A -> 514-A) and wing codes (AFTF12 -> AFTF-12)
         sub_match = re.match(r'^(\d{3})([A-Z])$', clean)
         if sub_match:
             clean = f"{sub_match.group(1)}-{sub_match.group(2)}"
+        else:
+            wing_match = re.match(r'^([A-Z]{2,5})(\d+[A-Z]?)$', clean)
+            if wing_match and wing_match.group(1) not in {"CS", "DS", "AI"}:
+                clean = f"{wing_match.group(1)}-{wing_match.group(2)}"
+
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            db_aliases = ConstraintContextService.get_room_aliases()
+            if db_aliases:
+                if clean in db_aliases:
+                    return db_aliases[clean]
+                if norm in db_aliases:
+                    return db_aliases[norm]
+        except Exception:
+            pass
 
         # Authoritative alias lookup dynamically backed by physical_venues.json and DB
         if clean in _DYNAMIC_ROOM_ALIASES:
@@ -249,7 +263,7 @@ class ConstraintRules:
             return default
 
     @classmethod
-    def is_self_directed_subject(cls, sub_type: Any, sub_code: Any) -> bool:
+    def is_self_directed_subject(cls, sub_type: Any, sub_code: Any, sub_name: Any = "") -> bool:
         """Only library and SL/SL-EL are exempt from ordinary class resources."""
         from solver.activity_classification import is_self_directed_activity
 
@@ -405,19 +419,25 @@ class ConstraintRules:
     @classmethod
     def is_lab_subject(cls, subject_code: Optional[str], subject_type: str = "L") -> bool:
         """HC-06 / HC-08: Determine if a subject requires lab infrastructure or consecutive allocation."""
+        st_upper = (subject_type or "L").strip().upper()
         if not subject_code:
-            return subject_type.upper() in ("P", "LAB", "PRACTICAL")
-        
-        if subject_type.upper() in ("P", "LAB", "PRACTICAL"):
+            return st_upper in ("P", "LAB", "PRACTICAL")
+
+        if st_upper in ("P", "LAB", "PRACTICAL"):
             return True
 
         code_upper = cls.normalize_string(subject_code)
-        return (
+        has_explicit_lab_marker = (
             "(P)" in code_upper
-            or "LAB" in code_upper
             or "(P&T)" in code_upper
             or "(T&P)" in code_upper
+            or bool(re.search(r"(?:^|[^A-Z0-9])LAB(?:$|[^A-Z0-9])|_LAB\b|\bLAB_", code_upper))
         )
+        if has_explicit_lab_marker:
+            return True
+        if st_upper in ("L", "THEORY", "LECTURE", "T", "TUTORIAL"):
+            return False
+        return code_upper in cls.LAB_SUBJECTS
 
     @classmethod
     def is_tutorial_subject(cls, subject_code: Optional[str], subject_type: str = "L") -> bool:
@@ -461,7 +481,7 @@ class ConstraintRules:
             return room_is_classroom or (
                 room_is_lab and bool(subject_code) and cls.is_programming_tutorial(subject_code)
             )
-        if s_type in ("L", "THEORY", "LECTURE", "IDP"):
+        if s_type in ("L", "THEORY", "LECTURE", "IDP", "MINORS", "HONORS", "M_H", "COUNSELLING", "CRT", "QALR", "IIC", "ADVISORY"):
             return room_is_classroom
         return False
 
@@ -622,8 +642,9 @@ class ConstraintRules:
         is_minors_code = (
             "MINOR" in code_norm
             or "HONOR" in code_norm
-            or "22MH" in code_norm
-            or "MH" in code_norm
+            or code_norm.startswith("22MH")
+            or code_norm.startswith("MH")  # e.g. "MH201", "MH301"
+            or bool(re.search(r"(?:^|[^A-Z0-9])(M_H)(?:$|[^A-Z0-9])", code_norm))
         )
 
         normalized_scope = (scope_mode or "global").strip().lower()
@@ -709,9 +730,10 @@ class ConstraintRules:
         if not section_name:
             return False
         sec = cls.normalize_string(section_name)
+        tokens = set(re.sub(r"[-_/.,]", " ", sec).split())
         d = cls.normalize_string(day)
         # IV DS Thursday Period 1 is a known scheduled class in ground truth (TSAF only)
-        if ("IV" in sec and "DS" in sec) and d in ("THU", "THURSDAY") and period == 1:
+        if ("IV" in tokens and "DS" in tokens) and d in ("THU", "THURSDAY") and period == 1:
             if subject_code and "TSAF" in cls.normalize_string(subject_code):
                 return True
             return False
@@ -752,24 +774,28 @@ class ConstraintRules:
         if section_name and cls.is_named_blank_morning_exception(section_name, day, period, subject_code):
             return True
 
-        # Rule Gap 8 / Action List 18: IV AIML-E has 7 confirmed empirical SL blocks across the week
-        if section_name and "IV" in section_name and "AIML-E" in section_name:
-            return True
-
-        code_norm = cls.normalize_string(subject_code)
-        is_slel_code = (
-            "SL/EL" in code_norm
-            or "SL_EL" in code_norm
-            or "SELF-LEARNING" in code_norm
-            or "SELF LEARNING" in code_norm
-            or code_norm in ("SL", "EL")
-        )
-        if not is_slel_code:
-            return True
-
         cfg = cls.get_slel_config()
         base_periods = cfg.get("periods", [1, 2])
         sat_periods = cfg.get("sat_periods", [6, 7, 8])
+
+        code_norm = cls.normalize_string(subject_code)
+        is_slel_code = (
+            cls.is_sl_subject(subject_code)
+            or code_norm in ("SL", "EL")
+        )
+
+        # Rule Gap 8 / Action List 18: IV AIML-E has 7 confirmed empirical SL blocks across the week
+        sec_norm = cls.normalize_string(section_name) if section_name else ""
+        sec_tokens = set(re.sub(r"[-_/.,]", " ", sec_norm).split())
+        is_iv_aiml_e = "IV" in sec_tokens and "AIML" in sec_tokens and "E" in sec_tokens
+        if is_iv_aiml_e and is_slel_code:
+            return True
+
+        if not is_slel_code:
+            # HC-10: Regular subjects banned from P1-P2 in senior cohorts (unless explicitly whitelisted)
+            if period in base_periods:
+                return False
+            return True
 
         day_norm = cls.normalize_string(day)
         is_allowed_period = (period in base_periods) or (day_norm in ("SAT", "SATURDAY") and period in sat_periods)
@@ -1324,6 +1350,14 @@ class ConstraintRules:
         # A course can legitimately have multiple independent lab blocks on the
         # same day (e.g. two 2-period sessions at P1-P2 and P7-P8), so each
         # contiguous block is validated against its own declared span below.
+        day_alias_map = {
+            "MON": "MON", "MONDAY": "MON",
+            "TUE": "TUE", "TUESDAY": "TUE",
+            "WED": "WED", "WEDNESDAY": "WED",
+            "THU": "THU", "THURSDAY": "THU",
+            "FRI": "FRI", "FRIDAY": "FRI",
+            "SAT": "SAT", "SATURDAY": "SAT",
+        }
         lab_slots_by_session: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
         for s in slots:
             sub = str(s.get("subject_code") or s.get("subject") or "")
@@ -1332,13 +1366,20 @@ class ConstraintRules:
                 continue
             sec = str(s.get("section") or s.get("sectionName") or "")
             day = str(s.get("day") or "")
-            lab_slots_by_session.setdefault((sec, day, sub), []).append(s)
+            sec_key = cls.normalize_string(sec)
+            day_key = day_alias_map.get(cls.normalize_string(day), cls.normalize_string(day))
+            sub_key = cls.normalize_string(sub)
+            lab_slots_by_session.setdefault((sec_key, day_key, sub_key), []).append(s)
 
         total_sessions = 0
+        violating_blocks = 0
         violations = []
         break_lunch_crossings = 0
 
-        for (sec, day, sub), session_slots in lab_slots_by_session.items():
+        for (sec_key, day_key, sub_key), session_slots in lab_slots_by_session.items():
+            sec = str(session_slots[0].get("section") or session_slots[0].get("sectionName") or sec_key)
+            day = str(session_slots[0].get("day") or day_key)
+            sub = str(session_slots[0].get("subject_code") or session_slots[0].get("subject") or sub_key)
             period_to_slot: Dict[int, Dict[str, Any]] = {}
             for s in session_slots:
                 p = int(s.get("period") or 1)
@@ -1361,6 +1402,7 @@ class ConstraintRules:
 
             for blk in blocks:
                 total_sessions += 1
+                block_start_viol_count = len(violations)
                 start_p = blk[0]
                 duration = len(blk)
                 block_slots = [period_to_slot[p] for p in blk]
@@ -1413,7 +1455,7 @@ class ConstraintRules:
                     if not weekly_demands:
                         sec_sub_total = sum(
                             len(s_slots) for (s_k, _, sub_k), s_slots in lab_slots_by_session.items()
-                            if s_k == sec and sub_k == sub
+                            if s_k == sec_key and sub_k == sub_key
                         )
                         if sec_sub_total > 0:
                             weekly_demands.add(sec_sub_total)
@@ -1491,7 +1533,10 @@ class ConstraintRules:
                         "reason": "Lab session crosses mandatory Lunch Interval (12:40-13:40)",
                     })
 
-        compliant_sessions = total_sessions - len(violations)
+                if len(violations) > block_start_viol_count:
+                    violating_blocks += 1
+
+        compliant_sessions = max(0, total_sessions - violating_blocks)
         compliance_pct = round((compliant_sessions / max(1, total_sessions)) * 100.0, 1) if total_sessions else 100.0
 
         return {
@@ -2048,8 +2093,13 @@ class ConstraintRules:
             stype = str(s.get("subject_type") or s.get("subjectType") or "L").upper()
             # Only theory lectures and single-period tutorials are subject to the daily limit
             if sec and day and sub and stype in ("L", "T", "LECTURE", "THEORY", "TUTORIAL"):
-                # Normalize base subject (strip trailing lab indicators)
-                clean_sub = re.sub(r"\s*[\(\[]?[LTP][\)\]]?", "", sub, flags=re.IGNORECASE).strip().upper()
+                # Normalize base subject (strip trailing modality tags like (L), (T), (P) only)
+                clean_sub = re.sub(
+                    r"\s*[\(\[](?:L|T|P|L&T|P&T|T&P)[\)\]]|\s+-\s*(?:L|T|P)$",
+                    "",
+                    sub.strip(),
+                    flags=re.IGNORECASE,
+                ).strip().upper()
                 slots_by_sec_day_sub.setdefault((sec, day, clean_sub), []).append(s)
 
         violations = []
@@ -2161,9 +2211,21 @@ class ConstraintRules:
         """
         lib_slots = [
             s for s in slots
-            if any(k in str(s.get("subject_code") or s.get("room") or "").upper() for k in ("LIB", "LIBRARY"))
+            if cls.is_library_subject(
+                s.get("subject_code") or s.get("subject"),
+                s.get("subject_type") or s.get("type") or "",
+                s.get("subject_name") or s.get("name") or "",
+            )
         ]
 
+        day_aliases = {
+            "MON": "MON", "MONDAY": "MON",
+            "TUE": "TUE", "TUESDAY": "TUE",
+            "WED": "WED", "WEDNESDAY": "WED",
+            "THU": "THU", "THURSDAY": "THU",
+            "FRI": "FRI", "FRIDAY": "FRI",
+            "SAT": "SAT", "SATURDAY": "SAT",
+        }
         day_counts: Dict[str, int] = {}
         period_counts: Dict[int, int] = {}
         year_counts: Dict[str, int] = {}
@@ -2171,7 +2233,8 @@ class ConstraintRules:
 
         for s in lib_slots:
             sec = str(s.get("section") or s.get("sectionName") or "")
-            day = str(s.get("day") or "").upper()
+            raw_day = str(s.get("day") or "").strip().upper()
+            day = day_aliases.get(raw_day, raw_day)
             period = int(s.get("period") or 1)
             yr = cls._get_year_from_section(sec)
 
@@ -2179,10 +2242,14 @@ class ConstraintRules:
             period_counts[period] = period_counts.get(period, 0) + 1
             year_counts[yr] = year_counts.get(yr, 0) + 1
 
-            # Check rule violations
-            if yr in ("III", "IV"):
+            # Check rule violations (honoring third-year library whitelist exceptions)
+            sec_norm = cls.normalize_string(sec)
+            is_3rd_whitelisted = yr == "III" and any(
+                cls.normalize_string(ex) == sec_norm for ex in _DYNAMIC_3RD_YEAR_LIB_EXCEPTIONS
+            )
+            if (yr == "III" and not is_3rd_whitelisted) or yr == "IV":
                 illegal_slots.append({"reason": f"Year {yr} sections must not have Library slots", "slot": s})
-            if day in ("SAT", "SATURDAY"):
+            if day == "SAT":
                 illegal_slots.append({"reason": "Saturday Library slots are forbidden", "slot": s})
             if period in (1, 7, 8):
                 illegal_slots.append({"reason": f"Period {period} Library slots are forbidden (0.0% empirical)", "slot": s})
@@ -2225,10 +2292,11 @@ class ConstraintRules:
     @classmethod
     def is_mathematical_tutorial(cls, subject_code: str) -> bool:
         """Identifies mathematical tutorials strictly requiring regular lecture classrooms ('R')."""
-        code_upper = subject_code.upper().replace(" ", "")
-        if "P&S" in code_upper or "PS" in code_upper:
+        raw_upper = (subject_code or "").upper()
+        code_upper = raw_upper.replace(" ", "")
+        if "P&S" in code_upper or bool(re.search(r"(?:^|[^A-Z0-9])PS(?:$|[^A-Z0-9])", raw_upper)):
             return True
-        tokens = set(re.findall(r"[A-Za-z0-9]+", subject_code.upper()))
+        tokens = set(re.findall(r"[A-Za-z0-9]+", raw_upper))
         return bool(tokens & cls.MATH_TUTORIAL_KEYWORDS)
 
     @classmethod
@@ -2369,11 +2437,17 @@ class ConstraintRules:
 
         conflicts = []
         for s in wed_p5_slots:
-            sub = str(s.get("subject_code") or "").upper()
-            sec = str(s.get("section") or "")
-            stype = str(s.get("subject_type") or "L").upper()
+            sub = str(s.get("subject_code") or s.get("subject") or "").upper()
+            sname = str(s.get("subject_name") or s.get("name") or "").upper()
+            sec = str(s.get("section") or s.get("sectionName") or "")
+            stype = str(s.get("subject_type") or s.get("type") or "L").upper()
 
-            is_counselling = any(k in sub for k in ("COUNSEL", "MENTOR", "ADVISORY", "CRT"))
+            is_counselling = (
+                sub.startswith("22CN")
+                or any(k in sub for k in ("COUNSEL", "MENTOR", "ADVISORY", "CRT"))
+                or any(k in sname for k in ("COUNSEL", "MENTOR", "ADVISORY"))
+                or stype in ("COUNSEL", "COUNSELLING", "MENTORING")
+            )
             if not is_counselling and stype in ("L", "T", "P", "LAB"):
                 conflicts.append({
                     "section": sec,

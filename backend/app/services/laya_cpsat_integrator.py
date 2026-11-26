@@ -57,7 +57,7 @@ class LayaCPSATIntegrator:
 
     # Lab rooms that require GPU or specialized hardware
     GPU_ROOM_PREFIXES = ("AFTF",)
-    LAB_ROOM_CODE_PREFIXES = ("60", "61")  # 604-617 computer labs
+    KNOWN_COMP_LAB_CODES = {"604", "605", "606", "610", "611", "612", "617"}
 
     # -----------------------------------------------------------------
     # 1. Warm-Start Hint Generator (Neuro_Symbolic §2)
@@ -89,6 +89,7 @@ class LayaCPSATIntegrator:
         """
         start_t = time.time()
         hints: List[Dict[str, Any]] = []
+        cls.last_hint_source = "none"
 
         if not sections or not rooms or not time_slots:
             return hints
@@ -102,42 +103,57 @@ class LayaCPSATIntegrator:
             gnn = HeterogeneousGNNWarmStarter()
             gnn_hints = gnn.generate_warm_start_hints(sections, section_subjects, rooms, time_slots)
             if gnn_hints:
-                logger.info("LayaCPSATIntegrator: Heterogeneous GNN produced %d warm-start hints.", len(gnn_hints))
+                cls.last_hint_source = (
+                    "gnn_verified_checkpoint"
+                    if getattr(gnn, "_inference_enabled", False)
+                    else "deterministic_rule_based"
+                )
+                logger.info(
+                    "LayaCPSATIntegrator: Heterogeneous GNN (%s) produced %d warm-start hints.",
+                    cls.last_hint_source, len(gnn_hints),
+                )
                 return gnn_hints
         except Exception as exc:
             logger.debug("LayaCPSATIntegrator: GNN hints fallback to heuristic rotation (%s)", exc)
 
         # --- Build index maps ---
-        rooms_by_code: Dict[str, str] = {}
+        rooms_by_code: Dict[str, Any] = {}
         for r in rooms:
-            code = str(r.get("code") or r.get("id") or "").upper()
+            code = ConstraintRules.canonical_room_code(str(r.get("code") or r.get("id") or ""))
             if code:
-                rooms_by_code[code] = r.get("id") or code
+                rooms_by_code[code] = r.get("id") if r.get("id") is not None else code
 
-        slots_by_day_period: Dict[tuple, str] = {}
+        slots_by_day_period: Dict[tuple, Any] = {}
         for s in time_slots:
-            d = str(s.get("day", "")).upper()[:3]
+            if s.get("is_blocked"):
+                continue
+            d = str(s.get("day", "")).strip().upper()[:3]
             p = s.get("period")
             if d and p is not None:
                 try:
-                    slots_by_day_period[(d, int(p))] = s.get("id") or f"{d}_{p}"
+                    p_int = int(p)
+                    if not ConstraintRules.is_break_slot(p_int, str(s.get("slot_name") or "")):
+                        slots_by_day_period[(d, p_int)] = s.get("id") if s.get("id") is not None else f"{d}_{p_int}"
                 except (TypeError, ValueError):
                     pass
 
-        # Partition rooms by type
-        gpu_room_ids: List[str] = []
-        comp_lab_room_ids: List[str] = []
-        classroom_room_ids: List[str] = []
+        # Partition rooms by type (never classify all 60x/61x classrooms as labs)
+        gpu_room_ids: List[Any] = []
+        comp_lab_room_ids: List[Any] = []
+        classroom_room_ids: List[Any] = []
 
         for r in rooms:
-            code = str(r.get("code") or r.get("id") or "").upper()
+            raw_code = str(r.get("code") or r.get("id") or "").upper()
+            canon_code = ConstraintRules.canonical_room_code(raw_code) or raw_code
             rtype = str(r.get("room_type") or "").upper()
-            is_gpu = r.get("gpu_capable") or any(code.startswith(p) for p in cls.GPU_ROOM_PREFIXES)
-            is_lab = "LAB" in rtype or any(code[:2] in cls.LAB_ROOM_CODE_PREFIXES for p in cls.LAB_ROOM_CODE_PREFIXES)
-            rid = r.get("id") or code
+            if rtype in ("VIRTUAL", "VIRTUAL_ROOM", "ONLINE", "EXTERNAL") or "VIRTUAL" in raw_code:
+                continue
+            is_gpu = bool(r.get("gpu_capable")) or rtype == "GPU_LAB" or any(canon_code.startswith(p) for p in cls.GPU_ROOM_PREFIXES)
+            is_lab = ("LAB" in rtype or rtype == "PROJECT_LAB" or canon_code in cls.KNOWN_COMP_LAB_CODES)
+            rid = r.get("id") if r.get("id") is not None else raw_code
             if is_gpu:
                 gpu_room_ids.append(rid)
-            elif is_lab or any(code.startswith(p) for p in cls.LAB_ROOM_CODE_PREFIXES):
+            elif is_lab:
                 comp_lab_room_ids.append(rid)
             else:
                 classroom_room_ids.append(rid)
@@ -172,36 +188,37 @@ class LayaCPSATIntegrator:
             ("WED", 7), ("WED", 8), ("THU", 7), ("THU", 8)
         ]
 
-        # Build section_subjects index keyed by section_id
+        # Build section_subjects index keyed by section_id (preserving original key types)
         ss_by_section: Dict[str, List[Dict[str, Any]]] = {}
         for ss in section_subjects:
-            sid = str(ss.get("section_id") or "")
+            sid = str(ss.get("section_id") if ss.get("section_id") is not None else (ss.get("sectionId") or ""))
             ss_by_section.setdefault(sid, []).append(ss)
 
         lab_idx = 0
         theory_idx = 0
 
         for sec_i, sec in enumerate(sections):
-            sec_id = str(sec.get("id") or sec.get("name") or "")
-            if not sec_id:
+            sec_id = sec.get("id") if sec.get("id") is not None else sec.get("name")
+            if sec_id is None or str(sec_id) == "":
                 continue
 
-            sec_ss = ss_by_section.get(sec_id, [])
-            assigned_lab_slot = lab_rotation[(lab_idx + sec_i * 2) % len(lab_rotation)]
-            lab_idx += 1
+            sec_ss = ss_by_section.get(str(sec_id), [])
             sec_classroom = classroom_room_ids[sec_i % len(classroom_room_ids)] if classroom_room_ids else default_classroom_id
 
             for ss in sec_ss:
-                sub_id = str(ss.get("subject_id") or "")
+                sub_id = ss.get("subject_id") if ss.get("subject_id") is not None else ss.get("subject_code")
+                if sub_id is None:
+                    continue
                 sub_code = str(ss.get("subject_code") or "").upper()
                 sub_type = str(ss.get("subject_type") or "L").upper()
 
                 # --- Lab/Practical Subjects ---
-                if sub_type in ("P", "LAB") or "(P)" in sub_code:
-                    d, p = assigned_lab_slot
+                if sub_type in ("P", "LAB", "PRACTICAL") or "(P)" in sub_code:
+                    d, p = lab_rotation[(lab_idx + sec_i * 2) % len(lab_rotation)]
+                    lab_idx += 1
                     is_dl = any(k in sub_code for k in ("DL", "CV", "GENAI", "MLOP", "GPU"))
-                    target_rm = gpu_room_ids[sec_i % len(gpu_room_ids)] if is_dl and gpu_room_ids else (
-                        comp_lab_room_ids[sec_i % len(comp_lab_room_ids)] if comp_lab_room_ids else default_lab_id
+                    target_rm = gpu_room_ids[(sec_i + lab_idx) % len(gpu_room_ids)] if is_dl and gpu_room_ids else (
+                        comp_lab_room_ids[(sec_i + lab_idx) % len(comp_lab_room_ids)] if comp_lab_room_ids else default_lab_id
                     )
                     if not target_rm:
                         continue
@@ -209,7 +226,7 @@ class LayaCPSATIntegrator:
                     for period_offset in (0, 1):
                         slot_key = (d, p + period_offset)
                         slot_id = slots_by_day_period.get(slot_key)
-                        if slot_id:
+                        if slot_id is not None:
                             hints.append({
                                 "section_id": sec_id,
                                 "subject_id": sub_id,
@@ -224,7 +241,7 @@ class LayaCPSATIntegrator:
                     for d, p in minors_slots:
                         slot_id = slots_by_day_period.get((d, p))
                         rm = sec_classroom
-                        if slot_id and rm:
+                        if slot_id is not None and rm is not None:
                             hints.append({
                                 "section_id": sec_id,
                                 "subject_id": sub_id,
@@ -240,7 +257,7 @@ class LayaCPSATIntegrator:
                     theory_idx += 1
                     slot_id = slots_by_day_period.get(t_slot_key)
                     rm = sec_classroom
-                    if slot_id and rm:
+                    if slot_id is not None and rm is not None:
                         hints.append({
                             "section_id": sec_id,
                             "subject_id": sub_id,
@@ -250,10 +267,11 @@ class LayaCPSATIntegrator:
                             "period": t_slot_key[1],
                         })
 
+        cls.last_hint_source = "heuristic_rotation" if hints else "none"
         elapsed_ms = round((time.time() - start_t) * 1000, 1)
         logger.info(
-            "LayaCPSATIntegrator: Generated %d CP-SAT warm-start hints in %sms.",
-            len(hints), elapsed_ms,
+            "LayaCPSATIntegrator: Generated %d CP-SAT warm-start hints (%s) in %sms.",
+            len(hints), cls.last_hint_source, elapsed_ms,
         )
         return hints
 
@@ -339,18 +357,18 @@ class LayaCPSATIntegrator:
         def _veto_score(v: Any) -> int:
             rule_id = str(getattr(v, "rule_id", "") or "")
             prefix = rule_id.split("_")[0]
-            # Check dynamic constraint weight from DB if available
+            priority_bonus = 0
+            if rule_id in cls.CONFLICT_PRIORITY_MAP:
+                priority_bonus = cls.CONFLICT_PRIORITY_MAP[rule_id]
+            else:
+                for key, score in cls.CONFLICT_PRIORITY_MAP.items():
+                    if rule_id.startswith(key.split("_")[0]):
+                        priority_bonus = score
+                        break
             custom_weight = ConstraintRules.get_constraint_weight(prefix, default=-1)
             if custom_weight is not None and custom_weight >= 0:
-                return custom_weight
-            # Check exact match first
-            if rule_id in cls.CONFLICT_PRIORITY_MAP:
-                return cls.CONFLICT_PRIORITY_MAP[rule_id]
-            # Prefix scan
-            for key, score in cls.CONFLICT_PRIORITY_MAP.items():
-                if rule_id.startswith(key.split("_")[0]):
-                    return score
-            return 50  # Default unknown priority
+                return custom_weight * 1000 + priority_bonus
+            return priority_bonus if priority_bonus > 0 else 50
 
         scored = sorted(hard_vetoes, key=_veto_score, reverse=True)
         logger.info(
@@ -381,12 +399,17 @@ class LayaCPSATIntegrator:
 
         Bounds repair cascade radius to <= 3 slots (Neuro_Symbolic §4).
         """
-        disrupted_room = str(
-            disrupted_slot.get("room") or disrupted_slot.get("roomCode") or ""
+        raw_disrupted_room = str(
+            disrupted_slot.get("room") or disrupted_slot.get("roomCode") or disrupted_slot.get("room_code") or ""
         ).upper()
-        disrupted_day = str(disrupted_slot.get("day", "")).upper()[:3]
-        disrupted_period = int(disrupted_slot.get("period", 1))
-        disrupted_section = str(disrupted_slot.get("section") or "").upper()
+        disrupted_room = ConstraintRules.canonical_room_code(raw_disrupted_room) or raw_disrupted_room
+        disrupted_day = str(disrupted_slot.get("day") or "").strip().upper()[:3]
+        raw_p = disrupted_slot.get("period")
+        try:
+            disrupted_period = int(raw_p) if raw_p is not None else 1
+        except (TypeError, ValueError):
+            disrupted_period = 1
+        disrupted_section = str(disrupted_slot.get("section") or disrupted_slot.get("sectionName") or "").strip().upper()
 
         strategy = "EXPAND_ADJACENT"  # Default safe strategy
 
@@ -422,10 +445,15 @@ class LayaCPSATIntegrator:
         unfrozen: List[Dict[str, Any]] = []
 
         for e in all_entries:
-            e_day = str(e.get("day", "")).upper()[:3]
-            e_period = int(e.get("period", 1))
-            e_room = str(e.get("room") or e.get("roomCode") or "").upper()
-            e_section = str(e.get("section") or "").upper()
+            e_day = str(e.get("day") or "").strip().upper()[:3]
+            raw_ep = e.get("period")
+            try:
+                e_period = int(raw_ep) if raw_ep is not None else 1
+            except (TypeError, ValueError):
+                e_period = 1
+            e_room_raw = str(e.get("room") or e.get("roomCode") or e.get("room_code") or "").upper()
+            e_room = ConstraintRules.canonical_room_code(e_room_raw) or e_room_raw
+            e_section = str(e.get("section") or e.get("sectionName") or "").strip().upper()
 
             if strategy == "STRICT_SAME_SLOT":
                 if e_day == disrupted_day and e_period == disrupted_period:
@@ -434,13 +462,13 @@ class LayaCPSATIntegrator:
             elif strategy == "EXPAND_ADJACENT":
                 if e_day == disrupted_day and abs(e_period - disrupted_period) <= 1:
                     unfrozen.append(e)
-                elif e_room == disrupted_room:
+                elif disrupted_room and e_room == disrupted_room:
                     unfrozen.append(e)
 
             elif strategy == "EXPAND_COHORT_DAY":
-                if e_day == disrupted_day and e_section == disrupted_section:
+                if e_day == disrupted_day and disrupted_section and e_section == disrupted_section:
                     unfrozen.append(e)
-                elif e_room == disrupted_room:
+                elif disrupted_room and e_room == disrupted_room:
                     unfrozen.append(e)
 
         logger.info(

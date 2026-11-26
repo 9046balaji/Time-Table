@@ -156,12 +156,14 @@ class MCTSNode:
         schedule: List[Dict[str, Any]],
         parent: Optional['MCTSNode'] = None,
         action: Optional[Dict[str, Any]] = None,
-        prior_prm: float = 1.0
+        prior_prm: float = 1.0,
+        depth: int = 0,
     ):
         self.schedule = schedule
         self.parent = parent
         self.action = action
         self.prior_prm = prior_prm
+        self.depth = depth
         self.children: List['MCTSNode'] = []
         self.visits: int = 0
         self.total_value: float = 0.0
@@ -197,8 +199,9 @@ class MCTSLookaheadScheduler:
         """
         Executes MCTS with dense PRM guidance over candidate schedule slot repairs.
         """
-        root = MCTSNode(schedule=list(base_schedule))
+        root = MCTSNode(schedule=list(base_schedule), depth=0)
         best_schedule = list(base_schedule)
+        best_depth = 0
         best_score = 0.0
         pruned_branches_count = 0
 
@@ -210,34 +213,55 @@ class MCTSLookaheadScheduler:
                 total_visits = sum(c.visits for c in node.children) or 1
                 node = max(node.children, key=lambda c: c.uct_score(total_visits, exploration_c))
 
-            # 2. Expansion: Generate actions for the next disrupted slot
-            unresolved = disrupted_slots
-            if not unresolved:
+            # 2. Expansion: Generate actions for the next unresolved disrupted slot
+            if node.depth >= len(disrupted_slots):
+                rollout_val = node.prior_prm
+                curr = node
+                while curr is not None:
+                    curr.visits += 1
+                    curr.total_value += rollout_val
+                    curr = curr.parent
                 continue
 
-            target_slot = unresolved[0]
+            target_slot = disrupted_slots[node.depth]
+            # Look up the latest version of target_slot in node.schedule if present
+            t_id = str(target_slot.get("id", ""))
+            latest_slot = next(
+                (e for e in node.schedule if t_id and str(e.get("id", "")) == t_id),
+                target_slot,
+            )
             candidate_actions = []
 
             # Generate room candidates
             for rm in available_rooms:
                 r_code = str(rm.get("code") or rm.get("roomCode"))
                 if r_code not in ConflictChecker.IGNORED_ROOM_CODES:
-                    act = dict(target_slot)
+                    act = dict(latest_slot)
                     act["room"] = r_code
                     act["roomCode"] = r_code
                     act["room_capacity"] = int(rm.get("capacity", 70))
                     candidate_actions.append(act)
 
             # Generate period candidates
-            if allow_period_moves and not target_slot.get("is_lab"):
+            if allow_period_moves and not latest_slot.get("is_lab"):
                 for p in (1, 2, 3, 5, 6):
-                    act = dict(target_slot)
+                    act = dict(latest_slot)
                     act["period"] = p
                     candidate_actions.append(act)
 
-            # Evaluate each candidate action with PRM
+            # Evaluate each candidate action with PRM against committed/already-repaired entries
+            # (exclude not-yet-repaired future disrupted slots so their pre-existing clashes
+            # do not prematurely prune valid repairs for the current target slot).
+            future_disrupted_ids = {
+                str(s.get("id", "")) for s in disrupted_slots[node.depth + 1:] if s.get("id")
+            }
+            eval_base = (
+                [e for e in node.schedule if str(e.get("id", "")) not in future_disrupted_ids]
+                if future_disrupted_ids
+                else node.schedule
+            )
             for action in candidate_actions:
-                eval_res = self.prm.evaluate_step(node.schedule, action)
+                eval_res = self.prm.evaluate_step(eval_base, action)
 
                 if not eval_res.is_valid or eval_res.reward == 0.0:
                     pruned_branches_count += 1
@@ -252,15 +276,18 @@ class MCTSLookaheadScheduler:
                 else:
                     new_sched.append(dict(action))
 
+                child_depth = node.depth + 1
                 child = MCTSNode(
                     schedule=new_sched,
                     parent=node,
                     action=action,
-                    prior_prm=eval_res.reward
+                    prior_prm=eval_res.reward,
+                    depth=child_depth,
                 )
                 node.children.append(child)
 
-                if eval_res.reward > best_score:
+                if (child_depth, eval_res.reward) > (best_depth, best_score):
+                    best_depth = child_depth
                     best_score = eval_res.reward
                     best_schedule = new_sched
 

@@ -47,11 +47,17 @@ class RoomService:
         gpu_capable: Optional[bool] = None,
         is_available: Optional[bool] = None
     ) -> Dict[str, Any]:
-        cache_source = "tenant-db" if db is not None and not _seed_fallback_allowed(db) else "offline-seed"
+        if db is None:
+            cache_source = "offline-seed"
+        elif _seed_fallback_allowed(db):
+            cache_source = "sqlite-db"
+        else:
+            cache_source = "tenant-db"
         cache_key = f"{cache_source}:{type_filter or 'all'}:{block or 'all'}:{gpu_capable}:{is_available}"
+        inst_id = (getattr(db, "info", {}) or {}).get("institution_id") if db is not None else None
         from app.core.redis_cache import RedisCacheManager
         try:
-            cached_data = await RedisCacheManager.get_entities_cache("rooms", cache_key)
+            cached_data = await RedisCacheManager.get_entities_cache("rooms", cache_key, institution_id=inst_id)
             if cached_data is not None:
                 return cached_data
         except Exception:
@@ -62,9 +68,14 @@ class RoomService:
         if db is not None:
             try:
                 from sqlalchemy import func
-                total_db = (await db.execute(select(func.count(Room.id)))).scalar() or 0
+                cnt_stmt = select(func.count(Room.id))
+                if type(inst_id) is int and inst_id > 0:
+                    cnt_stmt = cnt_stmt.where(Room.institution_id == inst_id)
+                total_db = (await db.execute(cnt_stmt)).scalar() or 0
                 if total_db > 0:
                     stmt = select(Room)
+                    if type(inst_id) is int and inst_id > 0:
+                        stmt = stmt.where(Room.institution_id == inst_id)
                     if type_filter:
                         stmt = stmt.where(Room.room_type == type_filter)
                     if block:
@@ -114,7 +125,7 @@ class RoomService:
             "items": items
         }
         try:
-            await RedisCacheManager.set_entities_cache("rooms", result, cache_key, ttl_seconds=3600)
+            await RedisCacheManager.set_entities_cache("rooms", result, cache_key, ttl_seconds=3600, institution_id=inst_id)
         except Exception:
             pass
         return result

@@ -93,13 +93,24 @@ class RLAdaptiveLNS:
     REWARD_ACCEPT: float = 1.0
     REWARD_REJECT: float = -2.0
 
-    def __init__(self, checker: Optional[ConflictChecker] = None, seed: int = 0):
+    def __init__(
+        self,
+        checker: Optional[ConflictChecker] = None,
+        seed: int = 0,
+        state_path: Optional[str] = None,
+    ):
+        import os
+
         self.checker = checker or ConflictChecker()
         self.quickxplain = QuickXplain(checker=self.checker)
         # Seeded per instance so roulette exploration is repeatable for a given
         # seed and call sequence. The default seed is 0; callers may pass a
         # run-specific seed when independent reproducible traces are needed.
         self._rng = random.Random(seed)
+        self.state_path: Optional[str] = state_path or os.environ.get("RL_ALNS_STATE_PATH") or None
+        self.episode_rewards: List[float] = []
+        self.resolved_episodes: int = 0
+        self.total_episodes: int = 0
 
         # Multi-Armed Bandit weights
         self.destroy_weights: Dict[DestroyOperatorType, float] = {
@@ -124,6 +135,8 @@ class RLAdaptiveLNS:
         # a separately evaluated neural policy is available.
         self.policy_net: Optional[Any] = None
         self.optimizer: Optional[Any] = None
+        if self.state_path:
+            self.load_state(self.state_path)
 
     @property
     def policy_status(self) -> Dict[str, Any]:
@@ -474,6 +487,12 @@ class RLAdaptiveLNS:
             final_status = "REJECTED"
             final_reason = "ConflictChecker reports hard violations in the returned schedule"
 
+        self.total_episodes += 1
+        if accepted:
+            self.resolved_episodes += 1
+        if self.state_path:
+            self.save_state(self.state_path)
+
         return {
             "resolved": accepted,
             "status": "VALIDATED_EXPERIMENTAL" if accepted else final_status,
@@ -561,3 +580,167 @@ class RLAdaptiveLNS:
         except Exception:
             logger.exception("ALNS candidate acceptance evaluation failed")
             return {"status": "NOT_EVALUATED", "reason": "Candidate acceptance evaluator failed"}
+
+    def save_state(self, state_path: str) -> bool:
+        """Persist MAB operator weights and counters to JSON (and optional policy weights)."""
+        if not state_path:
+            return False
+        import json
+        from pathlib import Path
+
+        target = Path(state_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "destroy_weights": {op.value: float(w) for op, w in self.destroy_weights.items()},
+            "repair_weights": {op.value: float(w) for op, w in self.repair_weights.items()},
+            "operator_call_counts": dict(self.operator_call_counts),
+            "operator_success_counts": dict(self.operator_success_counts),
+        }
+        target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if HAS_TORCH and self.policy_net is not None:
+            torch.save(self.policy_net.state_dict(), f"{state_path}.pt")
+        return True
+
+    def load_state(self, state_path: str) -> bool:
+        """Restore persisted MAB operator weights and counters (and optional policy weights)."""
+        if not state_path:
+            return False
+        import json
+        from pathlib import Path
+
+        target = Path(state_path)
+        if not target.is_file():
+            return False
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        for op in DestroyOperatorType:
+            if op.value in payload.get("destroy_weights", {}):
+                self.destroy_weights[op] = max(self.MIN_WEIGHT, float(payload["destroy_weights"][op.value]))
+        for op in RepairOperatorType:
+            if op.value in payload.get("repair_weights", {}):
+                self.repair_weights[op] = max(self.MIN_WEIGHT, float(payload["repair_weights"][op.value]))
+        for k, v in payload.get("operator_call_counts", {}).items():
+            if k in self.operator_call_counts:
+                self.operator_call_counts[k] = int(v)
+        for k, v in payload.get("operator_success_counts", {}).items():
+            if k in self.operator_success_counts:
+                self.operator_success_counts[k] = int(v)
+        pt_path = Path(f"{state_path}.pt")
+        if HAS_TORCH and self.policy_net is not None and pt_path.is_file():
+            state = torch.load(str(pt_path), map_location="cpu", weights_only=True)
+            self.policy_net.load_state_dict(state)
+        return True
+
+    def train_offline(
+        self,
+        episodes: List[Dict[str, Any]],
+        epochs: int = 3,
+        lr: float = 1e-3,
+    ) -> Dict[str, Any]:
+        """
+        Offline training over historical clash-repair episodes:
+        each episode dict provides {"state": List[float](16), "operator": str, "reward": float}.
+        Updates MAB weights and, when PyTorch is available, trains NeuLNSPolicyNetwork.
+        """
+        if not episodes:
+            return {"trained": False, "samples": 0, "final_loss": 0.0}
+
+        destroy_ops = list(DestroyOperatorType)
+        op_to_idx = {op.value: idx for idx, op in enumerate(destroy_ops)}
+        samples = 0
+        final_loss = 0.0
+
+        if HAS_TORCH and self.policy_net is None:
+            self.policy_net = NeuLNSPolicyNetwork(in_features=16, num_actions=len(destroy_ops))
+            self.optimizer = torch.optim.Adam(self.policy_net.parameters(), lr=lr)
+
+        for _ in range(max(1, epochs)):
+            epoch_loss = 0.0
+            for ep in episodes:
+                op_name = str(ep.get("operator") or "")
+                reward = float(ep.get("reward", 0.0))
+                if op_name in op_to_idx:
+                    op_enum = destroy_ops[op_to_idx[op_name]]
+                    self.destroy_weights[op_enum] = max(
+                        self.MIN_WEIGHT,
+                        self.DECAY_LAMBDA * self.destroy_weights[op_enum] + (1.0 - self.DECAY_LAMBDA) * max(0.0, reward),
+                    )
+                    self.operator_call_counts[op_name] = self.operator_call_counts.get(op_name, 0) + 1
+                    if reward > 0:
+                        self.operator_success_counts[op_name] = self.operator_success_counts.get(op_name, 0) + 1
+
+                if HAS_TORCH and self.policy_net is not None and self.optimizer is not None and op_name in op_to_idx:
+                    feat = [float(x) for x in (ep.get("state") or [0.0] * 16)[:16]]
+                    if len(feat) < 16:
+                        feat.extend([0.0] * (16 - len(feat)))
+                    state_t = torch.tensor(feat, dtype=torch.float32).unsqueeze(0)
+                    action_t = torch.tensor([op_to_idx[op_name]], dtype=torch.long)
+                    reward_t = torch.tensor([reward], dtype=torch.float32)
+
+                    self.optimizer.zero_grad()
+                    logits, value = self.policy_net(state_t)
+                    log_probs = F.log_softmax(logits, dim=-1)
+                    advantage = reward_t - value.squeeze(-1).detach()
+                    actor_loss = -(log_probs[0, action_t[0]] * advantage).mean()
+                    critic_loss = F.mse_loss(value.squeeze(-1), reward_t)
+                    loss = actor_loss + 0.5 * critic_loss
+                    loss.backward()
+                    self.optimizer.step()
+                    epoch_loss += float(loss.item())
+                samples += 1
+            if episodes:
+                final_loss = round(epoch_loss / len(episodes), 5)
+
+        return {"trained": samples > 0, "epochs": epochs, "samples": samples, "final_loss": final_loss}
+
+    def record_episode(
+        self,
+        state_features: List[float],
+        operator_name: str,
+        reward: float,
+        clashes_before: int,
+        clashes_after: int,
+        auto_save: bool = True,
+    ) -> Dict[str, Any]:
+        """Record one live or simulated repair episode, update RL/MAB, and optionally persist."""
+        self.total_episodes += 1
+        self.episode_rewards.append(float(reward))
+        if len(self.episode_rewards) > 5000:
+            self.episode_rewards = self.episode_rewards[-5000:]
+        if clashes_before > 0 and clashes_after == 0:
+            self.resolved_episodes += 1
+        stats = self.train_offline(
+            [{"state": state_features, "operator": operator_name, "reward": reward}],
+            epochs=1,
+        )
+        if auto_save and self.state_path:
+            self.save_state(self.state_path)
+        return stats
+
+    def get_monitoring_metrics(self) -> Dict[str, Any]:
+        """Return live telemetry for monitoring RL operator learning & performance."""
+        op_stats = {}
+        for op in DestroyOperatorType:
+            calls = self.operator_call_counts.get(op.value, 0)
+            succ = self.operator_success_counts.get(op.value, 0)
+            op_stats[op.value] = {
+                "weight": round(float(self.destroy_weights.get(op, 10.0)), 3),
+                "calls": calls,
+                "successes": succ,
+                "success_rate": round(succ / calls, 4) if calls > 0 else 0.0,
+            }
+        avg_reward = (
+            round(sum(self.episode_rewards) / len(self.episode_rewards), 4)
+            if self.episode_rewards
+            else 0.0
+        )
+        return {
+            "total_episodes": self.total_episodes,
+            "resolved_episodes": self.resolved_episodes,
+            "clash_resolution_rate": round(self.resolved_episodes / self.total_episodes, 4)
+            if self.total_episodes > 0
+            else 0.0,
+            "avg_reward": avg_reward,
+            "operator_stats": op_stats,
+            "policy_status": self.policy_status,
+            "state_path": self.state_path,
+        }

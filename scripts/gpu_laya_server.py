@@ -145,6 +145,41 @@ def predict(req: PredictRequest):
         "gpu_name": engine.gpu_name
     }
 
+
+class GNNWarmStartRequest(BaseModel):
+    sections: list[Dict[str, Any]]
+    section_subjects: list[Dict[str, Any]]
+    rooms: list[Dict[str, Any]]
+    time_slots: Optional[list[Dict[str, Any]]] = None
+    checkpoint_path: Optional[str] = None
+    confidence_threshold: float = 0.08
+
+
+@app.post("/gnn/warm_start")
+def gnn_warm_start(req: GNNWarmStartRequest):
+    if torch is None:
+        raise HTTPException(status_code=503, detail="PyTorch unavailable in Laya GPU server")
+    from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter
+
+    t0 = time.perf_counter()
+    gnn = HeterogeneousGNNWarmStarter()
+    if req.checkpoint_path:
+        gnn.load_checkpoint(req.checkpoint_path)
+    hints = gnn.generate_warm_start_hints(
+        sections=req.sections,
+        section_subjects=req.section_subjects,
+        rooms=req.rooms,
+        time_slots=req.time_slots,
+        confidence_threshold=req.confidence_threshold,
+    )
+    return {
+        "hints": hints,
+        "policy_status": gnn.policy_status,
+        "inference_enabled": gnn._inference_enabled,
+        "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+        "device": engine.device,
+    }
+
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8001"))
     host = os.getenv("HOST", "0.0.0.0")
