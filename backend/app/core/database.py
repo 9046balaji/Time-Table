@@ -53,6 +53,14 @@ if "sqlite" in settings.DATABASE_URL:
         "connect_args": connect_args,
         "poolclass": StaticPool,
     })
+elif "asyncpg" in settings.DATABASE_URL and is_pgbouncer:
+    from sqlalchemy.pool import NullPool
+    # PgBouncer transaction pooling owns connection multiplexing; disable
+    # SQLAlchemy's client-side pool to avoid double-pooling starvation.
+    engine_kwargs.update({
+        "poolclass": NullPool,
+        "connect_args": connect_args,
+    })
 else:
     engine_kwargs.update({
         "pool_pre_ping": True,

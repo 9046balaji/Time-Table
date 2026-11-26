@@ -119,7 +119,7 @@ async def _seed_wizard_sqlite(monkeypatch, approved_quota: int):
         "blockers": [], "topics": {}, "combined_groups": [],
     })
     monkeypatch.setattr(ConstraintContextService, "refresh_if_needed", classmethod(
-        lambda cls, **_kwargs: _async_noop()
+        lambda cls, *_args, **_kwargs: _async_noop()
     ))
     monkeypatch.setattr(ConstraintContextService, "get_active_custom_rules", classmethod(lambda cls: []))
     monkeypatch.setattr(LayaCPSATIntegrator, "generate_warm_start_hints", lambda **_kwargs: [])

@@ -35,8 +35,27 @@ class RemoteLayaRouter:
         self.device = "cuda"
         self.gpu_name = "GPU"
         self.context_window = 1024
+        self._session = None
+        try:
+            import requests
+            self._session = requests.Session()
+        except Exception:
+            self._session = None
 
     def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
+        if self._session is not None:
+            try:
+                resp = self._session.post(
+                    f"{self.service_url}/predict",
+                    json={"text": text, "questions": questions},
+                    timeout=(0.5, 1.5),
+                )
+                resp.raise_for_status()
+                return resp.json()
+            except Exception as net_err:
+                logger.warning("[RemoteLayaRouter] Microservice error (%s): %s", self.service_url, net_err)
+                raise ConnectionError(f"Remote Laya GPU microservice error: {net_err}") from net_err
+
         import json
         import urllib.request
         import urllib.error
@@ -301,12 +320,12 @@ class LayaDecisionEngine:
             service_url = os.getenv("LAYA_SERVICE_URL")
             probe_candidates = [
                 service_url,
+                "http://127.0.0.1:8002",
+                "http://127.0.0.1:8001",
                 "http://laya_gpu:8001",
                 "http://vfstr_laya_gpu:8001",
                 "http://host.docker.internal:8002",
                 "http://host.docker.internal:8001",
-                "http://127.0.0.1:8002",
-                "http://127.0.0.1:8001",
             ]
             probe_urls = []
             for u in probe_candidates:
@@ -319,7 +338,7 @@ class LayaDecisionEngine:
                 try:
                     import json
                     import urllib.request
-                    with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=0.8) as resp:
+                    with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=0.25) as resp:
                         health = json.loads(resp.read().decode("utf-8"))
                     if health.get("status") == "healthy" and health.get("ready"):
                         router = RemoteLayaRouter(url)

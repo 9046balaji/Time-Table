@@ -384,9 +384,12 @@ class CurriculumDemandLedger:
                 if y_lvl == 2:
                     norm_needed = 1
                     reason = "HC-14: 2nd-Year Mid-Week Library Hour"
-                else:
+                elif y_lvl in (3, 4):
                     norm_needed = 0
                     reason = "HC-14: 3rd/4th Year 0 Library Hour Policy"
+                else:
+                    norm_needed = raw_needed
+                    reason = "Explicit source library demand outside Years 2-4"
 
             item = DemandItem(
                 institution_id=institution_id,
