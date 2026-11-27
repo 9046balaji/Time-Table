@@ -19,6 +19,8 @@ import {
 } from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
 import { getSavedState, saveState, saveActiveVersion } from "@/lib/persistence";
+import { sortVersionsByOrder, pickDefaultVersion } from "@/lib/versionSort";
+import { toast } from "@/hooks/useToast";
 import { formatIndian12Hour } from "@/lib/dateUtils";
 import Link from "next/link";
 import { useSolveJob, createSolveIdempotencyKey } from "@/hooks/useSolveJob";
@@ -44,8 +46,8 @@ const HARD_CONSTRAINTS = [
   { id: "HC-10", label: "IV Yr SL/EL: P1-P2 only" },
 ];
 
-const YEAR_FILTERS = ["All", "II Year", "III Year", "IV Year"];
-const BRANCH_FILTERS = ["All", "AIML", "CS", "DS", "CSBS", "IOT", "BS(DS)", "MSC(DS)"];
+const YEAR_FILTERS = ["All", "I Year", "II Year", "III Year", "IV Year"];
+const BRANCH_FILTERS = ["All", "AIML", "CS", "DS", "CSBS", "IOT", "BS(DS)", "MSC(DS)", "M.TECH"];
 
 type PreviewEntry = SlotEntry;
 
@@ -112,12 +114,26 @@ function mapPreviewEntry(value: unknown, idx: number, sectionName: string): Prev
 }
 
 function matchesFilters(sec: string, year: string, branch: string, search: string): boolean {
-  const up = sec.toUpperCase();
+  const up = sec.trim().toUpperCase();
   const yearMatch = year === "All" ||
+    (year === "I Year" && up.startsWith("I ")) ||
     (year === "II Year" && up.startsWith("II ")) ||
     (year === "III Year" && up.startsWith("III ")) ||
     (year === "IV Year" && up.startsWith("IV "));
-  const branchMatch = branch === "All" || up.includes(branch.toUpperCase());
+  const cleanUp = up.replace(/\s+/g, "");
+  let branchMatch = branch === "All";
+  if (!branchMatch) {
+    const bUp = branch.toUpperCase();
+    if (bUp === "CS") {
+      branchMatch = cleanUp.includes("CS") && !cleanUp.includes("CSBS");
+    } else if (bUp === "DS") {
+      branchMatch = cleanUp.includes("DS") && !cleanUp.includes("BS(DS)") && !cleanUp.includes("MSC(DS)");
+    } else if (bUp === "M.TECH") {
+      branchMatch = cleanUp.includes("M.TECH") || cleanUp.includes("MTECH");
+    } else {
+      branchMatch = cleanUp.includes(bUp.replace(/\s+/g, ""));
+    }
+  }
   const searchMatch = !search.trim() || up.includes(search.trim().toUpperCase());
   return yearMatch && branchMatch && searchMatch;
 }
@@ -293,7 +309,19 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     timetableApi.getVersions()
       .then((res) => {
         const list = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
-        setVersionsList(list);
+        const sorted = sortVersionsByOrder(list);
+        setVersionsList(sorted);
+        if (sorted.length > 0) {
+          setSelectedVersionIdState((prev) => {
+            if (prev !== null && sorted.some((v) => v.id === prev)) return prev;
+            const def = pickDefaultVersion(sorted);
+            if (def) {
+              saveState("vfstr_wizard_base_version", String(def.id), "vid");
+              return def.id;
+            }
+            return prev;
+          });
+        }
       })
       .catch(console.error);
 
@@ -365,9 +393,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       });
     });
 
-    const subjectCount = coreSubjectSet.size || subjectSet.size || (selectedSections.length > 0 ? 5 : 0);
-    const facultyCount = facultySet.size || (selectedSections.length > 0 ? Math.round(selectedSections.length * 1.5) : 0);
-    const slots = totalSlots || selectedSections.length * 36;
+    const subjectCount = coreSubjectSet.size || subjectSet.size;
+    const facultyCount = facultySet.size;
+    const slots = totalSlots;
 
     return {
       sections: selectedSections.length,
@@ -451,10 +479,12 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     setError(null);
     setResult(null);
     if (job.committed_version_id != null) {
+      setSelectedVersionId(job.committed_version_id);
+      saveActiveVersion(job.committed_version_id, "version_id");
       fetchWorkingVersion(job.committed_version_id);
       timetableApi.getVersions().then((versionsResponse) => {
         const list = Array.isArray(versionsResponse.data) ? versionsResponse.data : [];
-        setVersionsList(list);
+        setVersionsList(sortVersionsByOrder(list));
       }).catch(console.error);
     }
   }, [solveJob.job]);
@@ -585,6 +615,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       setTimeout(() => setDownloadStatus('idle'), 4000);
     } catch {
       setDownloadStatus('error');
+      toast.error("Excel Export Failed", "Could not download the generated timetable workbook.");
       setTimeout(() => setDownloadStatus('idle'), 4000);
     }
   };
@@ -712,6 +743,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             <div className="flex items-center gap-2 flex-wrap">
               <select
                 id="wizard-base-version-select"
+                aria-label="Base Timetable Version"
                 value={selectedVersionId ?? workingVersion?.version_id ?? ""}
                 onChange={(e) => handleVersionChange(Number(e.target.value))}
                 className="text-xs font-bold px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 shadow-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden cursor-pointer"
@@ -745,6 +777,8 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 />
                 {searchQuery && (
                   <button
+                    type="button"
+                    aria-label="Clear section filter"
                     onClick={() => setSearchQuery("")}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                   >
@@ -917,7 +951,12 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-100 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
                     >
                       <span>{sec}</span>
-                      <button onClick={() => toggleSection(sec)} className="hover:text-red-500 cursor-pointer">
+                      <button
+                        type="button"
+                        aria-label={`Remove ${sec}`}
+                        onClick={() => toggleSection(sec)}
+                        className="hover:text-red-500 cursor-pointer"
+                      >
                         <X className="w-2.5 h-2.5" />
                       </button>
                     </span>
@@ -1187,6 +1226,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             <div className="flex flex-col items-end gap-1">
               <select
                 id="wizard-rail-base-version-select"
+                aria-label="Pipeline Context Base Version"
                 value={selectedVersionId ?? workingVersion?.version_id ?? ""}
                 onChange={(e) => handleVersionChange(Number(e.target.value))}
                 className="text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 shadow-xs focus:ring-1 focus:ring-blue-500 cursor-pointer max-w-[170px] truncate"
@@ -1294,10 +1334,19 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             </span>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2" role="radiogroup" aria-label="Generation Mode">
             {/* Incremental Mode */}
             <div
+              role="radio"
+              aria-checked={generationMode === "incremental"}
+              tabIndex={0}
               onClick={() => setGenerationMode("incremental")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setGenerationMode("incremental");
+                }
+              }}
               className={`p-3 rounded-xl border-2 transition-all cursor-pointer ${
                 generationMode === "incremental"
                   ? "border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 text-blue-900 dark:text-blue-100 shadow-xs"
@@ -1331,7 +1380,16 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
 
             {/* Fresh Timetable Mode */}
             <div
+              role="radio"
+              aria-checked={generationMode === "fresh"}
+              tabIndex={0}
               onClick={() => setGenerationMode("fresh")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setGenerationMode("fresh");
+                }
+              }}
               className={`p-3 rounded-xl border-2 transition-all cursor-pointer ${
                 generationMode === "fresh"
                   ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-100 shadow-xs"
@@ -1372,15 +1430,15 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               <div className="text-[11px] font-bold text-blue-600/80 dark:text-blue-400">Sections</div>
             </div>
             <div className="bg-purple-50 dark:bg-purple-950/40 rounded-xl p-2 text-center border border-purple-100 dark:border-purple-900/60">
-              <div className="text-base font-black text-purple-700 dark:text-purple-300">{scopeSummary.subjects || "~8"}</div>
+              <div className="text-base font-black text-purple-700 dark:text-purple-300">{scopeSummary.subjects}</div>
               <div className="text-[11px] font-bold text-purple-600/80 dark:text-purple-400">Subjects</div>
             </div>
             <div className="bg-indigo-50 dark:bg-indigo-950/40 rounded-xl p-2 text-center border border-indigo-100 dark:border-indigo-900/60">
-              <div className="text-base font-black text-indigo-700 dark:text-indigo-300">{scopeSummary.faculty || "~" + Math.round(selectedSections.length * 1.5)}</div>
+              <div className="text-base font-black text-indigo-700 dark:text-indigo-300">{scopeSummary.faculty}</div>
               <div className="text-[11px] font-bold text-indigo-600/80 dark:text-indigo-400">Faculty</div>
             </div>
             <div className="bg-emerald-50 dark:bg-emerald-950/40 rounded-xl p-2 text-center border border-emerald-100 dark:border-emerald-900/60">
-              <div className="text-base font-black text-emerald-700 dark:text-emerald-300">~{scopeSummary.slots}</div>
+              <div className="text-base font-black text-emerald-700 dark:text-emerald-300">{scopeSummary.slots}</div>
               <div className="text-[11px] font-bold text-emerald-600/80 dark:text-emerald-400">Slots</div>
             </div>
           </div>

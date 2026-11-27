@@ -1,14 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { Sparkles, Calendar, Bot, ShieldCheck } from "lucide-react";
 import { ScheduleSetupWizard } from "@/components/wizard/ScheduleSetupWizard";
-import { WizardGenerationResponse } from "@/lib/types";
 
 export default function AISchedulerPage() {
-  const [, setLastGenerated] = useState<WizardGenerationResponse | null>(null);
-
   return (
     <div className="space-y-4 w-full max-w-full">
       {/* Page Header */}
@@ -21,7 +18,7 @@ export default function AISchedulerPage() {
             </span>
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
               <ShieldCheck className="w-3 h-3" />
-              7-Agent Audit Gate
+              Multi-Agent Audit Gate
             </span>
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -48,7 +45,7 @@ export default function AISchedulerPage() {
       </div>
 
       {/* Main Wizard */}
-      <ScheduleSetupWizard onSuccess={setLastGenerated} />
+      <ScheduleSetupWizard />
     </div>
   );
 }
