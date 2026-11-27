@@ -55,6 +55,13 @@ type ScheduleEntry = {
   day: string;
   period: number;
   room?: string | null;
+  subject?: string | null;
+  subject_code?: string | null;
+  subjectCode?: string | null;
+  entry_type?: string | null;
+  subject_type?: string | null;
+  subjectType?: string | null;
+  type?: string | null;
   faculty?: string[] | string | null;
   faculty_ids?: Array<number | string> | null;
   span_periods?: number;
@@ -156,15 +163,36 @@ function hasFaculty(entry: ScheduleEntry): boolean {
   return hasNames || Boolean(entry.faculty_ids?.length);
 }
 
+function isSelfDirectedEntry(entry: ScheduleEntry, roomCode: string): boolean {
+  const rawType = String(
+    entry.entry_type || entry.subject_type || entry.subjectType || entry.type || ''
+  ).trim().toUpperCase();
+  const rawSub = String(
+    entry.subjectCode || entry.subject_code || entry.subject || ''
+  ).trim().toUpperCase();
+  const selfTypes = new Set(['LIBRARY', 'SL', 'EL', 'SL_EL', 'COUNSELLING', 'COUNSEL', 'MENTORING', 'IIC', 'CRT', 'VIRTUAL']);
+  if (selfTypes.has(rawType)) return true;
+  if (roomCode.includes('VIRTUAL')) return true;
+  return rawSub === 'LIBRARY' || rawSub.includes('COUNSELL') || rawSub.includes('MENTOR') || rawSub.includes('SL/EL');
+}
+
+function normalizeRoomKey(code: string): string {
+  return code.trim().toUpperCase().replace(/[\s-]+/g, '');
+}
+
 function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[], rooms: Room[]): ScheduleOverview {
   const activeSections = sections.filter((section) => section.is_active !== false);
   const sectionById = new Map(activeSections.map((section) => [section.id, section]));
   const sectionByName = new Map(activeSections.map((section) => [section.name.trim().toUpperCase(), section]));
-  const roomByCode = new Map(rooms.map((room) => [room.code.trim().toUpperCase(), room]));
+  const roomByCode = new Map<string, Room>();
+  for (const room of rooms) {
+    roomByCode.set(room.code.trim().toUpperCase(), room);
+    roomByCode.set(normalizeRoomKey(room.code), room);
+  }
   const physicalRooms = rooms.filter((room) =>
     !(room.room_type || room.type || '').toLowerCase().includes('virtual') && room.is_available !== false,
   );
-  const physicalRoomCodes = new Set(physicalRooms.map((room) => room.code.trim().toUpperCase()));
+  const physicalRoomCodes = new Set(physicalRooms.map((room) => normalizeRoomKey(room.code)));
   const represented = new Set<number>();
   const roomSlots = new Set<string>();
   const slotsByRoom = new Map<string, Set<string>>();
@@ -177,24 +205,28 @@ function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[]
 
   for (const entry of entries) {
     const roomCode = typeof entry.room === 'string' ? entry.room.trim().toUpperCase() : '';
+    const normRoomCode = normalizeRoomKey(roomCode);
+    const selfDirected = isSelfDirectedEntry(entry, roomCode);
     const section = typeof entry.section_id === 'number'
       ? sectionById.get(entry.section_id)
       : sectionByName.get((entry.section || '').trim().toUpperCase());
     if (section) represented.add(section.id);
-    if (!roomCode) missingRooms += 1;
-    if (!hasFaculty(entry)) missingFaculty += 1;
+    if (!selfDirected) {
+      if (!roomCode) missingRooms += 1;
+      if (!hasFaculty(entry)) missingFaculty += 1;
+    }
 
-    const room = roomByCode.get(roomCode);
+    const room = roomByCode.get(roomCode) || roomByCode.get(normRoomCode);
     if (room && section && room.capacity > 0 && section.strength > room.capacity) overCapacity += 1;
-    if (roomCode && !room) unknownRooms += 1;
+    if (roomCode && !selfDirected && !room) unknownRooms += 1;
     if (room?.is_available === false && !(room.room_type || room.type || '').toLowerCase().includes('virtual')) unavailableRooms += 1;
-    if (!room || !physicalRoomCodes.has(roomCode)) continue;
+    if (!room || !physicalRoomCodes.has(normRoomCode)) continue;
 
     const day = entry.day.trim().slice(0, 3).toUpperCase();
     if (!['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].includes(day)) continue;
     const firstPeriod = Math.max(1, Math.min(8, Math.trunc(entry.period)));
     const span = Math.max(1, Math.min(4, Math.trunc(entry.span_periods || 1)));
-    const roomKey = roomCode;
+    const roomKey = room.code.trim().toUpperCase();
     for (let period = firstPeriod; period < Math.min(9, firstPeriod + span); period += 1) {
       const timeKey = `${day}-${period}`;
       const roomSlotKey = `${roomKey}-${timeKey}`;
@@ -258,11 +290,14 @@ export default function DashboardPage() {
   const [scheduleOverviewRetry, setScheduleOverviewRetry] = useState(0);
   const [validationRetry, setValidationRetry] = useState(0);
   const [versionsRetry, setVersionsRetry] = useState(0);
+  const [metricsRetry, setMetricsRetry] = useState(0);
+  const [eventsRetry, setEventsRetry] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     const apiBase = getApiBaseUrl();
 
+    setMetricsState('loading');
     authenticatedFetch(`${apiBase}/api/v1/telemetry/metrics`)
       .then(async (response) => {
         if (!response.ok) throw new Error('Unable to load dashboard metrics');
@@ -279,6 +314,15 @@ export default function DashboardPage() {
       .catch(() => {
         if (!cancelled) setMetricsState('error');
       });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [metricsRetry]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setVersionsState('loading');
 
     timetableApi.getVersions()
       .then((response) => {
@@ -301,10 +345,20 @@ export default function DashboardPage() {
             versionLabel(selected),
             selected.created_at_ist || undefined,
           );
+        } else {
+          setSelectedVersion(null);
+          setValidation(null);
+          setValidationState('ready');
+          setScheduleOverview(null);
+          setScheduleOverviewState('ready');
         }
       })
       .catch(() => {
-        if (!cancelled) setVersionsState('error');
+        if (!cancelled) {
+          setVersionsState('error');
+          setValidationState('error');
+          setScheduleOverviewState('error');
+        }
       });
 
     return () => {
@@ -420,7 +474,6 @@ export default function DashboardPage() {
         const events = payload.filter(isSystemEvent)
           .filter((event) => event.category === 'Solver' || event.category === 'Alerts')
           .filter((event) => event.link.startsWith('/') && !event.link.startsWith('//'))
-          .map((event) => event.link === '/substitute' ? { ...event, link: '/agent' } : event)
           .slice(0, 4);
         setSystemEvents(events);
         setSystemEventsState('ready');
@@ -432,14 +485,22 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [eventsRetry]);
 
   const roomTypes = metrics?.rooms_by_type || {};
   const virtualRooms = roomTypes.virtual_room || 0;
+  const knownRoomCount = (roomTypes.classroom || 0)
+    + (roomTypes.computer_lab || 0)
+    + (roomTypes.gpu_lab || 0)
+    + (roomTypes.project_room || 0)
+    + virtualRooms;
+  const otherRooms = Math.max((metrics?.total_rooms || 0) - knownRoomCount, 0);
   const physicalRoomRecords = Math.max((metrics?.total_rooms || 0) - virtualRooms, 0);
   const selectedVersionRecord = versions.find((version) => version.id === selectedVersion);
   const selectedLabel = selectedVersionRecord ? versionLabel(selectedVersionRecord) : 'No version selected';
-  const noClashes = validation?.room_clashes === 0 && validation?.faculty_clashes === 0;
+  const noClashes = validation?.hard_violations === 0
+    && validation?.room_clashes === 0
+    && validation?.faculty_clashes === 0;
   const emptySchedule = validation?.status === 'EMPTY';
 
   function chooseVersion(id: number) {
@@ -464,7 +525,7 @@ export default function DashboardPage() {
                 <Sparkles aria-hidden="true" className="h-3 w-3 text-amber-400" />
                 <span>VFSTR ACSE Timetable Scheduler</span>
                 <span aria-hidden="true">·</span>
-                <span>AY 2026–27 · Semester I</span>
+                <span>Live Department Operations</span>
               </div>
               <h1 className="mb-1 text-xl font-black tracking-tight md:text-2xl">
                 Department Operations Overview
@@ -650,13 +711,23 @@ export default function DashboardPage() {
             {metricsState === 'loading' ? (
               <p className="text-xs text-slate-500">Loading venue counts…</p>
             ) : metricsState === 'error' ? (
-              <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">Venue inventory could not be loaded.</p>
+              <div>
+                <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">Venue inventory could not be loaded.</p>
+                <button
+                  type="button"
+                  onClick={() => setMetricsRetry((attempt) => attempt + 1)}
+                  className="mt-1.5 rounded-md text-xs font-bold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
+                >
+                  Retry inventory
+                </button>
+              </div>
             ) : (
               <dl className="space-y-2">
                 <InventoryRow label="Classrooms" value={roomTypes.classroom || 0} />
                 <InventoryRow label="Computer labs" value={roomTypes.computer_lab || 0} />
                 <InventoryRow label="GPU labs" value={roomTypes.gpu_lab || 0} />
                 <InventoryRow label="Project rooms" value={roomTypes.project_room || 0} />
+                {otherRooms > 0 && <InventoryRow label="Other rooms" value={otherRooms} />}
                 <InventoryRow label="Virtual rooms" value={virtualRooms} />
               </dl>
             )}
@@ -682,7 +753,14 @@ export default function DashboardPage() {
         />
       </section>
 
-      <RecentActivityCard state={systemEventsState} events={systemEvents} />
+      <RecentActivityCard
+        state={systemEventsState}
+        events={systemEvents}
+        onRetry={() => {
+          setSystemEventsState('loading');
+          setEventsRetry((attempt) => attempt + 1);
+        }}
+      />
 
       <section aria-label="Additional dashboard links" className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <span className="font-extrabold text-slate-800 dark:text-slate-100">More:</span>
@@ -748,13 +826,16 @@ function RoomUsageCard({ state, overview }: { state: LoadState; overview: Schedu
 
       {state === 'loading' ? (
         <p className="py-8 text-center text-xs text-slate-500" aria-live="polite">Loading selected schedule…</p>
-      ) : state === 'error' || !overview ? (
+      ) : state === 'error' ? (
         <p role="alert" className="py-8 text-center text-xs text-rose-700 dark:text-rose-300">Room schedule data is unavailable.</p>
+      ) : !overview ? (
+        <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Select or generate a timetable version to view room bookings.</p>
       ) : overview.physicalRooms === 0 ? (
         <p className="py-8 text-center text-xs text-slate-500">No available physical rooms are registered.</p>
       ) : (
         <>
-          <div role="table" aria-label="Physical room bookings by weekday and period" className="space-y-1.5">
+          <div className="overflow-x-auto">
+          <div role="table" aria-label="Physical room bookings by weekday and period" className="min-w-[360px] space-y-1.5">
             <div role="rowgroup">
               <div role="row" className="grid grid-cols-[2.75rem_repeat(8,minmax(0,1fr))] gap-1.5">
                 <div role="columnheader" className="text-center text-[10px] font-bold text-slate-400">Day</div>
@@ -785,9 +866,14 @@ function RoomUsageCard({ state, overview }: { state: LoadState; overview: Schedu
               ))}
             </div>
           </div>
+          </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
-            <span>Cells show distinct rooms booked, out of {maxRooms} available physical rooms.</span>
-            <span>{overview.bookedRoomPeriods.toLocaleString()} booked room-periods / {(maxRooms * 48).toLocaleString()} weekly capacity</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-xs border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/60" />&lt;55%</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-xs border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/60" />55–79%</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-xs border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/60" />80%+</span>
+            </div>
+            <span>{overview.bookedRoomPeriods.toLocaleString()} booked room-periods / {(maxRooms * 48).toLocaleString()} grid capacity</span>
           </div>
           <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
             <h3 className="mb-2 text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Most scheduled rooms</h3>
@@ -850,11 +936,13 @@ function NeedsAttentionCard({
 
       {state === 'loading' ? (
         <p className="py-6 text-xs text-slate-500" aria-live="polite">Checking schedule assignments…</p>
-      ) : state === 'error' || !overview ? (
+      ) : state === 'error' ? (
         <div className="py-4">
           <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">Schedule checks could not be loaded.</p>
           <button type="button" onClick={onRetry} className="mt-2 rounded-md text-xs font-bold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300">Retry schedule checks</button>
         </div>
+      ) : !overview ? (
+        <p className="py-6 text-xs text-slate-500 dark:text-slate-400">No timetable version selected for assignment checks.</p>
       ) : issueCount === 0 && pendingState === 'ready' && pendingSubstitutions === 0 ? (
         <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-100">
           <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
@@ -899,7 +987,7 @@ function IssueRow({ label, count, href }: { label: string; count: number; href: 
   );
 }
 
-function RecentActivityCard({ state, events }: { state: LoadState; events: SystemEvent[] }) {
+function RecentActivityCard({ state, events, onRetry }: { state: LoadState; events: SystemEvent[]; onRetry: () => void }) {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-5" aria-labelledby="dashboard-activity-title">
       <div className="mb-3 flex items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -912,7 +1000,10 @@ function RecentActivityCard({ state, events }: { state: LoadState; events: Syste
       {state === 'loading' ? (
         <p className="py-4 text-xs text-slate-500" aria-live="polite">Loading activity…</p>
       ) : state === 'error' ? (
-        <p role="alert" className="py-4 text-xs text-rose-700 dark:text-rose-300">Activity is currently unavailable.</p>
+        <div className="py-4">
+          <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">Activity is currently unavailable.</p>
+          <button type="button" onClick={onRetry} className="mt-2 rounded-md text-xs font-bold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300">Retry activity</button>
+        </div>
       ) : events.length === 0 ? (
         <p className="py-4 text-xs text-slate-500 dark:text-slate-400">No recent solver runs or substitution dispatches are recorded.</p>
       ) : (

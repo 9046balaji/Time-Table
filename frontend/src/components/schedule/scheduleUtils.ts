@@ -319,13 +319,21 @@ export function computeComparisonInsights(
       }
 
       if (a && b) {
-        if (a.roomCode && b.roomCode && a.roomCode === b.roomCode && a.roomCode !== "VIRTUAL_LIBRARY") {
+        const roomA = (a.roomCode || '').replace(/[\s\-]/g, '').toUpperCase();
+        const roomB = (b.roomCode || '').replace(/[\s\-]/g, '').toUpperCase();
+        if (roomA && roomB && roomA === roomB && roomA !== "VIRTUALLIBRARY") {
           roomClashes++;
         }
 
-        const fA = a.facultyName || (a.facultyNames && a.facultyNames[0]);
-        const fB = b.facultyName || (b.facultyNames && b.facultyNames[0]);
-        if (fA && fB && fA === fB && fA !== "Unassigned") {
+        const facsA = (Array.isArray(a.facultyNames) && a.facultyNames.length > 0 ? a.facultyNames : (a.facultyName ? [a.facultyName] : []))
+          .map(f => f.trim().toLowerCase())
+          .filter(f => f && f !== "unassigned" && f !== "null");
+        const facsB = new Set(
+          (Array.isArray(b.facultyNames) && b.facultyNames.length > 0 ? b.facultyNames : (b.facultyName ? [b.facultyName] : []))
+            .map(f => f.trim().toLowerCase())
+            .filter(f => f && f !== "unassigned" && f !== "null")
+        );
+        if (facsA.some(f => facsB.has(f))) {
           facultyClashes++;
         }
 
@@ -365,6 +373,7 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
   } = params;
 
   const occupiedRooms = new Set<string>();
+  const occupiedPhysicalRooms = new Set<string>();
   const occupiedFaculty = new Set<string>();
 
   function normalizeRoomCode(r: string): string {
@@ -388,8 +397,12 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
       const roomVal = s.room || s.roomCode || s.room_code;
       if (roomVal) {
         const rStr = String(roomVal).trim();
+        const normR = normalizeRoomCode(rStr);
         occupiedRooms.add(rStr.toUpperCase());
-        occupiedRooms.add(normalizeRoomCode(rStr));
+        occupiedRooms.add(normR);
+        if (normR && normR !== 'VIRTUALLIBRARY') {
+          occupiedPhysicalRooms.add(normR);
+        }
       }
 
       // faculty field — backend returns 'faculty' as string[] or 'facultyNames' or 'facultyName'
@@ -475,7 +488,7 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
   return {
     vacantRooms: filteredVacant,
     availableFaculty: filteredFaculty,
-    occupiedRoomsCount: occupiedRooms.size,
+    occupiedRoomsCount: occupiedPhysicalRooms.size,
     totalRoomsCount: sourceRooms.length,
     allPhysicalRooms: sourceRooms,
   };

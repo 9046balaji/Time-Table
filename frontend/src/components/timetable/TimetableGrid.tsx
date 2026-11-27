@@ -482,7 +482,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
   const effectiveDensity = compact ? 'compact' : density;
   const heightClass =
-    effectiveDensity === 'compact' ? 'h-[44px] min-h-[44px]' : effectiveDensity === 'spacious' ? 'h-[72px] min-h-[72px]' : 'h-[21px] min-h-[21px]';
+    effectiveDensity === 'compact' ? 'h-[44px] min-h-[44px]' : effectiveDensity === 'spacious' ? 'h-[72px] min-h-[72px]' : 'h-[58px] min-h-[58px]';
   const cellPaddingClass = effectiveDensity === 'compact' ? 'p-1' : 'p-0.5 sm:p-1';
 
   return (
@@ -497,7 +497,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 bg-indigo-900/70 px-2 py-0.5 rounded border border-indigo-700/70">
-                  VFSTR ACSE • {mode === 'faculty' ? 'FACULTY MASTER SCHEDULE' : mode === 'room' ? 'ROOM UTILIZATION MATRIX' : 'Sem I 2026-27'}
+                  VFSTR ACSE • {mode === 'faculty' ? 'FACULTY MASTER SCHEDULE' : mode === 'room' ? 'ROOM UTILIZATION MATRIX' : 'ACADEMIC OPERATIONS'}
                 </span>
                 <span className="text-slate-500 text-xs">•</span>
                 <span className="text-xs font-semibold text-slate-300">
@@ -654,11 +654,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       {/* 3. SECTION NAME BAR FOR PRINT OR WHEN EXECUTIVE BANNER IS HIDDEN */}
       {hideHeader && (
         <div className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-extrabold text-sm py-1.5 px-4 text-center tracking-wide border-b border-border uppercase select-none">
-          {sectionName || 'II AIML-D'}
+          {sectionName || 'No Section Selected'}
         </div>
       )}
       <div className="hidden print:block w-full bg-slate-100 text-black font-extrabold text-sm py-1 px-4 text-center tracking-wide border-b border-slate-300 uppercase select-none">
-        {sectionName || 'II AIML-D'}
+        {sectionName || 'No Section Selected'}
       </div>
 
       {/* 4. RESPONSIVE MOBILE DAY ACCORDION (< 768px) */}
@@ -885,10 +885,32 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                         key={pIdx}
                         colSpan={spanInfo.span}
                         data-testid={`slot-cell-${day}-${periodId}`}
+                        tabIndex={0}
                         draggable={!!entry}
                         onDragStart={(ev) => entry && handleDragStart(ev, entry)}
                         onDragOver={handleDragOver}
                         onDrop={(ev) => handleDrop(ev, day, periodId)}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Enter' || ev.key === ' ') {
+                            ev.preventDefault();
+                            if (entry) {
+                              setSelectedSlot(entry);
+                              onCellClick?.(entry);
+                            } else if (!rawEntry) {
+                              const newSlot: SlotEntry = {
+                                id: '',
+                                day: day as any,
+                                period: periodId,
+                                subjectCode: '',
+                                roomCode: '',
+                                sectionName: sectionName,
+                                subjectType: 'L',
+                              };
+                              setSelectedSlot(newSlot);
+                              onCellClick?.(newSlot);
+                            }
+                          }
+                        }}
                         onClick={() => {
                           if (entry) {
                             setSelectedSlot(entry);

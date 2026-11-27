@@ -108,18 +108,24 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
     Each event has: id, category, title, description, timestamp, type, read, link.
     This endpoint drives the live notification drawer and dashboard activity feed.
     """
+    institution_id = db.info.get("institution_id")
+    if type(institution_id) is not int or institution_id < 1:
+        raise RuntimeError("Telemetry events require an authenticated institution context")
+
     events: List[Dict[str, Any]] = []
     now = time.time()
+    params = {"inst_id": institution_id}
 
     # --- 1. Physical room and faculty clashes (Category: Alerts) ---
     try:
         clash_stmt = text("""
             SELECT id, clash_type, severity, message, day, period_id, created_at
             FROM clash_reports
+            WHERE institution_id = :inst_id
             ORDER BY id DESC
             LIMIT 6
         """)
-        clash_res = await asyncio.wait_for(db.execute(clash_stmt), timeout=2.5)
+        clash_res = await asyncio.wait_for(db.execute(clash_stmt, params), timeout=2.5)
         for row in clash_res.fetchall():
             cid, ctype, sev, msg, day, pid, cat = row
             ts_str, ts_raw = _format_event_time(cat, now)
@@ -147,10 +153,11 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
         approval_stmt = text("""
             SELECT id, risk_level, status, rationale, created_at
             FROM approval_requests
+            WHERE institution_id = :inst_id
             ORDER BY id DESC
             LIMIT 6
         """)
-        approval_res = await asyncio.wait_for(db.execute(approval_stmt), timeout=2.5)
+        approval_res = await asyncio.wait_for(db.execute(approval_stmt, params), timeout=2.5)
         for row in approval_res.fetchall():
             aid, risk, st, rat, cat = row
             ts_str, ts_raw = _format_event_time(cat, now)
@@ -177,12 +184,15 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
         iot_stmt = text("""
             SELECT id, event_type, source, severity, room_code, summary, created_at
             FROM agent_events
-            WHERE event_type IN ('CAPACITY_SURGE', 'ROOM_UNAVAILABLE', 'GPU_LAB_UNAVAILABLE')
-               OR source IN ('TelemetryService', 'CampusDigitalTwinService')
+            WHERE institution_id = :inst_id
+              AND (
+                  event_type IN ('CAPACITY_SURGE', 'ROOM_UNAVAILABLE', 'GPU_LAB_UNAVAILABLE')
+                  OR source IN ('TelemetryService', 'CampusDigitalTwinService')
+              )
             ORDER BY id DESC
             LIMIT 8
         """)
-        iot_res = await asyncio.wait_for(db.execute(iot_stmt), timeout=2.5)
+        iot_res = await asyncio.wait_for(db.execute(iot_stmt, params), timeout=2.5)
         for row in iot_res.fetchall():
             eid, etype, src, sev, room, summ, cat = row
             ts_str, ts_raw = _format_event_time(cat, now)
@@ -209,11 +219,12 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
         alert_stmt = text("""
             SELECT id, event_type, source, severity, room_code, summary, created_at
             FROM agent_events
-            WHERE event_type IN ('FACULTY_UNAVAILABLE', 'REPAIR_SUGGESTED', 'SCHEDULE_ROLLED_BACK')
+            WHERE institution_id = :inst_id
+              AND event_type IN ('FACULTY_UNAVAILABLE', 'REPAIR_SUGGESTED', 'SCHEDULE_ROLLED_BACK')
             ORDER BY id DESC
             LIMIT 6
         """)
-        alert_res = await asyncio.wait_for(db.execute(alert_stmt), timeout=2.5)
+        alert_res = await asyncio.wait_for(db.execute(alert_stmt, params), timeout=2.5)
         for row in alert_res.fetchall():
             eid, etype, src, sev, room, summ, cat = row
             ts_str, ts_raw = _format_event_time(cat, now)
@@ -241,10 +252,11 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
             SELECT id, status, fitness_score, hard_violations, soft_violations,
                    runtime_seconds, started_at, completed_at
             FROM solver_runs
+            WHERE institution_id = :inst_id
             ORDER BY id DESC
             LIMIT 6
         """)
-        res = await asyncio.wait_for(db.execute(solver_stmt), timeout=2.5)
+        res = await asyncio.wait_for(db.execute(solver_stmt, params), timeout=2.5)
         for row in res.fetchall():
             run_id, status, fitness, hv, sv, rt, started_at, completed_at = row
             ts = completed_at or started_at
@@ -288,10 +300,11 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
         ver_stmt = text("""
             SELECT id, version_label as name, is_current as is_working, created_at
             FROM timetable_versions
+            WHERE institution_id = :inst_id
             ORDER BY id DESC
             LIMIT 5
         """)
-        ver_res = await asyncio.wait_for(db.execute(ver_stmt), timeout=2.5)
+        ver_res = await asyncio.wait_for(db.execute(ver_stmt, params), timeout=2.5)
         for row in ver_res.fetchall():
             ver_id, name, is_working, created_at = row
             ts_str, ts_raw = _format_event_time(created_at, now)
@@ -314,10 +327,11 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
         subst_stmt = text("""
             SELECT id, change_summary, trigger_source, delivered_count, dispatch_started_at
             FROM notification_dispatches
+            WHERE institution_id = :inst_id
             ORDER BY id DESC
             LIMIT 5
         """)
-        subst_res = await asyncio.wait_for(db.execute(subst_stmt), timeout=2.5)
+        subst_res = await asyncio.wait_for(db.execute(subst_stmt, params), timeout=2.5)
         for row in subst_res.fetchall():
             d_id, change_summary, trigger_source, delivered_count, created_at = row
             ts_str, ts_raw = _format_event_time(created_at, now)
@@ -384,29 +398,32 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
         try:
             stmt = text("""
                 SELECT
-                    (SELECT count(*) FROM sections),
-                    (SELECT count(*) FROM faculty),
-                    (SELECT count(*) FROM rooms),
-                    (SELECT count(*) FROM timetable_entries),
-                    (SELECT count(*) FROM subjects),
+                    (SELECT count(*) FROM sections WHERE institution_id = :inst_id),
+                    (SELECT count(*) FROM faculty WHERE institution_id = :inst_id),
+                    (SELECT count(*) FROM rooms WHERE institution_id = :inst_id),
+                    (SELECT count(*) FROM timetable_entries WHERE institution_id = :inst_id),
+                    (SELECT count(*) FROM subjects WHERE institution_id = :inst_id),
                     (SELECT json_object_agg(b.code, count_sec) FROM (
                         SELECT b.code, count(s.id) as count_sec
                         FROM branches b JOIN sections s ON s.branch_id = b.id
+                        WHERE b.institution_id = :inst_id AND s.institution_id = :inst_id
                         GROUP BY b.code
                     ) b),
                     (SELECT json_object_agg(s.year_level, count_y) FROM (
                         SELECT s.year_level, count(*) as count_y
                         FROM sections s
+                        WHERE s.institution_id = :inst_id
                         GROUP BY s.year_level
                     ) s),
                     (SELECT json_object_agg(r.room_type, count_r) FROM (
                         SELECT r.room_type, count(*) as count_r
                         FROM rooms r
+                        WHERE r.institution_id = :inst_id
                         GROUP BY r.room_type
                     ) r),
-                    (SELECT sum(strength) FROM sections WHERE is_active = true)
+                    (SELECT sum(strength) FROM sections WHERE institution_id = :inst_id AND is_active = true)
             """)
-            res = await asyncio.wait_for(db.execute(stmt), timeout=2.5)
+            res = await asyncio.wait_for(db.execute(stmt, {"inst_id": institution_id}), timeout=2.5)
             row = res.first()
             if row:
                 rooms_by_type: Dict[str, int] = row[7] or {}

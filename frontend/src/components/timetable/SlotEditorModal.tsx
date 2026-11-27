@@ -82,7 +82,8 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
       setDay(slot.day || 'MON');
       setPeriod(Number(slot.period || 1));
       setSectionName(slot.sectionName || 'II AIML-A');
-      setSubjectCode(slot.subjectCode || 'DS');
+      const baseSubjCode = (slot.subjectCode || 'DS').replace(/\s*\((P|T|T&P)\)\s*$/i, '').trim();
+      setSubjectCode(baseSubjCode || 'DS');
       setSubjectType(slot.subjectType || 'L');
       setRoomCode(slot.roomCode || '601');
 
@@ -107,14 +108,15 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
     const currentEntryId = slot?.id;
 
     // 1. Room Clash Check (HC-01)
-    if (roomCode && !['', 'LIBRARY', 'BREAK', 'LUNCH', 'VIRTUAL_LIBRARY'].includes(roomCode.toUpperCase())) {
+    const normTargetRoom = roomCode.replace(/[\s\-]/g, '').toUpperCase();
+    if (normTargetRoom && !['', 'LIBRARY', 'BREAK', 'LUNCH', 'VIRTUALLIBRARY'].includes(normTargetRoom)) {
       const roomConflict = cohortAllSlots.find((s: any) => {
         const sId = String(s.id || '');
         if (currentEntryId && sId === String(currentEntryId)) return false;
-        const sRoom = String(s.room || s.room_code || '').trim().toUpperCase();
+        const sRoom = String(s.room || s.room_code || '').replace(/[\s\-]/g, '').toUpperCase();
         const sDay = String(s.day || '').trim().toUpperCase();
         const sPeriod = Number(s.period);
-        return sRoom === roomCode.toUpperCase() && sDay === tDay && sPeriod === tPeriod;
+        return sRoom === normTargetRoom && sDay === tDay && sPeriod === tPeriod;
       });
 
       if (roomConflict) {
@@ -188,11 +190,18 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
     e.preventDefault();
     setSaving(true);
     try {
+      const cleanBaseCode = subjectCode.replace(/\s*\((P|T|T&P)\)\s*$/i, '').trim();
+      const formattedCode =
+        subjectType === 'P'
+          ? `${cleanBaseCode}(P)`
+          : subjectType === 'T'
+          ? `${cleanBaseCode}(T)`
+          : cleanBaseCode;
       const payload = {
         version_id: versionId,
         entry_id: slot?.id,
         section_name: sectionName,
-        subject_code: subjectType === 'P' && !subjectCode.includes('(P)') ? `${subjectCode}(P)` : subjectCode,
+        subject_code: formattedCode,
         subject_type: subjectType,
         room_code: roomCode,
         day: day,

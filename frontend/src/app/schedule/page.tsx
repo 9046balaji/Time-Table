@@ -514,7 +514,9 @@ export default function SchedulePage() {
       timetableApi.getTimetable(selectedVersionId, targetSecName)
         .then((res) => {
           const rawSlots = res.data.slots || res.data.entries || [];
-          setCohortAllSlots(rawSlots);
+          if (targetSecName === 'ALL') {
+            setCohortAllSlots(rawSlots);
+          }
           setEntries(mapRawSlotsToSlotEntries(rawSlots));
         })
         .catch((err) => {
@@ -657,6 +659,7 @@ export default function SchedulePage() {
         .then((res) => {
           const rawSlots = res.data.slots || res.data.entries || (Array.isArray(res.data) ? res.data : []);
           setAllVersionSlots(rawSlots);
+          setCohortAllSlots(rawSlots);
         })
         .catch(() => {});
 
@@ -680,25 +683,88 @@ export default function SchedulePage() {
     }
   };
 
-  // Undo Last Swap
-  const handleUndoSwap = () => {
+  // Undo Last Swap (persists revert to backend)
+  const handleUndoSwap = async () => {
     if (!lastSwapHistory) return;
+    const swap = lastSwapHistory;
+    const targetEntry = entries.find((e) => e.id === swap.slotId);
+    if (!targetEntry) {
+      setLastSwapHistory(null);
+      return;
+    }
+
+    // Optimistic revert
     setEntries((prev) => {
-      const idx = prev.findIndex((e) => e.id === lastSwapHistory.slotId);
+      const idx = prev.findIndex((e) => e.id === swap.slotId);
       if (idx === -1) return prev;
       const updated = [...prev];
       updated[idx] = {
         ...updated[idx],
-        day: lastSwapHistory.fromDay as any,
-        period: lastSwapHistory.fromPeriod
+        day: swap.fromDay as any,
+        period: swap.fromPeriod
       };
       return updated;
     });
-    toast.info(
-      "Slot Move Reverted",
-      `Reverted slot swap back to ${lastSwapHistory.fromDay} Period ${lastSwapHistory.fromPeriod}`
-    );
     setLastSwapHistory(null);
+
+    try {
+      const facNames = targetEntry.facultyNames && targetEntry.facultyNames.length > 0
+        ? targetEntry.facultyNames
+        : (targetEntry.facultyName ? [targetEntry.facultyName] : []);
+
+      const res = await timetableApi.updateSlot({
+        entry_id: swap.slotId,
+        version_id: selectedVersionId,
+        day: swap.fromDay,
+        period: swap.fromPeriod,
+        section_name: targetEntry.sectionName || selectedSection,
+        subject_code: targetEntry.subjectCode,
+        room_code: targetEntry.roomCode,
+        faculty_names: facNames,
+      });
+
+      if (res?.data && (res.data.success === false || res.data.status === "conflict")) {
+        // Rollback if backend rejects revert
+        setEntries((prev) => {
+          const idx = prev.findIndex((e) => e.id === swap.slotId);
+          if (idx === -1) return prev;
+          const reverted = [...prev];
+          reverted[idx] = { ...targetEntry, day: swap.toDay as any, period: swap.toPeriod };
+          return reverted;
+        });
+        toast.warning("Cannot Revert Swap", res.data.message || "Backend rejected revert due to a conflict.");
+        return;
+      }
+
+      if (Number.isInteger(res?.data?.change_set_id)) {
+        setNotificationChangeSet(res.data.change_set_id);
+      }
+
+      timetableApi.getTimetable(selectedVersionId, 'ALL')
+        .then((allRes) => {
+          const rawSlots = allRes.data.slots || allRes.data.entries || (Array.isArray(allRes.data) ? allRes.data : []);
+          setAllVersionSlots(rawSlots);
+          setCohortAllSlots(rawSlots);
+        })
+        .catch(() => {});
+
+      toast.info(
+        "Slot Move Reverted",
+        `Reverted slot swap back to ${swap.fromDay} Period ${swap.fromPeriod}`
+      );
+    } catch (err) {
+      setEntries((prev) => {
+        const idx = prev.findIndex((e) => e.id === swap.slotId);
+        if (idx === -1) return prev;
+        const reverted = [...prev];
+        reverted[idx] = { ...targetEntry, day: swap.toDay as any, period: swap.toPeriod };
+        return reverted;
+      });
+      toast.error(
+        "Failed to Revert Slot Move",
+        (err as any)?.response?.data?.detail || "Could not persist undo to server."
+      );
+    }
   };
 
   // Free Slot & Room Inspector Calculation — computed eagerly whenever data or filters change
@@ -916,7 +982,9 @@ export default function SchedulePage() {
       const targetSecName = mode === 'stack' ? 'ALL' : selectedSection;
       const refRes = await timetableApi.getTimetable(selectedVersionId, targetSecName);
       const rawSlots = refRes.data.slots || refRes.data.entries || [];
-      setCohortAllSlots(rawSlots);
+      if (targetSecName === 'ALL') {
+        setCohortAllSlots(rawSlots);
+      }
       setEntries(mapRawSlotsToSlotEntries(rawSlots));
 
       // Refresh global version slots for Inspector
@@ -924,6 +992,7 @@ export default function SchedulePage() {
         .then((allRes) => {
           const allRaw = allRes.data.slots || allRes.data.entries || (Array.isArray(allRes.data) ? allRes.data : []);
           setAllVersionSlots(allRaw);
+          setCohortAllSlots(allRaw);
         })
         .catch(() => {});
     } catch (err) {
@@ -942,6 +1011,11 @@ export default function SchedulePage() {
       }
     } catch (err) {
       console.error("Failed to delete slot from backend:", err);
+      toast.error(
+        "Failed to Clear Slot",
+        (err as any)?.response?.data?.detail || "Could not delete slot on server."
+      );
+      return;
     }
     setEntries(prev => prev.filter(e => e.id !== entryId));
     setCohortAllSlots(prev => prev.filter(e => String(e.id) !== String(entryId)));
@@ -983,6 +1057,7 @@ export default function SchedulePage() {
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Download PDF error:', err);
+      toast.error('PDF Download Failed', 'Could not export the section timetable PDF.');
     } finally {
       setDownloadingPdf(false);
     }
@@ -1005,6 +1080,7 @@ export default function SchedulePage() {
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Failed to download faculty PDF', err);
+      toast.error('PDF Download Failed', 'Could not export the faculty timetable PDF.');
     } finally {
       setDownloadingPdf(false);
     }
@@ -1296,7 +1372,7 @@ export default function SchedulePage() {
         facultyList={facultyList}
         roomList={roomList}
         subjectList={subjectList}
-        cohortAllSlots={cohortAllSlots}
+        cohortAllSlots={allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots}
         onSaveSlot={handleSaveSlotModal}
         onDeleteSlot={handleDeleteSlotModal}
       />

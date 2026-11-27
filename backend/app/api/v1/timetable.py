@@ -128,7 +128,9 @@ async def list_timetable_versions(
     db: AsyncSession = Depends(get_db)
 ):
     from app.core.redis_cache import RedisCacheManager
-    cache_key = "cache:timetable:versions:list"
+    from app.core.tenant_context import current_institution_id
+    tenant_id = db.info.get("institution_id") or current_institution_id()
+    cache_key = f"cache:timetable:versions:list:{tenant_id or 'default'}"
     if not nocache:
         try:
             cached = await RedisCacheManager.get_json(cache_key)
@@ -142,9 +144,10 @@ async def list_timetable_versions(
     stmt = (
         select(TimetableVersion, func.count(TimetableEntry.id).label("cnt"))
         .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
-        .group_by(TimetableVersion.id)
-        .order_by(TimetableVersion.id.asc())
     )
+    if type(tenant_id) is int and tenant_id >= 1:
+        stmt = stmt.where(TimetableVersion.institution_id == tenant_id)
+    stmt = stmt.group_by(TimetableVersion.id).order_by(TimetableVersion.id.asc())
     res = await db.execute(stmt)
     versions_with_counts = res.all()
     if not versions_with_counts:
@@ -427,45 +430,57 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                     await assert_legacy_mutation_supported(db, int(version_id))
                 except ValueError as exc:
                     raise HTTPException(status_code=409, detail=str(exc)) from exc
-                # Find matching section & time slot
-                sec_res = await db.execute(select(Section).where(Section.name == sec_name))
+                from app.core.tenant_context import current_institution_id
+                tenant_id = db.info.get("institution_id") or current_institution_id()
+                has_tenant = type(tenant_id) is int and tenant_id >= 1
+
+                # Find matching section & time slot (tenant-scoped when authenticated)
+                sec_q = select(Section).where(Section.name == sec_name)
+                if has_tenant:
+                    sec_q = sec_q.where(Section.institution_id == tenant_id)
+                sec_res = await db.execute(sec_q.limit(1))
                 sec_obj = sec_res.scalar_one_or_none()
 
-                ts_res = await db.execute(select(TimeSlot).where(TimeSlot.day == day, TimeSlot.period == period))
+                ts_q = select(TimeSlot).where(TimeSlot.day == day, TimeSlot.period == period)
+                if has_tenant:
+                    ts_q = ts_q.where(TimeSlot.institution_id == tenant_id)
+                ts_res = await db.execute(ts_q.limit(1))
                 ts_obj = ts_res.scalar_one_or_none()
 
                 rm_obj = None
                 if room_code:
-                    rm_res = await db.execute(select(Room).where(Room.code == room_code))
+                    rm_q = select(Room).where(Room.code == room_code)
+                    if has_tenant:
+                        rm_q = rm_q.where(Room.institution_id == tenant_id)
+                    rm_res = await db.execute(rm_q.limit(1))
                     rm_obj = rm_res.scalar_one_or_none()
 
                 from app.models.subject import Subject
                 clean_subj = subj_code.split("(")[0].strip()
-                sub_res = await db.execute(
-                    select(Subject).where((Subject.code == clean_subj) | (Subject.code == subj_code))
-                )
+                sub_q = select(Subject).where((Subject.code == clean_subj) | (Subject.code == subj_code))
+                if has_tenant:
+                    sub_q = sub_q.where(Subject.institution_id == tenant_id)
+                sub_res = await db.execute(sub_q.limit(1))
                 sub_obj = sub_res.scalar_one_or_none()
 
                 entry_obj = None
                 if entry_id and str(entry_id).isdigit():
-                    ent_res = await db.execute(
-                        select(TimetableEntry)
-                        .where(TimetableEntry.id == int(entry_id))
-                        .with_for_update()
-                    )
+                    ent_q = select(TimetableEntry).where(TimetableEntry.id == int(entry_id))
+                    if has_tenant:
+                        ent_q = ent_q.where(TimetableEntry.institution_id == tenant_id)
+                    ent_res = await db.execute(ent_q.with_for_update())
                     entry_obj = ent_res.scalar_one_or_none()
 
                 # If entry_obj was not found by entry_id, look up by (timetable_version_id, section_id, time_slot_id)
                 if not entry_obj and sec_obj and ts_obj:
-                    slot_lookup = await db.execute(
-                        select(TimetableEntry)
-                        .where(
-                            TimetableEntry.timetable_version_id == version_id,
-                            TimetableEntry.section_id == sec_obj.id,
-                            TimetableEntry.time_slot_id == ts_obj.id,
-                        )
-                        .with_for_update()
+                    slot_q = select(TimetableEntry).where(
+                        TimetableEntry.timetable_version_id == version_id,
+                        TimetableEntry.section_id == sec_obj.id,
+                        TimetableEntry.time_slot_id == ts_obj.id,
                     )
+                    if has_tenant:
+                        slot_q = slot_q.where(TimetableEntry.institution_id == tenant_id)
+                    slot_lookup = await db.execute(slot_q.with_for_update())
                     entry_obj = slot_lookup.scalar_one_or_none()
 
                 # Capture the exact server-side before state while the version lock is held.
@@ -492,7 +507,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                     if ts_obj:
                         entry_obj.time_slot_id = ts_obj.id
                 elif sec_obj and ts_obj:
-                    entry_obj = TimetableEntry(
+                    entry_kwargs = dict(
                         timetable_version_id=version_id,
                         section_id=sec_obj.id,
                         subject_id=sub_obj.id if sub_obj else None,
@@ -502,6 +517,9 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                         raw_room_text=room_code,
                         entry_type="P" if "(P)" in subj_code else ("T" if "(T)" in subj_code else "L")
                     )
+                    if has_tenant:
+                        entry_kwargs["institution_id"] = tenant_id
+                    entry_obj = TimetableEntry(**entry_kwargs)
                     db.add(entry_obj)
                     await db.flush()
 
@@ -515,16 +533,22 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                     )
                     f_ids = []
                     for idx, fn in enumerate(fac_names):
-                        fac_q = await db.execute(select(Faculty).where(Faculty.name.ilike(f"%{fn}%")))
+                        fac_stmt = select(Faculty).where(Faculty.name.ilike(f"%{fn}%"))
+                        if has_tenant:
+                            fac_stmt = fac_stmt.where(Faculty.institution_id == tenant_id)
+                        fac_q = await db.execute(fac_stmt.order_by(Faculty.id.asc()).limit(1))
                         f_record = fac_q.scalar_one_or_none()
                         if f_record:
                             f_ids.append(f_record.id)
                             role = "LEAD" if idx == 0 else "CO_INSTRUCTOR"
-                            db.add(TimetableEntryFaculty(
+                            tef_kwargs = dict(
                                 timetable_entry_id=entry_obj.id,
                                 faculty_id=f_record.id,
                                 role_type=role
-                            ))
+                            )
+                            if has_tenant:
+                                tef_kwargs["institution_id"] = tenant_id
+                            db.add(TimetableEntryFaculty(**tef_kwargs))
                     entry_obj.faculty_ids = f_ids
 
                 await db.flush()
@@ -792,10 +816,14 @@ async def delete_timetable_slot(
     from app.services.advisory_lock_manager import AdvisoryLockManager
     from app.core.redis_cache import RedisCacheManager
 
+    from app.core.tenant_context import current_institution_id
+    tenant_id = db.info.get("institution_id") or current_institution_id()
+
     try:
-        entry_res = await db.execute(
-            select(TimetableEntry).where(TimetableEntry.id == entry_id)
-        )
+        ent_q = select(TimetableEntry).where(TimetableEntry.id == entry_id)
+        if type(tenant_id) is int and tenant_id >= 1:
+            ent_q = ent_q.where(TimetableEntry.institution_id == tenant_id)
+        entry_res = await db.execute(ent_q)
         entry = entry_res.scalar_one_or_none()
     except Exception:
         entry = None

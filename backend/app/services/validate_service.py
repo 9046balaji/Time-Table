@@ -9,7 +9,7 @@ class ValidateService:
     async def validate_timetable(db: Optional[AsyncSession], version_id: Optional[int] = None) -> Dict[str, Any]:
         """Validate timetable version dynamically using ConflictChecker against database entries.
 
-        hard_violations = total_hard_violations (HC-01..HC-07: room + faculty + student + break + capacity + room_type)
+        hard_violations = total_hard_violations + room_type_clashes
         """
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = tt_res.get("entries", [])
@@ -18,14 +18,15 @@ class ValidateService:
 
         if entries:
             checker = ConflictChecker()
-            report = checker.detect(entries)
+            context = {}
+            if tt_res.get("rooms_deferred") is not None:
+                context["rooms_deferred"] = bool(tt_res.get("rooms_deferred"))
+            if tt_res.get("combined_groups"):
+                context["verified_solver_combined_groups"] = tt_res.get("combined_groups")
+            report = checker.detect(entries, context=context or None)
             hard_v = (
-                report.physical_room_clashes
-                + report.faculty_clashes
-                + report.student_clashes
-                + report.break_clashes
-                + report.capacity_clashes
-                + report.room_type_clashes
+                (getattr(report, "total_hard_violations", 0) or 0)
+                + (getattr(report, "room_type_clashes", 0) or 0)
             )
             soft_v = getattr(report, "soft_violations", 0) or 0
 

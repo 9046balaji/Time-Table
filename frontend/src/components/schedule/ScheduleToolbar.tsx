@@ -61,7 +61,11 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
 }) => {
   const activeVersion = versions?.find((v) => v.id === selectedVersionId) || versions?.[0];
   const clashCount = activeVersion?.hard_violations_count ?? 0;
-  const versionLabel = activeVersion?.version_label ? `V-${activeVersion.version_label}` : `V#${selectedVersionId || '5.0'}`;
+  const versionLabel = activeVersion?.version_label
+    ? `V-${activeVersion.version_label}`
+    : selectedVersionId
+      ? `V#${selectedVersionId}`
+      : 'Loading…';
 
   const modes = [
     {

@@ -85,10 +85,11 @@ export function FreeVenueInspector({
           {/* Time Slot Selectors */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="text-[11px] font-extrabold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+              <label htmlFor="free-venue-day" className="text-[11px] font-extrabold uppercase text-slate-500 dark:text-slate-400 block mb-1">
                 Select Day:
               </label>
               <select
+                id="free-venue-day"
                 value={inspectDay}
                 onChange={(e) => setInspectDay(e.target.value)}
                 className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
@@ -101,10 +102,11 @@ export function FreeVenueInspector({
               </select>
             </div>
             <div>
-              <label className="text-[11px] font-extrabold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+              <label htmlFor="free-venue-period" className="text-[11px] font-extrabold uppercase text-slate-500 dark:text-slate-400 block mb-1">
                 Select Period:
               </label>
               <select
+                id="free-venue-period"
                 value={inspectPeriod}
                 onChange={(e) => setInspectPeriod(Number(e.target.value))}
                 className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
