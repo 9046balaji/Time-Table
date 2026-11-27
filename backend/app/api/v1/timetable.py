@@ -484,15 +484,17 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                     entry_obj = slot_lookup.scalar_one_or_none()
 
                 # Capture the exact server-side before state while the version lock is held.
-                before_row = None
-                if entry_obj:
-                    before_data = await TimetableService.get_version_timetable(
-                        db, version_id=version_id, section_name="ALL", bypass_cache=True
-                    )
-                    before_row = next(
+                before_data = await TimetableService.get_version_timetable(
+                    db, version_id=version_id, section_name="ALL", bypass_cache=True
+                )
+                before_row = (
+                    next(
                         (row for row in before_data.get("entries", []) if str(row.get("id")) == str(entry_obj.id)),
                         None,
                     )
+                    if entry_obj
+                    else None
+                )
 
                 if entry_obj:
                     if req.get("subject_code"):
@@ -553,7 +555,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
 
                 await db.flush()
 
-                # Transactional Conflict Validation (Bottleneck 2.2 fix from problems.md)
+                # Transactional Conflict Validation (delta-aware + context-aware)
                 all_tt = await TimetableService.get_version_timetable(
                     db, version_id=version_id, section_name="ALL", bypass_cache=True
                 )
@@ -562,15 +564,32 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                 except ImportError:
                     from solver.conflict_checker import ConflictChecker
                 checker = ConflictChecker()
-                report = checker.detect(all_tt.get("entries", []))
-                baseline_tolerance = 0
-                if report.total_hard_violations > baseline_tolerance:
+                before_ctx = {}
+                if before_data.get("rooms_deferred") is not None:
+                    before_ctx["rooms_deferred"] = bool(before_data.get("rooms_deferred"))
+                if before_data.get("combined_groups"):
+                    before_ctx["verified_solver_combined_groups"] = before_data.get("combined_groups")
+                before_report = checker.detect(before_data.get("entries", []), context=before_ctx or None)
+                before_violations = (getattr(before_report, "total_hard_violations", 0) or 0) + (
+                    getattr(before_report, "room_type_clashes", 0) or 0
+                )
+
+                after_ctx = {}
+                if all_tt.get("rooms_deferred") is not None:
+                    after_ctx["rooms_deferred"] = bool(all_tt.get("rooms_deferred"))
+                if all_tt.get("combined_groups"):
+                    after_ctx["verified_solver_combined_groups"] = all_tt.get("combined_groups")
+                report = checker.detect(all_tt.get("entries", []), context=after_ctx or None)
+                after_violations = (getattr(report, "total_hard_violations", 0) or 0) + (
+                    getattr(report, "room_type_clashes", 0) or 0
+                )
+                if after_violations > before_violations:
                     await db.rollback()
                     return {
                         "success": False,
                         "error": "CONFLICT_REJECTED",
-                        "message": f"Manual slot update rejected: Introduces new hard constraint clash(es) (total: {report.total_hard_violations}).",
-                        "hard_violations": report.total_hard_violations,
+                        "message": f"Manual slot update rejected: Introduces new hard constraint clash(es) (total: {after_violations}).",
+                        "hard_violations": after_violations,
                         "room_clashes": report.room_clashes,
                         "faculty_clashes": report.faculty_clashes
                     }
@@ -622,6 +641,10 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
 
                 await db.commit()
                 await RedisCacheManager.invalidate_version_cache(version_id)
+                try:
+                    await RedisCacheManager.delete_json(f"cache:timetable:versions:list:{tenant_id or 'default'}")
+                except Exception:
+                    pass
         except HTTPException:
             await db.rollback()
             raise
@@ -849,6 +872,10 @@ async def delete_timetable_slot(
             await db.commit()
             if v_id:
                 await RedisCacheManager.invalidate_version_cache(v_id)
+                try:
+                    await RedisCacheManager.delete_json(f"cache:timetable:versions:list:{tenant_id or 'default'}")
+                except Exception:
+                    pass
     except HTTPException:
         await db.rollback()
         raise

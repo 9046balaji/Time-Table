@@ -144,6 +144,16 @@ export default function SchedulePage() {
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [notificationChangeSet, setNotificationChangeSet] = useState<number | null>(null);
   const [sendingTimetableNotice, setSendingTimetableNotice] = useState(false);
+  const [cascadePrompt, setCascadePrompt] = useState<{
+    reason: string;
+    suggestions: Array<{
+      rank: number;
+      moved_count: number;
+      moves: Array<{ section: string; subject: string; new_day: string; new_period: number; new_room: string }>;
+      entries: Record<string, unknown>[];
+    }>;
+  } | null>(null);
+  const [applyingCascade, setApplyingCascade] = useState(false);
 
   useEffect(() => {
     if (!selectedVersionId) return;
@@ -503,12 +513,30 @@ export default function SchedulePage() {
 
 
 
-  // Fetch primary section slots
+  // Fetch primary section slots (reuse allVersionSlots when already loaded for this version)
   useEffect(() => {
     if (!selectedVersionId || selectedVersionId <= 0) return;
     if (mode !== 'stack' && !selectedSection) return;
 
     if (mode === 'matrix' || mode === 'stack' || mode === 'compare') {
+      if (allVersionSlots.length > 0) {
+        if (mode === 'stack') {
+          setEntries(mapRawSlotsToSlotEntries(allVersionSlots));
+          setLoading(false);
+          return;
+        }
+        const targetClean = selectedSection.replace(/[\s\-]/g, '').toUpperCase();
+        const sliced = allVersionSlots.filter((s: any) => {
+          const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+          return sec === targetClean;
+        });
+        if (sliced.length > 0) {
+          setEntries(mapRawSlotsToSlotEntries(sliced));
+          setLoading(false);
+          return;
+        }
+      }
+
       setLoading(true);
       const targetSecName = mode === 'stack' ? 'ALL' : selectedSection;
       timetableApi.getTimetable(selectedVersionId, targetSecName)
@@ -516,6 +544,7 @@ export default function SchedulePage() {
           const rawSlots = res.data.slots || res.data.entries || [];
           if (targetSecName === 'ALL') {
             setCohortAllSlots(rawSlots);
+            setAllVersionSlots(rawSlots);
           }
           setEntries(mapRawSlotsToSlotEntries(rawSlots));
         })
@@ -525,12 +554,23 @@ export default function SchedulePage() {
         })
         .finally(() => setLoading(false));
     }
-  }, [selectedSection, selectedVersionId, mode]);
+  }, [selectedSection, selectedVersionId, mode, allVersionSlots]);
 
-  // Fetch comparison section slots when in compare mode
+  // Fetch comparison section slots when in compare mode (slice from allVersionSlots when available)
   useEffect(() => {
     if (!selectedVersionId || selectedVersionId <= 0) return;
     if (mode === 'compare' && compareSection) {
+      if (allVersionSlots.length > 0) {
+        const targetClean = compareSection.replace(/[\s\-]/g, '').toUpperCase();
+        const sliced = allVersionSlots.filter((s: any) => {
+          const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+          return sec === targetClean;
+        });
+        if (sliced.length > 0) {
+          setCompareEntries(mapRawSlotsToSlotEntries(sliced));
+          return;
+        }
+      }
       timetableApi.getTimetable(selectedVersionId, compareSection)
         .then((res) => {
           const rawSlots = res.data.slots || res.data.entries || [];
@@ -541,7 +581,7 @@ export default function SchedulePage() {
           setCompareEntries([]);
         });
     }
-  }, [compareSection, selectedVersionId, mode]);
+  }, [compareSection, selectedVersionId, mode, allVersionSlots]);
 
   // Fetch faculty timetable slots — pre-fetched on facultyId/versionId change regardless of mode
   // so data is ready instantly when user switches to faculty view
@@ -560,7 +600,85 @@ export default function SchedulePage() {
       .finally(() => setLoadingFacultyTimetable(false));
   }, [selectedFacultyId, selectedVersionId]);
 
-  // Drag-and-Drop Slot Swap Handler with Live Pre-Validation & Optimistic Rollback
+  const requestCascadeSuggestions = async (
+    targetEntry: SlotEntry,
+    desiredDay: string,
+    desiredPeriod: number,
+    reason: string
+  ) => {
+    const sourceSlots = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
+    if (!sourceSlots || sourceSlots.length === 0) return;
+
+    const targetIndex = sourceSlots.findIndex((s: any) => String(s.id) === String(targetEntry.id));
+    if (targetIndex < 0) return;
+
+    try {
+      const res = await timetableApi.suggestCascadeMoves({
+        entries: sourceSlots,
+        target_index: targetIndex,
+        desired_day: desiredDay,
+        desired_period: desiredPeriod,
+        desired_room: targetEntry.roomCode || '',
+        rooms: roomList,
+        max_suggestions: 3,
+        max_depth: 3,
+      });
+      const suggestions = res.data?.suggestions || [];
+      if (suggestions.length > 0) {
+        setCascadePrompt({ reason, suggestions });
+      }
+    } catch {
+      // Best-effort suggestion; rollback already succeeded
+    }
+  };
+
+  const applyCascadeSuggestion = async (suggestion: {
+    moves: Array<{ section: string; subject: string; new_day: string; new_period: number; new_room: string }>;
+  }) => {
+    if (!suggestion.moves.length || applyingCascade) return;
+    setApplyingCascade(true);
+    try {
+      const sourceSlots = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
+      for (const mv of suggestion.moves) {
+        const matched = sourceSlots.find((s: any) => {
+          const sec = String(s.section || s.section_name || '').trim().toUpperCase();
+          const subj = String(s.subject_code || s.subject || '').trim().toUpperCase();
+          return sec === mv.section.trim().toUpperCase() && subj.startsWith(mv.subject.trim().toUpperCase());
+        });
+        if (!matched) continue;
+        const facNames = Array.isArray(matched.faculty)
+          ? matched.faculty
+          : Array.isArray(matched.faculty_names)
+          ? matched.faculty_names
+          : [];
+        const res = await timetableApi.updateSlot({
+          entry_id: matched.id,
+          version_id: selectedVersionId,
+          day: mv.new_day,
+          period: mv.new_period,
+          section_name: mv.section,
+          subject_code: matched.subject_code || matched.subject || mv.subject,
+          room_code: mv.new_room,
+          faculty_names: facNames,
+        });
+        if (Number.isInteger(res?.data?.change_set_id)) {
+          setNotificationChangeSet(res.data.change_set_id);
+        }
+      }
+      const allRes = await timetableApi.getTimetable(selectedVersionId, 'ALL');
+      const rawSlots = allRes.data.slots || allRes.data.entries || [];
+      setAllVersionSlots(rawSlots);
+      setCohortAllSlots(rawSlots);
+      setCascadePrompt(null);
+      toast.success("Cascade Repair Applied", `Applied ${suggestion.moves.length} coordinated move(s).`);
+    } catch (err) {
+      toast.error("Cascade Repair Failed", (err as any)?.response?.data?.detail || "Could not apply all cascade moves.");
+    } finally {
+      setApplyingCascade(false);
+    }
+  };
+
+  // Drag-and-Drop Slot Swap Handler with Live Pre-Validation, Lab Span Sync & Optimistic Rollback
   const handleSlotSwap = async (draggedEntryId: string, targetDay: string, targetPeriod: number) => {
     const targetEntry = entries.find((e) => e.id === draggedEntryId);
     if (!targetEntry) return;
@@ -568,13 +686,38 @@ export default function SchedulePage() {
     const oldDay = targetEntry.day;
     const oldPeriod = targetEntry.period;
 
+    // Detect 2-period lab companion (HC-08: never split a 2h lab across break/lunch)
+    const isLab = targetEntry.subjectType === 'P' || targetEntry.subjectCode?.includes('(P)');
+    const companionEntry = isLab
+      ? entries.find(
+          (e) =>
+            e.id !== targetEntry.id &&
+            e.day === oldDay &&
+            e.period === oldPeriod + 1 &&
+            e.subjectCode === targetEntry.subjectCode &&
+            e.roomCode === targetEntry.roomCode
+        )
+      : undefined;
+
+    if (companionEntry && ![1, 3, 4, 6, 7].includes(targetPeriod)) {
+      toast.warning(
+        "Invalid Lab Start Period",
+        "2-period lab sessions can only start at Period 1, 3, 4, 6, or 7 without crossing break or lunch."
+      );
+      return;
+    }
+
     // Optimistic Update
     setEntries((prevEntries) => {
-      const idx = prevEntries.findIndex((e) => e.id === draggedEntryId);
-      if (idx === -1) return prevEntries;
-      const updated = [...prevEntries];
-      updated[idx] = { ...targetEntry, day: targetDay as any, period: targetPeriod };
-      return updated;
+      return prevEntries.map((e) => {
+        if (e.id === draggedEntryId) {
+          return { ...e, day: targetDay as any, period: targetPeriod };
+        }
+        if (companionEntry && e.id === companionEntry.id) {
+          return { ...e, day: targetDay as any, period: targetPeriod + 1 };
+        }
+        return e;
+      });
     });
 
     try {
@@ -600,17 +743,20 @@ export default function SchedulePage() {
 
       if (valRes && valRes.data && valRes.data.is_valid === false) {
         // Rollback Optimistic Change on Conflict
-        setEntries((prevEntries) => {
-          const idx = prevEntries.findIndex((e) => e.id === draggedEntryId);
-          if (idx === -1) return prevEntries;
-          const reverted = [...prevEntries];
-          reverted[idx] = { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: valRes.data.conflict_reason };
-          return reverted;
-        });
-        toast.warning(
-          "Conflict Detected",
-          `${valRes.data.conflict_reason || "Room or Faculty double-booked"}. Slot swap rolled back!`
+        setEntries((prevEntries) =>
+          prevEntries.map((e) => {
+            if (e.id === draggedEntryId) {
+              return { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: valRes.data.conflict_reason };
+            }
+            if (companionEntry && e.id === companionEntry.id) {
+              return { ...companionEntry, day: oldDay, period: oldPeriod + 1 };
+            }
+            return e;
+          })
         );
+        const reason = valRes.data.conflict_reason || "Room or Faculty double-booked";
+        toast.warning("Conflict Detected", `${reason}. Slot swap rolled back!`);
+        requestCascadeSuggestions(targetEntry, targetDay, targetPeriod, reason);
         return;
       }
 
@@ -632,20 +778,38 @@ export default function SchedulePage() {
 
       if (updateRes?.data && (updateRes.data.success === false || updateRes.data.status === "conflict")) {
         // Rollback Optimistic Change on Conflict
-        setEntries((prevEntries) => {
-          const idx = prevEntries.findIndex((e) => e.id === draggedEntryId);
-          if (idx === -1) return prevEntries;
-          const reverted = [...prevEntries];
-          reverted[idx] = { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: updateRes.data.message };
-          return reverted;
-        });
-        toast.warning(
-          "Cannot Move Slot",
-          `${updateRes.data.message || "Conflict detected with another room or faculty"}. Changes rolled back!`
+        setEntries((prevEntries) =>
+          prevEntries.map((e) => {
+            if (e.id === draggedEntryId) {
+              return { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: updateRes.data.message };
+            }
+            if (companionEntry && e.id === companionEntry.id) {
+              return { ...companionEntry, day: oldDay, period: oldPeriod + 1 };
+            }
+            return e;
+          })
         );
+        const reason = updateRes.data.message || "Conflict detected with another room or faculty";
+        toast.warning("Cannot Move Slot", `${reason}. Changes rolled back!`);
+        requestCascadeSuggestions(targetEntry, targetDay, targetPeriod, reason);
         return;
       }
 
+      // Move 2nd period of lab pair if present
+      if (companionEntry) {
+        await timetableApi.updateSlot({
+          entry_id: companionEntry.id,
+          version_id: selectedVersionId,
+          day: targetDay,
+          period: targetPeriod + 1,
+          section_name: selectedSection,
+          subject_code: companionEntry.subjectCode,
+          room_code: companionEntry.roomCode,
+          faculty_names: facNames,
+        });
+      }
+
+      setCascadePrompt(null);
       setLastSwapHistory({
         slotId: draggedEntryId,
         fromDay: oldDay,
@@ -1005,9 +1169,25 @@ export default function SchedulePage() {
   };
 
   const handleDeleteSlotModal = async (entryId: string) => {
+    const deletedEntry = entries.find((e) => e.id === entryId);
+    const isLab = deletedEntry && (deletedEntry.subjectType === 'P' || deletedEntry.subjectCode?.includes('(P)'));
+    const companionEntry = isLab
+      ? entries.find(
+          (e) =>
+            e.id !== entryId &&
+            e.day === deletedEntry.day &&
+            e.period === deletedEntry.period + 1 &&
+            e.subjectCode === deletedEntry.subjectCode &&
+            e.roomCode === deletedEntry.roomCode
+        )
+      : undefined;
+
     try {
       if (entryId && !entryId.startsWith("slot_") && !isNaN(Number(entryId))) {
         await timetableApi.deleteSlot(Number(entryId), selectedVersionId);
+      }
+      if (companionEntry && !companionEntry.id.startsWith("slot_") && !isNaN(Number(companionEntry.id))) {
+        await timetableApi.deleteSlot(Number(companionEntry.id), selectedVersionId);
       }
     } catch (err) {
       console.error("Failed to delete slot from backend:", err);
@@ -1017,10 +1197,11 @@ export default function SchedulePage() {
       );
       return;
     }
-    setEntries(prev => prev.filter(e => e.id !== entryId));
-    setCohortAllSlots(prev => prev.filter(e => String(e.id) !== String(entryId)));
-    setAllVersionSlots(prev => prev.filter((e: any) => String(e.id) !== String(entryId)));
-    toast.info("Slot Cleared", "Slot assignment has been cleared.");
+    const removedIds = new Set([String(entryId), ...(companionEntry ? [String(companionEntry.id)] : [])]);
+    setEntries(prev => prev.filter(e => !removedIds.has(String(e.id))));
+    setCohortAllSlots(prev => prev.filter(e => !removedIds.has(String(e.id))));
+    setAllVersionSlots(prev => prev.filter((e: any) => !removedIds.has(String(e.id))));
+    toast.info("Slot Cleared", companionEntry ? "2-period lab assignment has been cleared." : "Slot assignment has been cleared.");
   };
 
   // Active faculty object & entries fallback calculation
@@ -1130,6 +1311,46 @@ export default function SchedulePage() {
               {sendingTimetableNotice ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               {sendingTimetableNotice ? "Sending…" : "Send notification"}
             </button>
+          </div>
+        </div>
+      )}
+
+      {cascadePrompt && cascadePrompt.suggestions.length > 0 && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-foreground shadow-sm space-y-2" role="region" aria-label="Cascade repair suggestions">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Wand2 className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <p className="text-xs sm:text-sm font-bold">
+                Cascade Repair Available ({cascadePrompt.reason})
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCascadePrompt(null)}
+              aria-label="Dismiss cascade suggestions"
+              className="text-xs font-bold text-muted-foreground hover:text-foreground px-1.5 py-0.5 rounded"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {cascadePrompt.suggestions.map((sug) => (
+              <div key={sug.rank} className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs">
+                <span className="font-semibold">
+                  Option #{sug.rank} ({sug.moved_count} move{sug.moved_count === 1 ? '' : 's'}):{' '}
+                  {sug.moves.map((m) => `${m.section} ${m.subject} → ${m.new_day} P${m.new_period}${m.new_room ? ` (${m.new_room})` : ''}`).join(', ')}
+                </span>
+                <button
+                  type="button"
+                  disabled={applyingCascade}
+                  onClick={() => applyCascadeSuggestion(sug)}
+                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground hover:bg-primary-hover disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {applyingCascade ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
+                  Apply
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       )}

@@ -495,18 +495,59 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
 }
 
 /**
- * Triggers client-side download of an iCal (.ics) calendar feed.
+ * Triggers client-side download of a standards-compliant iCal (.ics) weekly recurring calendar feed.
  */
 export function exportICalFeed(entries: SlotEntry[], sectionName: string) {
-  let icsContent = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//VFSTR ACSE Timetable//EN\n";
-  entries.forEach((e) => {
-    icsContent += "BEGIN:VEVENT\n";
-    icsContent += `SUMMARY:${e.subjectCode} (${e.roomCode})\n`;
-    icsContent += `DESCRIPTION:Faculty: ${e.facultyName || 'VFSTR Faculty'}\\nSection: ${sectionName}\n`;
-    icsContent += `LOCATION:VFSTR Room ${e.roomCode}\n`;
-    icsContent += "END:VEVENT\n";
+  const DAY_META: Record<string, { byDay: string; jsDay: number }> = {
+    MON: { byDay: 'MO', jsDay: 1 },
+    TUE: { byDay: 'TU', jsDay: 2 },
+    WED: { byDay: 'WE', jsDay: 3 },
+    THU: { byDay: 'TH', jsDay: 4 },
+    FRI: { byDay: 'FR', jsDay: 5 },
+    SAT: { byDay: 'SA', jsDay: 6 },
+  };
+  const PERIOD_TIMES: Record<number, [string, string]> = {
+    1: ['081500', '090500'],
+    2: ['090500', '095500'],
+    3: ['101000', '110000'],
+    4: ['110000', '115000'],
+    5: ['115000', '124000'],
+    6: ['134000', '143000'],
+    7: ['143000', '152000'],
+    8: ['152000', '160500'],
+  };
+
+  const now = new Date();
+  const formatDate = (d: Date) =>
+    `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+
+  let icsContent =
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//VFSTR ACSE Timetable//EN\r\nCALSCALE:GREGORIAN\r\nX-WR-TIMEZONE:Asia/Kolkata\r\n";
+
+  entries.forEach((e, idx) => {
+    const dayInfo = DAY_META[String(e.day || 'MON').toUpperCase()] || DAY_META.MON;
+    const periodNum = Number(e.period) || 1;
+    const times = PERIOD_TIMES[periodNum] || PERIOD_TIMES[1];
+    const span = e.spanPeriods && e.spanPeriods > 1 ? e.spanPeriods : 1;
+    const endPeriodNum = Math.min(8, periodNum + span - 1);
+    const endTimes = PERIOD_TIMES[endPeriodNum] || times;
+
+    const eventDate = new Date(now);
+    const diff = (dayInfo.jsDay - now.getDay() + 7) % 7;
+    eventDate.setDate(now.getDate() + diff);
+    const dateStr = formatDate(eventDate);
+
+    icsContent += "BEGIN:VEVENT\r\n";
+    icsContent += `UID:vfstr-${e.id || idx}-${dayInfo.byDay}-P${periodNum}@acse.vfstr\r\n`;
+    icsContent += `DTSTART;TZID=Asia/Kolkata:${dateStr}T${times[0]}\r\n`;
+    icsContent += `DTEND;TZID=Asia/Kolkata:${dateStr}T${endTimes[1]}\r\n`;
+    icsContent += `RRULE:FREQ=WEEKLY;BYDAY=${dayInfo.byDay}\r\n`;
+    icsContent += `SUMMARY:${e.subjectCode}${e.roomCode ? ` (${e.roomCode})` : ''}\r\n`;
+    icsContent += `DESCRIPTION:Faculty: ${e.facultyName || 'VFSTR Faculty'}\\nSection: ${sectionName}\r\n`;
+    icsContent += `LOCATION:VFSTR Room ${e.roomCode || 'TBD'}\r\n`;
+    icsContent += "END:VEVENT\r\n";
   });
-  icsContent += "END:VCALENDAR";
+  icsContent += "END:VCALENDAR\r\n";
 
   const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -516,4 +557,5 @@ export function exportICalFeed(entries: SlotEntry[], sectionName: string) {
   document.body.appendChild(link);
   link.click();
   link.remove();
+  URL.revokeObjectURL(url);
 }

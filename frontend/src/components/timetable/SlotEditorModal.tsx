@@ -70,6 +70,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [facultyFilter, setFacultyFilter] = useState('');
 
   const modalRef = useFocusTrap<HTMLDivElement>({
     isOpen,
@@ -287,10 +288,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
           {/* Day & Period Selectors */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+              <label htmlFor="slot-day" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-blue-500" /> Academic Day
               </label>
               <select
+                id="slot-day"
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
@@ -304,10 +306,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+              <label htmlFor="slot-period" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-purple-500" /> Period Slot
               </label>
               <select
+                id="slot-period"
                 value={period}
                 onChange={(e) => setPeriod(Number(e.target.value))}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
@@ -324,10 +327,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
           {/* Section & Subject Selectors */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+              <label htmlFor="slot-section" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-amber-500" /> Target Section
               </label>
               <select
+                id="slot-section"
                 value={sectionName}
                 onChange={(e) => setSectionName(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
@@ -344,10 +348,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+              <label htmlFor="slot-subject" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
                 <BookOpen className="w-3.5 h-3.5 text-emerald-500" /> Course Subject
               </label>
               <select
+                id="slot-subject"
                 value={subjectCode}
                 onChange={(e) => setSubjectCode(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
@@ -376,10 +381,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
           {/* Room Venue & Subject Type */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+              <label htmlFor="slot-room" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-indigo-500" /> Room / Venue
               </label>
               <select
+                id="slot-room"
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
@@ -397,10 +403,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="slot-type" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Subject Type &amp; Slot Span
               </label>
               <select
+                id="slot-type"
                 value={subjectType}
                 onChange={(e) => setSubjectType(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
@@ -415,12 +422,24 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
 
           {/* Faculty Instructors Multi-Select */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
-              <GraduationCap className="w-3.5 h-3.5 text-teal-500" /> Assigned Faculty Instructor(s)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label htmlFor="slot-faculty-filter" className="block text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <GraduationCap className="w-3.5 h-3.5 text-teal-500" /> Assigned Faculty Instructor(s)
+              </label>
+              <input
+                id="slot-faculty-filter"
+                type="text"
+                value={facultyFilter}
+                onChange={(e) => setFacultyFilter(e.target.value)}
+                placeholder="Filter faculty..."
+                className="px-2.5 py-1 text-[11px] bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500 w-40"
+              />
+            </div>
             <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 rounded-xl p-3 max-h-36 overflow-y-auto space-y-1.5">
               {facultyList.length > 0 ? (
-                facultyList.map((fac) => {
+                facultyList
+                  .filter((fac) => !facultyFilter.trim() || fac.name.toLowerCase().includes(facultyFilter.toLowerCase()) || (fac.designation || '').toLowerCase().includes(facultyFilter.toLowerCase()))
+                  .map((fac) => {
                   const isChecked = selectedFacultyNames.some(
                     (fn) =>
                       fn.toLowerCase().includes(fac.name.toLowerCase()) ||
