@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
+import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { DecisionTrace } from '@/components/agent/DecisionTrace';
 import { MissionSimulator } from '@/components/agent/MissionSimulator';
 import { EmergencyDrillsContainer } from '@/components/agent/drills/EmergencyDrillsContainer';
@@ -78,6 +80,15 @@ export default function AgentConsolePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const topologyModalRef = useFocusTrap<HTMLDivElement>({
+    isOpen: showAgentTopology,
+    onClose: () => setShowAgentTopology(false),
+  });
+  const rollbackModalRef = useFocusTrap<HTMLDivElement>({
+    isOpen: isRollbackModalOpen,
+    onClose: () => setIsRollbackModalOpen(false),
+  });
+
   const apiBase = getApiBaseUrl();
 
   const loadSession = useCallback(async (sessionId?: number) => {
@@ -114,35 +125,20 @@ export default function AgentConsolePage() {
       setError(null);
 
       // Dynamically resolve active version from DB (prefer full institutional schedule with all sections)
-      let vId = 0;
       try {
         const vRes = await authenticatedFetch(`${apiBase}/api/v1/timetable/versions`);
         if (vRes.ok) {
           const vList = await vRes.json();
           if (Array.isArray(vList) && vList.length > 0) {
-            // Sort newest first
-            const sortedVList = [...vList].sort((a: any, b: any) => {
-              if (a.is_active && !b.is_active) return -1;
-              if (!a.is_active && b.is_active) return 1;
-              return b.id - a.id;
-            });
+            const sortedVList = sortVersionsByOrder(vList);
             const savedVer = getActiveVersion();
             const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
-            const cur = matched || sortedVList.find((v: any) => v.is_active) || sortedVList[0];
-            vId = cur.id;
+            const cur = matched || pickDefaultVersion(sortedVList) || sortedVList[0];
             setActiveVersionId(cur.id);
             saveActiveVersion(cur.id);
           }
         }
       } catch { }
-
-      // Load initial baseline entries for diff view
-      const ttParam = vId ? `version_id=${vId}&` : '';
-      const ttRes = await authenticatedFetch(`${apiBase}/api/v1/timetable?${ttParam}section_name=ALL`);
-      if (ttRes.ok) {
-        const ttData = await ttRes.json();
-        setOriginalEntries(ttData.entries || []);
-      }
 
       return sessionData;
     } catch (err) {
@@ -314,7 +310,7 @@ export default function AgentConsolePage() {
         try {
           const data = JSON.parse(evt.data);
           if (data.type === 'AGENT_EVENT' || data.type === 'SESSION_UPDATE') {
-            loadSession(session.id);
+            loadSession(session.id).catch(() => {});
           }
         } catch { }
       };
@@ -329,25 +325,54 @@ export default function AgentConsolePage() {
 
   return (
     <div className="studio space-y-4 w-full max-w-full pb-12 font-sans">
-      <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">
-        Smart Timetable Management
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">
+            Autonomous Agent Studio
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            Multi-agent timetable synthesis, disruption repair, substitute dispatch, exams, and quality optimization
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAgentTopology(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-bold text-foreground transition-colors cursor-pointer shadow-2xs"
+          >
+            <Workflow className="w-3.5 h-3.5 text-primary" />
+            <span>Agent Topology</span>
+          </button>
+          {session?.id && (
+            <button
+              type="button"
+              onClick={() => setIsRollbackModalOpen(true)}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-xs font-bold text-rose-700 dark:text-rose-300 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Rollback Session</span>
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* ── Apple HIG Collapsible Agent Topology Modal Sheet ── */}
       {showAgentTopology && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="topology-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="w-full max-w-5xl rounded-3xl border border-indigo-200/80 dark:border-indigo-800/80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
+          <div ref={topologyModalRef} className="w-full max-w-5xl rounded-3xl border border-indigo-200/80 dark:border-indigo-800/80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/80 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400">
                   <Workflow className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  <h2 id="topology-modal-title" className="text-sm font-bold text-slate-900 dark:text-white">
                     Multi-Agent Society Topology &amp; Microservices
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -570,7 +595,7 @@ export default function AgentConsolePage() {
           aria-labelledby="rollback-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4">
+          <div ref={rollbackModalRef} className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-3 rounded-2xl bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/60 shrink-0">
                 <AlertTriangle className="w-6 h-6" />

@@ -35,6 +35,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl, timetableApi } from '@/lib/api';
+import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
 import { SlotEditorModal } from '@/components/timetable/SlotEditorModal';
 import type { TimetableSlot } from './drills/types';
@@ -170,9 +171,10 @@ export function MultiAgentSynthesisWorkspace({
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
-            setAvailableVersions(data);
-            const active = data.find((v: any) => v.is_active) || data[0];
-            if (!versionId || !data.some((v: any) => v.id === activeVersionId)) {
+            const sorted = sortVersionsByOrder(data);
+            setAvailableVersions(sorted);
+            const active = pickDefaultVersion(sorted) || sorted[0];
+            if (!versionId || !sorted.some((v: any) => v.id === activeVersionId)) {
               setActiveVersionId(active.id);
             }
           }

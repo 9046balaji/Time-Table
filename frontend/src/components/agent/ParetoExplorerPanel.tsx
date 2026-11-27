@@ -63,7 +63,17 @@ export function ParetoExplorerPanel({versionId, onApplyProfile, onReviewCandidat
       setCandidate(result); setProposed(scores);
     } catch (err) {setError(err instanceof Error ? err.message : 'Could not generate improvements.');} finally {setLoading(false);}
   }
-  const coordinates = (entry:TimetableSlot) => `${entry.section}|${entry.day}|${entry.period}|${entry.subject}|${entry.room}|${JSON.stringify(entry.facultyNames || entry.faculty)}`;
+  const coordinates = (entry: TimetableSlot) => {
+    const fac = Array.isArray(entry.facultyNames)
+      ? [...entry.facultyNames].map((f) => String(f).trim()).sort().join(',')
+      : Array.isArray(entry.faculty)
+      ? [...entry.faculty].map((f) => String(f).trim()).sort().join(',')
+      : String(entry.faculty || '').trim();
+    const subj = String(entry.subject || '').trim().toUpperCase();
+    const rm = String(entry.room || '').replace(/[\s\-]/g, '').toUpperCase();
+    const sec = String(entry.section || '').replace(/[\s\-]/g, '').toUpperCase();
+    return `${sec}|${String(entry.day).toUpperCase()}|${entry.period}|${subj}|${rm}|${fac}`;
+  };
   const originalSet = new Set(original.map(coordinates));
   const changes = candidate?.entries.filter(entry => !originalSet.has(coordinates(entry))) || [];
   return (
