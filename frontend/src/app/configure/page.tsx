@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { getSavedState, saveState, getActiveVersion, saveActiveVersion } from '@/lib/persistence';
+import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import { Faculty, Room, Subject, Section, TimetableVersionInfo } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
@@ -88,25 +89,13 @@ export default function ConfigurePage() {
           setVersions([]);
           return;
         }
-        // Current version first, then active, then highest slots_count, then ID descending
-        const sorted = [...vList].sort((a, b) => {
-          const aCur = Boolean(a.is_current ?? a.is_active);
-          const bCur = Boolean(b.is_current ?? b.is_active);
-          if (aCur && !bCur) return -1;
-          if (!aCur && bCur) return 1;
-          const aAct = Boolean(a.is_active);
-          const bAct = Boolean(b.is_active);
-          if (aAct && !bAct) return -1;
-          if (!aAct && bAct) return 1;
-          const aSlots = a.slots_count || a.entries_count || 0;
-          const bSlots = b.slots_count || b.entries_count || 0;
-          if (bSlots !== aSlots) return bSlots - aSlots;
-          return b.id - a.id;
-        });
+        const sorted = sortVersionsByOrder(vList);
         setVersions(sorted);
         setSelectedVersionId((currentVersionId) => {
           if (currentVersionId) return currentVersionId;
-          const active = sorted.find((v) => v.is_current) || sorted.find((v) => v.is_active) || sorted[0];
+          const savedVerId = getActiveVersion();
+          const savedMatch = savedVerId ? sorted.find((v) => String(v.id) === String(savedVerId)) : undefined;
+          const active = savedMatch || pickDefaultVersion(sorted);
           if (active) {
             const label = active.version_label || `Version ${active.id}`;
             const ts = active.created_at_ist || '';

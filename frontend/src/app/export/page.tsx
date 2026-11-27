@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
+import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import {
   Download,
   FileSpreadsheet,
@@ -103,17 +104,13 @@ export default function ExportPage() {
     timetableApi.getVersions()
       .then(res => {
         const vList = Array.isArray(res.data) ? res.data : [];
-        // Sort newest first
-        const sortedVList = [...vList].sort((a: any, b: any) => {
-          if (a.is_active && !b.is_active) return -1;
-          if (!a.is_active && b.is_active) return 1;
-          return b.id - a.id;
-        });
+        const sortedVList = sortVersionsByOrder(vList);
         setVersions(sortedVList);
         if (sortedVList.length > 0) {
           const savedVer = getActiveVersion();
           const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
-          const activeVer = matched ? matched.id : sortedVList[0].id;
+          const fallback = pickDefaultVersion(sortedVList) || sortedVList[0];
+          const activeVer = matched ? matched.id : fallback.id;
           setSelectedVersionId(activeVer);
           saveActiveVersion(activeVer);
         }

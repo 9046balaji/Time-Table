@@ -229,6 +229,8 @@ class LayaDecisionEngine:
 
     _instance: Optional["LayaDecisionEngine"] = None
     _router = None
+    _last_probe_ts: float = 0.0
+    _RECONNECT_COOLDOWN_S: float = 15.0
     _intent_cache: Dict[str, Dict[str, Any]] = {}
     _risk_cache: Dict[str, Dict[str, Any]] = {}
     _MAX_CACHE_SIZE: int = 1024
@@ -237,10 +239,21 @@ class LayaDecisionEngine:
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._router = None
+            cls._instance._last_probe_ts = 0.0
             cls._instance._intent_cache = {}
             cls._instance._risk_cache = {}
             cls._instance._initialize_model()
         return cls._instance
+
+    def _ensure_router(self) -> None:
+        """Retry connecting to LAYA_SERVICE_URL after cooldown if router is still None."""
+        if self._router is not None or not os.getenv("LAYA_SERVICE_URL"):
+            return
+        now = time.monotonic()
+        if (now - self._last_probe_ts) < self._RECONNECT_COOLDOWN_S:
+            return
+        self._last_probe_ts = now
+        self._initialize_model()
 
     def clear_cache(self) -> None:
         """Clears in-memory decision caches."""
@@ -266,6 +279,7 @@ class LayaDecisionEngine:
              - Falls back gracefully to deterministic rule engine if none available.
         """
         start_time = time.perf_counter()
+        self._last_probe_ts = time.monotonic()
         backend_preference = (
             os.getenv("DECISION_ENGINE_BACKEND") or
             os.getenv("DECISION_MODEL_BACKEND") or
@@ -338,7 +352,8 @@ class LayaDecisionEngine:
                 try:
                     import json
                     import urllib.request
-                    with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=0.25) as resp:
+                    probe_timeout = 1.5 if url == service_url else 0.25
+                    with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=probe_timeout) as resp:
                         health = json.loads(resp.read().decode("utf-8"))
                     if health.get("status") == "healthy" and health.get("ready"):
                         router = RemoteLayaRouter(url)
@@ -454,6 +469,7 @@ class LayaDecisionEngine:
 
     def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
         """Direct multi-choice prediction proxying to the underlying active neural router with graceful fallback."""
+        self._ensure_router()
         if self._router is not None:
             try:
                 out = self._router.predict(text, questions)
@@ -502,6 +518,7 @@ class LayaDecisionEngine:
             cached_result["cached"] = True
             return cached_result
 
+        self._ensure_router()
         if not self._router:
             fallback = self._fallback_intent(user_command)
             self._intent_cache[cache_key] = fallback

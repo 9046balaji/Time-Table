@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { sortVersionsByOrder, pickDefaultVersion } from "@/lib/versionSort";
 import {
   Grid,
   Sparkles,
@@ -266,21 +267,8 @@ export default function SchedulePage() {
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
         if (!vList.length) { setVersions([]); return; }
 
-        // Sort versions: is_current first, then is_active, then highest slots_count, then ID desc
-        const sortedVersions = [...vList].sort((a: any, b: any) => {
-          const aCur = Boolean(a.is_current);
-          const bCur = Boolean(b.is_current);
-          if (aCur && !bCur) return -1;
-          if (!aCur && bCur) return 1;
-          const aAct = Boolean(a.is_active);
-          const bAct = Boolean(b.is_active);
-          if (aAct && !bAct) return -1;
-          if (!aAct && bAct) return 1;
-          const aSlots = a.slots_count || a.slots?.length || a.entries_count || 0;
-          const bSlots = b.slots_count || b.slots?.length || b.entries_count || 0;
-          if (bSlots !== aSlots) return bSlots - aSlots;
-          return b.id - a.id;
-        });
+        // Sort versions consistently in ascending version order (V1, V2, ..., V7, ..., V89)
+        const sortedVersions = sortVersionsByOrder(vList);
         setVersions(sortedVersions);
 
         const savedVersionId = getActiveVersion();
@@ -293,14 +281,7 @@ export default function SchedulePage() {
             return;
           }
         }
-        // Default: always prioritize the officially published current version (is_current=true)
-        const currentVer = sortedVersions.find((v: any) => v.is_current);
-        if (currentVer) {
-          setSelectedVersionIdState(currentVer.id);
-          saveActiveVersion(currentVer.id);
-          return;
-        }
-        // If no version is marked current, check savedVersionId or active
+        // Preserve the user's selected version across pages before falling back to current/active.
         if (savedVersionId) {
           const matched = sortedVersions.find((v: any) => String(v.id) === String(savedVersionId));
           if (matched) {
@@ -309,10 +290,11 @@ export default function SchedulePage() {
             return;
           }
         }
-        const activeVer = sortedVersions.find((v: any) => v.is_active) || sortedVersions[0];
-        const defaultVerId = activeVer ? activeVer.id : sortedVersions[0].id;
-        setSelectedVersionIdState(defaultVerId);
-        saveActiveVersion(defaultVerId);
+        const defaultVer = pickDefaultVersion(sortedVersions);
+        if (defaultVer) {
+          setSelectedVersionIdState(defaultVer.id);
+          saveActiveVersion(defaultVer.id);
+        }
       })
       .catch(() => {
         setVersions([]);

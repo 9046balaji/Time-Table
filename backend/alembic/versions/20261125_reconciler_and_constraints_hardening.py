@@ -18,6 +18,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    op.execute("DROP POLICY IF EXISTS solve_job_events_dispatch_owner_insert ON public.solve_job_events")
     op.alter_column(
         "solve_job_events",
         "event_type",
@@ -25,7 +26,17 @@ def upgrade() -> None:
         type_=sa.String(length=40),
         existing_nullable=False,
     )
+    op.execute("""
+    CREATE POLICY solve_job_events_dispatch_owner_insert ON public.solve_job_events
+        FOR INSERT TO timetable_dispatch_owner
+        WITH CHECK (
+            event_type IN ('dispatch_started','dispatch_submitted','dispatch_retry_scheduled','dispatch_exhausted')
+            AND status IN ('queued','running','candidate','validating','draft','published','failed','cancelled')
+        );
+    """)
 
+    op.execute("DROP FUNCTION IF EXISTS public.claim_due_solve_dispatches(integer, integer)")
+    op.execute("DROP FUNCTION IF EXISTS public.finish_solve_dispatch(integer, varchar, integer, varchar)")
     op.execute("""
     CREATE OR REPLACE FUNCTION public.claim_due_solve_dispatches(
         p_limit integer DEFAULT 8,
@@ -194,6 +205,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP FUNCTION IF EXISTS public.claim_due_solve_dispatches(integer, integer)")
+    op.execute("DROP FUNCTION IF EXISTS public.finish_solve_dispatch(integer, varchar, integer, varchar)")
     op.execute("""
     CREATE OR REPLACE FUNCTION public.claim_due_solve_dispatches(
         p_limit integer DEFAULT 8,
@@ -360,6 +373,7 @@ def downgrade() -> None:
     op.execute("GRANT EXECUTE ON FUNCTION public.finish_solve_dispatch(integer, varchar, integer, varchar) TO timetable_dispatcher")
 
     op.execute("UPDATE public.solve_job_events SET event_type = left(event_type, 24) WHERE length(event_type) > 24")
+    op.execute("DROP POLICY IF EXISTS solve_job_events_dispatch_owner_insert ON public.solve_job_events")
     op.alter_column(
         "solve_job_events",
         "event_type",
@@ -367,3 +381,11 @@ def downgrade() -> None:
         type_=sa.String(length=24),
         existing_nullable=False,
     )
+    op.execute("""
+    CREATE POLICY solve_job_events_dispatch_owner_insert ON public.solve_job_events
+        FOR INSERT TO timetable_dispatch_owner
+        WITH CHECK (
+            event_type IN ('dispatch_started','dispatch_submitted','dispatch_retry_scheduled','dispatch_exhausted')
+            AND status IN ('queued','running','candidate','validating','draft','published','failed','cancelled')
+        );
+    """)

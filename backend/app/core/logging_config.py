@@ -21,7 +21,7 @@ import time
 import logging
 import threading
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -110,11 +110,23 @@ def cleanup_old_logs(log_dir: Path, max_files: int = 50, prefix: str = "backend_
 
 
 class TwelveHourFormatter(logging.Formatter):
-    """Formats timestamps with 12-hour AM/PM and millisecond precision: YYYY-MM-DD hh:mm:ss.mmm AM/PM."""
+    """Formats timestamps in UTC ISO-8601 with millisecond precision: YYYY-MM-DDTHH:MM:SS.mmmZ."""
 
     def formatTime(self, record, datefmt=None):
-        dt = datetime.fromtimestamp(record.created)
-        return f"{dt.strftime('%Y-%m-%d %I:%M:%S')}.{int(record.msecs):03d} {dt.strftime('%p')}"
+        dt = datetime.fromtimestamp(record.created, tz=timezone.utc)
+        return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{int(record.msecs):03d}Z"
+
+
+class _HealthCheckAccessFilter(logging.Filter):
+    """Suppresses noisy 200 OK health/readiness probe lines from uvicorn.access."""
+
+    _NOISY_PATHS = ('"GET /ready ', '"GET /ready/jobs ', '"GET /health ', '"GET /api/v1/health ')
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if any(p in msg for p in self._NOISY_PATHS) and " 200" in msg:
+            return False
+        return True
 
 
 def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = False) -> Path:
@@ -176,11 +188,11 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
         console_handler.setFormatter(console_formatter)
 
         # Write Startup Banner directly to the new log files
-        human_start_time = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
+        human_start_time = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         startup_banner = (
             f"\n{'=' * 80}\n"
             f"VFSTR ACSE Automated Timetable Scheduler — Backend Application Service\n"
-            f"Start Timestamp   : {human_start_time} IST\n"
+            f"Start Timestamp   : {human_start_time} UTC\n"
             f"Log File Path     : {log_file.resolve()}\n"
             f"Latest File Alias : {latest_file.resolve()}\n"
             f"Python Runtime    : {sys.version.split()[0]} ({sys.executable})\n"
@@ -225,7 +237,14 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
         for name in subsystem_loggers:
             sub_logger = logging.getLogger(name)
             sub_logger.setLevel(numeric_level)
+            # Clear pre-existing Uvicorn/subsystem handlers so logs only emit
+            # once through the unified root handlers (prevents duplicate lines).
+            sub_logger.handlers.clear()
             sub_logger.propagate = True
+
+        uvicorn_access = logging.getLogger("uvicorn.access")
+        uvicorn_access.filters.clear()
+        uvicorn_access.addFilter(_HealthCheckAccessFilter())
 
         # Keep database query logging at WARNING by default to avoid flooding log files
         sql_log_level = getattr(logging, os.getenv("SQL_LOG_LEVEL", "WARNING").upper(), logging.WARNING)

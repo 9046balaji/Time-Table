@@ -6,6 +6,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { analyticsApi, timetableApi, getApiBaseUrl } from '@/lib/api';
 import { AnalyticsHeader, AnalyticsTab } from '@/components/analytics/AnalyticsHeader';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
+import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import { MetricRibbon } from '@/components/analytics/MetricRibbon';
 
 // Space Components
@@ -90,16 +91,11 @@ export default function AnalyticsPage() {
       .then((res: any) => {
         const data = res?.data;
         if (Array.isArray(data) && data.length > 0) {
-          // Sort newest first
-          const sortedData = [...data].sort((a: any, b: any) => {
-            if (a.is_active && !b.is_active) return -1;
-            if (!a.is_active && b.is_active) return 1;
-            return b.id - a.id;
-          });
+          const sortedData = sortVersionsByOrder(data);
           setVersions(sortedData);
           const savedVer = getActiveVersion();
           const matched = savedVer ? sortedData.find((v: any) => String(v.id) === String(savedVer)) : null;
-          const active = matched || sortedData.find((v: any) => v.is_active) || sortedData[0];
+          const active = matched || pickDefaultVersion(sortedData) || sortedData[0];
           setSelectedVersionId(active.id);
           saveActiveVersion(active.id);
         }

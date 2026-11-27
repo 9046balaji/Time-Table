@@ -139,14 +139,29 @@ async def health_check():
 
 @app.get("/ready", tags=["Health"])
 async def readiness_check():
-    """Readiness check: verifies the API's database and Redis dependencies."""
+    """Readiness check: verifies the API's database, schema parity, and Redis dependencies."""
     from redis.asyncio import Redis
 
     dependencies = {"database": "unavailable", "redis": "unavailable"}
+    if engine.dialect.name == "postgresql":
+        dependencies["schema"] = "unavailable"
+
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-        dependencies["database"] = "ready"
+            dependencies["database"] = "ready"
+            if engine.dialect.name == "postgresql":
+                res = await conn.execute(
+                    text(
+                        "SELECT "
+                        "to_regclass('public.substitute_offers') IS NOT NULL AS substitute_offers, "
+                        "to_regclass('public.solve_jobs') IS NOT NULL AS solve_jobs, "
+                        "to_regclass('public.academic_policy_versions') IS NOT NULL AS academic_policy_versions"
+                    )
+                )
+                row = res.mappings().first()
+                if row and all(dict(row).get(t) for t in ("substitute_offers", "solve_jobs", "academic_policy_versions")):
+                    dependencies["schema"] = "ready"
     except Exception as exc:
         logger.warning("Readiness check: database unavailable (%s)", type(exc).__name__)
 

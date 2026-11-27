@@ -108,15 +108,40 @@ def health_check():
     if torch is not None and torch.cuda.is_available():
         vram_alloc = round(torch.cuda.memory_allocated(0) / (1024 * 1024), 1)
         vram_res = round(torch.cuda.memory_reserved(0) / (1024 * 1024), 1)
-        
+
+    gnn_importable = False
+    try:
+        from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter  # noqa: F401
+        gnn_importable = True
+    except ImportError:
+        try:
+            from solver.neural_warm_start import HeterogeneousGNNWarmStarter  # noqa: F401
+            gnn_importable = True
+        except ImportError:
+            gnn_importable = False
+
     return {
         "status": "healthy",
         "ready": engine.router is not None,
+        "gnn_importable": gnn_importable,
         "device": engine.device,
         "gpu_name": engine.gpu_name,
         "vram_allocated_mb": vram_alloc,
         "vram_reserved_mb": vram_res,
         "load_time_s": round(engine.load_time_s, 2)
+    }
+
+
+@app.get("/ready")
+def readiness_check():
+    """Readiness probe: returns 503 until Laya model loading and CUDA warm-up complete."""
+    if engine.router is None:
+        raise HTTPException(status_code=503, detail="Laya model not loaded yet")
+    return {
+        "status": "ready",
+        "device": engine.device,
+        "gpu_name": engine.gpu_name,
+        "load_time_s": round(engine.load_time_s, 2),
     }
 
 @app.post("/predict")
@@ -159,9 +184,24 @@ class GNNWarmStartRequest(BaseModel):
 def gnn_warm_start(req: GNNWarmStartRequest):
     if torch is None:
         raise HTTPException(status_code=503, detail="PyTorch unavailable in Laya GPU server")
-    from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter
-
     t0 = time.perf_counter()
+    try:
+        from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter
+    except ImportError:
+        try:
+            from solver.neural_warm_start import HeterogeneousGNNWarmStarter
+        except ImportError:
+            return {
+                "hints": [],
+                "policy_status": {
+                    "available": False,
+                    "status": "unavailable_solver_module_not_mounted",
+                },
+                "inference_enabled": False,
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "device": engine.device,
+            }
+
     gnn = HeterogeneousGNNWarmStarter()
     if req.checkpoint_path:
         gnn.load_checkpoint(req.checkpoint_path)

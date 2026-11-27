@@ -6,6 +6,7 @@ ARG TORCH_PACKAGE="torch==2.5.1+cu121"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
     USE_TF=0 \
     PORT=8001 \
     HOST=0.0.0.0
@@ -28,8 +29,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     uvicorn \
     requests
 
-# Copy script and models
+# Copy script and solver GNN warm-start module
 COPY scripts/gpu_laya_server.py /app/scripts/gpu_laya_server.py
+COPY backend/solver/__init__.py /app/backend/solver/__init__.py
+COPY backend/solver/neural_warm_start.py /app/backend/solver/neural_warm_start.py
 
 EXPOSE 8001
 

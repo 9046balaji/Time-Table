@@ -143,7 +143,7 @@ async def list_timetable_versions(
         select(TimetableVersion, func.count(TimetableEntry.id).label("cnt"))
         .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
         .group_by(TimetableVersion.id)
-        .order_by(TimetableVersion.id.desc())
+        .order_by(TimetableVersion.id.asc())
     )
     res = await db.execute(stmt)
     versions_with_counts = res.all()

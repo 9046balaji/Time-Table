@@ -628,7 +628,7 @@ class HeterogeneousGNNWarmStarter:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 if isinstance(data, dict) and isinstance(data.get("hints"), list):
                     self._inference_enabled = bool(data.get("inference_enabled", False))

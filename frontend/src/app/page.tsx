@@ -17,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
+import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
 import { getActiveVersion, saveActiveVersion } from '@/lib/persistence';
 import type { Room, Section } from '@/lib/types';
@@ -282,21 +283,16 @@ export default function DashboardPage() {
     timetableApi.getVersions()
       .then((response) => {
         if (cancelled) return;
-        const records: VersionRecord[] = Array.isArray(response.data)
-          ? response.data.filter(isVersionRecord)
-          : [];
-        records.sort((a, b) => {
-          if (a.is_active && !b.is_active) return -1;
-          if (!a.is_active && b.is_active) return 1;
-          return b.id - a.id;
-        });
+        const records: VersionRecord[] = sortVersionsByOrder(
+          Array.isArray(response.data) ? response.data.filter(isVersionRecord) : []
+        );
         setVersions(records);
         setVersionsState('ready');
 
         if (records.length > 0) {
           const saved = getActiveVersion();
           const savedVersion = saved ? records.find((version) => String(version.id) === String(saved)) : undefined;
-          const activeVersion = records.find((version) => version.is_current || version.is_active);
+          const activeVersion = pickDefaultVersion(records);
           const selected = savedVersion || activeVersion || records[0];
           setSelectedVersion(selected.id);
           saveActiveVersion(

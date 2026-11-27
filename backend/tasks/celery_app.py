@@ -2,11 +2,13 @@ import os
 from celery import Celery
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_URL)
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", REDIS_URL)
 
 celery_app = Celery(
     "vfstr_timetable_tasks",
-    broker=REDIS_URL,
-    backend=REDIS_URL,
+    broker=CELERY_BROKER_URL,
+    backend=CELERY_RESULT_BACKEND,
     include=["backend.tasks.solver_tasks", "backend.tasks.solve_job_tasks", "backend.tasks.exam_tasks", "backend.tasks.substitute_offer_tasks"]
 )
 
@@ -24,6 +26,16 @@ celery_app.conf.update(
     # safe to cancel and redeliver when the Redis connection drops.
     worker_cancel_long_running_tasks_on_connection_loss=False,
     broker_transport_options={"visibility_timeout": 3600},
+    task_default_queue="celery",
+    task_routes={
+        "execute_durable_solve_job": {"queue": "solver"},
+        "run_solver_task": {"queue": "solver"},
+        "run_async_local_repair": {"queue": "solver"},
+        "run_exam_task": {"queue": "solver"},
+        "dispatch_substitute_whatsapp_task": {"queue": "notifications"},
+        "substitute_offer.deliver_outbox": {"queue": "notifications"},
+        "substitute_offer.process_response": {"queue": "notifications"},
+    },
 )
 
 try:

@@ -35,18 +35,18 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE INDEX IF NOT EXISTS ix_timetable_entries_inst_ver_sec_slot
-        ON timetable_entries (institution_id, version_id, section_id, time_slot_id);
+        ON timetable_entries (institution_id, timetable_version_id, section_id, time_slot_id);
         """
     )
     op.execute(
         """
-        CREATE INDEX IF NOT EXISTS ix_custom_constraints_inst_active
-        ON custom_constraints (institution_id, is_active);
+        CREATE INDEX IF NOT EXISTS ix_constraint_definitions_inst_active
+        ON constraint_definitions (institution_id, is_active);
         """
     )
 
 
 def downgrade() -> None:
-    op.execute("DROP INDEX IF EXISTS ix_custom_constraints_inst_active;")
+    op.execute("DROP INDEX IF EXISTS ix_constraint_definitions_inst_active;")
     op.execute("DROP INDEX IF EXISTS ix_timetable_entries_inst_ver_sec_slot;")
     op.execute("DROP INDEX IF EXISTS ix_section_subjects_inst_sec_covering;")

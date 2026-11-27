@@ -112,11 +112,17 @@ class UnifiedSessionLogger:
         except Exception as e:
             print(f"[Logger Warning] Could not initialize log file: {e}")
 
+    _SECRET_BUFFER_RE = re.compile(
+        r"\b(privKey|rootKey|chainKey|ephemeralKeyPair)\s*:\s*<Buffer\s+[^>]+>",
+        re.IGNORECASE,
+    )
+
     def log(self, prefix: str, message: str):
-        """Thread-safe write of cleaned plain-text lines with 12-hour timestamp to log files."""
+        """Thread-safe write of cleaned plain-text lines with secret redaction to log files."""
         clean_msg = ANSI_ESCAPE_RE.sub("", message).rstrip()
         if not clean_msg:
             return
+        clean_msg = self._SECRET_BUFFER_RE.sub(r"\1: [REDACTED]", clean_msg)
         now = datetime.now()
         ms = now.microsecond // 1000
         now_str = f"{now.strftime('%Y-%m-%d %I:%M:%S')}.{ms:03d} {now.strftime('%p')}"
