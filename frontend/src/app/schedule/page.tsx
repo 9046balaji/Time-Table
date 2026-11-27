@@ -1359,7 +1359,7 @@ export default function SchedulePage() {
       {lastSwapHistory && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 bg-card text-foreground px-4 py-2.5 rounded-2xl shadow-xl border border-border backdrop-blur-md animate-in slide-in-from-bottom-4 duration-200">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-primary" />
             <span className="text-xs font-semibold">Slot moved</span>
           </div>
           <button

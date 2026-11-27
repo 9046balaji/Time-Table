@@ -106,7 +106,7 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
   ] as const;
 
   return (
-    <div className="w-full bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2.5 sm:p-3 shadow-2xs space-y-2">
+    <div className="w-full bg-card border border-border rounded-2xl p-2.5 sm:p-3 shadow-2xs space-y-2">
       {/* Compact Title Row */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         {/* Left: Title & Active Model Telemetry */}
@@ -116,15 +116,15 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                 VFSTR ACSE • Academic Operations
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                <Sparkles className="w-3 h-3 text-blue-500" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums font-bold bg-muted text-foreground border border-border">
+                <Sparkles className="w-3 h-3 text-primary" />
                 {versionLabel}
               </span>
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums border ${
                   clashCount > 0
                     ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
                     : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
@@ -141,7 +141,7 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
                 )}
               </span>
             </div>
-            <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
+            <h1 className="text-lg sm:text-xl font-black text-foreground tracking-tight mt-0.5">
               Smart Timetable Management
             </h1>
           </div>
@@ -150,23 +150,24 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
       </div>
 
       {/* Compact Options Row */}
-      <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100/90 p-0.5 scrollbar-none dark:border-slate-700/80 dark:bg-slate-800/80">
+      <div className="flex flex-col gap-1.5 border-t border-border pt-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-border bg-muted/70 p-0.5 scrollbar-none">
           {modes.map((m) => {
             const Icon = m.icon;
             const isActive = mode === m.id;
             return (
               <button
                 key={m.id}
+                type="button"
                 onClick={() => setMode(m.id as any)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                   isActive
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-700/60'
+                    ? 'bg-card text-foreground shadow-xs border border-border'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-card/60'
                 }`}
                 title={m.desc}
               >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? m.badgeColor : 'text-slate-500 dark:text-slate-400'}`} />
+                <Icon className={`w-3.5 h-3.5 ${isActive ? m.badgeColor : 'text-muted-foreground'}`} />
                 <span>{m.label}</span>
               </button>
             );
@@ -174,8 +175,9 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
         </div>
         {onExportICal && (
           <button
+            type="button"
             onClick={onExportICal}
-            className="inline-flex items-center justify-center gap-1.5 self-start rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-all hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800 sm:self-auto"
+            className="inline-flex items-center justify-center gap-1.5 self-start rounded-xl border border-border bg-muted/50 px-2.5 py-1.5 text-xs font-bold text-foreground shadow-2xs transition-colors hover:bg-muted cursor-pointer sm:self-auto"
             title="Subscribe via Apple / Google / Outlook Calendar (.ics feed)"
           >
             <Radio className="w-3.5 h-3.5 text-indigo-500" />

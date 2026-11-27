@@ -524,7 +524,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                   </span>
                 )}
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5 shadow-2xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   ACTIVE
                 </span>
                 {createdTimeDisplay && (
@@ -543,7 +543,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           </div>
 
           {/* Right: Summary KPI Chips */}
-          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto relative z-10">
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto relative z-10 tabular-nums">
             {mode === 'faculty' && (
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 backdrop-blur-md border border-white/15 text-xs">
                 <Clock className="w-3 h-3 text-amber-300" />
@@ -588,8 +588,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
             {/* Clash Badge */}
             <div
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${stats.clashes > 0
-                ? 'bg-rose-600/30 text-rose-200 border-rose-500/60 shadow-lg shadow-rose-500/20 animate-pulse'
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${stats.clashes > 0
+                ? 'bg-rose-600/30 text-rose-200 border-rose-500/60 shadow-lg shadow-rose-500/20'
                 : 'bg-emerald-600/20 text-emerald-200 border-emerald-500/40'
                 }`}
             >
@@ -929,7 +929,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             onCellClick?.(newSlot);
                           }
                         }}
-                        className={`border-r border-slate-900 dark:border-slate-700 p-0 align-middle text-center relative select-none ${heightClass}`}
+                        className={`border-r border-slate-900 dark:border-slate-700 p-0 align-middle text-center relative select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${heightClass}`}
                       >
                         {entry ? (
                           <div

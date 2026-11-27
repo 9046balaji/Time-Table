@@ -13,7 +13,7 @@ export default function AISchedulerPage() {
         <div>
           <div className="flex items-center gap-2 mb-0.5 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
-              <Sparkles className="w-3 h-3 animate-pulse" />
+              <Sparkles className="w-3 h-3" />
               OR-Tools CP-SAT · 0-Clash Guarantee
             </span>
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">

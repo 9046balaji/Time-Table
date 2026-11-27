@@ -227,36 +227,36 @@ export default function AnalyticsPage() {
         <div className="space-y-4">
           {/* Key Analytical Ratio Cards */}
           {overviewData?.key_ratios && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Student-Faculty Ratio</span>
-                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 tabular-nums">
+              <div className="bg-card border border-border rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">Student-Faculty Ratio</span>
+                <div className="text-lg font-black text-foreground mt-0.5">
                   {overviewData.key_ratios.student_faculty_ratio}
                 </div>
-                <div className="text-[11px] text-emerald-600 font-semibold mt-0.5">AICTE Benchmark: &le; 15:1</div>
+                <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">AICTE Benchmark: &le; 15:1</div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Avg Seat Fit Efficiency</span>
-                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
+              <div className="bg-card border border-border rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">Avg Seat Fit Efficiency</span>
+                <div className="text-lg font-black text-foreground mt-0.5">
                   {overviewData.key_ratios.avg_seat_utilization}
                 </div>
-                <div className="text-[11px] text-blue-600 font-semibold mt-0.5">Corridor: 80% - 120%</div>
+                <div className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold mt-0.5">Corridor: 80% - 120%</div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Weekly Total Periods</span>
-                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
+              <div className="bg-card border border-border rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">Weekly Total Periods</span>
+                <div className="text-lg font-black text-foreground mt-0.5">
                   {overviewData.key_ratios.weekly_total_periods}
                 </div>
-                <div className="text-[11px] text-indigo-600 font-semibold mt-0.5">
+                <div className="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold mt-0.5">
                   Across {overviewData?.total_sections ?? 0} Sections
                 </div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
-                <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
-                <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
+              <div className="bg-card border border-border rounded-xl p-2.5 sm:p-3 shadow-2xs">
+                <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
+                <div className="text-lg font-black text-foreground mt-0.5">
                   {overviewData.key_ratios.sl_el_protected_hours} hrs
                 </div>
-                <div className="text-[11px] text-amber-600 font-semibold mt-0.5">100% Locked P1-P2</div>
+                <div className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold mt-0.5">100% Locked P1-P2</div>
               </div>
             </div>
           )}

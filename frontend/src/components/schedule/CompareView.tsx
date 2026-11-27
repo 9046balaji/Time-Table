@@ -92,7 +92,7 @@ export function CompareView({
   const handleSearchChange = setSearchQuery || setLocalSearchQuery;
 
   return (
-    <div className="w-full rounded-2xl border border-border bg-card shadow-md overflow-hidden transition-all print:shadow-none print:border-none">
+    <div className="w-full rounded-2xl border border-border bg-card shadow-md overflow-hidden transition-colors print:shadow-none print:border-none">
       {/* 1. EXECUTIVE INSTITUTIONAL BANNER */}
       <div className="py-2.5 px-3 sm:px-4 bg-gradient-to-r from-slate-950 via-slate-900 to-purple-950 text-white border-b border-purple-900/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-2.5 relative overflow-hidden">
         {/* Ambient Glow */}
@@ -120,9 +120,9 @@ export function CompareView({
               </h1>
               {comparisonInsights && (
                 <span
-                  className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5 shadow-2xs ${
+                  className={`text-[10px] font-mono tabular-nums px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5 shadow-2xs ${
                     comparisonInsights.roomClashes > 0 || comparisonInsights.facultyClashes > 0
-                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 animate-pulse'
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
                       : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                   }`}
                 >

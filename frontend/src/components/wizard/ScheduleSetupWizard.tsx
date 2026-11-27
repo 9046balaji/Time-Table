@@ -660,7 +660,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
 
   if (loadingDefaults) {
     return (
-      <div className="flex flex-col items-center justify-center p-16 gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+      <div className="flex flex-col items-center justify-center p-16 gap-3 rounded-2xl border border-border bg-card shadow-sm">
         <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
         <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
           Loading department data — faculty, rooms & curricula...
@@ -682,7 +682,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
          ───────────────────────────────────────────────────────────── */}
       <div id="wizard-sections-pane" className="min-w-0 space-y-5">
         {/* Section Picker Card */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        <div className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
           {/* Header */}
           <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
             <div>
@@ -1413,18 +1413,18 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         </div>
 
         {/* Card 3: Live Scope KPI Summary + Generate Action */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4 space-y-3">
+        <div className="bg-card border border-border rounded-2xl shadow-sm p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
+            <span className="text-xs font-black text-foreground uppercase tracking-wider">
               Solver Launchpad
             </span>
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] font-bold text-muted-foreground">
               OR-Tools CP-SAT
             </span>
           </div>
 
           {/* Scope Metrics Grid */}
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-4 gap-2 tabular-nums">
             <div className="bg-blue-50 dark:bg-blue-950/40 rounded-xl p-2 text-center border border-blue-100 dark:border-blue-900/60">
               <div className="text-base font-black text-blue-700 dark:text-blue-300">{scopeSummary.sections}</div>
               <div className="text-[11px] font-bold text-blue-600/80 dark:text-blue-400">Sections</div>
@@ -1519,7 +1519,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             type="button"
             onClick={result ? () => { setResult(null); setError(null); handleGenerate(); } : handleGenerate}
             disabled={loading || isRecovering || selectedSections.length === 0}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 px-4 py-3 text-xs font-black text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all uppercase tracking-wider"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary-hover px-4 py-3 text-xs font-black text-primary-foreground shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors active:scale-[0.99] uppercase tracking-wider"
           >
             {isRecovering ? (
               <>
