@@ -98,10 +98,14 @@ export default function AnalyticsPage() {
           const active = matched || pickDefaultVersion(sortedData) || sortedData[0];
           setSelectedVersionId(active.id);
           saveActiveVersion(active.id);
+        } else {
+          setVersions([]);
+          setLoading(false);
         }
       })
       .catch((err: any) => {
         console.error('Failed to load timetable versions:', err);
+        setLoading(false);
       });
   }, []);
 
@@ -111,12 +115,12 @@ export default function AnalyticsPage() {
     router.push(`/analytics?tab=${tab}`, { scroll: false });
   };
 
-  const fetchAnalytics = useCallback(async () => {
+  const fetchAnalytics = useCallback(async (nocache = false) => {
     if (selectedVersionId === undefined) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await analyticsApi.getFull(selectedVersionId);
+      const res = await analyticsApi.getFull(selectedVersionId, nocache);
       const data = res?.data || res;
       if (data) {
         setOverviewData(data.overview || {});
@@ -186,7 +190,7 @@ export default function AnalyticsPage() {
           setSelectedVersionId(vid);
           saveActiveVersion(vid);
         }}
-        onRefresh={fetchAnalytics}
+        onRefresh={() => fetchAnalytics(true)}
         loading={loading}
         onExport={handleExport}
         versions={versions}
@@ -201,7 +205,8 @@ export default function AnalyticsPage() {
             <span>{error}</span>
           </div>
           <button
-            onClick={fetchAnalytics}
+            type="button"
+            onClick={() => fetchAnalytics(true)}
             className="font-bold underline hover:no-underline ml-4 cursor-pointer"
           >
             Retry
@@ -242,7 +247,9 @@ export default function AnalyticsPage() {
                 <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                   {overviewData.key_ratios.weekly_total_periods}
                 </div>
-                <div className="text-[11px] text-indigo-600 font-semibold mt-0.5">Across 44 Sections</div>
+                <div className="text-[11px] text-indigo-600 font-semibold mt-0.5">
+                  Across {overviewData?.total_sections ?? 0} Sections
+                </div>
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-2xs">
                 <span className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
@@ -257,9 +264,10 @@ export default function AnalyticsPage() {
           {/* 5-Domain Executive Health Deck */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             {/* Domain 1: Space & Venues */}
-            <div
+            <button
+              type="button"
               onClick={() => handleTabChange('space')}
-              className="group p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-blue-300 dark:hover:border-blue-700 transition-all cursor-pointer flex flex-col justify-between"
+              className="group text-left p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-blue-300 dark:hover:border-blue-700 transition-all cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -279,12 +287,13 @@ export default function AnalyticsPage() {
                 <span>View Space Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
-            </div>
+            </button>
 
             {/* Domain 2: Faculty Workload */}
-            <div
+            <button
+              type="button"
               onClick={() => handleTabChange('faculty')}
-              className="group p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-purple-300 dark:hover:border-purple-700 transition-all cursor-pointer flex flex-col justify-between"
+              className="group text-left p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-purple-300 dark:hover:border-purple-700 transition-all cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -304,12 +313,13 @@ export default function AnalyticsPage() {
                 <span>View Faculty Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
-            </div>
+            </button>
 
             {/* Domain 3: Curriculum & Locks */}
-            <div
+            <button
+              type="button"
               onClick={() => handleTabChange('curriculum')}
-              className="group p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-emerald-300 dark:hover:border-emerald-700 transition-all cursor-pointer flex flex-col justify-between"
+              className="group text-left p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-emerald-300 dark:hover:border-emerald-700 transition-all cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -329,12 +339,13 @@ export default function AnalyticsPage() {
                 <span>View Curriculum Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
-            </div>
+            </button>
 
             {/* Domain 4: Student Welfare */}
-            <div
+            <button
+              type="button"
               onClick={() => handleTabChange('welfare')}
-              className="group p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-teal-300 dark:hover:border-teal-700 transition-all cursor-pointer flex flex-col justify-between"
+              className="group text-left p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-teal-300 dark:hover:border-teal-700 transition-all cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -354,12 +365,13 @@ export default function AnalyticsPage() {
                 <span>View Welfare Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
-            </div>
+            </button>
 
             {/* Domain 5: Solver Telemetry */}
-            <div
+            <button
+              type="button"
               onClick={() => handleTabChange('solver')}
-              className="group p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-all cursor-pointer flex flex-col justify-between"
+              className="group text-left p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-all cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -367,7 +379,7 @@ export default function AnalyticsPage() {
                     <Cpu className="w-4 h-4" />
                   </div>
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100/70 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300">
-                    {overviewData?.total_clashes === 0 ? '0 Clashes · Optimal' : `${overviewData?.total_clashes ?? 0} Clashes`}
+                    {overviewData?.total_clashes === 0 ? '0 Clashes · Optimal' : overviewData?.total_clashes != null ? `${overviewData.total_clashes} Clashes` : 'Not evaluated'}
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Solver Telemetry</h4>
@@ -379,7 +391,7 @@ export default function AnalyticsPage() {
                 <span>View Solver Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
-            </div>
+            </button>
           </div>
 
           {/* Unified Institutional Synthesis: Constraint Radar + Invariant Verification */}
@@ -402,14 +414,14 @@ export default function AnalyticsPage() {
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                     <span className="font-bold text-slate-700 dark:text-slate-300">HC-01 Venue Exclusivity</span>
-                    <span className={`font-extrabold ${(overviewData?.room_clashes ?? 0) > 0 ? "text-red-600" : "text-emerald-600"}`}>
-                      {overviewData?.room_clashes !== undefined ? `${overviewData.room_clashes} Clashes` : "0 Clashes"}
+                    <span className={`font-extrabold ${overviewData?.room_clashes == null ? "text-slate-500" : overviewData.room_clashes > 0 ? "text-red-600" : "text-emerald-600"}`}>
+                      {overviewData?.room_clashes != null ? `${overviewData.room_clashes} Clashes` : "Not evaluated"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                     <span className="font-bold text-slate-700 dark:text-slate-300">HC-02 Faculty Exclusivity</span>
-                    <span className={`font-extrabold ${(overviewData?.faculty_clashes ?? 0) > 0 ? "text-red-600" : "text-emerald-600"}`}>
-                      {overviewData?.faculty_clashes !== undefined ? `${overviewData.faculty_clashes} Double-Bookings` : "0 Double-Bookings"}
+                    <span className={`font-extrabold ${overviewData?.faculty_clashes == null ? "text-slate-500" : overviewData.faculty_clashes > 0 ? "text-red-600" : "text-emerald-600"}`}>
+                      {overviewData?.faculty_clashes != null ? `${overviewData.faculty_clashes} Double-Bookings` : "Not evaluated"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">

@@ -33,44 +33,72 @@ logger = logging.getLogger(__name__)
 class AnalyticsService:
 
     @classmethod
+    def _tenant_id(cls, db: AsyncSession) -> Optional[int]:
+        from app.core.tenant_context import current_institution_id
+        inst_id = (getattr(db, "info", {}) or {}).get("institution_id") or current_institution_id()
+        return inst_id if (type(inst_id) is int and inst_id >= 1) else None
+
+    @classmethod
     async def _resolve_version_id(cls, db: AsyncSession, version_id: Optional[int] = None) -> Optional[int]:
+        tenant_id = cls._tenant_id(db)
         if version_id:
+            if tenant_id is not None:
+                v_check = await db.execute(
+                    select(TimetableVersion.id).filter(
+                        TimetableVersion.id == version_id,
+                        TimetableVersion.institution_id == tenant_id,
+                    ).limit(1)
+                )
+                return v_check.scalar()
             return version_id
         # Pick current active version, or fallback to the highest ID version
-        res = await db.execute(
-            select(TimetableVersion.id).filter(TimetableVersion.is_current == True).limit(1)
-        )
+        q_cur = select(TimetableVersion.id).filter(TimetableVersion.is_current == True)
+        if tenant_id is not None:
+            q_cur = q_cur.filter(TimetableVersion.institution_id == tenant_id)
+        res = await db.execute(q_cur.limit(1))
         vid = res.scalar()
         if vid:
             return vid
-        res_latest = await db.execute(
-            select(TimetableVersion.id).order_by(TimetableVersion.id.desc()).limit(1)
-        )
+        q_latest = select(TimetableVersion.id)
+        if tenant_id is not None:
+            q_latest = q_latest.filter(TimetableVersion.institution_id == tenant_id)
+        res_latest = await db.execute(q_latest.order_by(TimetableVersion.id.desc()).limit(1))
         return res_latest.scalar()
 
     @classmethod
     async def get_overview(cls, db: AsyncSession, version_id: Optional[int] = None) -> Dict[str, Any]:
         """Gathers top-level KPI metrics across university entities and active timetable."""
+        tenant_id = cls._tenant_id(db)
         vid = await cls._resolve_version_id(db, version_id)
 
         # 1. Total Student Strength
-        sec_res = await db.execute(
-            select(func.sum(Section.strength), func.count(Section.id)).filter(Section.is_active == True)
-        )
+        sec_q = select(func.sum(Section.strength), func.count(Section.id)).filter(Section.is_active == True)
+        if tenant_id is not None:
+            sec_q = sec_q.filter(Section.institution_id == tenant_id)
+        sec_res = await db.execute(sec_q)
         total_students, total_sections = sec_res.first() or (0, 0)
         total_students = int(total_students or 0)
         total_sections = int(total_sections or 0)
 
         # 2. Total Faculty Pool
-        fac_res = await db.execute(select(func.count(Faculty.id)))
+        fac_q = select(func.count(Faculty.id))
+        if tenant_id is not None:
+            fac_q = fac_q.filter(Faculty.institution_id == tenant_id)
+        fac_res = await db.execute(fac_q)
         total_faculty = fac_res.scalar() or 0
 
         # 3. Total Physical Venues
-        room_res = await db.execute(select(func.count(Room.id)))
+        room_q = select(func.count(Room.id))
+        if tenant_id is not None:
+            room_q = room_q.filter(Room.institution_id == tenant_id)
+        room_res = await db.execute(room_q)
         total_rooms = room_res.scalar() or 0
 
         # 4. Total Curriculum Subjects
-        sub_res = await db.execute(select(func.count(Subject.id)))
+        sub_q = select(func.count(Subject.id))
+        if tenant_id is not None:
+            sub_q = sub_q.filter(Subject.institution_id == tenant_id)
+        sub_res = await db.execute(sub_q)
         total_subjects = sub_res.scalar() or 0
 
         # 5. Version Info & Clash Gate

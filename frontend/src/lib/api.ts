@@ -709,8 +709,15 @@ export const analyticsApi = {
     cachedGet<any>(`/api/v1/analytics/welfare${versionId ? `?version_id=${versionId}` : ''}`, 5000),
   getSolver: (versionId?: number) =>
     cachedGet<any>(`/api/v1/analytics/solver${versionId ? `?version_id=${versionId}` : ''}`, 5000),
-  getFull: (versionId?: number) =>
-    cachedGet<any>(`/api/v1/analytics/full${versionId ? `?version_id=${versionId}` : ''}`, 5000),
+  getFull: (versionId?: number, nocache = false) => {
+    const params = new URLSearchParams();
+    if (versionId) params.append('version_id', versionId.toString());
+    if (nocache) params.append('nocache', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return nocache
+      ? api.get<any>(`/api/v1/analytics/full${qs}`)
+      : cachedGet<any>(`/api/v1/analytics/full${qs}`, 5000);
+  },
 };
 
 export const constraintsApi = {
