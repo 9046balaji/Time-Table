@@ -2853,6 +2853,29 @@ class CPSATSolver:
                         model.add(idle_morn2 >= sum(lab_p6_vars) - sum(y_morn2))
                         obj_terms.append(idle_morn2 * 800)
 
+        # InstructorFairness (CPSolver criterion): balance prime morning hours (P3-P5) across faculty
+        # Only applies when multiple faculty have >= 2 non-lab slots so SC-08 lab-start rotation is never distorted.
+        fac_prime_by_name: Dict[str, List[cp_model.IntVar]] = defaultdict(list)
+        fac_total_by_name: Dict[str, int] = defaultdict(int)
+        for (fname, t_id), v_list in vars_by_fac_slot.items():
+            fac_total_by_name[fname] += len(v_list)
+            t_meta = slot_by_id.get(t_id)
+            if t_meta and int(t_meta.get("period", 0) or 0) in (3, 4, 5):
+                fac_prime_by_name[fname].extend(v_list)
+        eligible_fairness_facs = [fn for fn, tot in fac_total_by_name.items() if tot >= 2 and fn in fac_prime_by_name]
+        if len(eligible_fairness_facs) >= 2 and len(sections) >= 2:
+            fac_prime_exprs = []
+            for idx_f, fname in enumerate(sorted(eligible_fairness_facs)):
+                p_vars = fac_prime_by_name[fname]
+                f_prime = model.new_int_var(0, 18, f"fac_prime_{idx_f}")
+                model.add(f_prime == sum(p_vars))
+                fac_prime_exprs.append(f_prime)
+            max_prime = model.new_int_var(0, 18, "fac_prime_max")
+            min_prime = model.new_int_var(0, 18, "fac_prime_min")
+            model.add_max_equality(max_prime, fac_prime_exprs)
+            model.add_min_equality(min_prime, fac_prime_exprs)
+            obj_terms.append((max_prime - min_prime) * 10)
+
         if self.config.class_coverage_only:
             # Class-only generation deliberately ignores room/staffing and
             # soft-placement preferences, but demand slack must still have a
@@ -3613,47 +3636,350 @@ class CPSATSolver:
                         if assigned_room:
                             break
 
-                if not assigned_room:
-                    repair_stage = "UNREPAIRED"
-                    unrepaired_count += 1
-                    entry_copy["repair_stage"] = repair_stage
-                    repaired_entries.append(entry_copy)
-                    continue
-
-                rm_meta = room_meta_by_canon.get(assigned_room, {})
-                display_room = str((rm_meta.get("code") if rm_meta else None) or assigned_room)
-                entry_copy["room"] = display_room
-                entry_copy["room_code"] = display_room
-                entry_copy["roomCode"] = display_room
-                if rm_meta:
-                    if rm_meta.get("id") is not None:
-                        entry_copy["room_id"] = rm_meta["id"]
-                    if rm_meta.get("capacity") is not None:
-                        entry_copy["room_capacity"] = rm_meta["capacity"]
-                    if rm_meta.get("room_type") is not None:
-                        entry_copy["room_type"] = rm_meta["room_type"]
-                entry_copy["day"] = assigned_day
-                entry_copy["period"] = assigned_period
-                entry_copy["time_slot_id"] = f"{assigned_day}_{assigned_period}"
-                entry_copy["repair_stage"] = repair_stage
-                if clean_fac_target and clean_fac_target in re.sub(r'[^A-Z0-9]', '', fac_str):
-                    sub_tag = f"{fac_str} [Substitute]"
-                    entry_copy["faculty"] = [sub_tag]
-                    entry_copy["faculty_candidates"] = [sub_tag]
-                moved_entries.append(entry_copy)
-                displaced_sections.add(sec)
-
-            repaired_entries.append(entry_copy)
+        # STAGE 4: Bounded CP-SAT MPR Cascade Repair if greedy Stage 1-3 left unrepaired entries
+        if unrepaired_count > 0:
+            unrepaired_indices = {
+                idx for idx, ent in enumerate(repaired_entries)
+                if ent.get("repair_stage") == "UNREPAIRED"
+            }
+            cascade_res = self._bounded_cpsat_mpr_repair(
+                entries=repaired_entries,
+                target_indices=unrepaired_indices,
+                available_rooms=available_rooms,
+                disrupted_room_canon=disrupted_room_canon,
+                disrupted_fac_clean=clean_fac_target,
+                max_neighbors=12,
+                timeout_seconds=0.35,
+            )
+            if cascade_res["resolved"]:
+                repaired_entries = cascade_res["entries"]
+                moved_entries = cascade_res["moved_entries"]
+                unrepaired_count = 0
+                for ent in moved_entries:
+                    displaced_sections.add(str(ent.get("section") or ent.get("sectionName") or "Section"))
 
         runtime = round(max(0.0, time.perf_counter() - start_time), 3)
+        early_stopped = unrepaired_count == 0 and len(moved_entries) <= 2
         return {
             "status": "OPTIMAL" if unrepaired_count == 0 else "PARTIAL",
             "unrepaired_count": unrepaired_count,
             "runtime_seconds": runtime,
             "total_entries": len(repaired_entries),
             "moved_count": len(moved_entries),
+            "early_stopped_mpp": early_stopped,
             "displaced_sections": sorted(list(displaced_sections)),
             "entries": repaired_entries
+        }
+
+    def _bounded_cpsat_mpr_repair(
+        self,
+        entries: List[Dict[str, Any]],
+        target_indices: Set[int],
+        available_rooms: List[Dict[str, Any]],
+        disrupted_room_canon: str = "",
+        disrupted_fac_clean: str = "",
+        max_neighbors: int = 12,
+        max_moves: Optional[int] = None,
+        timeout_seconds: float = 0.35,
+        pinned_override: Optional[Dict[int, Tuple[str, int, str]]] = None,
+        excluded_move_sets: Optional[List[Set[Tuple[int, str, int, str]]]] = None,
+    ) -> Dict[str, Any]:
+        """Bounded CP-SAT Minimal Perturbation Problem (MPP) cascade repair."""
+        days = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+        day_to_idx = {d: i for i, d in enumerate(days)}
+
+        def _entry_facs(ent: Dict[str, Any]) -> Set[str]:
+            keys: Set[str] = set()
+            for fk in ("faculty", "faculty_name", "facultyName", "facultyNames", "co_faculty"):
+                val = ent.get(fk)
+                if isinstance(val, list):
+                    for item in val:
+                        s = str(item or "").strip().upper()
+                        if s and s not in self._PLACEHOLDER_FACULTY:
+                            keys.add(re.sub(r"[^A-Z0-9]", "", s))
+                elif val:
+                    for part in str(val).split(","):
+                        s = part.strip().upper()
+                        if s and s not in self._PLACEHOLDER_FACULTY:
+                            keys.add(re.sub(r"[^A-Z0-9]", "", s))
+            return keys - {""}
+
+        valid_rooms: List[Dict[str, Any]] = []
+        seen_rc: Set[str] = set()
+        for r in available_rooms:
+            rc = ConstraintRules.canonical_room_code(str(r.get("code") or r.get("id") or ""))
+            if not rc or rc == disrupted_room_canon or rc in ConstraintRules.IGNORED_ROOM_CODES or "VIRTUAL" in rc:
+                continue
+            if not ConstraintRules.is_room_available(rc) or rc in seen_rc:
+                continue
+            seen_rc.add(rc)
+            valid_rooms.append({**r, "_canon": rc})
+
+        if not valid_rooms or not target_indices:
+            return {"resolved": False, "entries": entries, "moved_entries": [], "mpr_score": 0}
+
+        # Select target indices + immediate overlapping neighbors (same section, faculty, or room)
+        target_secs = {str(entries[i].get("section") or entries[i].get("sectionName") or "").strip().upper() for i in target_indices}
+        target_facs = set()
+        for i in target_indices:
+            target_facs |= _entry_facs(entries[i])
+
+        unfrozen: Set[int] = set(target_indices)
+        for i, ent in enumerate(entries):
+            if i in unfrozen:
+                continue
+            if len(unfrozen) - len(target_indices) >= max_neighbors:
+                break
+            sec_i = str(ent.get("section") or ent.get("sectionName") or "").strip().upper()
+            facs_i = _entry_facs(ent)
+            if (sec_i and sec_i in target_secs) or (facs_i & target_facs):
+                unfrozen.add(i)
+
+        # Build frozen occupancy sets
+        frozen_room_cells: Set[Tuple[str, int, str]] = set()
+        frozen_sec_cells: Set[Tuple[str, int, str]] = set()
+        frozen_fac_cells: Set[Tuple[str, int, str]] = set()
+        for i, ent in enumerate(entries):
+            if i in unfrozen:
+                continue
+            d_i = self._canon_day(ent.get("day", "MON"))
+            p_i = int(ent.get("period") or 1)
+            r_i = ConstraintRules.canonical_room_code(str(ent.get("room") or ent.get("room_code") or ent.get("roomCode") or ""))
+            s_i = str(ent.get("section") or ent.get("sectionName") or "").strip().upper()
+            if r_i and r_i not in ConstraintRules.IGNORED_ROOM_CODES and "VIRTUAL" not in r_i:
+                frozen_room_cells.add((d_i, p_i, r_i))
+            if s_i:
+                frozen_sec_cells.add((d_i, p_i, s_i))
+            for fk in _entry_facs(ent):
+                frozen_fac_cells.add((d_i, p_i, fk))
+
+        model = cp_model.CpModel()
+        cand_vars: Dict[int, List[Tuple[cp_model.IntVar, str, int, str, int]]] = {}
+        move_flags: List[cp_model.IntVar] = []
+        obj_terms: List[Any] = []
+        room_slot_vars: Dict[Tuple[str, int, str], List[cp_model.IntVar]] = defaultdict(list)
+        sec_slot_vars: Dict[Tuple[str, int, str], List[cp_model.IntVar]] = defaultdict(list)
+        fac_slot_vars: Dict[Tuple[str, int, str], List[cp_model.IntVar]] = defaultdict(list)
+
+        for i in sorted(unfrozen):
+            ent = entries[i]
+            orig_d = self._canon_day(ent.get("day", "MON"))
+            orig_p = int(ent.get("period") or 1)
+            orig_r = ConstraintRules.canonical_room_code(str(ent.get("room") or ent.get("room_code") or ent.get("roomCode") or ""))
+            sec_i = str(ent.get("section") or ent.get("sectionName") or "").strip().upper()
+            sub_code_i = str(ent.get("subject_code") or ent.get("subject") or "")
+            sub_type_i = str(ent.get("entry_type") or ent.get("type") or ent.get("subject_type") or "L").upper()
+            if ConstraintRules.is_lab_subject(sub_code_i, sub_type_i):
+                sub_type_i = "P"
+            facs_i = _entry_facs(ent)
+            strength_i = int(ent.get("student_count") or ent.get("strength") or 60)
+            is_4th = self._parse_section_year(None, sec_i) == 4
+            is_lab = ConstraintRules.is_lab_subject(sub_code_i, sub_type_i)
+
+            compat_rooms = [
+                r for r in valid_rooms
+                if int(r.get("capacity") or 60) >= strength_i
+                and ConstraintRules.is_room_compatible(sub_type_i, str(r.get("room_type") or "classroom").lower(), r["_canon"], sub_code_i)
+            ]
+            if not compat_rooms:
+                return {"resolved": False, "entries": entries, "moved_entries": [], "mpr_score": 0}
+
+            override = (pinned_override or {}).get(i)
+            entry_lits: List[cp_model.IntVar] = []
+            entry_cands: List[Tuple[cp_model.IntVar, str, int, str, int]] = []
+
+            for d in days:
+                for p in range(1, 9):
+                    if override and (d != override[0] or p != override[1]):
+                        continue
+                    if not override:
+                        if ConstraintRules.is_break_slot(p, ""):
+                            continue
+                        if d == "WED" and p == 5 and not self.is_counselling_subject(sub_code_i, sub_type_i) and not self.is_library_subject(sub_code_i, sub_type_i):
+                            continue
+                        if is_4th and p in (1, 2) and not self.is_sl_subject(sub_code_i, sub_type_i):
+                            continue
+                        if is_lab and p not in ConstraintRules.VALID_LAB_START_PERIODS:
+                            continue
+                    if sec_i and (d, p, sec_i) in frozen_sec_cells:
+                        continue
+                    if any((d, p, fk) in frozen_fac_cells for fk in facs_i):
+                        continue
+
+                    for r in compat_rooms:
+                        rc = r["_canon"]
+                        if override and rc != override[2]:
+                            continue
+                        if (d, p, rc) in frozen_room_cells:
+                            continue
+                        v = model.new_bool_var(f"mpr_{i}_{d}_{p}_{rc}")
+                        is_changed = int(d != orig_d or p != orig_p or rc != orig_r)
+                        cost = (
+                            (50 if d != orig_d else 0)
+                            + 10 * abs(p - orig_p)
+                            + (15 if rc != orig_r else 0)
+                            + (100 * is_changed)
+                        )
+                        entry_lits.append(v)
+                        entry_cands.append((v, d, p, rc, cost))
+                        room_slot_vars[(d, p, rc)].append(v)
+                        if sec_i:
+                            sec_slot_vars[(d, p, sec_i)].append(v)
+                        for fk in facs_i:
+                            fac_slot_vars[(d, p, fk)].append(v)
+                        if is_changed:
+                            move_flags.append(v)
+                        if cost > 0:
+                            obj_terms.append(v * cost)
+
+            if not entry_lits:
+                return {"resolved": False, "entries": entries, "moved_entries": [], "mpr_score": 0}
+            model.add_exactly_one(entry_lits)
+            cand_vars[i] = entry_cands
+
+        for vars_list in room_slot_vars.values():
+            if len(vars_list) > 1:
+                model.add_at_most_one(vars_list)
+        for vars_list in sec_slot_vars.values():
+            if len(vars_list) > 1:
+                model.add_at_most_one(vars_list)
+        for vars_list in fac_slot_vars.values():
+            if len(vars_list) > 1:
+                model.add_at_most_one(vars_list)
+
+        if max_moves is not None and move_flags:
+            model.add(sum(move_flags) <= max_moves)
+
+        if excluded_move_sets:
+            for prev_set in excluded_move_sets:
+                nogood = []
+                for idx_e, d_e, p_e, rc_e in prev_set:
+                    for v, d, p, rc, _ in cand_vars.get(idx_e, []):
+                        if d == d_e and p == p_e and rc == rc_e:
+                            nogood.append(v)
+                if nogood:
+                    model.add(sum(nogood) <= len(nogood) - 1)
+
+        if obj_terms:
+            model.minimize(sum(obj_terms))
+
+        solver = cp_model.CpSolver()
+        solver.parameters.max_time_in_seconds = float(timeout_seconds)
+        solver.parameters.num_search_workers = 1
+        status_val = solver.solve(model)
+        if status_val not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            return {"resolved": False, "entries": entries, "moved_entries": [], "mpr_score": 0}
+
+        room_meta_map = {r["_canon"]: r for r in valid_rooms}
+        new_entries = [dict(e) for e in entries]
+        moved_list: List[Dict[str, Any]] = []
+        chosen_moves: Set[Tuple[int, str, int, str]] = set()
+        total_mpr = 0
+
+        for i, cands in cand_vars.items():
+            for v, d, p, rc, cost in cands:
+                if solver.boolean_value(v):
+                    ent = new_entries[i]
+                    orig_d = self._canon_day(ent.get("day", "MON"))
+                    orig_p = int(ent.get("period") or 1)
+                    orig_r = ConstraintRules.canonical_room_code(str(ent.get("room") or ent.get("room_code") or ent.get("roomCode") or ""))
+                    if d != orig_d or p != orig_p or rc != orig_r or ent.get("repair_stage") == "UNREPAIRED":
+                        rm_meta = room_meta_map.get(rc, {})
+                        disp_r = str(rm_meta.get("code") or rc)
+                        ent["room"] = disp_r
+                        ent["room_code"] = disp_r
+                        ent["roomCode"] = disp_r
+                        if rm_meta.get("id") is not None:
+                            ent["room_id"] = rm_meta["id"]
+                        ent["day"] = d
+                        ent["period"] = p
+                        ent["time_slot_id"] = f"{d}_{p}"
+                        ent["repair_stage"] = "STAGE_4_CPSAT_MPR_CASCADE"
+                        moved_list.append(ent)
+                        chosen_moves.add((i, d, p, rc))
+                        total_mpr += cost
+                    break
+
+        return {
+            "resolved": True,
+            "entries": new_entries,
+            "moved_entries": moved_list,
+            "mpr_score": total_mpr,
+            "chosen_moves": chosen_moves,
+        }
+
+    def suggest_cascade_moves(
+        self,
+        current_entries: List[Dict[str, Any]],
+        target_index: int,
+        desired_day: str,
+        desired_period: int,
+        desired_room_code: str,
+        available_rooms: List[Dict[str, Any]],
+        max_suggestions: int = 3,
+        max_depth: int = 3,
+        timeout_seconds: float = 0.3,
+    ) -> Dict[str, Any]:
+        """Generate ranked, zero-clash ripple swap suggestions for UI drag-and-drop."""
+        t0 = time.perf_counter()
+        if target_index < 0 or target_index >= len(current_entries):
+            return {"suggestions": [], "runtime_seconds": 0.0}
+
+        d_norm = self._canon_day(desired_day)
+        r_canon = ConstraintRules.canonical_room_code(desired_room_code) or str(desired_room_code).strip().upper()
+        p_int = int(desired_period)
+
+        # Find entries colliding with the desired placement
+        target_ent = current_entries[target_index]
+        target_sec = str(target_ent.get("section") or target_ent.get("sectionName") or "").strip().upper()
+        unfrozen: Set[int] = {target_index}
+        for idx, ent in enumerate(current_entries):
+            if idx == target_index:
+                continue
+            ed = self._canon_day(ent.get("day", "MON"))
+            ep = int(ent.get("period") or 1)
+            er = ConstraintRules.canonical_room_code(str(ent.get("room") or ent.get("room_code") or ent.get("roomCode") or ""))
+            es = str(ent.get("section") or ent.get("sectionName") or "").strip().upper()
+            if ed == d_norm and ep == p_int and (er == r_canon or (target_sec and es == target_sec)):
+                unfrozen.add(idx)
+
+        suggestions: List[Dict[str, Any]] = []
+        excluded: List[Set[Tuple[int, str, int, str]]] = []
+        for rank in range(max(1, min(5, max_suggestions))):
+            res = self._bounded_cpsat_mpr_repair(
+                entries=current_entries,
+                target_indices=unfrozen,
+                available_rooms=available_rooms,
+                max_neighbors=10,
+                max_moves=max_depth,
+                timeout_seconds=timeout_seconds,
+                pinned_override={target_index: (d_norm, p_int, r_canon)},
+                excluded_move_sets=excluded,
+            )
+            if not res["resolved"]:
+                break
+            excluded.append(res["chosen_moves"])
+            moves_summary = [
+                {
+                    "section": m.get("section") or m.get("sectionName"),
+                    "subject": m.get("subject_code") or m.get("subject"),
+                    "new_day": m.get("day"),
+                    "new_period": m.get("period"),
+                    "new_room": m.get("room"),
+                }
+                for m in res["moved_entries"]
+            ]
+            suggestions.append({
+                "rank": rank + 1,
+                "mpr_score": res["mpr_score"],
+                "moved_count": len(moves_summary),
+                "moves": moves_summary,
+                "entries": res["entries"],
+            })
+
+        return {
+            "suggestions": suggestions,
+            "runtime_seconds": round(max(0.0, time.perf_counter() - t0), 3),
         }
 
     @classmethod

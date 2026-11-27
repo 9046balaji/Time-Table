@@ -74,6 +74,7 @@ def collect_soft_objective_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]
     """Compute raw candidate observations while leaving policy decisions to P02."""
     faculty_week = Counter()
     faculty_day = Counter()
+    faculty_prime = Counter()
     subject_day_periods: dict[tuple[str, str, str], set[int]] = defaultdict(set)
     room_capacity_values: list[tuple[int, int]] = []
     gpu_required = gpu_matched = 0
@@ -101,6 +102,8 @@ def collect_soft_objective_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]
             for faculty in faculties:
                 faculty_week[faculty] += 1
                 faculty_day[(faculty, day)] += 1
+                if period in {3, 4, 5}:
+                    faculty_prime[faculty] += 1
             if section:
                 section_day_periods[(section, day)].add(period)
                 if period == 8:
@@ -152,9 +155,25 @@ def collect_soft_objective_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]
     sc09_misaligned += sum(count for period, count in active_periods.items() if period not in {1, 2, 6, 7, 8})
 
     gaps = []
+    broken_2h_fragments = 0
     for (section, day), periods in section_day_periods.items():
         if len(periods) > 1:
             gaps.append(sum(1 for period in range(min(periods), max(periods)) if period not in periods))
+        if day != "SAT":
+            # BrokenTimePatterns: isolated 1-period unused gaps inside 2h blocks (P1-P2, P3-P5, P6-P8)
+            for p_a, p_b in ((1, 2), (3, 4), (4, 5), (6, 7), (7, 8)):
+                if (p_a in periods) ^ (p_b in periods):
+                    broken_2h_fragments += 1
+
+    prime_counts = [faculty_prime.get(f, 0) for f in faculty_week]
+    if prime_counts:
+        prime_mean = sum(prime_counts) / len(prime_counts)
+        prime_abs_dev_sum = round(sum(abs(c - prime_mean) for c in prime_counts), 3)
+        prime_spread = max(prime_counts) - min(prime_counts)
+    else:
+        prime_mean = None
+        prime_abs_dev_sum = None
+        prime_spread = None
     transitions = 0
     for by_period in section_blocks.values():
         ordered = sorted(by_period)
@@ -226,6 +245,17 @@ def collect_soft_objective_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]
             "section_days": len(section_day_periods),
             "section_days_with_period_8": len(p8_section_days),
             "period_8_occupancy_ratio": len(p8_section_days) / len(section_day_periods) if section_day_periods else None,
+        }, None if section_day_periods else "No section/day coordinates are available."),
+        "INSTRUCTOR_FAIRNESS": _metric("measured" if faculty_week else "unavailable", {
+            "faculty_count": len(faculty_week),
+            "prime_periods_band": [3, 4, 5],
+            "prime_period_mean": round(prime_mean, 3) if prime_mean is not None else None,
+            "prime_period_abs_deviation_sum": prime_abs_dev_sum,
+            "prime_period_spread": prime_spread,
+        }, None if faculty_week else "No resolved faculty identities appear in candidate rows."),
+        "BROKEN_TIME_PATTERNS": _metric("measured" if section_day_periods else "unavailable", {
+            "isolated_2h_block_fragments": broken_2h_fragments,
+            "section_days": len(section_day_periods),
         }, None if section_day_periods else "No section/day coordinates are available."),
     }
     return {"schema_version": 1, "policy_status": "OBSERVATION_ONLY", "rules": metrics}

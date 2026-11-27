@@ -484,6 +484,32 @@ export const timetableApi = {
     api.post<SolveJobSnapshot>('/api/v1/solve', config, {
       headers: { 'Idempotency-Key': idempotencyKey },
     }),
+  suggestCascadeMoves: (payload: {
+    entries: Record<string, unknown>[];
+    target_index: number;
+    desired_day: string;
+    desired_period: number;
+    desired_room: string;
+    rooms: Record<string, unknown>[];
+    max_suggestions?: number;
+    max_depth?: number;
+  }) =>
+    api.post<{
+      suggestions: Array<{
+        rank: number;
+        mpr_score: number;
+        moved_count: number;
+        moves: Array<{
+          section: string;
+          subject: string;
+          new_day: string;
+          new_period: number;
+          new_room: string;
+        }>;
+        entries: Record<string, unknown>[];
+      }>;
+      runtime_seconds: number;
+    }>('/api/v1/solve/suggest', payload),
   getSolveJob: (runId: string, afterSequence = 0) => {
     if (!runId || runId === 'None' || runId === 'undefined' || runId === 'null') {
       return Promise.reject(new Error('A valid runId is required to query solve job status'));

@@ -172,13 +172,13 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
     except Exception:
         pass
 
-    # --- 3. SmartClass IoT venue telemetry & capacity surges (Category: IoT) ---
+    # --- 3. Software/ERP venue telemetry & capacity surges (Category: Telemetry) ---
     try:
         iot_stmt = text("""
             SELECT id, event_type, source, severity, room_code, summary, created_at
             FROM agent_events
             WHERE event_type IN ('CAPACITY_SURGE', 'ROOM_UNAVAILABLE', 'GPU_LAB_UNAVAILABLE')
-               OR source = 'RoomTelemetryAgent'
+               OR source IN ('TelemetryService', 'CampusDigitalTwinService')
             ORDER BY id DESC
             LIMIT 8
         """)
@@ -188,13 +188,13 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
             ts_str, ts_raw = _format_event_time(cat, now)
             sev_lower = (sev or "").lower()
             ev_type = "critical" if sev_lower in ("high", "critical") else ("warning" if sev_lower in ("medium", "warn") else "info")
-            clean_etype = (etype or "Sensor Event").replace("_", " ").title()
-            title = f"SmartClass IoT: Room {room} {clean_etype}" if (room and room != "--") else f"SmartClass IoT: {clean_etype}"
+            clean_etype = (etype or "Venue Event").replace("_", " ").title()
+            title = f"Venue Telemetry: Room {room} {clean_etype}" if (room and room != "--") else f"Venue Telemetry: {clean_etype}"
             events.append({
                 "id": f"iot-{eid}",
-                "category": "IoT",
+                "category": "Telemetry",
                 "title": title,
-                "description": summ or f"IoT edge sensor triggered {clean_etype}.",
+                "description": summ or f"ERP/biometric attendance log triggered {clean_etype}.",
                 "timestamp": ts_str,
                 "_ts_raw": ts_raw,
                 "type": ev_type,

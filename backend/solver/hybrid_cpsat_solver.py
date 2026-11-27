@@ -173,6 +173,41 @@ class HybridCPSATSolver:
         room_by_id = {r["id"]: r for r in rooms}
         room_by_code = {str(r.get("code") or r["id"]).upper(): r for r in rooms}
 
+        def _parse_blocked_slot(raw_t: Any) -> Optional[int]:
+            if isinstance(raw_t, int) and 0 <= raw_t < self.SLOT_COUNT:
+                return raw_t
+            if isinstance(raw_t, tuple) and len(raw_t) == 2:
+                return self.day_period_to_slot_index(str(raw_t[0]), int(raw_t[1]))
+            s_t = str(raw_t or "").strip().upper()
+            if "_" in s_t:
+                parts = s_t.split("_", 1)
+                if parts[1].isdigit():
+                    return self.day_period_to_slot_index(parts[0], int(parts[1]))
+            return None
+
+        blocked_fac_idx: Set[Tuple[str, int]] = set()
+        for f_raw, t_raw in (kwargs.get("blocked_faculty_slots") or ()):
+            fk = self._fac_identity_key(f_raw)
+            s_idx = _parse_blocked_slot(t_raw)
+            if fk and s_idx is not None:
+                blocked_fac_idx.add((fk, s_idx))
+
+        blocked_room_idx: Set[Tuple[str, int]] = set()
+        for r_raw, t_raw in (kwargs.get("blocked_room_slots") or ()):
+            rc = ConstraintRules.canonical_room_code(str(r_raw)) or str(r_raw).strip().upper()
+            s_idx = _parse_blocked_slot(t_raw)
+            if rc and s_idx is not None:
+                blocked_room_idx.add((rc, s_idx))
+
+        combined_groups: List[Dict[str, Any]] = list(kwargs.get("combined_groups") or [])
+        combined_peer_keys: Set[Tuple[str, str]] = set()
+        for grp in combined_groups:
+            sub_c = str(grp.get("subject_code") or "").strip().upper()
+            sec_refs = [str(sr).strip().upper() for sr in (grp.get("sections") or grp.get("section_ids") or [])]
+            if sub_c and len(sec_refs) >= 2:
+                for peer_ref in sec_refs[1:]:
+                    combined_peer_keys.add((peer_ref, sub_c))
+
         # Leadership & Minors global scope detection
         leadership_names = {
             ConstraintRules.normalize_string(n)
@@ -366,6 +401,8 @@ class HybridCPSATSolver:
                                 valid_coord = False; break
                             if has_counselling_scope and not is_counselling and not is_lib and c_day == "WED" and c_p == 5:
                                 valid_coord = False; break
+                            if any((fk, st + off) in blocked_fac_idx for fk in fac_keys for off in range(t_dur)):
+                                valid_coord = False; break
                         if valid_coord:
                             out_starts.append(st)
                     return out_starts
@@ -437,15 +474,20 @@ class HybridCPSATSolver:
                     )
                     sec_intervals[s_id].append(sec_interval)
 
-                    # Faculty intervals (Faculty Exclusivity HC-02; skip self-directed)
-                    if not is_self_directed:
+                    is_combined_peer = (
+                        (str(s_id).strip().upper(), sub_code) in combined_peer_keys
+                        or (sec_name.strip().upper(), sub_code) in combined_peer_keys
+                    )
+
+                    # Faculty intervals (Faculty Exclusivity HC-02; skip self-directed and combined peers)
+                    if not is_self_directed and not is_combined_peer:
                         for fk in fac_keys:
                             fac_interval = model.new_interval_var(
                                 start_var, t_dur, end_var, f"{task_prefix}_fac_{fk}"
                             )
                             fac_intervals[fk].append(fac_interval)
 
-                    # Room allocation via Optional Intervals (Room Exclusivity HC-01; virtual exempt)
+                    # Room allocation via Optional Intervals (Room Exclusivity HC-01; virtual & combined peers exempt)
                     room_presence_vars: List[cp_model.IntVar] = []
                     room_var_map: Dict[Any, cp_model.IntVar] = {}
 
@@ -456,10 +498,11 @@ class HybridCPSATSolver:
                             room_presence_vars.append(is_in_room)
                             room_var_map[r_id] = is_in_room
 
-                            interval = model.new_optional_interval_var(
-                                start_var, t_dur, end_var, is_in_room, f"{task_prefix}_interval_rm_{r_id}"
-                            )
-                            room_intervals[r_id].append(interval)
+                            if not is_combined_peer:
+                                interval = model.new_optional_interval_var(
+                                    start_var, t_dur, end_var, is_in_room, f"{task_prefix}_interval_rm_{r_id}"
+                                )
+                                room_intervals[r_id].append(interval)
 
                         # Exactly one room must be selected for this task
                         if room_presence_vars:
@@ -469,10 +512,14 @@ class HybridCPSATSolver:
                         "task_prefix": task_prefix,
                         "section_id": s_id,
                         "section_name": sec_name,
+                        "section_year": sec_yr,
                         "section_capacity": sec_capacity,
                         "subject_id": sub_id,
+                        "raw_subject_id": ss.get("_raw_subject_id"),
+                        "subject_record_id": ss.get("subject_record_id"),
                         "subject_code": sub_code,
                         "subject_type": sub_type,
+                        "gpu_required": bool(ss.get("gpu_required")),
                         "faculty": fac_name,
                         "all_faculty": raw_all_facs,
                         "duration": t_dur,
@@ -502,6 +549,38 @@ class HybridCPSATSolver:
                 model.add_no_overlap(intervals)
 
         # -------------------------------------------------------------------
+        # 2.5 HC-13 Combined Cohort Sync & Blocked Room Slots
+        # -------------------------------------------------------------------
+        if blocked_room_idx:
+            for tsk in task_meta_list:
+                if tsk.get("is_self_directed"):
+                    continue
+                s_var = tsk["start_var"]
+                t_dur = tsk["duration"]
+                for r_id, b_var in tsk["room_var_map"].items():
+                    rm = room_by_id.get(r_id, {})
+                    rc = ConstraintRules.canonical_room_code(str(rm.get("code") or rm.get("id") or r_id))
+                    for st in tsk["valid_starts"]:
+                        if any((rc, st + off) in blocked_room_idx for off in range(t_dur)):
+                            model.add(s_var != st).only_enforce_if(b_var)
+
+        if combined_groups:
+            tasks_by_sec_sub_code: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
+            for tsk in task_meta_list:
+                tasks_by_sec_sub_code[(str(tsk["section_id"]).strip().upper(), str(tsk["subject_code"]).strip().upper())].append(tsk)
+                tasks_by_sec_sub_code[(str(tsk["section_name"]).strip().upper(), str(tsk["subject_code"]).strip().upper())].append(tsk)
+            for grp in combined_groups:
+                sub_c = str(grp.get("subject_code") or "").strip().upper()
+                sec_refs = [str(sr).strip().upper() for sr in (grp.get("sections") or grp.get("section_ids") or [])]
+                if not sub_c or len(sec_refs) < 2:
+                    continue
+                anchor_tasks = tasks_by_sec_sub_code.get((sec_refs[0], sub_c), [])
+                for other_sec in sec_refs[1:]:
+                    peer_tasks = tasks_by_sec_sub_code.get((other_sec, sub_c), [])
+                    for idx_t in range(min(len(anchor_tasks), len(peer_tasks))):
+                        model.add(anchor_tasks[idx_t]["start_var"] == peer_tasks[idx_t]["start_var"])
+
+        # -------------------------------------------------------------------
         # 3. Upgrade 2: Lexicographical Symmetry Breaking
         # -------------------------------------------------------------------
         for cluster in self.IDENTICAL_ROOM_CLUSTERS:
@@ -528,8 +607,36 @@ class HybridCPSATSolver:
                         # Room r1 is utilized at least as many times as r2
                         model.add(sum(r1_usages) >= sum(r2_usages))
 
+        # HC-12: Year-level daily section teaching caps (Yr 2 <= 6, Yr 3 <= 8, Yr 4 <= 7)
+        hc12_daily_caps = {2: 6, 3: 8, 4: 7}
+        tasks_by_sec_year: Dict[Any, Tuple[int, List[Dict[str, Any]]]] = {}
+        for tsk in task_meta_list:
+            yr = tsk.get("section_year")
+            if yr in hc12_daily_caps:
+                sid = tsk["section_id"]
+                if sid not in tasks_by_sec_year:
+                    tasks_by_sec_year[sid] = (yr, [])
+                tasks_by_sec_year[sid][1].append(tsk)
+        for sid, (yr, sec_tasks) in tasks_by_sec_year.items():
+            cap = hc12_daily_caps[yr]
+            total_sec_hours = sum(t["duration"] for t in sec_tasks)
+            if total_sec_hours <= cap:
+                continue
+            day_terms: Dict[int, List[Any]] = defaultdict(list)
+            for tsk in sec_tasks:
+                d_var = model.new_int_var(0, len(self.DAYS) - 1, f"{tsk['task_prefix']}_hc12_day")
+                model.add_division_equality(d_var, tsk["start_var"], self.PERIODS_PER_DAY)
+                for d_idx in range(len(self.DAYS)):
+                    on_day = model.new_bool_var(f"{tsk['task_prefix']}_d{d_idx}")
+                    model.add(d_var == d_idx).only_enforce_if(on_day)
+                    model.add(d_var != d_idx).only_enforce_if(on_day.negated())
+                    day_terms[d_idx].append(on_day * tsk["duration"])
+            for d_idx, terms in day_terms.items():
+                if terms:
+                    model.add(sum(terms) <= cap)
+
         # -------------------------------------------------------------------
-        # 4. Multi-Objective Function Terms
+        # 4. Multi-Objective Function Terms (SC-05, SC-06, SC-09, SC-12, Spatial)
         # -------------------------------------------------------------------
         obj_terms = []
         spatial_matrix = get_campus_spatial_matrix()
@@ -548,22 +655,62 @@ class HybridCPSATSolver:
                 model.add(period_var != 7).only_enforce_if(is_p8.negated())
                 obj_terms.append(is_p8 * 15)
 
+                # SC-09: Diurnal theory preference (prefer P3-P5 -> period_var in {2,3,4})
+                if sub_type in ("L", "LECTURE", "THEORY"):
+                    is_prime = model.new_bool_var(f"{tsk['task_prefix']}_is_prime")
+                    model.add_allowed_assignments([period_var], [(2,), (3,), (4,)]).only_enforce_if(is_prime)
+                    model.add_forbidden_assignments([period_var], [(2,), (3,), (4,)]).only_enforce_if(is_prime.negated())
+                    obj_terms.append(is_prime.negated() * 10)
+
+            # SC-05 Room waste + SC-06 GPU preference + Spatial block penalty
+            if not tsk.get("is_self_directed"):
+                sec_cap = int(tsk.get("section_capacity") or 60)
+                for r_id, b_var in tsk["room_var_map"].items():
+                    rm = room_by_id.get(r_id, {})
+                    r_cap = int(rm.get("capacity") or 60)
+                    waste = max(0, r_cap - sec_cap)
+                    if waste > 0:
+                        obj_terms.append(b_var * min(20, waste // 5))
+                    rc = str(rm.get("code") or rm.get("id") or "")
+                    if tsk.get("gpu_required"):
+                        is_gpu_rm = (
+                            rm.get("gpu_capable") is True
+                            or str(rm.get("room_type") or "").strip().lower() == "gpu_lab"
+                            or "AFTF" in rc.upper()
+                        )
+                        if not is_gpu_rm:
+                            obj_terms.append(b_var * 35)
+                    if spatial_matrix is not None:
+                        block_pen = 5 if "AF" in rc.upper() and not is_lab else 0
+                        if block_pen:
+                            obj_terms.append(b_var * block_pen)
+
         if obj_terms:
             model.minimize(sum(obj_terms))
 
         # -------------------------------------------------------------------
-        # 4.5. Warm-Start Variable Hints (ML4CO §3.1)
+        # 4.5. Warm-Start Variable Hints (ML4CO §3.1 + CAP-OPT-12 canonicalization)
         # -------------------------------------------------------------------
         if warm_start_hints:
             applied_hints = 0
             tasks_by_sec_sub = defaultdict(list)
             for tsk in task_meta_list:
-                sec_k = str(tsk["section_id"]).strip().upper()
-                sub_k = str(tsk["subject_id"]).strip().upper()
-                code_k = str(tsk["subject_code"]).strip().upper()
-                tasks_by_sec_sub[(sec_k, sub_k)].append(tsk)
-                if code_k != sub_k:
-                    tasks_by_sec_sub[(sec_k, code_k)].append(tsk)
+                sec_keys = {
+                    str(tsk["section_id"]).strip().upper(),
+                    str(tsk["section_name"]).strip().upper(),
+                }
+                sub_keys = {
+                    str(tsk["subject_id"]).strip().upper(),
+                    str(tsk["subject_code"]).strip().upper(),
+                }
+                if tsk.get("raw_subject_id") is not None:
+                    sub_keys.add(str(tsk["raw_subject_id"]).strip().upper())
+                if tsk.get("subject_record_id") is not None:
+                    sub_keys.add(str(tsk["subject_record_id"]).strip().upper())
+                for sk in sec_keys:
+                    for subk in sub_keys:
+                        if sk and subk:
+                            tasks_by_sec_sub[(sk, subk)].append(tsk)
 
             assigned_tasks = set()
             for h in warm_start_hints:

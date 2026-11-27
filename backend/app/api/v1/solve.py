@@ -1,13 +1,26 @@
 from fastapi import APIRouter, WebSocket, HTTPException, Depends, Header, status
-from typing import Dict, Any
+from typing import Dict, Any, List
+import asyncio
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from backend.solver.csat_solver import SolverConfig
+from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from app.services.solve_service import SolveService
 from app.core.database import get_db
 from app.core.auth import get_current_user
 from app.services.durable_solve_jobs import get_job, job_payload, request_cancel
 
 router = APIRouter()
+
+
+class SuggestCascadeRequest(BaseModel):
+    entries: List[Dict[str, Any]]
+    target_index: int = Field(ge=0)
+    desired_day: str
+    desired_period: int = Field(ge=1, le=8)
+    desired_room: str
+    rooms: List[Dict[str, Any]]
+    max_suggestions: int = Field(default=3, ge=1, le=5)
+    max_depth: int = Field(default=3, ge=1, le=5)
 
 
 def _require_institution_id(db: AsyncSession) -> int:
@@ -33,6 +46,26 @@ async def trigger_solver(
 async def benchmark_solver(current_user: Dict[str, Any] = Depends(get_current_user)):
     """Run full-scale CP-SAT benchmark test generating timetables for 44 sections and 72 faculty."""
     return await SolveService.run_benchmark_suite()
+
+
+@router.post("/suggest", response_model=Dict[str, Any])
+async def suggest_cascade_moves(
+    req: SuggestCascadeRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Compute bounded depth<=3 ripple cascade suggestions for interactive timetable edits."""
+    solver = CPSATSolver(SolverConfig())
+    return await asyncio.to_thread(
+        solver.suggest_cascade_moves,
+        current_entries=req.entries,
+        target_index=req.target_index,
+        desired_day=req.desired_day,
+        desired_period=req.desired_period,
+        desired_room_code=req.desired_room,
+        available_rooms=req.rooms,
+        max_suggestions=req.max_suggestions,
+        max_depth=req.max_depth,
+    )
 
 
 @router.get("/{run_id}/status", response_model=Dict[str, Any])

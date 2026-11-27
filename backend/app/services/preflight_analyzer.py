@@ -48,19 +48,71 @@ class PreflightAnalyzer:
         total_classroom_supply_hours = len(classrooms) * total_usable_slots
         total_lab_supply_hours = (len(computer_labs) + len(gpu_labs)) * total_usable_slots
 
+        # Compute discrete 2-hour practical window supply (Mon-Fri, valid starts {1, 3, 4, 6, 7},
+        # neither period blocked, and excluding WED P5 counselling lock).
+        usable_coords = {
+            (str(ts.get("day", "")).strip().upper()[:3], int(ts.get("period")))
+            for ts in time_slots
+            if not ts.get("is_blocked", False) and ts.get("period") is not None
+        }
+        if usable_coords:
+            valid_2h_windows = sum(
+                1
+                for day in ("MON", "TUE", "WED", "THU", "FRI")
+                for p in (1, 3, 4, 6, 7)
+                if (day, p) in usable_coords
+                and (day, p + 1) in usable_coords
+                and not (day == "WED" and (p == 5 or p + 1 == 5))
+            )
+        else:
+            valid_2h_windows = 25  # 5 days * 5 valid 2-hour windows
+
+        total_lab_2h_supply_blocks = (len(computer_labs) + len(gpu_labs)) * valid_2h_windows
+        gpu_lab_2h_supply_blocks = len(gpu_labs) * valid_2h_windows
+
+        def _parse_year_level(sec_obj: Dict[str, Any]) -> int | None:
+            yl = sec_obj.get("year_level")
+            if isinstance(yl, int) and not isinstance(yl, bool) and 1 <= yl <= 5:
+                return yl
+            name = str(sec_obj.get("name") or sec_obj.get("id") or "").upper().strip()
+            toks = set(re.split(r"[\s_\-./()]+", name)) - {""}
+            if "IV" in toks or "4TH" in toks or "YEAR_4" in name:
+                return 4
+            if "III" in toks or "3RD" in toks or "YEAR_3" in name:
+                return 3
+            if "II" in toks or "2ND" in toks or "YEAR_2" in name:
+                return 2
+            if "I" in toks or "1ST" in toks or "YEAR_1" in name:
+                return 1
+            return None
+
+        section_years: Dict[str, int | None] = {}
+        for sec in sections:
+            sid = str(sec.get("id", sec.get("name", "")))
+            sname = str(sec.get("name", sid))
+            yl = _parse_year_level(sec)
+            section_years[sid] = yl
+            section_years[sname] = yl
+
         # Demand breakdown
         total_theory_demand_hours = 0
         total_lab_demand_hours = 0
+        total_lab_2h_demand_blocks = 0
+        gpu_lab_2h_demand_blocks = 0
         faculty_workload_hours: Dict[str, int] = {}
         faculty_display_names: Dict[str, str] = {}
         section_demand_hours: Dict[str, int] = {}
+        section_has_counselling: Dict[str, bool] = {}
 
         for ss in section_subjects:
             sec_id = str(ss.get("section_id", "default_sec"))
             stype = str(ss.get("subject_type", "L") or "L").strip().upper()
             slots = int(ss.get("total_slots_needed", 3) or 0)
+            cont = int(ss.get("continuous_slots", 1) or 1)
             primary_fac = ss.get("faculty_name", "")
             co_facs = ss.get("co_faculty", [])
+            sub_code_u = str(ss.get("subject_code") or ss.get("subject") or "").strip().upper()
+            sub_name_u = str(ss.get("subject_name") or ss.get("name") or "").strip().upper()
             is_virtual_activity = is_self_directed_activity(
                 stype,
                 ss.get("subject_code") or ss.get("subject"),
@@ -68,9 +120,16 @@ class PreflightAnalyzer:
             )
 
             section_demand_hours[sec_id] = section_demand_hours.get(sec_id, 0) + slots
+            if "COUNSELLING" in sub_code_u or "COUNSELLING" in sub_name_u or "MENTORING" in sub_name_u or stype == "COUNSELLING":
+                section_has_counselling[sec_id] = True
 
             if stype in {"P", "LAB", "PRACTICAL"}:
                 total_lab_demand_hours += slots
+                block_size = 2 if (cont >= 2 or slots >= 2) else 1
+                blocks = (slots // block_size) if block_size == 2 else 0
+                total_lab_2h_demand_blocks += blocks
+                if ss.get("gpu_required") is True:
+                    gpu_lab_2h_demand_blocks += blocks
             elif not is_virtual_activity:
                 total_theory_demand_hours += slots
 
@@ -97,6 +156,28 @@ class PreflightAnalyzer:
             warnings.append(msg)
             bottlenecks.append({"type": "SECTION_SLOT_DEFICIT", "message": msg, "sections": overloaded_sections})
 
+        # Check HC-12 Year-Level Weekly Quotas and Wed P5 Counselling Lock Pigeonhole Bounds
+        YEAR_WEEKLY_QUOTAS = {2: 36, 3: 45, 4: 39}
+        wed_p5_available = (not usable_coords) or (("WED", 5) in usable_coords)
+        year_quota_warnings = []
+        pigeonhole_deficits = []
+        for sec_id, total_slots in section_demand_hours.items():
+            yl = section_years.get(sec_id)
+            effective_usable = max_weekly_slots - (1 if (wed_p5_available and not section_has_counselling.get(sec_id, False)) else 0)
+            if total_slots > effective_usable:
+                pigeonhole_deficits.append(f"Section {sec_id} ({total_slots} slots > {effective_usable} usable after Wed P5 lock)")
+            if yl in YEAR_WEEKLY_QUOTAS and total_slots > YEAR_WEEKLY_QUOTAS[yl]:
+                year_quota_warnings.append(f"Section {sec_id} (Year {yl}: {total_slots} > HC-12 quota {YEAR_WEEKLY_QUOTAS[yl]})")
+
+        if pigeonhole_deficits:
+            msg = f"Pigeonhole Slot Deficit: {len(pigeonhole_deficits)} sections exceed usable slots after institutional locks: {', '.join(pigeonhole_deficits[:3])}"
+            warnings.append(msg)
+            bottlenecks.append({"type": "YEAR_QUOTA_PIGEONHOLE_DEFICIT", "message": msg, "sections": pigeonhole_deficits})
+        if year_quota_warnings:
+            msg = f"HC-12 Year Quota Advisory: {len(year_quota_warnings)} sections exceed canonical year weekly quota: {', '.join(year_quota_warnings[:3])}"
+            warnings.append(msg)
+            bottlenecks.append({"type": "HC12_QUOTA_ADVISORY", "message": msg, "sections": year_quota_warnings})
+
         # Check Classroom Capacity Ratio
         classroom_occupancy_pct = round((total_theory_demand_hours / total_classroom_supply_hours * 100), 1) if total_classroom_supply_hours > 0 else 100.0
         lab_occupancy_pct = round((total_lab_demand_hours / total_lab_supply_hours * 100), 1) if total_lab_supply_hours > 0 else 100.0
@@ -110,6 +191,22 @@ class PreflightAnalyzer:
             msg = f"Lab Capacity Deficit: Demanded {total_lab_demand_hours}h lab slots exceed available {total_lab_supply_hours}h capacity across {len(computer_labs) + len(gpu_labs)} labs."
             warnings.append(msg)
             bottlenecks.append({"type": "LAB_DEFICIT", "message": msg})
+
+        if total_lab_2h_demand_blocks > total_lab_2h_supply_blocks:
+            msg = (
+                f"2-Hour Lab Window Deficit (HC-08): Demanded {total_lab_2h_demand_blocks} continuous 2h lab blocks "
+                f"exceeds {total_lab_2h_supply_blocks} valid Mon-Fri non-break 2h windows across {len(computer_labs) + len(gpu_labs)} labs."
+            )
+            warnings.append(msg)
+            bottlenecks.append({"type": "LAB_2H_WINDOW_DEFICIT", "message": msg})
+
+        if gpu_lab_2h_demand_blocks > gpu_lab_2h_supply_blocks:
+            msg = (
+                f"GPU 2-Hour Lab Window Deficit (SC-06/HC-08): Demanded {gpu_lab_2h_demand_blocks} GPU 2h blocks "
+                f"exceeds {gpu_lab_2h_supply_blocks} valid Mon-Fri non-break 2h windows across {len(gpu_labs)} GPU labs."
+            )
+            warnings.append(msg)
+            bottlenecks.append({"type": "GPU_LAB_2H_WINDOW_DEFICIT", "message": msg})
 
         # Check Faculty Individual Workload Caps (AICTE caps: Professor=12h, Associate Professor=14h, Assistant Professor=16h)
         AICTE_CAPS = {
@@ -161,8 +258,19 @@ class PreflightAnalyzer:
         except Exception as graph_exc:
             logger.warning("PreflightAnalyzer graph feasibility check failed: %s", graph_exc)
 
-        # Hard feasibility depends on physical capacity deficits, 40-slot section caps, and graph clique bounds
-        hard_deficits = [b for b in bottlenecks if b["type"] in ("CLASSROOM_DEFICIT", "LAB_DEFICIT", "SECTION_SLOT_DEFICIT", "GRAPH_CLIQUE_UNSAT")]
+        # Hard feasibility depends on physical capacity deficits, 2h lab windows, section caps, and graph clique bounds
+        hard_deficits = [
+            b for b in bottlenecks
+            if b["type"] in (
+                "CLASSROOM_DEFICIT",
+                "LAB_DEFICIT",
+                "LAB_2H_WINDOW_DEFICIT",
+                "GPU_LAB_2H_WINDOW_DEFICIT",
+                "SECTION_SLOT_DEFICIT",
+                "YEAR_QUOTA_PIGEONHOLE_DEFICIT",
+                "GRAPH_CLIQUE_UNSAT",
+            )
+        ]
         is_feasible = len(hard_deficits) == 0
 
         res = {
@@ -171,6 +279,10 @@ class PreflightAnalyzer:
             "lab_occupancy_pct": lab_occupancy_pct,
             "total_theory_demand_hours": total_theory_demand_hours,
             "total_lab_demand_hours": total_lab_demand_hours,
+            "lab_2h_demand_blocks": total_lab_2h_demand_blocks,
+            "lab_2h_supply_blocks": total_lab_2h_supply_blocks,
+            "gpu_lab_2h_demand_blocks": gpu_lab_2h_demand_blocks,
+            "gpu_lab_2h_supply_blocks": gpu_lab_2h_supply_blocks,
             "warnings": warnings,
             "bottlenecks": bottlenecks
         }

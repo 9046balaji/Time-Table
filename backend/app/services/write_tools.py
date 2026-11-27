@@ -307,7 +307,42 @@ async def _validate_repair_acceptance(
     conflicts = checker.detect(validation_entries)
     if conflicts.total_hard_violations:
         raise ValueError(f"Repair rejected: candidate has {conflicts.total_hard_violations} hard-rule violation(s).")
-    matrix = checker.generate_constraint_satisfaction_matrix(validation_entries, demand_ledger=demand_report)
+    matrix_context: Dict[str, Any] = {
+        "section_years_by_id": {
+            int(row.id): int(row.year_level)
+            for row in sections
+            if getattr(row, "year_level", None) is not None
+        },
+    }
+    academic_year_ids = {
+        int(row.academic_year_id)
+        for row in sections
+        if getattr(row, "academic_year_id", None) is not None
+    }
+    if len(academic_year_ids) == 1:
+        try:
+            from datetime import date
+            from app.services.academic_policy_compiler import compile_approved_policy_snapshot
+            snapshot = await compile_approved_policy_snapshot(
+                db,
+                institution_id=institution_id,
+                academic_year_id=next(iter(academic_year_ids)),
+                as_of=date.today(),
+                section_ids=set(section_by_id.keys()),
+                year_levels={
+                    int(row.year_level)
+                    for row in sections
+                    if getattr(row, "year_level", None) is not None
+                },
+            )
+            matrix_context["approved_policy_snapshot"] = snapshot
+        except Exception as exc:
+            logger.warning("Could not compile approved policy snapshot for repair acceptance: %s", exc)
+    matrix = checker.generate_constraint_satisfaction_matrix(
+        validation_entries,
+        demand_ledger=demand_report,
+        context=matrix_context,
+    )
     if not isinstance(matrix, dict) or matrix.get("is_valid") is not True:
         rules = matrix.get("rules", {}) if isinstance(matrix, dict) else {}
         failed = sorted(code for code, rule in rules.items() if rule.get("category") == "HARD" and rule.get("status") == "FAIL")

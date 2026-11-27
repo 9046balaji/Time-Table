@@ -57,6 +57,7 @@ class WorkflowState(BaseModel):
     disrupted_slot: Dict[str, Any] = Field(default_factory=dict)
     available_rooms: List[Dict[str, Any]] = Field(default_factory=list)
     hard_violations: int = 0
+    episodic_guidance: str = ""
     audit_logs: List[str] = Field(default_factory=list)
     repaired_schedule: List[Dict[str, Any]] = Field(default_factory=list)
     is_interrupted: bool = False
@@ -115,10 +116,15 @@ class TimetableAgentWorkflowGraph:
         return state
 
     def step_orient(self, state: WorkflowState) -> WorkflowState:
-        """Node 2: Recalls relevant episodic reflections."""
+        """Node 2: Recalls relevant episodic reflections and injects guidance into repair state."""
         conflict_type = str(state.disrupted_slot.get("clash_type") or "ROOM_CLASH")
-        guidance = self.memory.synthesize_guidance_prompt(conflict_type, state.disrupted_slot)
-        state.audit_logs.append(f"[ORIENT] Episodic memory recalled lessons for {conflict_type}.")
+        guidance = self.memory.synthesize_guidance_prompt(conflict_type, state.disrupted_slot) or ""
+        state.episodic_guidance = guidance
+        if guidance:
+            state.disrupted_slot = {**state.disrupted_slot, "episodic_guidance": guidance}
+            state.audit_logs.append(f"[ORIENT] Episodic memory recalled guidance for {conflict_type}: {guidance[:160]}")
+        else:
+            state.audit_logs.append(f"[ORIENT] Episodic memory recalled lessons for {conflict_type}.")
         state.phase = WorkflowPhase.REACT_SOLVE
         return state
 
