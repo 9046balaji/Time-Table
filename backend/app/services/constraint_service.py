@@ -964,6 +964,37 @@ class ConstraintService:
         """Seeds baseline 64 rules into DB if not already present."""
         await self.seed_baseline_constraints(self.db)
 
+    async def _sync_soft_weights_to_settings(self, institution_id: int, weight_updates: Dict[str, int]) -> None:
+        """Keep SystemSetting.soft_constraint_weights aligned when SC-XX rules change."""
+        if not weight_updates:
+            return
+        try:
+            from app.models.system_setting import SystemSetting
+            from app.services.configure_service import ConfigureService
+            stmt = select(SystemSetting).where(
+                SystemSetting.institution_id == institution_id,
+                SystemSetting.key == "global_settings",
+            )
+            setting = (await self.db.execute(stmt)).scalar_one_or_none()
+            if setting and isinstance(setting.value, dict):
+                current_weights = setting.value.get("soft_constraint_weights")
+                if isinstance(current_weights, dict):
+                    next_weights = dict(current_weights)
+                    changed = False
+                    for label in list(next_weights.keys()):
+                        prefix = str(label).strip().split()[0].upper()
+                        if prefix in weight_updates:
+                            next_weights[label] = int(weight_updates[prefix])
+                            changed = True
+                    if changed:
+                        updated_value = dict(setting.value)
+                        updated_value["soft_constraint_weights"] = next_weights
+                        setting.value = updated_value
+            ConfigureService._SETTINGS_CACHE_BY_TENANT.pop(institution_id, None)
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Failed syncing soft weights back to system_settings: %s", exc)
+
     async def _tenant_filter(self):
         institution_id = self._institution_id()
         has_tenant_column = await _constraint_table_has_tenant_column(self.db)
@@ -1153,6 +1184,8 @@ class ConstraintService:
             if has_tenant_column:
                 upd_stmt = upd_stmt.where(ConstraintDefinition.institution_id == institution_id)
             await self.db.execute(upd_stmt)
+            if not r.is_custom and r.code.upper().startswith("SC-") and payload.weight is not None:
+                await self._sync_soft_weights_to_settings(institution_id, {r.code.upper(): int(payload.weight)})
             await self.db.commit()
 
         from app.services.constraint_context_service import ConstraintContextService
@@ -1184,6 +1217,16 @@ class ConstraintService:
         if has_tenant_column:
             upd_stmt = upd_stmt.where(ConstraintDefinition.institution_id == institution_id)
         await self.db.execute(upd_stmt)
+        if has_tenant_column:
+            from app.models.audit_log import AuditLog
+            self.db.add(AuditLog(
+                institution_id=institution_id,
+                action="CONSTRAINT_LOCK_TOGGLE",
+                entity_type="constraint_definitions",
+                entity_id=r.code,
+                old_values={"is_locked": bool(r.is_locked)},
+                new_values={"is_locked": bool(payload.is_locked), "reason": payload.reason},
+            ))
         await self.db.commit()
 
         from app.services.constraint_context_service import ConstraintContextService
@@ -1296,6 +1339,13 @@ class ConstraintService:
         await self.db.execute(del_stmt)
         await self.db.commit()
         await self.ensure_baseline_seeded()
+        baseline_soft = {
+            item["code"].upper(): int(item["default_weight"])
+            for item in BASELINE_CONSTRAINTS
+            if str(item.get("code", "")).upper().startswith("SC-")
+        }
+        await self._sync_soft_weights_to_settings(institution_id, baseline_soft)
+        await self.db.commit()
 
         from app.services.constraint_context_service import ConstraintContextService
         await ConstraintContextService.invalidate_cache_shared(institution_id)

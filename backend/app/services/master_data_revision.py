@@ -44,15 +44,27 @@ async def check_master_revision(request, db):
     if expected is None:
         return  # Existing automation clients retain their documented contracts.
     parts = request.url.path.rstrip("/").split("/")
+    inst_id = (getattr(db, "info", {}) or {}).get("institution_id")
+    has_inst = isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1
     record = None
     if request.method == "PUT" and len(parts) >= 2 and parts[-2] in MODELS and parts[-1].isdigit():
-        record = await db.get(MODELS[parts[-2]], int(parts[-1]), with_for_update=True)
+        model = MODELS[parts[-2]]
+        stmt = select(model).where(model.id == int(parts[-1]))
+        if has_inst and hasattr(model, "institution_id"):
+            stmt = stmt.where(model.institution_id == inst_id)
+        record = (await db.execute(stmt.with_for_update())).scalar_one_or_none()
     elif request.method == "POST" and parts[-1] == "assignments":
-        await db.get(Section, body.get("section_id"), with_for_update=True)
-        record = (await db.execute(select(SectionSubject).where(
+        sec_stmt = select(Section).where(Section.id == body.get("section_id"))
+        if has_inst:
+            sec_stmt = sec_stmt.where(Section.institution_id == inst_id)
+        await db.execute(sec_stmt.with_for_update())
+        sub_stmt = select(SectionSubject).where(
             SectionSubject.section_id == body.get("section_id"),
             SectionSubject.subject_id == body.get("subject_id"),
-        ).with_for_update())).scalar_one_or_none()
+        )
+        if has_inst:
+            sub_stmt = sub_stmt.where(SectionSubject.institution_id == inst_id)
+        record = (await db.execute(sub_stmt.with_for_update())).scalar_one_or_none()
     else:
         return
     try:

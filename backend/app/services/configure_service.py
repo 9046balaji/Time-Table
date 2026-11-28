@@ -63,6 +63,12 @@ class ConfigureService:
     def _tenant_id(self) -> Optional[int]:
         return self._settings_tenant_id(self.db)
 
+    def _scope_inst(self, stmt, model):
+        inst_id = self._tenant_id()
+        if inst_id is not None and hasattr(model, "institution_id"):
+            return stmt.where(model.institution_id == inst_id)
+        return stmt
+
     @staticmethod
     async def _invalidate_entity_caches(entity_type: str, institution_id: Optional[int] = None) -> None:
         """Invalidate both solver context and API entity caches across workers after mutations."""
@@ -230,7 +236,7 @@ class ConfigureService:
                 raise ConflictException(f"Faculty with Employee ID '{payload.employee_id}' already exists.")
 
         created = await self.faculty_repo.create(payload.model_dump())
-        await self._invalidate_entity_caches("faculty")
+        await self._invalidate_entity_caches("faculty", institution_id=self._tenant_id())
         return FacultyResponse.model_validate(created)
 
     async def update_faculty(self, faculty_id: int, payload: FacultyUpdate) -> FacultyResponse:
@@ -241,31 +247,39 @@ class ConfigureService:
         updated = await self.faculty_repo.update(faculty_id, payload.model_dump(exclude_unset=True))
         if not updated:
             raise ResourceNotFoundException("Faculty member", faculty_id)
-        await self._invalidate_entity_caches("faculty")
+        await self._invalidate_entity_caches("faculty", institution_id=self._tenant_id())
         return FacultyResponse.model_validate(updated)
 
     async def delete_faculty(self, faculty_id: int) -> None:
+        inst_id = self._tenant_id()
         curriculum_refs = (
             await self.db.execute(
-                select(func.count()).select_from(SectionSubject).where(
-                    or_(
-                        SectionSubject.lecture_faculty_id == faculty_id,
-                        SectionSubject.tutorial_faculty_id == faculty_id,
-                        SectionSubject.lab_lead_faculty_id == faculty_id,
-                    )
+                self._scope_inst(
+                    select(func.count()).select_from(SectionSubject).where(
+                        or_(
+                            SectionSubject.lecture_faculty_id == faculty_id,
+                            SectionSubject.tutorial_faculty_id == faculty_id,
+                            SectionSubject.lab_lead_faculty_id == faculty_id,
+                        )
+                    ),
+                    SectionSubject,
                 )
             )
         ).scalar() or 0
-        timetable_refs = (
-            await self.db.execute(
-                select(func.count()).select_from(TimetableEntryFaculty).where(
-                    TimetableEntryFaculty.faculty_id == faculty_id
-                )
+        tef_stmt = select(func.count()).select_from(TimetableEntryFaculty).where(
+            TimetableEntryFaculty.faculty_id == faculty_id
+        )
+        if inst_id is not None:
+            tef_stmt = tef_stmt.join(TimetableEntry, TimetableEntry.id == TimetableEntryFaculty.timetable_entry_id).where(
+                TimetableEntry.institution_id == inst_id
             )
-        ).scalar() or 0
+        timetable_refs = (await self.db.execute(tef_stmt)).scalar() or 0
         legacy_faculty_ids = (
             await self.db.execute(
-                select(TimetableEntry.faculty_ids).where(TimetableEntry.faculty_ids.is_not(None))
+                self._scope_inst(
+                    select(TimetableEntry.faculty_ids).where(TimetableEntry.faculty_ids.is_not(None)),
+                    TimetableEntry,
+                )
             )
         ).scalars().all()
         legacy_timetable_refs = sum(
@@ -276,7 +290,10 @@ class ConfigureService:
         )
         lab_co_faculty_ids = (
             await self.db.execute(
-                select(SectionSubject.lab_co_faculty_ids).where(SectionSubject.lab_co_faculty_ids.is_not(None))
+                self._scope_inst(
+                    select(SectionSubject.lab_co_faculty_ids).where(SectionSubject.lab_co_faculty_ids.is_not(None)),
+                    SectionSubject,
+                )
             )
         ).scalars().all()
         lab_co_refs = sum(
@@ -287,7 +304,10 @@ class ConfigureService:
         )
         department_head_refs = (
             await self.db.execute(
-                select(func.count()).select_from(Department).where(Department.head_faculty_id == faculty_id)
+                self._scope_inst(
+                    select(func.count()).select_from(Department).where(Department.head_faculty_id == faculty_id),
+                    Department,
+                )
             )
         ).scalar() or 0
         multi_primary_refs = 0
@@ -329,7 +349,7 @@ class ConfigureService:
         deleted = await self.faculty_repo.delete(faculty_id)
         if not deleted:
             raise ResourceNotFoundException("Faculty member", faculty_id)
-        await self._invalidate_entity_caches("faculty")
+        await self._invalidate_entity_caches("faculty", institution_id=self._tenant_id())
 
     # ---------------------------------------------------------
     # ROOM & VENUE SERVICES
@@ -398,7 +418,7 @@ class ConfigureService:
             raise ConflictException(f"Room code '{payload.code}' already exists.")
 
         created = await self.room_repo.create(payload.model_dump())
-        await self._invalidate_entity_caches("rooms")
+        await self._invalidate_entity_caches("rooms", institution_id=self._tenant_id())
         return self._room_response(created)
 
     async def update_room(self, room_id: int, payload: RoomUpdate) -> RoomResponse:
@@ -465,22 +485,34 @@ class ConfigureService:
         references = {
             "timetable assignments": (
                 await self.db.execute(
-                    select(func.count()).select_from(TimetableEntry).where(TimetableEntry.room_id == room_id)
+                    self._scope_inst(
+                        select(func.count()).select_from(TimetableEntry).where(TimetableEntry.room_id == room_id),
+                        TimetableEntry,
+                    )
                 )
             ).scalar() or 0,
             "section anchors": (
                 await self.db.execute(
-                    select(func.count()).select_from(Section).where(or_(Section.anchor_room_id == room_id, func.upper(Section.anchor_room_code) == room.code.upper()))
+                    self._scope_inst(
+                        select(func.count()).select_from(Section).where(or_(Section.anchor_room_id == room_id, func.upper(Section.anchor_room_code) == room.code.upper())),
+                        Section,
+                    )
                 )
             ).scalar() or 0,
             "combined cohorts": (
                 await self.db.execute(
-                    select(func.count()).select_from(CombinedCohort).where(or_(CombinedCohort.designated_room_id == room_id, func.upper(CombinedCohort.designated_room_code) == room.code.upper()))
+                    self._scope_inst(
+                        select(func.count()).select_from(CombinedCohort).where(or_(CombinedCohort.designated_room_id == room_id, func.upper(CombinedCohort.designated_room_code) == room.code.upper())),
+                        CombinedCohort,
+                    )
                 )
             ).scalar() or 0,
             "clash reports": (
                 await self.db.execute(
-                    select(func.count()).select_from(ClashReport).where(ClashReport.room_id == room_id)
+                    self._scope_inst(
+                        select(func.count()).select_from(ClashReport).where(ClashReport.room_id == room_id),
+                        ClashReport,
+                    )
                 )
             ).scalar() or 0,
         }
@@ -494,7 +526,7 @@ class ConfigureService:
         deleted = await self.room_repo.delete(room_id)
         if not deleted:
             raise ResourceNotFoundException("Room venue", room_id)
-        await self._invalidate_entity_caches("rooms")
+        await self._invalidate_entity_caches("rooms", institution_id=self._tenant_id())
 
     # ---------------------------------------------------------
     # CURRICULUM SUBJECT SERVICES
@@ -515,26 +547,43 @@ class ConfigureService:
         return []
 
     async def create_subject(self, payload: SubjectCreate) -> SubjectResponse:
-        existing = await self.db.execute(select(Subject.id).where(func.upper(Subject.code) == payload.code.strip().upper()))
+        existing = await self.db.execute(
+            self._scope_inst(
+                select(Subject.id).where(func.upper(Subject.code) == payload.code.strip().upper()),
+                Subject,
+            )
+        )
         if existing.scalar_one_or_none() is not None:
             raise ConflictException(f"Subject code '{payload.code}' already exists.")
 
         created = await self.subject_repo.create(payload.model_dump())
-        await self._invalidate_entity_caches("subjects")
+        await self._invalidate_entity_caches("subjects", institution_id=self._tenant_id())
         return SubjectResponse.model_validate(created)
 
     async def update_subject(self, subject_id: int, payload: SubjectUpdate) -> SubjectResponse:
         current = await self.subject_repo.get_by_id(subject_id, lock_for_update=True)
         if current is None:
             raise ResourceNotFoundException("Subject curriculum", subject_id)
+        inst_id = self._tenant_id()
         changes = payload.model_dump(exclude_unset=True)
         code = changes.get("code")
         if code:
-            existing = await self.db.execute(select(Subject.id).where(func.upper(Subject.code) == code.strip().upper(), Subject.id != subject_id))
+            existing = await self.db.execute(
+                self._scope_inst(
+                    select(Subject.id).where(func.upper(Subject.code) == code.strip().upper(), Subject.id != subject_id),
+                    Subject,
+                )
+            )
             if existing.scalar_one_or_none() is not None:
                 raise ConflictException(f"Subject code '{code}' already exists.")
+        cohorts = []
         if "code" in changes or "full_name" in changes:
-            cohorts = (await self.db.execute(select(CombinedCohort).where(func.upper(CombinedCohort.subject_code) == current.code.upper()).order_by(CombinedCohort.id).with_for_update())).scalars().all()
+            cohorts = (await self.db.execute(
+                self._scope_inst(
+                    select(CombinedCohort).where(func.upper(CombinedCohort.subject_code) == current.code.upper()).order_by(CombinedCohort.id),
+                    CombinedCohort,
+                ).with_for_update()
+            )).scalars().all()
             for cohort in cohorts:
                 cohort.subject_code = code or current.code
                 cohort.subject_name = changes.get("full_name", current.full_name)
@@ -543,7 +592,9 @@ class ConfigureService:
         updated = await self.subject_repo.update(subject_id, changes)
         if not updated:
             raise ResourceNotFoundException("Subject curriculum", subject_id)
-        await self._invalidate_entity_caches("subjects")
+        await self._invalidate_entity_caches("subjects", institution_id=inst_id)
+        if cohorts:
+            await self._invalidate_entity_caches("combined_cohorts", institution_id=inst_id)
         return SubjectResponse.model_validate(updated)
 
     async def delete_subject(self, subject_id: int) -> None:
@@ -553,21 +604,32 @@ class ConfigureService:
 
         section_refs = (
             await self.db.execute(
-                select(func.count()).select_from(SectionSubject).where(
-                    SectionSubject.subject_id == subject_id
+                self._scope_inst(
+                    select(func.count()).select_from(SectionSubject).where(
+                        SectionSubject.subject_id == subject_id
+                    ),
+                    SectionSubject,
                 )
             )
         ).scalar() or 0
         timetable_refs = (
             await self.db.execute(
-                select(func.count()).select_from(TimetableEntry).where(
-                    TimetableEntry.subject_id == subject_id
+                self._scope_inst(
+                    select(func.count()).select_from(TimetableEntry).where(
+                        TimetableEntry.subject_id == subject_id
+                    ),
+                    TimetableEntry,
                 )
             )
         ).scalar() or 0
         cohort_refs = 0
         if not section_refs and not timetable_refs:
-            cohort_refs = (await self.db.execute(select(func.count()).select_from(CombinedCohort).where(func.upper(CombinedCohort.subject_code) == subject.code.upper()))).scalar() or 0
+            cohort_refs = (await self.db.execute(
+                self._scope_inst(
+                    select(func.count()).select_from(CombinedCohort).where(func.upper(CombinedCohort.subject_code) == subject.code.upper()),
+                    CombinedCohort,
+                )
+            )).scalar() or 0
         if section_refs or timetable_refs or cohort_refs:
             timetable_label = "entry" if timetable_refs == 1 else "entries"
             raise ConflictException(
@@ -579,7 +641,7 @@ class ConfigureService:
         deleted = await self.subject_repo.delete(subject_id)
         if not deleted:
             raise ResourceNotFoundException("Subject curriculum", subject_id)
-        await self._invalidate_entity_caches("subjects")
+        await self._invalidate_entity_caches("subjects", institution_id=self._tenant_id())
 
     # ---------------------------------------------------------
     # SECTION SERVICES
@@ -759,29 +821,41 @@ class ConfigureService:
 
         curriculum_refs = (
             await self.db.execute(
-                select(func.count()).select_from(SectionSubject).where(
-                    SectionSubject.section_id == section_id
+                self._scope_inst(
+                    select(func.count()).select_from(SectionSubject).where(
+                        SectionSubject.section_id == section_id
+                    ),
+                    SectionSubject,
                 )
             )
         ).scalar() or 0
         timetable_refs = (
             await self.db.execute(
-                select(func.count()).select_from(TimetableEntry).where(
-                    TimetableEntry.section_id == section_id
+                self._scope_inst(
+                    select(func.count()).select_from(TimetableEntry).where(
+                        TimetableEntry.section_id == section_id
+                    ),
+                    TimetableEntry,
                 )
             )
         ).scalar() or 0
         primary_cohort_refs = (
             await self.db.execute(
-                select(func.count()).select_from(CombinedCohort).where(
-                    or_(CombinedCohort.primary_section_id == section_id, CombinedCohort.primary_section_name == section.name)
+                self._scope_inst(
+                    select(func.count()).select_from(CombinedCohort).where(
+                        or_(CombinedCohort.primary_section_id == section_id, CombinedCohort.primary_section_name == section.name)
+                    ),
+                    CombinedCohort,
                 )
             )
         ).scalar() or 0
         secondary_cohort_rows = (
             await self.db.execute(
-                select(CombinedCohort.secondary_section_names).where(
-                    CombinedCohort.secondary_section_names.is_not(None)
+                self._scope_inst(
+                    select(CombinedCohort.secondary_section_names).where(
+                        CombinedCohort.secondary_section_names.is_not(None)
+                    ),
+                    CombinedCohort,
                 )
             )
         ).scalars().all()
@@ -802,7 +876,7 @@ class ConfigureService:
         deleted = await self.section_repo.delete(section_id)
         if not deleted:
             raise ResourceNotFoundException("Section", section_id)
-        await self._invalidate_entity_caches("sections")
+        await self._invalidate_entity_caches("sections", institution_id=self._tenant_id())
 
     # ---------------------------------------------------------
     # SECTION-SUBJECT TEAM MAPPING
@@ -811,7 +885,9 @@ class ConfigureService:
         section = await self.section_repo.get_by_id(payload.section_id, lock_for_update=True)
         if not section:
             raise ResourceNotFoundException("Section", payload.section_id)
-        if await self.db.get(Subject, payload.subject_id) is None:
+        inst_id = self._tenant_id()
+        subject = await self.db.get(Subject, payload.subject_id)
+        if subject is None or (inst_id is not None and getattr(subject, "institution_id", inst_id) != inst_id):
             raise ResourceNotFoundException("Course curriculum", payload.subject_id)
 
         requested_faculty_ids = {
@@ -824,7 +900,7 @@ class ConfigureService:
         }
         if requested_faculty_ids:
             found_faculty_ids = set((await self.db.execute(
-                select(Faculty.id).where(Faculty.id.in_(requested_faculty_ids))
+                self._scope_inst(select(Faculty.id).where(Faculty.id.in_(requested_faculty_ids)), Faculty)
             )).scalars().all())
             missing_faculty_ids = sorted(requested_faculty_ids - found_faculty_ids)
             if missing_faculty_ids:
@@ -833,19 +909,27 @@ class ConfigureService:
 
         year_caps = {2: 36, 3: 45, 4: 39}
         weekly_cap = year_caps.get(section.year_level, 48)
-        stmt = select(SectionSubject).where(
-            SectionSubject.section_id == payload.section_id,
-            SectionSubject.subject_id != payload.subject_id
+        stmt = self._scope_inst(
+            select(SectionSubject).where(
+                SectionSubject.section_id == payload.section_id,
+                SectionSubject.subject_id != payload.subject_id
+            ),
+            SectionSubject,
         )
         res = await self.db.execute(stmt)
         existing_maps = res.scalars().all()
         existing_slots = sum(m.lecture_slots_needed + m.tutorial_slots_needed + m.lab_slots_needed for m in existing_maps)
         new_slots = payload.lecture_slots_needed + payload.tutorial_slots_needed + payload.lab_slots_needed
 
-        sec_sub = (await self.db.execute(select(SectionSubject).where(
-            SectionSubject.section_id == payload.section_id,
-            SectionSubject.subject_id == payload.subject_id,
-        ))).scalar_one_or_none()
+        sec_sub = (await self.db.execute(
+            self._scope_inst(
+                select(SectionSubject).where(
+                    SectionSubject.section_id == payload.section_id,
+                    SectionSubject.subject_id == payload.subject_id,
+                ),
+                SectionSubject,
+            )
+        )).scalar_one_or_none()
         previous_slots = 0 if sec_sub is None else (
             sec_sub.lecture_slots_needed + sec_sub.tutorial_slots_needed + sec_sub.lab_slots_needed
         )
@@ -869,13 +953,16 @@ class ConfigureService:
             if "lab_consecutive_override" in payload.model_fields_set:
                 sec_sub.lab_consecutive_override = payload.lab_consecutive_override
         else:
-            sec_sub = SectionSubject(**payload.model_dump())
+            sec_sub = SectionSubject(
+                institution_id=getattr(section, "institution_id", None) or inst_id or 1,
+                **payload.model_dump(),
+            )
             self.db.add(sec_sub)
 
         await self.db.commit()
         await self.db.refresh(sec_sub)
-        await self._invalidate_entity_caches("sections")
-        await self._invalidate_entity_caches("subjects")
+        await self._invalidate_entity_caches("sections", institution_id=inst_id)
+        await self._invalidate_entity_caches("subjects", institution_id=inst_id)
         total_slots = sec_sub.lecture_slots_needed + sec_sub.tutorial_slots_needed + sec_sub.lab_slots_needed
         return SectionSubjectMapResponse(
             id=sec_sub.id,
@@ -903,13 +990,15 @@ class ConfigureService:
         if not target_section:
             raise ResourceNotFoundException("Target section", payload.target_section_id)
 
-        source_result = await self.db.execute(select(SectionSubject).where(SectionSubject.section_id == payload.source_section_id))
+        source_result = await self.db.execute(
+            self._scope_inst(select(SectionSubject).where(SectionSubject.section_id == payload.source_section_id), SectionSubject)
+        )
         source_rows = source_result.scalars().all()
         if not source_rows:
             raise ConflictException("The selected template section has no curriculum assignments to copy.")
 
         target_count = (await self.db.execute(
-            select(func.count()).select_from(SectionSubject).where(SectionSubject.section_id == payload.target_section_id)
+            self._scope_inst(select(func.count()).select_from(SectionSubject).where(SectionSubject.section_id == payload.target_section_id), SectionSubject)
         )).scalar() or 0
         if target_count:
             raise ConflictException("The target section already has curriculum assignments. Remove or revise them before applying a template.")
@@ -921,7 +1010,9 @@ class ConfigureService:
                 f"The template requires {total_slots} weekly slots, exceeding the target section's {weekly_cap}-slot limit."
             )
 
+        inst_id = self._tenant_id()
         clones = [SectionSubject(
+            institution_id=getattr(target_section, "institution_id", None) or inst_id or 1,
             section_id=payload.target_section_id,
             subject_id=row.subject_id,
             lecture_slots_needed=row.lecture_slots_needed,
@@ -935,18 +1026,22 @@ class ConfigureService:
         ) for row in source_rows]
         self.db.add_all(clones)
         await self.db.commit()
-        await self._invalidate_entity_caches("sections")
-        await self._invalidate_entity_caches("subjects")
+        await self._invalidate_entity_caches("sections", institution_id=inst_id)
+        await self._invalidate_entity_caches("subjects", institution_id=inst_id)
         return SectionSubjectCloneResponse(copied_assignments=len(clones), total_slots=total_slots)
 
     async def delete_section_subject_assignment(self, assignment_id: int) -> None:
+        inst_id = self._tenant_id()
         assignment = await self.db.get(SectionSubject, assignment_id, with_for_update=True)
-        if assignment is None:
+        if assignment is None or (inst_id is not None and getattr(assignment, "institution_id", inst_id) != inst_id):
             raise ResourceNotFoundException("Section course assignment", assignment_id)
         timetable_refs = (await self.db.execute(
-            select(func.count()).select_from(TimetableEntry).where(
-                TimetableEntry.section_id == assignment.section_id,
-                TimetableEntry.subject_id == assignment.subject_id,
+            self._scope_inst(
+                select(func.count()).select_from(TimetableEntry).where(
+                    TimetableEntry.section_id == assignment.section_id,
+                    TimetableEntry.subject_id == assignment.subject_id,
+                ),
+                TimetableEntry,
             )
         )).scalar() or 0
         if timetable_refs:
@@ -954,10 +1049,11 @@ class ConfigureService:
                 f"Course assignment cannot be removed while referenced by {timetable_refs} timetable entr{'y' if timetable_refs == 1 else 'ies'}. "
                 "Regenerate or clear affected timetable versions first."
             )
+        inst_id = self._tenant_id()
         await self.db.delete(assignment)
         await self.db.commit()
-        await self._invalidate_entity_caches("sections")
-        await self._invalidate_entity_caches("subjects")
+        await self._invalidate_entity_caches("sections", institution_id=inst_id)
+        await self._invalidate_entity_caches("subjects", institution_id=inst_id)
 
     async def list_assignments(
         self,
@@ -968,15 +1064,18 @@ class ConfigureService:
         try:
             total_count = (
                 await self.db.execute(
-                    select(func.count()).select_from(SectionSubject)
+                    self._scope_inst(select(func.count()).select_from(SectionSubject), SectionSubject)
                 )
             ).scalar() or 0
             if total_count == 0:
                 return []
             if total_count > 0:
-                stmt = select(SectionSubject).options(
-                    selectinload(SectionSubject.section),
-                    selectinload(SectionSubject.subject)
+                stmt = self._scope_inst(
+                    select(SectionSubject).options(
+                        selectinload(SectionSubject.section),
+                        selectinload(SectionSubject.subject)
+                    ),
+                    SectionSubject,
                 )
                 if section_id is not None:
                     stmt = stmt.where(SectionSubject.section_id == section_id)

@@ -77,10 +77,14 @@ async def get_institutional_configure_service(request: Request, db: AsyncSession
 async def master_record_history(entity_type: str, entity_id: int, db: AsyncSession = Depends(get_db)):
     if entity_type not in MASTER_TABLES:
         raise HTTPException(status_code=400, detail="Unknown master entity type.")
-    rows = (await db.execute(select(AuditLog).where(
+    stmt = select(AuditLog).where(
         AuditLog.entity_type == entity_type, AuditLog.entity_id == str(entity_id),
         AuditLog.action.in_(["MASTER_CREATE", "MASTER_UPDATE", "MASTER_DELETE"]),
-    ).order_by(AuditLog.id.desc()).limit(100))).scalars().all()
+    )
+    inst_id = db.info.get("institution_id")
+    if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1:
+        stmt = stmt.where(AuditLog.institution_id == inst_id)
+    rows = (await db.execute(stmt.order_by(AuditLog.id.desc()).limit(100))).scalars().all()
     return jsonable_encoder([{
         "id": row.id, "actor": row.user_id, "action": row.action, "timestamp": row.timestamp if row.timestamp.tzinfo else row.timestamp.replace(tzinfo=timezone.utc),
         "before": row.old_values, "after": row.new_values,

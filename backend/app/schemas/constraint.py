@@ -7,8 +7,8 @@ class ConstraintBase(BaseModel):
     name: str = Field(..., description="Human-readable constraint title")
     type: str = Field("HARD", description="HARD or SOFT constraint")
     category: str = Field("GENERAL", description="Category grouping (ROOM_EXCLUSIVITY, FACULTY_WORKLOAD, TEMPORAL_LOCK, SECTION_QUOTA, BUILDING_TRANSIT, COMBINED_COHORT, CUSTOM)")
-    default_weight: int = Field(1000, description="Baseline penalty weight")
-    weight: int = Field(1000, description="Current operational penalty weight")
+    default_weight: int = Field(1000, ge=0, description="Baseline penalty weight")
+    weight: int = Field(1000, ge=0, description="Current operational penalty weight")
     is_active: bool = Field(True, description="Whether constraint is active in solver evaluation")
     is_locked: bool = Field(True, description="Lock flag preventing unauthorized modifications")
     is_custom: bool = Field(False, description="Flag indicating custom user-defined constraint")
@@ -24,7 +24,7 @@ class ConstraintUpdate(BaseModel):
     name: Optional[str] = None
     type: Optional[str] = None
     category: Optional[str] = None
-    weight: Optional[int] = None
+    weight: Optional[int] = Field(None, ge=0)
     is_active: Optional[bool] = None
     description: Optional[str] = None
     parameters: Optional[Dict[str, Any]] = None

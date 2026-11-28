@@ -92,7 +92,9 @@ export default function ConfigurePage() {
         const sorted = sortVersionsByOrder(vList);
         setVersions(sorted);
         setSelectedVersionId((currentVersionId) => {
-          if (currentVersionId) return currentVersionId;
+          if (currentVersionId && sorted.some((v) => v.id === currentVersionId)) {
+            return currentVersionId;
+          }
           const savedVerId = getActiveVersion();
           const savedMatch = savedVerId ? sorted.find((v) => String(v.id) === String(savedVerId)) : undefined;
           const active = savedMatch || pickDefaultVersion(sorted);
@@ -102,7 +104,7 @@ export default function ConfigurePage() {
             saveActiveVersion(active.id, 'version_id', label, ts || undefined);
             return active.id;
           }
-          return currentVersionId;
+          return null;
         });
       })
       .catch(() => setVersions([]));
@@ -204,28 +206,28 @@ export default function ConfigurePage() {
   return (
     <div className="space-y-4 w-full max-w-full pb-8">
       {/* Unified Master Data Control Card (Header + Entity Navigation Tabs) */}
-      <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+      <div className="bg-card p-3.5 sm:p-4 rounded-2xl border border-border shadow-sm space-y-3">
         {/* Top Header Row */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
+              <h1 className="text-base sm:text-lg font-black text-foreground tracking-tight">
                 {workspace === 'institution' ? 'Institution & Tools' : 'Master Data & Entity Configuration'}
               </h1>
               {workspace !== 'institution' && activeTab !== 'assignments' && <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md text-[10px] font-bold border border-blue-100 dark:border-blue-800">
-                ACSE Scope • AY 2026-27 Sem I
+                ACSE Master Data Scope
               </span>}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-muted-foreground">
               {activeTab === 'assignments' ? 'Course demand and teaching teams, organized by section.' : workspace === 'institution' ? 'Manage academic structure, teaching time and configuration data.' : 'Configure Faculty Workload Caps, Venues, Curriculum Credits, and Cohort Sections'}
             </p>
           </div>
 
-          <div className={`flex items-center gap-2.5 flex-wrap ${workspace === 'institution' || activeTab === 'assignments' ? 'hidden' : ''}`}>
+          <div className="flex items-center gap-2.5 flex-wrap">
             {/* Timetable Version Switcher */}
-            {versions.length > 0 && (
-              <div className="flex min-w-0 max-w-full items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {workspace !== 'institution' && activeTab !== 'assignments' && versions.length > 0 && (
+              <div className="flex min-w-0 max-w-full items-center gap-1.5 bg-muted px-2.5 py-1 rounded-xl border border-border">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                   Version:
                 </span>
                 <select
@@ -240,13 +242,13 @@ export default function ConfigurePage() {
                     showToast(`Metrics now use ${label}. Master records remain shared across versions.`);
                   }}
                   aria-label="Timetable metrics version"
-                  className="min-w-0 max-w-full bg-transparent text-xs font-semibold text-blue-600 dark:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer pr-1"
+                  className="min-w-0 max-w-full bg-transparent text-xs font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer pr-1"
                 >
                   {versions.map((v) => {
                     const isActive = Boolean(v.is_current || v.is_active);
                     const dateStr = v.created_at_ist || '';
                     return (
-                      <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                      <option key={v.id} value={v.id} className="bg-card text-foreground">
                         {v.version_label || `Version ${v.id}`}{isActive ? ' ★ (Active)' : ''}
                         {dateStr ? ` • ${dateStr}` : ''} — {v.slots_count || 0} slots
                       </option>
@@ -257,16 +259,16 @@ export default function ConfigurePage() {
             )}
 
             <Link
-              href="/schedule"
-              className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm transition-all cursor-pointer shrink-0"
+              href="/ai-scheduler"
+              className="inline-flex items-center justify-center gap-1.5 bg-primary hover:bg-primary-hover text-primary-foreground px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm transition-colors active:scale-[0.98] cursor-pointer shrink-0"
             >
               <Bot className="w-3.5 h-3.5" /> Proceed to AI Solver Engine
             </Link>
           </div>
         </div>
 
-        <nav aria-label="Master data workspaces" className="flex flex-wrap gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-          {([{ id: 'people', label: 'People & Places', tab: 'faculty' }, { id: 'curriculum', label: 'Curriculum & Cohorts', tab: 'subjects' }, { id: 'institution', label: 'Institution & Tools', tab: 'institution' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={workspace === item.id} onClick={() => setActiveTab(item.tab)} className={`min-h-11 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${workspace === item.id ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}>{item.label}</button>)}
+        <nav aria-label="Master data workspaces" className="flex flex-wrap gap-2 border-t border-border pt-3">
+          {([{ id: 'people', label: 'People & Places', tab: 'faculty' }, { id: 'curriculum', label: 'Curriculum & Cohorts', tab: 'subjects' }, { id: 'institution', label: 'Institution & Tools', tab: 'institution' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={workspace === item.id} onClick={() => setActiveTab(item.tab)} className={`min-h-11 rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer ${workspace === item.id ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>{item.label}</button>)}
         </nav>
         <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2 lg:grid-cols-3">
           {workspace === 'people' && <>
@@ -585,14 +587,14 @@ function MasterDataLoadState({
     <div
       role={error ? 'alert' : 'status'}
       aria-live="polite"
-      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 text-sm text-slate-700 dark:text-slate-200"
+      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm text-foreground"
     >
       <p>{error || message}</p>
       {error && onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 px-3 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="inline-flex min-h-10 items-center justify-center rounded-lg border border-border px-3 font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer transition-colors"
         >
           Retry loading
         </button>
@@ -621,29 +623,29 @@ function TabButton({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`group px-3 py-2 rounded-xl border text-left transition-all duration-200 cursor-pointer flex items-center gap-2.5 relative overflow-hidden ${
+      className={`group px-3 py-2 rounded-xl border text-left transition-colors duration-200 cursor-pointer flex items-center gap-2.5 relative overflow-hidden ${
         active
           ? 'bg-blue-50/70 dark:bg-blue-950/60 border-blue-500/80 dark:border-blue-500 shadow-xs ring-1 ring-blue-500/30'
-          : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100/80'
+          : 'bg-muted/50 border-border hover:border-border/80 hover:bg-muted'
       }`}
     >
       <div className={`p-1.5 rounded-lg transition-colors shrink-0 ${
-        active ? 'bg-white dark:bg-blue-900/60 shadow-xs' : 'bg-white dark:bg-slate-800'
+        active ? 'bg-card shadow-xs' : 'bg-card'
       }`}>
         {icon}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <h3 className={`font-bold text-xs truncate ${active ? 'text-blue-950 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'}`}>
+          <h3 className={`font-bold text-xs truncate ${active ? 'text-blue-950 dark:text-blue-100' : 'text-foreground'}`}>
             {title}
           </h3>
-          {count !== undefined && <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full font-bold shrink-0 ${
-            active ? 'bg-blue-200/80 dark:bg-blue-900 text-blue-800 dark:text-blue-200' : 'bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+          {count !== undefined && <span className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full font-bold shrink-0 ${
+            active ? 'bg-blue-200/80 dark:bg-blue-900 text-blue-800 dark:text-blue-200' : 'bg-muted text-muted-foreground'
           }`}>
             {count}
           </span>}
         </div>
-        <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">{subtitle}</p>
+        <p className="text-[10px] text-muted-foreground font-medium truncate">{subtitle}</p>
       </div>
     </button>
   );
