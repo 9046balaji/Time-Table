@@ -16,6 +16,22 @@ logger = logging.getLogger("vfstr.version_lifecycle")
 
 class VersionLifecycleService:
     @staticmethod
+    def _tenant_id(db: AsyncSession) -> Optional[int]:
+        info = getattr(db, "info", {})
+        inst_id = info.get("institution_id") if isinstance(info, dict) else None
+        if inst_id is None:
+            from app.core.tenant_context import current_institution_id
+            inst_id = current_institution_id()
+        return inst_id if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1 else None
+
+    @classmethod
+    def _scope_tenant(cls, stmt: Any, model: Any, db: AsyncSession) -> Any:
+        inst_id = cls._tenant_id(db)
+        if inst_id is not None and hasattr(model, "institution_id"):
+            return stmt.where(model.institution_id == inst_id)
+        return stmt
+
+    @staticmethod
     async def archive_version(
         db: AsyncSession,
         version_id: int,
@@ -26,7 +42,11 @@ class VersionLifecycleService:
         into PostgreSQL backup tables (timetable_versions_backup & timetable_entries_backup).
         """
         # 1. Fetch version record
-        ver_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
+        ver_stmt = VersionLifecycleService._scope_tenant(
+            select(TimetableVersion).where(TimetableVersion.id == version_id),
+            TimetableVersion,
+            db,
+        )
         ver_res = await db.execute(ver_stmt)
         version = ver_res.scalar_one_or_none()
         if not version:
@@ -89,6 +109,7 @@ class VersionLifecycleService:
 
         # 5. Insert into timetable_versions_backup
         backup_ver = TimetableVersionBackup(
+            institution_id=version.institution_id,
             original_version_id=version.id,
             version_label=version.version_label,
             academic_year_id=version.academic_year_id,
@@ -141,8 +162,8 @@ class VersionLifecycleService:
 
         # 8. Invalidate Redis Cache
         try:
-            await RedisCacheManager.invalidate_version_cache(version_id)
-            await RedisCacheManager.clear_pattern("cache:timetable:*")
+            await RedisCacheManager.invalidate_version_cache(version_id, institution_id=version.institution_id)
+            await RedisCacheManager.clear_pattern("cache:timetable:*", institution_id=version.institution_id)
         except Exception as e:
             logger.warning(f"Cache invalidation failed: {e}")
 
@@ -189,9 +210,10 @@ class VersionLifecycleService:
         """
         Lists all archived timetable versions stored in timetable_versions_backup.
         """
-        stmt = (
-            select(TimetableVersionBackup)
-            .order_by(TimetableVersionBackup.deleted_at.desc())
+        stmt = VersionLifecycleService._scope_tenant(
+            select(TimetableVersionBackup).order_by(TimetableVersionBackup.deleted_at.desc()),
+            TimetableVersionBackup,
+            db,
         )
         res = await db.execute(stmt)
         backups = res.scalars().all()
@@ -223,7 +245,11 @@ class VersionLifecycleService:
         """
         Restores an archived timetable version from timetable_versions_backup back into primary tables.
         """
-        stmt = select(TimetableVersionBackup).where(TimetableVersionBackup.id == backup_id)
+        stmt = VersionLifecycleService._scope_tenant(
+            select(TimetableVersionBackup).where(TimetableVersionBackup.id == backup_id),
+            TimetableVersionBackup,
+            db,
+        )
         res = await db.execute(stmt)
         backup = res.scalar_one_or_none()
         if not backup:
@@ -231,7 +257,8 @@ class VersionLifecycleService:
 
         # Check for label uniqueness in active versions
         existing_lbl_stmt = select(TimetableVersion).where(
-            TimetableVersion.version_label == backup.version_label
+            TimetableVersion.institution_id == backup.institution_id,
+            TimetableVersion.version_label == backup.version_label,
         )
         existing_res = await db.execute(existing_lbl_stmt)
         existing_ver = existing_res.scalar_one_or_none()
@@ -244,6 +271,7 @@ class VersionLifecycleService:
 
         # 1. Recreate TimetableVersion
         new_version = TimetableVersion(
+            institution_id=backup.institution_id,
             academic_year_id=backup.academic_year_id,
             version_label=new_label,
             valid_from=backup.valid_from,
@@ -259,6 +287,7 @@ class VersionLifecycleService:
         snapshot_entries = backup.snapshot_data or []
         for item in snapshot_entries:
             new_entry = TimetableEntry(
+                institution_id=backup.institution_id,
                 timetable_version_id=new_version.id,
                 section_id=item["section_id"],
                 subject_id=item.get("subject_id"),
@@ -293,7 +322,7 @@ class VersionLifecycleService:
 
         # 4. Invalidate Redis Cache
         try:
-            await RedisCacheManager.clear_pattern("cache:timetable:*")
+            await RedisCacheManager.clear_pattern("cache:timetable:*", institution_id=backup.institution_id)
         except Exception as e:
             logger.warning(f"Cache invalidation failed: {e}")
 
@@ -342,7 +371,11 @@ class VersionLifecycleService:
         """
         Permanently purges an archived backup record from timetable_versions_backup.
         """
-        stmt = select(TimetableVersionBackup).where(TimetableVersionBackup.id == backup_id)
+        stmt = VersionLifecycleService._scope_tenant(
+            select(TimetableVersionBackup).where(TimetableVersionBackup.id == backup_id),
+            TimetableVersionBackup,
+            db,
+        )
         res = await db.execute(stmt)
         backup = res.scalar_one_or_none()
         if not backup:
@@ -370,7 +403,11 @@ class VersionLifecycleService:
 
         deleted_labels = []
         for bid in backup_ids:
-            stmt = select(TimetableVersionBackup).where(TimetableVersionBackup.id == bid)
+            stmt = VersionLifecycleService._scope_tenant(
+                select(TimetableVersionBackup).where(TimetableVersionBackup.id == bid),
+                TimetableVersionBackup,
+                db,
+            )
             res = await db.execute(stmt)
             backup = res.scalar_one_or_none()
             if backup:
@@ -396,10 +433,16 @@ class VersionLifecycleService:
         """
         # Get active academic year ID
         from app.models.academic_year import AcademicYear
-        ay_stmt = select(AcademicYear).limit(1)
+        inst_id = VersionLifecycleService._tenant_id(db)
+        ay_stmt = VersionLifecycleService._scope_tenant(
+            select(AcademicYear).order_by(AcademicYear.is_current.desc(), AcademicYear.id.asc()).limit(1),
+            AcademicYear,
+            db,
+        )
         ay_res = await db.execute(ay_stmt)
         ay = ay_res.scalar_one_or_none()
         ay_id = ay.id if ay else 1
+        target_inst_id = inst_id or (ay.institution_id if ay else 1)
 
         created = []
         for name in names:
@@ -407,6 +450,7 @@ class VersionLifecycleService:
             if not clean_name:
                 continue
             ver = TimetableVersion(
+                institution_id=target_inst_id,
                 academic_year_id=ay_id,
                 version_label=clean_name,
                 is_current=False,

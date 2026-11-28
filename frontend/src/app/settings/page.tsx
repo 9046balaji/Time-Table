@@ -57,7 +57,7 @@ import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamCh
 import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
 import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
-import { getSavedState, saveState } from '@/lib/persistence';
+import { getSavedState, saveState, getActiveVersion } from '@/lib/persistence';
 import { toast } from '@/hooks/useToast';
 import type { TimetableVersionInfo } from '@/lib/types';
 
@@ -370,7 +370,7 @@ export default function SettingsPage() {
   // Timetable Schedule Dispatch State
   const [pdfDispatchMode, setPdfDispatchMode] = useState<'modified' | 'all'>('modified');
   const [pdfDispatchFormat, setPdfDispatchFormat] = useState<'pdf' | 'xlsx' | 'both'>('pdf');
-  const [pdfTestOverride, setPdfTestOverride] = useState('8309636226');
+  const [pdfTestOverride, setPdfTestOverride] = useState('');
   const [pdfTestOnly, setPdfTestOnly] = useState(true);
   const [dispatchingPdf, setDispatchingPdf] = useState(false);
   const [pdfDispatchResult, setPdfDispatchResult] = useState<any>(null);
@@ -493,8 +493,13 @@ export default function SettingsPage() {
     setDispatchingPdf(true);
     setPdfDispatchResult(null);
     try {
+      const rawVid = getActiveVersion();
+      const parsedVid = rawVid != null ? Number(rawVid) : NaN;
+      const activeVid = Number.isFinite(parsedVid)
+        ? parsedVid
+        : (versionsList.find(v => v.is_current)?.id ?? versionsList[0]?.id);
       const res = await timetableApi.dispatchFacultyTimetablePdf({
-        version_id: 5,
+        version_id: activeVid,
         test_phone_override: pdfTestOnly ? pdfTestOverride.trim() : undefined,
         max_faculty: pdfDispatchMode === 'all' ? 2 : 5,
         mode: pdfDispatchMode,
@@ -521,6 +526,18 @@ export default function SettingsPage() {
       .then(res => {
         const data = res.data || res;
         if (data.profile) setProfile(prev => ({ ...prev, ...data.profile }));
+        if (data.webhooks) {
+          setWebhooks(prev => ({
+            ...prev,
+            enabled: typeof data.webhooks.enabled === 'boolean' ? data.webhooks.enabled : prev.enabled,
+            slack_url: data.webhooks.slack_url ?? data.webhooks.slack_webhook_url ?? prev.slack_url,
+            erp_endpoint: data.webhooks.erp_endpoint ?? prev.erp_endpoint,
+            notify_on_mutation: data.webhooks.notify_on_mutation ?? prev.notify_on_mutation,
+            notify_on_violation: data.webhooks.notify_on_violation ?? prev.notify_on_violation,
+            notify_on_absence: data.webhooks.notify_on_absence ?? prev.notify_on_absence,
+          }));
+        }
+        if (data.whatsapp) setWhatsapp(prev => ({ ...prev, ...data.whatsapp }));
       })
       .catch(() => {});
   }, []);
@@ -532,12 +549,15 @@ export default function SettingsPage() {
     try {
       await timetableApi.updateSettings({
         profile,
-        webhooks,
+        webhooks: {
+          ...webhooks,
+          slack_webhook_url: webhooks.slack_url,
+        },
         whatsapp,
       });
       toast.success('Settings Saved', 'All System Settings updated successfully!');
-    } catch {
-      toast.info('Settings Applied', 'Settings applied locally to active session!');
+    } catch (err: any) {
+      toast.error('Save Failed', err?.response?.data?.detail || err?.message || 'Could not save system settings.');
     } finally {
       setSaving(false);
     }
@@ -578,24 +598,24 @@ export default function SettingsPage() {
                 <span>Refresh Telemetry</span>
               </button>
             )}
-            {activeTab !== 'webhooks' && (
-              <button
-                onClick={handleSaveAll}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs shadow-xs cursor-pointer transition-all shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{saving ? 'Saving...' : 'Save All Settings'}</span>
-              </button>
-            )}
+            <button
+              onClick={handleSaveAll}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs shadow-xs cursor-pointer transition-colors shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? 'Saving...' : 'Save All Settings'}</span>
+            </button>
           </div>
         </div>
 
         {/* Integrated Settings Tab Pill Selector */}
-        <div className="flex items-center gap-1.5 pt-2 overflow-x-auto scrollbar-none flex-wrap">
+        <div role="tablist" aria-label="Settings sections" className="flex items-center gap-1.5 pt-2 overflow-x-auto scrollbar-none flex-wrap">
           <button
+            role="tab"
+            aria-selected={activeTab === 'profile'}
             onClick={() => setActiveTab('profile')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
               activeTab === 'profile' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -603,8 +623,10 @@ export default function SettingsPage() {
           </button>
 
           <button
+            role="tab"
+            aria-selected={activeTab === 'versions'}
             onClick={() => setActiveTab('versions')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
               activeTab === 'versions' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -612,8 +634,10 @@ export default function SettingsPage() {
           </button>
 
           <button
+            role="tab"
+            aria-selected={activeTab === 'webhooks'}
             onClick={() => setActiveTab('webhooks')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
               activeTab === 'webhooks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -621,8 +645,10 @@ export default function SettingsPage() {
           </button>
 
           <button
+            role="tab"
+            aria-selected={activeTab === 'telemetry'}
             onClick={() => setActiveTab('telemetry')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
               activeTab === 'telemetry' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
