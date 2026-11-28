@@ -1117,24 +1117,71 @@ export const RULE_METADATA_MAP: Record<string, RuleMetadata> = {
  * Returns the human metadata for a given rule code.
  * Falls back to clean defaults for custom user-created rules.
  */
-export function getRuleMetadata(code: string, isCustom = false): RuleMetadata {
+export function getRuleMetadata(
+  code: string,
+  isCustom = false,
+  ruleItem?: { name?: string; description?: string; parameters?: Record<string, any> }
+): RuleMetadata {
   if (RULE_METADATA_MAP[code]) {
     return RULE_METADATA_MAP[code];
   }
 
+  const params = ruleItem?.parameters || {};
+  const kind = typeof params.kind === 'string' ? params.kind : '';
+  const CUSTOM_KIND_TITLES: Record<string, string> = {
+    pin_slot: 'Pinned Fixed Slot Rule',
+    ban_slot: 'Blocked Time Slot Rule',
+    prefer_slot: 'Preferred Time Slot Goal',
+    avoid_slot: 'Avoid Time Slot Goal',
+    ban_day: 'Full-Day Exclusion Rule',
+    prefer_day: 'Preferred Weekday Goal',
+    time_window: 'Allowed Time Window Rule',
+    ban_faculty_slot: 'Faculty Slot Block',
+    faculty_allowed_sections: 'Faculty Section Restriction',
+    require_room_code: 'Allowed Rooms Restriction',
+    prefer_room_code: 'Preferred Rooms Goal',
+    require_room_type: 'Required Venue Type Rule',
+    require_building: 'Campus Building Restriction',
+    minimum_room_capacity: 'Minimum Room Capacity Rule',
+    max_daily_periods: 'Daily Period Cap Rule',
+  };
+
   // Fallback for custom rules or unknown codes
   return {
     code,
-    friendlyName: isCustom ? `Custom Rule: ${code}` : code,
-    shortSummary: isCustom ? 'User-defined institutional constraint.' : 'University constraint specification.',
+    friendlyName: isCustom ? (ruleItem?.name || CUSTOM_KIND_TITLES[kind] || `Custom Rule: ${code}`) : code,
+    shortSummary: isCustom
+      ? (ruleItem?.description || CUSTOM_KIND_TITLES[kind] || 'User-defined institutional constraint.')
+      : 'University constraint specification.',
     plainDescription: isCustom
-      ? 'Custom institutional rule created for specialized department requirements.'
+      ? (ruleItem?.description || 'Custom institutional rule enforced across CP-SAT solver and ConflictChecker audit.')
       : 'Evaluated by Google OR-Tools CP-SAT solver and mathematical conflict validator.',
     whyItMatters: isCustom
-      ? 'Enforces local scheduling preferences defined by the department.'
+      ? 'Enforces custom department scheduling requirements in every timetable generation run.'
       : 'Maintains timetable feasibility and institutional governance.',
     domainId: isCustom ? 'CUSTOM' : 'INVARIANTS',
-    categoryLabel: isCustom ? 'Custom Rule' : 'General Rule',
-    tags: isCustom ? ['User Created', 'Custom'] : [],
+    categoryLabel: isCustom ? (CUSTOM_KIND_TITLES[kind] || 'Custom Rule') : 'General Rule',
+    tags: isCustom ? ['User Created', ...(kind ? [kind] : ['Custom'])] : [],
+    formatParams: (p: Record<string, any>) => {
+      const pills: { label: string; value: string }[] = [];
+      if (p.kind) pills.push({ label: 'Action', value: String(p.kind) });
+      if (p.day) pills.push({ label: 'Day', value: String(p.day) });
+      if (p.period !== undefined) pills.push({ label: 'Period', value: `P${p.period}` });
+      if (Array.isArray(p.allowed_days) && p.allowed_days.length) pills.push({ label: 'Days', value: p.allowed_days.join(', ') });
+      if (Array.isArray(p.allowed_periods) && p.allowed_periods.length) pills.push({ label: 'Periods', value: p.allowed_periods.map((n: any) => `P${n}`).join(', ') });
+      if (p.section) pills.push({ label: 'Section', value: String(p.section) });
+      if (p.year_level) pills.push({ label: 'Year', value: `Year ${p.year_level}` });
+      if (p.subject_code) pills.push({ label: 'Subject', value: String(p.subject_code) });
+      if (p.subject_type) pills.push({ label: 'Type', value: String(p.subject_type) });
+      if (p.faculty_name) pills.push({ label: 'Faculty', value: String(p.faculty_name) });
+      if (Array.isArray(p.allowed_sections) && p.allowed_sections.length) pills.push({ label: 'Allowed Sections', value: p.allowed_sections.join(', ') });
+      if (p.room_code) pills.push({ label: 'Room', value: String(p.room_code) });
+      if (Array.isArray(p.allowed_rooms) && p.allowed_rooms.length) pills.push({ label: 'Rooms', value: p.allowed_rooms.join(', ') });
+      if (Array.isArray(p.allowed_buildings) && p.allowed_buildings.length) pills.push({ label: 'Buildings', value: p.allowed_buildings.join(', ') });
+      if (p.room_type) pills.push({ label: 'Room Type', value: String(p.room_type) });
+      if (p.minimum_capacity !== undefined) pills.push({ label: 'Min Seats', value: String(p.minimum_capacity) });
+      if (p.max_periods !== undefined) pills.push({ label: 'Max/Day', value: `${p.max_periods}h` });
+      return pills;
+    },
   };
 }

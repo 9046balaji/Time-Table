@@ -59,6 +59,7 @@ import {
   DomainSection,
   DomainTheme,
 } from './rulesMetadata';
+import { CustomRuleBuilder, RULE_ACTION_CATALOG } from './CustomRuleBuilder';
 
 function renderDomainIcon(iconName: string, className = 'w-4 h-4') {
   switch (iconName) {
@@ -89,84 +90,7 @@ function isNonRelaxableHardInvariant(item: Pick<ConstraintItem, 'code' | 'is_cus
   return !item.is_custom && NON_RELAXABLE_HARD_INVARIANTS.has(item.code.toUpperCase());
 }
 
-const CUSTOM_RULE_TEMPLATES: Record<
-  string,
-  { label: string; defaultType: 'HARD' | 'SOFT'; params: Record<string, unknown>; hint: string }
-> = {
-  ban_slot: {
-    label: 'Ban Time Slot (ban_slot)',
-    defaultType: 'HARD',
-    params: { kind: 'ban_slot', day: 'MON', period: 4 },
-    hint: 'Requires day (MON–SAT) and period (1–8). Optional filters: section, year_level, subject_code, faculty_name, room_code.',
-  },
-  prefer_slot: {
-    label: 'Prefer Time Slot (prefer_slot)',
-    defaultType: 'SOFT',
-    params: { kind: 'prefer_slot', day: 'TUE', period: 3 },
-    hint: 'Must be SOFT type. Requires day (MON–SAT) and period (1–8). Optional filters: section, year_level, subject_code, faculty_name, room_code.',
-  },
-  ban_faculty_slot: {
-    label: 'Ban Faculty Slot (ban_faculty_slot)',
-    defaultType: 'HARD',
-    params: { kind: 'ban_faculty_slot', faculty_name: 'Dr. Faculty Name', day: 'FRI', period: 6 },
-    hint: 'Requires faculty_name, day (MON–SAT), and period (1–8).',
-  },
-  require_room_type: {
-    label: 'Require Room Type (require_room_type)',
-    defaultType: 'HARD',
-    params: { kind: 'require_room_type', subject_code: 'CS301', room_type: 'computer_lab' },
-    hint: 'Requires subject_code and room_type (e.g. classroom, computer_lab, gpu_lab).',
-  },
-  minimum_room_capacity: {
-    label: 'Minimum Room Capacity (minimum_room_capacity)',
-    defaultType: 'HARD',
-    params: { kind: 'minimum_room_capacity', minimum_capacity: 60 },
-    hint: 'Requires positive integer minimum_capacity. Optional filters: section, year_level, subject_code.',
-  },
-  faculty_allowed_sections: {
-    label: 'Faculty Allowed Sections Only (faculty_allowed_sections)',
-    defaultType: 'HARD',
-    params: {
-      kind: 'faculty_allowed_sections',
-      faculty_name: 'Dr. Faculty Name',
-      allowed_sections: ['II CSE-A', 'II CSE-B'],
-    },
-    hint: 'Restricts a faculty member exclusively to listed allowed_sections. Optional filter: subject_code.',
-  },
-  pin_slot: {
-    label: 'Fix / Pin Section or Subject Slot (pin_slot)',
-    defaultType: 'HARD',
-    params: {
-      kind: 'pin_slot',
-      section: 'II CSE-A',
-      subject_code: 'CS301',
-      day: 'MON',
-      period: 3,
-      room_code: 'NB-601',
-    },
-    hint: 'Fixes matching target on day + period (room_code optional); solver chooses all remaining sections and slots automatically.',
-  },
-  require_room_code: {
-    label: 'Restrict Section/Subject to Rooms (require_room_code)',
-    defaultType: 'HARD',
-    params: {
-      kind: 'require_room_code',
-      section: 'II CSE-A',
-      allowed_rooms: ['NB-601', 'NB-602'],
-    },
-    hint: 'Restricts matching target strictly to allowed_rooms; remaining sections choose rooms automatically.',
-  },
-  ban_day: {
-    label: 'Ban Entire Day (ban_day)',
-    defaultType: 'HARD',
-    params: {
-      kind: 'ban_day',
-      day: 'SAT',
-      faculty_name: 'Dr. Faculty Name',
-    },
-    hint: 'Blocks all 8 periods on day (MON–SAT) for the targeted faculty_name, section, subject_code, year_level, or room_code.',
-  },
-};
+const DEFAULT_CUSTOM_RULE_PARAMS = RULE_ACTION_CATALOG[0].defaults;
 
 export interface ConstraintItem {
   id: number;
@@ -278,7 +202,6 @@ export default function ConstraintsManagementPage() {
   }, []);
 
   // Form State for Add New Custom Rule
-  const [newRuleKind, setNewRuleKind] = useState<string>('ban_slot');
   const [newRule, setNewRule] = useState({
     code: '',
     name: '',
@@ -289,7 +212,7 @@ export default function ConstraintsManagementPage() {
     is_active: true,
     is_locked: false,
     description: '',
-    parameters_json: JSON.stringify(CUSTOM_RULE_TEMPLATES.ban_slot.params, null, 2),
+    parameters_json: JSON.stringify(DEFAULT_CUSTOM_RULE_PARAMS, null, 2),
   });
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -326,7 +249,7 @@ export default function ConstraintsManagementPage() {
   // Compute Enriched & Filtered Rules
   const enrichedConstraints = useMemo(() => {
     return constraints.map((c) => {
-      const meta = getRuleMetadata(c.code, c.is_custom);
+      const meta = getRuleMetadata(c.code, c.is_custom, c);
       return {
         ...c,
         meta,
@@ -623,7 +546,6 @@ export default function ConstraintsManagementPage() {
       });
       showToast(`Created custom rule ${newRule.code}.`);
       setShowAddModal(false);
-      setNewRuleKind('ban_slot');
       setNewRule({
         code: '',
         name: '',
@@ -634,7 +556,7 @@ export default function ConstraintsManagementPage() {
         is_active: true,
         is_locked: false,
         description: '',
-        parameters_json: JSON.stringify(CUSTOM_RULE_TEMPLATES.ban_slot.params, null, 2),
+        parameters_json: JSON.stringify(DEFAULT_CUSTOM_RULE_PARAMS, null, 2),
       });
       fetchConstraintsData();
     } catch (err: any) {
@@ -1950,23 +1872,38 @@ export default function ConstraintsManagementPage() {
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="edit-rule-params" className="block font-bold text-foreground mb-1 flex items-center justify-between">
-                  <span>Parameters (JSON Format)</span>
-                  <span className="text-[10px] text-muted-foreground font-normal">
-                    {editingItem.is_custom
-                      ? 'Supported kinds: ban_slot, prefer_slot, ban_faculty_slot, require_room_type, minimum_room_capacity, faculty_allowed_sections, pin_slot, require_room_code, ban_day'
-                      : 'Valid JSON dictionary required'}
-                  </span>
-                </label>
-                <textarea
-                  id="edit-rule-params"
-                  rows={4}
-                  value={editParamsText}
-                  onChange={(e) => setEditParamsText(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-mono text-[11px]"
+              {editingItem.is_custom ? (
+                <CustomRuleBuilder
+                  parametersJson={editParamsText}
+                  ruleType={editingItem.type}
+                  onChange={(nextJson, suggestedType) => {
+                    setEditParamsText(nextJson);
+                    if (suggestedType && suggestedType !== editingItem.type) {
+                      setEditingItem({
+                        ...editingItem,
+                        type: suggestedType,
+                        weight: suggestedType === 'HARD' ? 10000 : Math.min(100, Math.max(5, editingItem.weight || 50)),
+                      });
+                    }
+                  }}
                 />
-              </div>
+              ) : (
+                <div>
+                  <label htmlFor="edit-rule-params" className="block font-bold text-foreground mb-1 flex items-center justify-between">
+                    <span>Parameters (JSON Format)</span>
+                    <span className="text-[10px] text-muted-foreground font-normal">
+                      Valid JSON dictionary required
+                    </span>
+                  </label>
+                  <textarea
+                    id="edit-rule-params"
+                    rows={4}
+                    value={editParamsText}
+                    onChange={(e) => setEditParamsText(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-mono text-[11px]"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
@@ -2114,43 +2051,21 @@ export default function ConstraintsManagementPage() {
             </div>
 
             <div className="space-y-3 text-xs">
-              <div>
-                <label htmlFor="new-rule-template" className="block font-bold text-foreground mb-1">
-                  Execution Rule Template
-                </label>
-                <select
-                  id="new-rule-template"
-                  value={newRuleKind}
-                  onChange={(e) => {
-                    const kind = e.target.value;
-                    const tpl = CUSTOM_RULE_TEMPLATES[kind];
-                    setNewRuleKind(kind);
-                    if (tpl) {
-                      const nextType = tpl.defaultType;
-                      const nextWeight = nextType === 'HARD' ? 10000 : 50;
-                      setNewRule((prev) => ({
-                        ...prev,
-                        type: nextType,
-                        weight: nextWeight,
-                        default_weight: nextWeight,
-                        parameters_json: JSON.stringify(tpl.params, null, 2),
-                      }));
-                    }
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground cursor-pointer"
-                >
-                  {Object.entries(CUSTOM_RULE_TEMPLATES).map(([kind, tpl]) => (
-                    <option key={kind} value={kind}>
-                      {tpl.label}
-                    </option>
-                  ))}
-                </select>
-                {CUSTOM_RULE_TEMPLATES[newRuleKind] && (
-                  <p className="mt-1 text-[10px] text-muted-foreground leading-snug">
-                    {CUSTOM_RULE_TEMPLATES[newRuleKind].hint}
-                  </p>
-                )}
-              </div>
+              <CustomRuleBuilder
+                parametersJson={newRule.parameters_json}
+                ruleType={newRule.type}
+                onChange={(nextJson, suggestedType) => {
+                  const nextType = suggestedType || newRule.type;
+                  const nextWeight = nextType === 'HARD' ? 10000 : (newRule.type === 'HARD' ? 50 : newRule.weight);
+                  setNewRule((prev) => ({
+                    ...prev,
+                    type: nextType,
+                    weight: nextWeight,
+                    default_weight: nextWeight,
+                    parameters_json: nextJson,
+                  }));
+                }}
+              />
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -2241,17 +2156,6 @@ export default function ConstraintsManagementPage() {
                   value={newRule.description}
                   onChange={(e) => setNewRule({ ...newRule, description: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-medium"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="new-rule-params" className="block font-bold text-foreground mb-1">Parameters (JSON format)</label>
-                <textarea
-                  id="new-rule-params"
-                  rows={3}
-                  value={newRule.parameters_json}
-                  onChange={(e) => setNewRule({ ...newRule, parameters_json: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-border bg-background font-mono text-[11px] text-foreground"
                 />
               </div>
             </div>

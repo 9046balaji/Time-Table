@@ -227,5 +227,86 @@ async def test_custom_rules_pin_faculty_sections_rooms_ban_day_and_delete_roundt
         assert ConflictChecker().detect(res_tue["entries"]).custom_rule_violations == 0
         assert (await client.delete("/constraints/CUSTOM-BANDAY")).status_code == 204
 
+        # 4. time_window + require_building + max_daily_periods + soft preference rules
+        multi_rooms = [
+            {"id": 1, "code": "NB-601", "room_type": "classroom", "building": "NB", "capacity": 70},
+            {"id": 2, "code": "AFTF-12", "room_type": "computer_lab", "building": "AF", "capacity": 70},
+        ]
+
+        async def solve_multi(assignments):
+            await ConstraintContextService.refresh_if_needed(async_db_session, force=True)
+            return CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False)).solve(
+                sections, assignments, multi_rooms, slots, warm_start_hints=[{"section_id": -1}],
+            )
+
+        # Keep CS201 lectures strictly in TUE P3 (time_window) and New Block (require_building)
+        assert (await add_rule(
+            "WIN1", kind="time_window", subject_code="CS201", subject_type="L",
+            allowed_days=["TUE"], allowed_periods=[3],
+        )).status_code == 201
+        assert (await add_rule(
+            "BLD1", kind="require_building", section="II CSE-A", allowed_buildings=["NB"],
+        )).status_code == 201
+        res_win = await solve_multi([
+            {"section_id": 1, "subject_id": 101, "subject_code": "CS201", "subject_type": "L", "faculty_name": "Dr. Rao", "total_slots_needed": 1},
+        ])
+        assert res_win["status"] in {"OPTIMAL", "FEASIBLE"}
+        assert (res_win["entries"][0]["day"], res_win["entries"][0]["period"]) == ("TUE", 3)
+        assert res_win["entries"][0]["room"] in {"NB-601", "NB601", "601"}
+        assert ConflictChecker().detect(res_win["entries"]).custom_rule_violations == 0
+
+        # max_daily_periods: limit Dr. Rao to at most 1 period/day -> 2 classes on MON only becomes INFEASIBLE
+        assert (await client.delete("/constraints/CUSTOM-WIN1")).status_code == 204
+        assert (await client.delete("/constraints/CUSTOM-BLD1")).status_code == 204
+        assert (await add_rule(
+            "CAP1", kind="max_daily_periods", faculty_name="Dr. Rao", day="MON", max_periods=1,
+        )).status_code == 201
+        assert (await client.post("/constraints", json={
+            "code": "SOFTDAY", "name": "SOFTDAY", "type": "SOFT",
+            "weight": 500, "is_locked": False,
+            "parameters": {"kind": "prefer_day", "faculty_name": "Dr. Rao", "allowed_days": ["TUE"]},
+        })).status_code == 201
+        res_cap = await solve_multi([
+            {"section_id": 1, "subject_id": 101, "subject_code": "CS201", "faculty_name": "Dr. Rao", "total_slots_needed": 1},
+        ])
+        assert res_cap["status"] in {"OPTIMAL", "FEASIBLE"}
+        assert res_cap["entries"][0]["day"] == "TUE"
+        # Hard daily cap of 0 on TUE forces MON even with soft prefer_day TUE
+        assert (await client.put("/constraints/CUSTOM-CAP1", json={
+            "parameters": {"kind": "max_daily_periods", "faculty_name": "Dr. Rao", "day": "TUE", "max_periods": 0},
+        })).status_code == 200
+        res_forced_mon = await solve_multi([
+            {"section_id": 1, "subject_id": 101, "subject_code": "CS201", "faculty_name": "Dr. Rao", "total_slots_needed": 1},
+        ])
+        assert res_forced_mon["status"] in {"OPTIMAL", "FEASIBLE"}
+        assert res_forced_mon["entries"][0]["day"] == "MON"
+        assert (await client.delete("/constraints/CUSTOM-CAP1")).status_code == 204
+        assert (await client.delete("/constraints/CUSTOM-SOFTDAY")).status_code == 204
+
+        # Soft avoid_slot & prefer_room_code (falls back cleanly when preferred lab is incompatible with L)
+        assert (await client.post("/constraints", json={
+            "code": "AVOID1", "name": "AVOID1", "type": "SOFT", "weight": 800, "is_locked": False,
+            "parameters": {"kind": "avoid_slot", "day": "MON", "period": 3},
+        })).status_code == 201
+        assert (await client.post("/constraints", json={
+            "code": "PREFRM", "name": "PREFRM", "type": "SOFT", "weight": 800, "is_locked": False,
+            "parameters": {"kind": "prefer_room_code", "section": "II CSE-A", "allowed_rooms": ["AFTF-12"]},
+        })).status_code == 201
+        res_soft = await solve_multi([
+            {"section_id": 1, "subject_id": 101, "subject_code": "CS201", "faculty_name": "Dr. Rao", "total_slots_needed": 1},
+        ])
+        assert res_soft["status"] in {"OPTIMAL", "FEASIBLE"}
+        assert (res_soft["entries"][0]["day"], res_soft["entries"][0]["period"]) != ("MON", 3)
+        assert res_soft["entries"][0]["room"] in {"NB-601", "NB601", "601"}
+        # Now prefer AFTF-12 for a Practical lab (P) where AFTF-12 IS valid
+        res_soft_lab = await solve_multi([
+            {"section_id": 1, "subject_id": 102, "subject_code": "CS201P", "subject_type": "P", "faculty_name": "Dr. Rao", "total_slots_needed": 1},
+        ])
+        assert res_soft_lab["status"] in {"OPTIMAL", "FEASIBLE"}
+        assert res_soft_lab["entries"][0]["room"] in {"AFTF-12", "AFTF12"}
+        assert (await client.delete("/constraints/CUSTOM-AVOID1")).status_code == 204
+        assert (await client.delete("/constraints/CUSTOM-PREFRM")).status_code == 204
+
+
 
 

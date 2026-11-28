@@ -164,9 +164,11 @@ except ImportError:
 
 try:
     from backend.solver.custom_rules import (
-        BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections, MinimumRoomCapacity,
-        PinSlot, PreferSlot, RequireRoomCode, RequireRoomType,
-        normalize_room_token, normalize_section_token, rule_matches_target,
+        AvoidSlot, BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections,
+        MaxDailyPeriods, MinimumRoomCapacity, PinSlot, PreferDay, PreferRoomCode,
+        PreferSlot, RequireBuilding, RequireRoomCode, RequireRoomType, TimeWindow,
+        max_daily_group_key, normalize_building_token, normalize_room_token,
+        normalize_section_token, rule_matches_target,
     )
     from backend.solver.constraints import ConstraintRules
     from backend.solver.campus_spatial_matrix import CampusSpatialMatrix
@@ -176,9 +178,11 @@ try:
     from backend.solver.reified_relaxation import ReifiedRelaxationManager
 except ImportError:
     from solver.custom_rules import (
-        BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections, MinimumRoomCapacity,
-        PinSlot, PreferSlot, RequireRoomCode, RequireRoomType,
-        normalize_room_token, normalize_section_token, rule_matches_target,
+        AvoidSlot, BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections,
+        MaxDailyPeriods, MinimumRoomCapacity, PinSlot, PreferDay, PreferRoomCode,
+        PreferSlot, RequireBuilding, RequireRoomCode, RequireRoomType, TimeWindow,
+        max_daily_group_key, normalize_building_token, normalize_room_token,
+        normalize_section_token, rule_matches_target,
     )
     from solver.constraints import ConstraintRules
     from solver.campus_spatial_matrix import CampusSpatialMatrix
@@ -1795,8 +1799,9 @@ class CPSATSolver:
         # Imposing sum(r1) >= sum(r2) when r1 is blocked elsewhere destroys feasibility.
         has_room_custom_rule = any(
             getattr(rule, "room_code", None)
-            or isinstance(rule, RequireRoomCode)
-            or getattr(rule, "kind", None) == "require_room_code"
+            or getattr(rule, "building", None)
+            or isinstance(rule, (RequireRoomCode, PreferRoomCode, RequireBuilding))
+            or getattr(rule, "kind", None) in ("require_room_code", "prefer_room_code", "require_building")
             for rule, _w in (custom_rules or [])
         )
         if not norm_blocked_rooms and not blocked_room_slots and not has_room_custom_rule:
@@ -2432,6 +2437,7 @@ class CPSATSolver:
 
         pin_target_vars: Dict[int, List[cp_model.IntVar]] = defaultdict(list)
         pin_match_vars: Dict[int, List[cp_model.IntVar]] = defaultdict(list)
+        max_daily_rule_vars: Dict[Tuple[int, str, str], List[cp_model.IntVar]] = defaultdict(list)
 
         # obj_terms initialized earlier to preserve soft fatigue & cadence penalties
         for (s_id, sub_id, r_id, t_id), var in x.items():
@@ -2454,6 +2460,7 @@ class CPSATSolver:
             fname = base_fac
 
             r_code = str(r_meta.get("code") or r_id).upper()
+            r_bld_raw = str(r_meta.get("building") or ConstraintRules.get_room_block(r_code) or "")
             sub_code = str(ss_meta.get("subject_code") or "").upper()
             sec_cap = sec_meta.get("student_count") or sec_meta.get("strength") or 60
             r_cap = r_meta.get("capacity", 60)
@@ -2463,17 +2470,23 @@ class CPSATSolver:
             r_type_str = str(r_meta.get("room_type") or "").strip().lower()
             canon_sec_str = normalize_section_token(sec_name_str)
             canon_r_str = normalize_room_token(r_code)
+            canon_bld_str = normalize_building_token(r_bld_raw, room_code=r_code)
             for rule_idx, (rule, weight) in enumerate(custom_rules):
                 rule_kind = getattr(rule, "kind", None)
                 is_pin = isinstance(rule, PinSlot) or rule_kind == "pin_slot"
+                ignore_room_match = is_pin or isinstance(
+                    rule, (RequireRoomCode, PreferRoomCode, RequireBuilding, FacultyAllowedSections)
+                ) or rule_kind in ("require_room_code", "prefer_room_code", "require_building", "faculty_allowed_sections")
                 if not rule_matches_target(
                     rule,
                     section=sec_name_str,
                     year_level=sec_yr_val,
                     subject_code=sub_code,
+                    subject_type=sub_type,
                     faculty_name=all_fac_str or fname,
                     room_code=r_code,
-                    match_room=not is_pin,
+                    building=r_bld_raw,
+                    match_room=not ignore_room_match,
                 ):
                     continue
                 if isinstance(rule, MinimumRoomCapacity) or rule_kind == "minimum_room_capacity":
@@ -2483,8 +2496,20 @@ class CPSATSolver:
                 elif isinstance(rule, (BanSlot, BanFacultySlot)) or rule_kind in ("ban_slot", "ban_faculty_slot"):
                     if (t_day, p_num) == (getattr(rule, "day", None), getattr(rule, "period", None)):
                         model.add(var == 0)
+                elif isinstance(rule, AvoidSlot) or rule_kind == "avoid_slot":
+                    if (t_day, p_num) == (getattr(rule, "day", None), getattr(rule, "period", None)):
+                        obj_terms.append(weight * var)
                 elif isinstance(rule, BanDay) or rule_kind == "ban_day":
                     if t_day == getattr(rule, "day", None):
+                        model.add(var == 0)
+                elif isinstance(rule, PreferDay) or rule_kind == "prefer_day":
+                    allowed_days = getattr(rule, "allowed_days", None) or []
+                    if allowed_days and t_day not in allowed_days:
+                        obj_terms.append(weight * var)
+                elif isinstance(rule, TimeWindow) or rule_kind == "time_window":
+                    allowed_days = getattr(rule, "allowed_days", None)
+                    allowed_periods = getattr(rule, "allowed_periods", None)
+                    if (allowed_days and t_day not in allowed_days) or (allowed_periods and p_num not in allowed_periods):
                         model.add(var == 0)
                 elif isinstance(rule, FacultyAllowedSections) or rule_kind == "faculty_allowed_sections":
                     allowed_secs = {
@@ -2506,6 +2531,34 @@ class CPSATSolver:
                     }
                     if allowed_rms and canon_r_str not in allowed_rms:
                         model.add(var == 0)
+                elif isinstance(rule, PreferRoomCode) or rule_kind == "prefer_room_code":
+                    allowed_rms = {
+                        normalize_room_token(rm)
+                        for rm in (getattr(rule, "allowed_rooms", None) or [])
+                        if normalize_room_token(rm)
+                    }
+                    if allowed_rms and canon_r_str not in allowed_rms:
+                        obj_terms.append(weight * var)
+                elif isinstance(rule, RequireBuilding) or rule_kind == "require_building":
+                    allowed_blds = {
+                        normalize_building_token(b)
+                        for b in (getattr(rule, "allowed_buildings", None) or [])
+                        if normalize_building_token(b)
+                    }
+                    if allowed_blds and canon_bld_str not in allowed_blds:
+                        model.add(var == 0)
+                elif isinstance(rule, MaxDailyPeriods) or rule_kind == "max_daily_periods":
+                    target_day = getattr(rule, "day", None)
+                    if not target_day or t_day == target_day:
+                        g_ent, g_day = max_daily_group_key(
+                            rule,
+                            section=sec_name_str,
+                            subject_code=sub_code,
+                            faculty_name=all_fac_str or fname,
+                            room_code=r_code,
+                            day=t_day,
+                        )
+                        max_daily_rule_vars[(rule_idx, g_ent, g_day)].append(var)
                 elif is_pin:
                     pin_target_vars[rule_idx].append(var)
                     req_room = getattr(rule, "room_code", None)
@@ -2722,6 +2775,33 @@ class CPSATSolver:
                 model.add(target_vars[0] == 0)
             else:
                 model.add(sum(matched_vars) >= 1)
+
+        if max_daily_rule_vars:
+            compiled_rules_by_idx = list(custom_rules or [])
+            for (rule_idx, g_ent, g_day), d_vars in max_daily_rule_vars.items():
+                if not d_vars or rule_idx >= len(compiled_rules_by_idx):
+                    continue
+                rule_obj, weight_val = compiled_rules_by_idx[rule_idx]
+                max_p = int(getattr(rule_obj, "max_periods", 8))
+                # Determine HARD vs SOFT from weight / ConstraintContextService when available
+                is_hard_cap = True
+                try:
+                    from app.services.constraint_context_service import ConstraintContextService
+                    for rec in ConstraintContextService._state().get("constraints_by_code", {}).values():
+                        if rec.get("is_custom") and rec.get("is_active") and rec.get("parameters", {}).get("kind") == "max_daily_periods":
+                            # Compare cap + target weight/type match
+                            rec_p = rec.get("parameters", {})
+                            if int(rec_p.get("max_periods", -1)) == max_p and int(rec.get("weight", -1)) == int(weight_val):
+                                is_hard_cap = str(rec.get("type", "HARD")).upper() == "HARD"
+                                break
+                except Exception:
+                    is_hard_cap = True
+                if is_hard_cap:
+                    model.add(sum(d_vars) <= max_p)
+                else:
+                    slack = model.new_int_var(0, len(d_vars), f"custom_daily_slack_{rule_idx}_{g_ent}_{g_day}")
+                    model.add(sum(d_vars) <= max_p + slack)
+                    obj_terms.append(slack * int(weight_val))
 
         # GAP 13 & Micro-Pattern 8: Student Schedule Compactness / Swiss-Cheese Prevention (SC-11)
         # Formulate complete daily prefix/suffix active indicators so EVERY internal idle hole is penalized.
