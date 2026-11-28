@@ -37,15 +37,22 @@ interface SolverAgentLivePanelProps {
       occ_locks_acquired: number;
     };
   } | null;
+  mode?: 'all' | 'solver' | 'agents';
 }
 
 export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
   solverData,
-  agentData
+  agentData,
+  mode = 'all'
 }) => {
+  const showSolver = mode === 'all' || mode === 'solver';
+  const showAgents = mode === 'all' || mode === 'agents';
+  const hardViolations = solverData?.hard_violations ?? 0;
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div className={`grid grid-cols-1 ${mode === 'all' ? 'lg:grid-cols-2' : ''} gap-6`}>
       {/* OR-Tools CP-SAT Solver Search Telemetry */}
+      {showSolver && (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -112,11 +119,15 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               </div>
             </div>
 
-            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl flex items-center justify-between text-xs">
+            <div className={`p-3 rounded-xl flex items-center justify-between text-xs border ${
+              hardViolations > 0
+                ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800'
+                : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800'
+            }`}>
               <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span className="font-bold text-emerald-900 dark:text-emerald-200">
-                  Hard Violations: {solverData.hard_violations ?? 0} (100% Zero-Clash Gate)
+                <CheckCircle2 className={`w-4 h-4 ${hardViolations > 0 ? 'text-red-600' : 'text-emerald-600'}`} />
+                <span className={`font-bold ${hardViolations > 0 ? 'text-red-900 dark:text-red-200' : 'text-emerald-900 dark:text-emerald-200'}`}>
+                  Hard Violations: {hardViolations} ({hardViolations > 0 ? 'Conflict Gate Active' : '100% Zero-Clash Gate'})
                 </span>
               </div>
               <span className="text-emerald-700 dark:text-emerald-300 font-extrabold text-[11px]">
@@ -132,8 +143,10 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Neuro-Symbolic Agent Society & Laya System 1 */}
+      {showAgents && (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -226,6 +239,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

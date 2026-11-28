@@ -82,6 +82,11 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => {
       const token = getAuthToken();
       if (!token) {
         set({ connectionStatus: 'disconnected' });
+        if (!fallbackInterval) {
+          fallbackInterval = setInterval(() => {
+            get().fetchFallbackSnapshot();
+          }, 2000);
+        }
         return;
       }
 
@@ -93,6 +98,10 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => {
           if (fallbackInterval) {
             clearInterval(fallbackInterval);
             fallbackInterval = null;
+          }
+          if (pingInterval) {
+            clearInterval(pingInterval);
+            pingInterval = null;
           }
 
           // Heartbeat ping every 10s to measure RTT

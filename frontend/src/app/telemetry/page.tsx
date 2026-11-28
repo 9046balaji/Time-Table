@@ -81,7 +81,7 @@ export default function TelemetryMissionControlPage() {
               <h1 className="text-xl md:text-2xl font-black tracking-tight mb-1">
                 University Telemetry & Observability Hub
               </h1>
-              <p className="text-slate-500 dark:text-slate-400 text-xs max-w-2xl font-medium leading-relaxed">
+              <p className="text-slate-300 text-xs max-w-2xl font-medium leading-relaxed">
                 Full-stack telemetry streaming across host containers, PostgreSQL async pool, OR-Tools CP-SAT convergence, and Laya ModernBERT System 1 cognitive traces.
               </p>
             </div>
@@ -93,14 +93,17 @@ export default function TelemetryMissionControlPage() {
               <span className="font-bold text-slate-200">
                 {connectionStatus === 'connected' ? 'LIVE STREAMING (1s)' : 'FALLBACK POLLING (2s)'}
               </span>
-              <span className="text-slate-500 dark:text-slate-400 text-[11px]">RTT: {latencyRttMs}ms</span>
+              <span className="text-slate-300 text-[11px] tabular-nums">RTT: {latencyRttMs}ms</span>
             </div>
 
             <button
+              type="button"
               onClick={fetchFallbackSnapshot}
-              className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold px-3 py-2 rounded-xl text-xs border border-slate-700 transition-all cursor-pointer"
+              aria-label="Refresh telemetry snapshot"
+              title="Refresh telemetry snapshot"
+              className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold px-3 py-2 rounded-xl text-xs border border-slate-700 transition-colors active:scale-[0.98] cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
             <Link
@@ -125,43 +128,51 @@ export default function TelemetryMissionControlPage() {
       />
 
       {/* Domain Navigation Tabs */}
-      <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/60 p-1.5 rounded-2xl w-fit border border-slate-200 dark:border-slate-800 text-xs font-bold">
+      <div role="tablist" aria-label="Telemetry domains" className="flex items-center gap-1 bg-muted p-1.5 rounded-2xl w-fit border border-border text-xs font-bold">
         <button
+          role="tab"
+          aria-selected={activeSubTab === 'all'}
           onClick={() => setActiveSubTab('all')}
-          className={`px-4 py-2 rounded-xl transition-all ${
+          className={`px-4 py-2 rounded-xl transition-colors cursor-pointer ${
             activeSubTab === 'all'
-              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'bg-card text-primary shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
           All Layers
         </button>
         <button
+          role="tab"
+          aria-selected={activeSubTab === 'infra'}
           onClick={() => setActiveSubTab('infra')}
-          className={`px-4 py-2 rounded-xl transition-all ${
+          className={`px-4 py-2 rounded-xl transition-colors cursor-pointer ${
             activeSubTab === 'infra'
-              ? 'bg-white dark:bg-slate-900 text-purple-600 dark:text-purple-400 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'bg-card text-primary shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          Infra & Fleet
+          Infra &amp; Fleet
         </button>
         <button
+          role="tab"
+          aria-selected={activeSubTab === 'solver'}
           onClick={() => setActiveSubTab('solver')}
-          className={`px-4 py-2 rounded-xl transition-all ${
+          className={`px-4 py-2 rounded-xl transition-colors cursor-pointer ${
             activeSubTab === 'solver'
-              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'bg-card text-primary shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
           CP-SAT Solver
         </button>
         <button
+          role="tab"
+          aria-selected={activeSubTab === 'agents'}
           onClick={() => setActiveSubTab('agents')}
-          className={`px-4 py-2 rounded-xl transition-all ${
+          className={`px-4 py-2 rounded-xl transition-colors cursor-pointer ${
             activeSubTab === 'agents'
-              ? 'bg-white dark:bg-slate-900 text-violet-600 dark:text-violet-400 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'bg-card text-primary shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
           Agent Society
@@ -185,6 +196,7 @@ export default function TelemetryMissionControlPage() {
         <SolverAgentLivePanel
           solverData={sol ?? null}
           agentData={agt ?? null}
+          mode={activeSubTab === 'solver' ? 'solver' : activeSubTab === 'agents' ? 'agents' : 'all'}
         />
       )}
     </div>

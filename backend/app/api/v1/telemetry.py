@@ -202,7 +202,7 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
             title = f"Venue Telemetry: Room {room} {clean_etype}" if (room and room != "--") else f"Venue Telemetry: {clean_etype}"
             events.append({
                 "id": f"iot-{eid}",
-                "category": "Telemetry",
+                "category": "IoT",
                 "title": title,
                 "description": summ or f"ERP/biometric attendance log triggered {clean_etype}.",
                 "timestamp": ts_str,
