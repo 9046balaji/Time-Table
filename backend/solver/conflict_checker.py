@@ -996,12 +996,19 @@ class ConflictChecker:
             if evidence["status"] == "NOT_EVALUATED" and not slots:
                 report.custom_rule_unevaluated_items += 1
             for witness in evidence["details"]:
-                entry = slots[witness["entry_index"]]
+                idx = witness.get("entry_index")
+                entry = slots[idx] if isinstance(idx, int) and 0 <= idx < len(slots) else None
                 report.details.append(ClashDetail(
-                    clash_type="CUSTOM_RULE", day=str(self._get_attr(entry, "day", "")),
-                    period=self._get_attr(entry, "period", 0), key=evidence["source_code"],
-                    section_a=witness["section"], subject_a=str(self._get_attr(entry, "subject_code", "")),
-                    section_b="", subject_b="", message=f"[{evidence['source_code']}] Independent custom-rule violation: {witness}"))
+                    clash_type="CUSTOM_RULE",
+                    day=str(self._get_attr(entry, "day", "") if entry is not None else witness.get("day", "")),
+                    period=self._get_attr(entry, "period", 0) if entry is not None else int(witness.get("period") or 0),
+                    key=evidence["source_code"],
+                    section_a=str(witness.get("section") or ""),
+                    subject_a=str(self._get_attr(entry, "subject_code", "") if entry is not None else witness.get("subject_code", "")),
+                    section_b="",
+                    subject_b="",
+                    message=f"[{evidence['source_code']}] Independent custom-rule violation: {witness}",
+                ))
         report.total_hard_violations += report.custom_rule_violations
         try:
             from app.observability.solver_trace_hooks import record_conflict_checker_outcome

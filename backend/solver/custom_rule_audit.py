@@ -1,16 +1,22 @@
 """Independent custom-rule evidence over candidate rows, never solver decisions."""
 if __name__.startswith("backend."):
     from backend.solver.custom_rules import (
-        BanFacultySlot, BanSlot, MinimumRoomCapacity, PreferSlot, RequireRoomType, rule_matches_target,
+        BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections, MinimumRoomCapacity,
+        PinSlot, PreferSlot, RequireRoomCode, RequireRoomType,
+        normalize_room_token, normalize_section_token, rule_matches_target,
     )
 else:
     try:
         from solver.custom_rules import (
-            BanFacultySlot, BanSlot, MinimumRoomCapacity, PreferSlot, RequireRoomType, rule_matches_target,
+            BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections, MinimumRoomCapacity,
+            PinSlot, PreferSlot, RequireRoomCode, RequireRoomType,
+            normalize_room_token, normalize_section_token, rule_matches_target,
         )
     except ImportError:
         from backend.solver.custom_rules import (
-            BanFacultySlot, BanSlot, MinimumRoomCapacity, PreferSlot, RequireRoomType, rule_matches_target,
+            BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections, MinimumRoomCapacity,
+            PinSlot, PreferSlot, RequireRoomCode, RequireRoomType,
+            normalize_room_token, normalize_section_token, rule_matches_target,
         )
 
 
@@ -58,6 +64,9 @@ def evaluate_custom_rules(slots, compiled_rules):
     evidence = []
     for compiled in compiled_rules:
         rule, evaluated, failures, unknown, penalty = compiled.rule, 0, [], [], 0
+        rule_kind = getattr(rule, "kind", None)
+        pin_target_matches = 0
+        pin_satisfied = False
         for index, row in enumerate(slots):
             sec_val = str(_field(row, "section", "sectionName", "section_id") or "")
             room_val = str(_field(row, "room", "roomCode", "room_id") or "")
@@ -67,6 +76,7 @@ def evaluate_custom_rules(slots, compiled_rules):
             if yr_val is None and sec_val:
                 yr_val = _infer_year_from_section(sec_val)
             witness = {"entry_index": index, "section": sec_val, "room": room_val}
+            is_pin = isinstance(rule, PinSlot) or rule_kind == "pin_slot"
             if not rule_matches_target(
                 rule,
                 section=sec_val,
@@ -74,9 +84,9 @@ def evaluate_custom_rules(slots, compiled_rules):
                 subject_code=sub_val,
                 faculty_name=fac_val,
                 room_code=room_val,
+                match_room=not is_pin,
             ):
                 continue
-            rule_kind = getattr(rule, "kind", None)
             if isinstance(rule, MinimumRoomCapacity) or rule_kind == "minimum_room_capacity":
                 capacity = _integer(_field(row, "room_capacity", "capacity"))
                 if capacity is None or capacity < 0:
@@ -93,6 +103,48 @@ def evaluate_custom_rules(slots, compiled_rules):
                 evaluated += 1
                 if str(rule.room_type).strip().lower() not in rtype:
                     failures.append({**witness, "room_type": rtype, "required_room_type": rule.room_type})
+            elif isinstance(rule, RequireRoomCode) or rule_kind == "require_room_code":
+                canon_room = normalize_room_token(room_val)
+                if not canon_room:
+                    unknown.append({**witness, "reason": "Missing room code for RequireRoomCode"})
+                    continue
+                evaluated += 1
+                allowed_norm = {normalize_room_token(r) for r in rule.allowed_rooms if normalize_room_token(r)}
+                if canon_room not in allowed_norm:
+                    failures.append({**witness, "room": room_val, "allowed_rooms": rule.allowed_rooms})
+            elif isinstance(rule, FacultyAllowedSections) or rule_kind == "faculty_allowed_sections":
+                canon_sec = normalize_section_token(sec_val)
+                if not canon_sec:
+                    unknown.append({**witness, "reason": "Missing section for FacultyAllowedSections"})
+                    continue
+                evaluated += 1
+                allowed_secs = {normalize_section_token(s) for s in rule.allowed_sections if normalize_section_token(s)}
+                if canon_sec not in allowed_secs:
+                    failures.append({**witness, "faculty": fac_val, "allowed_sections": rule.allowed_sections})
+            elif isinstance(rule, BanDay) or rule_kind == "ban_day":
+                day = str(_field(row, "day") or "").strip().upper()
+                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"}:
+                    unknown.append({**witness, "reason": "Missing/invalid supported day for BanDay"})
+                    continue
+                evaluated += 1
+                if day == rule.day:
+                    failures.append({**witness, "day": day})
+            elif is_pin:
+                day = str(_field(row, "day") or "").strip().upper()
+                period = _integer(_field(row, "period"))
+                raw_span = _field(row, "span_periods")
+                span = 1 if raw_span is None else _integer(raw_span)
+                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"} or period is None or span is None or not (1 <= period <= 8 and 1 <= span <= 8 and period + span - 1 <= 8):
+                    unknown.append({**witness, "reason": "Missing/invalid supported day, period or occupied span for PinSlot"})
+                    continue
+                pin_target_matches += 1
+                evaluated += 1
+                occupied_periods = range(period, period + span)
+                room_ok = (not getattr(rule, "room_code", None)) or (
+                    normalize_room_token(room_val) == normalize_room_token(rule.room_code)
+                )
+                if day == rule.day and rule.period in occupied_periods and room_ok:
+                    pin_satisfied = True
             else:
                 day = str(_field(row, "day") or "").strip().upper()
                 period = _integer(_field(row, "period"))
@@ -110,6 +162,16 @@ def evaluate_custom_rules(slots, compiled_rules):
                         failures.append({**witness, "day": day, "period": occupied})
                         if is_prefer:
                             penalty += compiled.weight
+        if (isinstance(rule, PinSlot) or rule_kind == "pin_slot") and pin_target_matches > 0 and not pin_satisfied:
+            failures.append({
+                "entry_index": None,
+                "section": getattr(rule, "section", None) or "",
+                "subject_code": getattr(rule, "subject_code", None) or "",
+                "room": getattr(rule, "room_code", None) or "",
+                "day": rule.day,
+                "period": rule.period,
+                "reason": f"Pinned slot {rule.day} P{rule.period} was not occupied by matching target",
+            })
         status = "FAIL" if failures else ("NOT_EVALUATED" if unknown or not slots else "PASS")
         evidence.append({"code": f"CUSTOM_RULE:{compiled.code}", "source_code": compiled.code,
             "name": f"Custom {rule.kind}", "category": compiled.category, "status": status,

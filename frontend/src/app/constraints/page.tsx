@@ -123,6 +123,49 @@ const CUSTOM_RULE_TEMPLATES: Record<
     params: { kind: 'minimum_room_capacity', minimum_capacity: 60 },
     hint: 'Requires positive integer minimum_capacity. Optional filters: section, year_level, subject_code.',
   },
+  faculty_allowed_sections: {
+    label: 'Faculty Allowed Sections Only (faculty_allowed_sections)',
+    defaultType: 'HARD',
+    params: {
+      kind: 'faculty_allowed_sections',
+      faculty_name: 'Dr. Faculty Name',
+      allowed_sections: ['II CSE-A', 'II CSE-B'],
+    },
+    hint: 'Restricts a faculty member exclusively to listed allowed_sections. Optional filter: subject_code.',
+  },
+  pin_slot: {
+    label: 'Fix / Pin Section or Subject Slot (pin_slot)',
+    defaultType: 'HARD',
+    params: {
+      kind: 'pin_slot',
+      section: 'II CSE-A',
+      subject_code: 'CS301',
+      day: 'MON',
+      period: 3,
+      room_code: 'NB-601',
+    },
+    hint: 'Fixes matching target on day + period (room_code optional); solver chooses all remaining sections and slots automatically.',
+  },
+  require_room_code: {
+    label: 'Restrict Section/Subject to Rooms (require_room_code)',
+    defaultType: 'HARD',
+    params: {
+      kind: 'require_room_code',
+      section: 'II CSE-A',
+      allowed_rooms: ['NB-601', 'NB-602'],
+    },
+    hint: 'Restricts matching target strictly to allowed_rooms; remaining sections choose rooms automatically.',
+  },
+  ban_day: {
+    label: 'Ban Entire Day (ban_day)',
+    defaultType: 'HARD',
+    params: {
+      kind: 'ban_day',
+      day: 'SAT',
+      faculty_name: 'Dr. Faculty Name',
+    },
+    hint: 'Blocks all 8 periods on day (MON–SAT) for the targeted faculty_name, section, subject_code, year_level, or room_code.',
+  },
 };
 
 export interface ConstraintItem {
@@ -1912,7 +1955,7 @@ export default function ConstraintsManagementPage() {
                   <span>Parameters (JSON Format)</span>
                   <span className="text-[10px] text-muted-foreground font-normal">
                     {editingItem.is_custom
-                      ? 'Supported kinds: ban_slot, prefer_slot, ban_faculty_slot, require_room_type, minimum_room_capacity'
+                      ? 'Supported kinds: ban_slot, prefer_slot, ban_faculty_slot, require_room_type, minimum_room_capacity, faculty_allowed_sections, pin_slot, require_room_code, ban_day'
                       : 'Valid JSON dictionary required'}
                   </span>
                 </label>

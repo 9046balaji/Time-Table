@@ -4,8 +4,28 @@ from typing import Annotated, Literal, Optional, Union
 from dataclasses import dataclass
 import hashlib
 import json
+import re
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
+
+
+def normalize_section_token(value: Optional[str]) -> str:
+    return re.sub(r"[^A-Z0-9]+", "", str(value or "").strip().upper())
+
+
+def normalize_room_token(value: Optional[str]) -> str:
+    norm = str(value or "").strip().upper()
+    if not norm:
+        return ""
+    stripped = re.sub(r"^(?:NB|ROOM|HALL|LH)[-_ ]*", "", norm).strip()
+    return re.sub(r"[^A-Z0-9]+", "", stripped or norm)
+
+
+def _normalize_str_list(values: list[str], label: str) -> list[str]:
+    cleaned = [str(v).strip() for v in values if str(v).strip()]
+    if not cleaned:
+        raise ValueError(f"{label} must contain at least one non-empty entry")
+    return cleaned
 
 
 class SlotRule(BaseModel):
@@ -28,6 +48,45 @@ class PreferSlot(SlotRule):
     kind: Literal["prefer_slot"]
 
 
+class PinSlot(SlotRule):
+    kind: Literal["pin_slot"]
+
+    @model_validator(mode="after")
+    def _require_target(self) -> "PinSlot":
+        if not any([
+            self.section and self.section.strip(),
+            self.year_level is not None,
+            self.subject_code and self.subject_code.strip(),
+            self.faculty_name and self.faculty_name.strip(),
+        ]):
+            raise ValueError("pin_slot requires at least one target filter (section, year_level, subject_code, or faculty_name)")
+        return self
+
+
+class BanDay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["ban_day"]
+    day: Literal["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+    section: Optional[str] = None
+    year_level: Optional[int] = Field(default=None, ge=1, le=5)
+    subject_code: Optional[str] = None
+    faculty_name: Optional[str] = None
+    room_code: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _require_target(self) -> "BanDay":
+        if not any([
+            self.section and self.section.strip(),
+            self.year_level is not None,
+            self.subject_code and self.subject_code.strip(),
+            self.faculty_name and self.faculty_name.strip(),
+            self.room_code and self.room_code.strip(),
+        ]):
+            raise ValueError("ban_day requires at least one target filter (section, year_level, subject_code, faculty_name, or room_code)")
+        return self
+
+
 class BanFacultySlot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -37,12 +96,53 @@ class BanFacultySlot(BaseModel):
     period: int = Field(strict=True, ge=1, le=8)
 
 
+class FacultyAllowedSections(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["faculty_allowed_sections"]
+    faculty_name: str = Field(min_length=1)
+    allowed_sections: list[str] = Field(min_length=1)
+    subject_code: Optional[str] = None
+
+    @field_validator("allowed_sections")
+    @classmethod
+    def _validate_sections(cls, value: list[str]) -> list[str]:
+        return _normalize_str_list(value, "allowed_sections")
+
+
 class RequireRoomType(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["require_room_type"]
     subject_code: str = Field(min_length=1)
     room_type: str = Field(min_length=1)
+
+
+class RequireRoomCode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["require_room_code"]
+    allowed_rooms: list[str] = Field(min_length=1)
+    section: Optional[str] = None
+    year_level: Optional[int] = Field(default=None, ge=1, le=5)
+    subject_code: Optional[str] = None
+    faculty_name: Optional[str] = None
+
+    @field_validator("allowed_rooms")
+    @classmethod
+    def _validate_rooms(cls, value: list[str]) -> list[str]:
+        return _normalize_str_list(value, "allowed_rooms")
+
+    @model_validator(mode="after")
+    def _require_target(self) -> "RequireRoomCode":
+        if not any([
+            self.section and self.section.strip(),
+            self.year_level is not None,
+            self.subject_code and self.subject_code.strip(),
+            self.faculty_name and self.faculty_name.strip(),
+        ]):
+            raise ValueError("require_room_code requires at least one target filter (section, year_level, subject_code, or faculty_name)")
+        return self
 
 
 class MinimumRoomCapacity(BaseModel):
@@ -56,7 +156,17 @@ class MinimumRoomCapacity(BaseModel):
 
 
 CustomRule = Annotated[
-    Union[BanSlot, PreferSlot, BanFacultySlot, RequireRoomType, MinimumRoomCapacity],
+    Union[
+        BanSlot,
+        PreferSlot,
+        PinSlot,
+        BanDay,
+        BanFacultySlot,
+        FacultyAllowedSections,
+        RequireRoomType,
+        RequireRoomCode,
+        MinimumRoomCapacity,
+    ],
     Field(discriminator="kind"),
 ]
 _adapter = TypeAdapter(CustomRule)
@@ -70,10 +180,11 @@ def rule_matches_target(
     subject_code: Optional[str] = None,
     faculty_name: Optional[str] = None,
     room_code: Optional[str] = None,
+    match_room: bool = True,
 ) -> bool:
     """Return True when a custom rule's optional scope filters match the target."""
     r_sec = getattr(rule, "section", None)
-    if r_sec and str(section or "").strip().upper() != str(r_sec).strip().upper():
+    if r_sec and normalize_section_token(section) != normalize_section_token(r_sec):
         return False
     r_yr = getattr(rule, "year_level", None)
     if r_yr is not None and year_level != r_yr:
@@ -83,16 +194,16 @@ def rule_matches_target(
         return False
     r_fac = getattr(rule, "faculty_name", None)
     if r_fac:
-        import re
         norm_rule = re.sub(r"[^A-Z0-9]+", " ", str(r_fac).strip().upper()).strip()
         norm_cand = re.sub(r"[^A-Z0-9]+", " ", str(faculty_name or "").strip().upper()).strip()
         if not norm_cand:
             return False
         if norm_rule != norm_cand and not re.search(rf"(?:^|\s){re.escape(norm_rule)}(?:\s|$)", norm_cand):
             return False
-    r_rm = getattr(rule, "room_code", None)
-    if r_rm and str(room_code or "").strip().upper() != str(r_rm).strip().upper():
-        return False
+    if match_room:
+        r_rm = getattr(rule, "room_code", None)
+        if r_rm and normalize_room_token(room_code) != normalize_room_token(r_rm):
+            return False
     return True
 
 
