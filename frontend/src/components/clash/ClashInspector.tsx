@@ -15,7 +15,7 @@ import {
   CheckCircle2,
   AlertCircle
 } from 'lucide-react';
-import { ClashDetail } from '@/lib/types';
+import { ClashDetail, ImportConstraintMatrix } from '@/lib/types';
 import { getSavedState, saveState } from '@/lib/persistence';
 
 interface ClashInspectorProps {
@@ -26,6 +26,7 @@ interface ClashInspectorProps {
   roomClashes: number;
   facultyClashes: number;
   clashDetails: ClashDetail[];
+  constraintMatrix?: ImportConstraintMatrix;
   physicalRoomClashes?: number;
   jointSectionSlots?: number;
   totalFaculty?: number;
@@ -66,6 +67,7 @@ export function ClashInspector({
   roomClashes,
   facultyClashes,
   clashDetails,
+  constraintMatrix,
   physicalRoomClashes,
   jointSectionSlots,
   totalFaculty = 0,
@@ -170,11 +172,12 @@ export function ClashInspector({
     [jointCohortsList]
   );
 
-  type ClashInspectorTab = 'hard_clashes' | 'joint_classes' | 'sections' | 'faculty' | 'rooms' | 'subjects';
+  type ClashInspectorTab = 'hard_clashes' | 'joint_classes' | 'constraint_audit' | 'sections' | 'faculty' | 'rooms' | 'subjects';
   const defaultClashTab = hardViolationsList.length > 0 ? 'hard_clashes' : 'joint_classes';
-  const [activeTab, setActiveTabState] = useState<ClashInspectorTab>(() =>
-    getSavedState<ClashInspectorTab>('vfstr_clash_tab', 'tab', defaultClashTab)
-  );
+  const [activeTab, setActiveTabState] = useState<ClashInspectorTab>(() => {
+    const saved = getSavedState<ClashInspectorTab>('vfstr_clash_tab', 'tab', defaultClashTab);
+    return saved === 'constraint_audit' && !constraintMatrix ? defaultClashTab : saved;
+  });
   const setActiveTab = (tab: ClashInspectorTab) => {
     setActiveTabState(tab);
     saveState('vfstr_clash_tab', tab, 'tab');
@@ -441,6 +444,31 @@ export function ClashInspector({
             {computedSubjectsCount}
           </span>
         </button>
+
+        {constraintMatrix && (
+          <button
+            role="tab"
+            aria-selected={activeTab === 'constraint_audit'}
+            onClick={() => { setActiveTab('constraint_audit'); setEntitySearch(''); }}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'constraint_audit'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>Rule Audit (HC/SC)</span>
+            <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold tabular-nums ${
+              activeTab === 'constraint_audit'
+                ? 'bg-white/20 text-white'
+                : constraintMatrix.hard_rules_summary.failed > 0
+                  ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                  : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+            }`}>
+              {constraintMatrix.hard_rules_summary.passed}/{constraintMatrix.hard_rules_summary.total} HC
+            </span>
+          </button>
+        )}
       </div>
 
       {/* TAB 1 & 2: CONFLICT LOG & JOINT COHORTS */}
@@ -917,6 +945,79 @@ export function ClashInspector({
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 7: FULL 27-RULE CONSTRAINT MATRIX AUDIT */}
+      {activeTab === 'constraint_audit' && constraintMatrix && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="bg-card border border-border rounded-xl p-4">
+              <div className="text-[11px] uppercase font-bold text-muted-foreground">Hard Constraints (HC-01..HC-15)</div>
+              <div className="text-lg font-extrabold text-foreground mt-1 tabular-nums">
+                {constraintMatrix.hard_rules_summary.passed} Pass · {constraintMatrix.hard_rules_summary.failed} Fail
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                {constraintMatrix.hard_rules_summary.not_evaluated} not evaluated · {constraintMatrix.hard_rules_summary.partial} partial
+              </div>
+            </div>
+            <div className="bg-card border border-border rounded-xl p-4">
+              <div className="text-[11px] uppercase font-bold text-muted-foreground">Soft Objectives (SC-01..SC-12)</div>
+              <div className="text-lg font-extrabold text-foreground mt-1 tabular-nums">
+                {constraintMatrix.soft_rules_summary.passed} Pass · {constraintMatrix.soft_rules_summary.failed} Fail
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                {constraintMatrix.soft_rules_summary.not_evaluated} not evaluated
+              </div>
+            </div>
+            <div className="bg-card border border-border rounded-xl p-4">
+              <div className="text-[11px] uppercase font-bold text-muted-foreground">Slot Coordinate Integrity</div>
+              <div className="text-lg font-extrabold text-foreground mt-1 tabular-nums">
+                {constraintMatrix.evaluated_candidate_slots}/{constraintMatrix.total_slots} Slots
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {constraintMatrix.is_valid ? 'All evaluated hard rules passed' : 'Hard constraint violations detected'}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {Object.entries(constraintMatrix.rules || {}).map(([code, rule]) => {
+              const isFail = rule.status === 'FAIL' || rule.status === 'PARTIAL';
+              const isPass = rule.status === 'PASS';
+              return (
+                <div
+                  key={code}
+                  className={`rounded-xl border p-4 space-y-1.5 ${
+                    isFail
+                      ? 'bg-destructive/5 border-destructive/30'
+                      : isPass
+                        ? 'bg-card border-border'
+                        : 'bg-muted/40 border-border'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-xs font-bold text-primary shrink-0">{code}</span>
+                      <span className="text-xs font-bold text-foreground truncate">{rule.name || code}</span>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 tabular-nums ${
+                      isFail
+                        ? 'bg-destructive/15 text-destructive'
+                        : isPass
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-muted text-muted-foreground'
+                    }`}>
+                      {rule.status}{rule.violations_count > 0 ? ` (${rule.violations_count})` : ''}
+                    </span>
+                  </div>
+                  {rule.evidence && (
+                    <p className="text-xs text-muted-foreground leading-relaxed">{rule.evidence}</p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

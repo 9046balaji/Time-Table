@@ -1,13 +1,13 @@
+import asyncio
 import os
 import io
 import re
-import shutil
 import tempfile
 from fastapi import APIRouter, UploadFile, File, HTTPException, status
 from typing import Dict, Any
 from app.core.config import settings
 from backend.parser.excel_parser import ExcelTimetableParser
-from backend.solver.conflict_checker import ConflictChecker
+from backend.solver.conflict_checker import ConflictChecker, faculty_identity_key
 
 router = APIRouter()
 
@@ -53,17 +53,25 @@ async def import_excel_timetable(file: UploadFile = File(...)):
 
     temp_dir = os.path.join(os.getcwd(), "scratch")
     os.makedirs(temp_dir, exist_ok=True)
-    temp_filepath = os.path.join(temp_dir, f"uploaded_{clean_filename}")
+    _, ext = os.path.splitext(clean_filename)
+    with tempfile.NamedTemporaryFile(delete=False, dir=temp_dir, prefix="uploaded_", suffix=ext or ".xlsx") as tmp_buf:
+        tmp_buf.write(content)
+        temp_filepath = tmp_buf.name
 
     try:
-        with open(temp_filepath, "wb") as buffer:
-            buffer.write(content)
+        def _parse_and_check(path: str):
+            parser = ExcelTimetableParser()
+            parsed = parser.parse_file(path)
+            checker = ConflictChecker()
+            det_report = checker.detect(parsed)
+            matrix_full = checker.generate_constraint_satisfaction_matrix(
+                parsed.raw_entries,
+                context={"historical_cohort_inference": True},
+            )
+            matrix_json = {k: v for k, v in matrix_full.items() if k != "report"}
+            return parsed, det_report, matrix_json
 
-        parser = ExcelTimetableParser()
-        parsed_res = parser.parse_file(temp_filepath)
-
-        checker = ConflictChecker()
-        report = checker.detect(parsed_res)
+        parsed_res, report, constraint_matrix = await asyncio.to_thread(_parse_and_check, temp_filepath)
 
         details_json = [
             {
@@ -106,6 +114,7 @@ async def import_excel_timetable(file: UploadFile = File(...)):
             l_count = sum(1 for s in slots if s.subject_type == "L")
             p_count = sum(1 for s in slots if s.subject_type in ["P", "T&P"])
             t_count = sum(1 for s in slots if s.subject_type == "T")
+            other_count = max(0, len(slots) - l_count - p_count - t_count)
 
             sections_report.append({
                 "name": sec_name,
@@ -113,6 +122,7 @@ async def import_excel_timetable(file: UploadFile = File(...)):
                 "lecture_slots": l_count,
                 "lab_slots": p_count,
                 "tutorial_slots": t_count,
+                "other_slots": other_count,
                 "rooms": rooms,
                 "faculty_count": len(faculty_members),
                 "faculty_list": faculty_members,
@@ -126,7 +136,7 @@ async def import_excel_timetable(file: UploadFile = File(...)):
         faculty_map = {}
         for s in parsed_res.raw_entries:
             for f in s.faculty_list:
-                if not f or f in ["LIBRARY", "BREAK", "LUNCH"]:
+                if not f or f in ["LIBRARY", "BREAK", "LUNCH"] or not faculty_identity_key(f):
                     continue
                 if f not in faculty_map:
                     faculty_map[f] = {
@@ -143,6 +153,7 @@ async def import_excel_timetable(file: UploadFile = File(...)):
                 if s.room:
                     faculty_map[f]["rooms"].add(s.room)
 
+        clash_faculty_norm = {k.strip().lower() for k in clash_faculty if k}
         faculty_report = [
             {
                 "name": info["name"],
@@ -151,7 +162,7 @@ async def import_excel_timetable(file: UploadFile = File(...)):
                 "sections": sorted(list(info["sections"])),
                 "subjects": sorted(list(info["subjects"])),
                 "rooms": sorted(list(info["rooms"])),
-                "has_clash": any(f_name.lower() in f_key.lower() for f_key in clash_faculty for f_name in [info["name"]]),
+                "has_clash": info["name"].strip().lower() in clash_faculty_norm,
             }
             for info in faculty_map.values()
         ]
@@ -244,6 +255,7 @@ async def import_excel_timetable(file: UploadFile = File(...)):
             "faculty_clashes": report.faculty_clashes,
             "status": "VALID" if report.total_hard_violations == 0 else "NEEDS_FIX",
             "clash_details": details_json,
+            "constraint_matrix": constraint_matrix,
             "sections_report": sections_report,
             "faculty_report": faculty_report,
             "rooms_report": rooms_report,

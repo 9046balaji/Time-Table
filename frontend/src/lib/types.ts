@@ -292,6 +292,38 @@ export interface ExcelImportFidelity {
   warnings: string[];
 }
 
+export interface ImportConstraintRule {
+  code?: string;
+  name?: string;
+  type?: string;
+  status: 'PASS' | 'FAIL' | 'PARTIAL' | 'NOT_EVALUATED' | 'NOT_APPLICABLE' | 'DEFERRED';
+  violations_count: number;
+  evidence?: string;
+  details?: unknown[];
+}
+
+export interface ImportConstraintMatrix {
+  is_valid: boolean;
+  total_slots: number;
+  evaluated_candidate_slots: number;
+  total_hard_violations: number;
+  hard_rules_summary: {
+    total: number;
+    passed: number;
+    failed: number;
+    not_evaluated: number;
+    partial: number;
+    deferred: number;
+  };
+  soft_rules_summary: {
+    total: number;
+    passed: number;
+    failed: number;
+    not_evaluated: number;
+  };
+  rules: Record<string, ImportConstraintRule>;
+}
+
 export interface ExcelImportResult {
   filename: string;
   total_sections: number;
@@ -308,6 +340,7 @@ export interface ExcelImportResult {
   faculty_clashes: number;
   status: 'VALID' | 'NEEDS_FIX';
   clash_details: ClashDetail[];
+  constraint_matrix?: ImportConstraintMatrix;
   sections_report: Record<string, unknown>[];
   faculty_report: Record<string, unknown>[];
   rooms_report: Record<string, unknown>[];
