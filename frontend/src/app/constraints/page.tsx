@@ -47,6 +47,7 @@ import {
 } from 'lucide-react';
 import { constraintsApi } from '@/lib/api';
 import { getSavedState, saveState } from '@/lib/persistence';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { toast } from '@/hooks/useToast';
 import {
   RULE_METADATA_MAP,
@@ -98,6 +99,7 @@ export interface ConstraintItem {
 export default function ConstraintsManagementPage() {
   const [constraints, setConstraints] = useState<ConstraintItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
 
   // View Layout: 'grouped' (domain cards) | 'matrix' (compact table) | 'cards' (3-col cards)
@@ -161,8 +163,32 @@ export default function ConstraintsManagementPage() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
   const [expandedDetailsCode, setExpandedDetailsCode] = useState<string | null>(null);
 
-  // Slider debounce ref for smooth 60fps interaction
+  // Slider debounce ref for smooth interaction
   const weightDebounceRef = useRef<{ [code: string]: NodeJS.Timeout }>({});
+
+  const editModalRef = useFocusTrap<HTMLDivElement>({
+    isOpen: Boolean(editingItem),
+    onClose: () => setEditingItem(null),
+  });
+  const unlockModalRef = useFocusTrap<HTMLDivElement>({
+    isOpen: Boolean(unlockConfirmItem),
+    onClose: () => setUnlockConfirmItem(null),
+  });
+  const resetModalRef = useFocusTrap<HTMLDivElement>({
+    isOpen: resetConfirmOpen,
+    onClose: () => setResetConfirmOpen(false),
+  });
+  const addModalRef = useFocusTrap<HTMLFormElement>({
+    isOpen: showAddModal,
+    onClose: () => setShowAddModal(false),
+  });
+
+  useEffect(() => {
+    const timers = weightDebounceRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => clearTimeout(t));
+    };
+  }, []);
 
   // Form State for Add New Custom Rule
   const [newRule, setNewRule] = useState({
@@ -191,11 +217,14 @@ export default function ConstraintsManagementPage() {
   const fetchConstraintsData = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const listRes = await constraintsApi.list();
       const listData = Array.isArray(listRes.data) ? listRes.data : [];
       setConstraints(listData);
     } catch (err: any) {
       console.error('Failed to fetch constraint rules:', err);
+      const msg = err?.response?.data?.detail || 'Error loading constraints from database.';
+      setLoadError(typeof msg === 'string' ? msg : 'Error loading constraints from database.');
       showToast('Error loading constraints from database.', 'error');
     } finally {
       setLoading(false);
@@ -393,8 +422,9 @@ export default function ConstraintsManagementPage() {
     }
   };
 
-  // Debounced Weight Slider Change
+  // Debounced Weight Slider Change (with rollback on error)
   const handleWeightChange = (item: ConstraintItem, newWeight: number) => {
+    const previousWeight = item.weight;
     setConstraints((prev) =>
       prev.map((c) => (c.code === item.code ? { ...c, weight: newWeight } : c))
     );
@@ -410,6 +440,9 @@ export default function ConstraintsManagementPage() {
           override_lock: !item.is_locked,
         });
       } catch (err: any) {
+        setConstraints((prev) =>
+          prev.map((c) => (c.code === item.code ? { ...c, weight: previousWeight } : c))
+        );
         showToast(err.response?.data?.detail || 'Failed to update weight', 'error');
       }
     }, 300);
@@ -548,19 +581,19 @@ export default function ConstraintsManagementPage() {
   };
 
   return (
-    <div className="w-full space-y-4 font-sans text-slate-900 dark:text-slate-100">
+    <div className="w-full space-y-4 font-sans text-foreground">
       {/* TOP HEADER: Compact & Action-Oriented */}
-      <div className="bg-white dark:bg-slate-900 px-4 py-3 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col gap-2">
+      <div className="bg-card px-4 py-3 rounded-2xl border border-border shadow-xs flex flex-col gap-2">
         <div>
           <div className="flex items-center gap-2 mb-0.5">
             <Link
               href="/settings"
-              className="p-1 px-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors inline-flex items-center gap-1.5 text-xs font-bold"
+              className="p-1 px-2 bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground rounded-lg transition-colors inline-flex items-center gap-1.5 text-xs font-bold"
               title="Return to System Settings"
             >
               <ArrowLeft className="w-3 h-3" /> Settings
             </Link>
-            <span className="text-slate-400">/</span>
+            <span className="text-muted-foreground">/</span>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
               <Shield className="w-3 h-3 text-blue-600 dark:text-blue-400" />
               VFSTR ACSE Institutional Governance
@@ -568,24 +601,26 @@ export default function ConstraintsManagementPage() {
           </div>
 
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-foreground flex items-center gap-2">
               Rules &amp; Constraints Engine
             </h1>
 
             {/* Action Buttons */}
             <div className="flex items-center justify-end gap-2 flex-wrap">
               <button
+                type="button"
                 onClick={handleExportJson}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-muted hover:bg-muted/80 text-foreground rounded-xl text-xs font-bold transition-colors active:scale-[0.98] shadow-xs cursor-pointer"
                 title="Download full rules configuration as JSON"
               >
-                <Download className="w-3.5 h-3.5 text-slate-500" />
+                <Download className="w-3.5 h-3.5 text-muted-foreground" />
                 <span>Export JSON</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => setResetConfirmOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-muted hover:bg-muted/80 text-foreground rounded-xl text-xs font-bold transition-colors active:scale-[0.98] shadow-xs cursor-pointer"
                 title="Reset all 64 rules to factory baseline"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
@@ -593,8 +628,9 @@ export default function ConstraintsManagementPage() {
               </button>
 
               <button
+                type="button"
                 onClick={() => setShowAddModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-hover text-primary-foreground rounded-xl text-xs font-bold transition-colors active:scale-[0.98] shadow-xs cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Custom Rule</span>
@@ -605,23 +641,26 @@ export default function ConstraintsManagementPage() {
       </div>
 
       {/* FILTER, SEARCH & VIEW TOOLBAR */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-xs space-y-3">
+      <div className="bg-card border border-border rounded-2xl p-3 sm:p-3.5 shadow-xs space-y-3">
         {/* Row 1: Search & Secondary Filters */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Search Box */}
           <div className="relative flex-1 max-w-lg">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
+              aria-label="Search constraints"
               placeholder="Search by code (HC-01), rule name, what it does, or parameters..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 pl-9 pr-8 py-2 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-slate-500 dark:placeholder:text-slate-400"
+              className="w-full bg-background border border-border text-foreground pl-9 pr-8 py-2 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary transition-colors placeholder:text-muted-foreground"
             />
             {searchQuery && (
               <button
+                type="button"
+                aria-label="Clear search"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 cursor-pointer"
                 title="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -632,12 +671,13 @@ export default function ConstraintsManagementPage() {
           {/* Quick Dropdowns & Controls */}
           <div className="flex items-center gap-2 flex-wrap">
             {/* Strictness Filter */}
-            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-500 dark:text-slate-400 font-bold">Type:</span>
+            <div className="flex items-center gap-1.5 bg-muted px-2.5 py-1.5 rounded-xl border border-border text-xs">
+              <span className="text-muted-foreground font-bold">Type:</span>
               <select
+                aria-label="Filter by constraint strictness"
                 value={strictnessFilter}
                 onChange={(e) => setStrictnessFilter(e.target.value as any)}
-                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+                className="bg-transparent text-foreground font-bold focus:outline-none cursor-pointer"
               >
                 <option value="ALL">All Types</option>
                 <option value="HARD">Strict Invariants (Hard)</option>
@@ -646,26 +686,28 @@ export default function ConstraintsManagementPage() {
             </div>
 
             {/* Lock Filter */}
-            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-500 dark:text-slate-400 font-bold">Lock:</span>
+            <div className="flex items-center gap-1.5 bg-muted px-2.5 py-1.5 rounded-xl border border-border text-xs">
+              <span className="text-muted-foreground font-bold">Lock:</span>
               <select
+                aria-label="Filter by lock state"
                 value={lockFilter}
                 onChange={(e) => setLockFilter(e.target.value as any)}
-                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+                className="bg-transparent text-foreground font-bold focus:outline-none cursor-pointer"
               >
                 <option value="ALL">All States</option>
-                <option value="LOCKED">🔒 Locked Only</option>
-                <option value="UNLOCKED">🔓 Unlocked Only</option>
+                <option value="LOCKED">Locked Only</option>
+                <option value="UNLOCKED">Unlocked Only</option>
               </select>
             </div>
 
             {/* Status Filter */}
-            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-500 dark:text-slate-400 font-bold">Status:</span>
+            <div className="flex items-center gap-1.5 bg-muted px-2.5 py-1.5 rounded-xl border border-border text-xs">
+              <span className="text-muted-foreground font-bold">Status:</span>
               <select
+                aria-label="Filter by active status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as any)}
-                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+                className="bg-transparent text-foreground font-bold focus:outline-none cursor-pointer"
               >
                 <option value="ALL">All Status</option>
                 <option value="ACTIVE">Active Only</option>
@@ -674,12 +716,13 @@ export default function ConstraintsManagementPage() {
             </div>
 
             {/* Sort Control */}
-            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-              <span className="text-slate-500 dark:text-slate-400 font-bold">Sort:</span>
+            <div className="flex items-center gap-1.5 bg-muted px-2.5 py-1.5 rounded-xl border border-border text-xs">
+              <span className="text-muted-foreground font-bold">Sort:</span>
               <select
+                aria-label="Sort constraints"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
-                className="bg-transparent text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+                className="bg-transparent text-foreground font-bold focus:outline-none cursor-pointer"
               >
                 <option value="CODE">Code (HC / SC)</option>
                 <option value="NAME">Rule Name</option>
@@ -688,8 +731,10 @@ export default function ConstraintsManagementPage() {
                 <option value="DOMAIN">Academic Domain</option>
               </select>
               <button
+                type="button"
+                aria-label={`Toggle sort direction (${sortOrder})`}
                 onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                className="text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 p-0.5 rounded cursor-pointer transition-colors"
+                className="text-muted-foreground hover:text-primary p-0.5 rounded cursor-pointer transition-colors"
                 title={`Sort Order: ${sortOrder.toUpperCase()} (Click to toggle)`}
               >
                 {sortOrder === 'asc' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -697,13 +742,15 @@ export default function ConstraintsManagementPage() {
             </div>
 
             {/* View Mode Toggle */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center bg-muted p-0.5 rounded-xl border border-border">
               <button
+                type="button"
                 onClick={() => setViewMode('grouped')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                aria-pressed={viewMode === 'grouped'}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   viewMode === 'grouped'
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                    ? 'bg-card text-primary shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
                 title="Structured Domain View (Organized by Academic Domain)"
               >
@@ -712,11 +759,13 @@ export default function ConstraintsManagementPage() {
               </button>
 
               <button
+                type="button"
                 onClick={() => setViewMode('matrix')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                aria-pressed={viewMode === 'matrix'}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   viewMode === 'matrix'
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                    ? 'bg-card text-primary shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
                 title="Dense Spreadsheet Table View"
               >
@@ -725,11 +774,13 @@ export default function ConstraintsManagementPage() {
               </button>
 
               <button
+                type="button"
                 onClick={() => setViewMode('cards')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                aria-pressed={viewMode === 'cards'}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   viewMode === 'cards'
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                    ? 'bg-card text-primary shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
                 title="Card Grid View"
               >
@@ -740,9 +791,11 @@ export default function ConstraintsManagementPage() {
 
             {/* Refresh */}
             <button
+              type="button"
+              aria-label="Reload constraints from database"
               onClick={fetchConstraintsData}
               disabled={loading}
-              className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl transition-all cursor-pointer"
+              className="p-1.5 bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground rounded-xl transition-colors cursor-pointer disabled:opacity-50"
               title="Reload constraints from database"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -753,19 +806,20 @@ export default function ConstraintsManagementPage() {
         {/* Row 2: Category / Domain Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pt-0.5">
           <button
+            type="button"
             onClick={() => setSelectedDomain('ALL')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
               selectedDomain === 'ALL'
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
-                : 'bg-white dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200'
+                ? 'bg-foreground text-background shadow-xs'
+                : 'bg-card text-muted-foreground border border-border hover:bg-muted hover:text-foreground'
             }`}
           >
             <span>All Domains</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono tabular-nums ${
                 selectedDomain === 'ALL'
-                  ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  ? 'bg-background/20 text-background'
+                  : 'bg-muted text-muted-foreground'
               }`}
             >
               {searchQuery ? filteredConstraints.length : constraints.length}
@@ -782,21 +836,22 @@ export default function ConstraintsManagementPage() {
             const theme = getDomainTheme(domain.id);
             return (
               <button
+                type="button"
                 key={domain.id}
                 onClick={() => setSelectedDomain(domain.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                   isSelected
-                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
-                    : 'bg-white dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-foreground text-background shadow-xs'
+                    : 'bg-card text-muted-foreground border border-border hover:bg-muted hover:text-foreground'
                 }`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${theme.dotBg}`} />
                 <span>{domain.shortLabel}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono tabular-nums ${
                     isSelected
-                      ? 'bg-slate-800 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                      : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      ? 'bg-background/20 text-background'
+                      : 'bg-muted text-muted-foreground'
                   }`}
                 >
                   {count}
@@ -809,15 +864,17 @@ export default function ConstraintsManagementPage() {
           {viewMode === 'grouped' && (
             <div className="ml-auto pl-2 flex items-center gap-1 shrink-0">
               <button
+                type="button"
                 onClick={expandAllSections}
-                className="text-[11px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer px-1.5 py-0.5"
+                className="text-[11px] text-primary font-bold hover:underline cursor-pointer px-1.5 py-0.5"
               >
                 Expand All
               </button>
-              <span className="text-slate-300 dark:text-slate-700">•</span>
+              <span className="text-border">•</span>
               <button
+                type="button"
                 onClick={collapseAllSections}
-                className="text-[11px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-bold cursor-pointer px-1.5 py-0.5"
+                className="text-[11px] text-muted-foreground hover:text-foreground font-bold cursor-pointer px-1.5 py-0.5"
               >
                 Collapse All
               </button>
@@ -828,12 +885,13 @@ export default function ConstraintsManagementPage() {
 
       {/* MATCH COUNT INDICATOR (When searching or filtering) */}
       {(searchQuery || selectedDomain !== 'ALL' || strictnessFilter !== 'ALL' || lockFilter !== 'ALL' || statusFilter !== 'ALL') && (
-        <div className="flex items-center justify-between px-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex items-center justify-between px-2 text-xs text-muted-foreground tabular-nums">
           <span>
-            Showing <strong className="text-slate-900 dark:text-white">{filteredConstraints.length}</strong> of{' '}
+            Showing <strong className="text-foreground">{filteredConstraints.length}</strong> of{' '}
             <strong>{constraints.length}</strong> rules
           </span>
           <button
+            type="button"
             onClick={() => {
               setSearchQuery('');
               setSelectedDomain('ALL');
@@ -841,7 +899,7 @@ export default function ConstraintsManagementPage() {
               setLockFilter('ALL');
               setStatusFilter('ALL');
             }}
-            className="text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer"
+            className="text-primary font-bold hover:underline cursor-pointer"
           >
             Reset All Filters
           </button>
@@ -850,25 +908,40 @@ export default function ConstraintsManagementPage() {
 
       {/* MAIN CONTENT AREA */}
       {loading && constraints.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-12 text-center space-y-3 shadow-xs">
-          <div className="inline-block w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs sm:text-sm text-slate-500 font-bold">Connecting to PostgreSQL and loading rules...</p>
+        <div className="bg-card border border-border rounded-2xl p-12 text-center space-y-3 shadow-xs">
+          <div className="inline-block w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin"></div>
+          <p className="text-xs sm:text-sm text-muted-foreground font-bold">Loading institutional rules...</p>
+        </div>
+      ) : loadError && constraints.length === 0 ? (
+        <div className="bg-card border border-rose-200 dark:border-rose-900/60 rounded-2xl p-10 text-center space-y-3 shadow-xs" role="alert">
+          <AlertTriangle className="w-9 h-9 text-rose-500 mx-auto" />
+          <h3 className="text-sm font-bold text-foreground">Unable to Load Constraints</h3>
+          <p className="text-xs text-muted-foreground max-w-md mx-auto">{loadError}</p>
+          <button
+            type="button"
+            onClick={fetchConstraintsData}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-hover text-primary-foreground rounded-xl text-xs font-bold cursor-pointer transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
         </div>
       ) : constraints.length === 0 ? (
         /* Empty Database State with One-Click Seeder */
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-8 sm:p-12 text-center space-y-4 shadow-xs">
+        <div className="bg-card border border-border rounded-2xl p-8 sm:p-12 text-center space-y-4 shadow-xs">
           <div className="w-14 h-14 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-2xl mx-auto flex items-center justify-center">
             <Shield className="w-7 h-7" />
           </div>
-          <h3 className="text-lg font-black text-slate-900 dark:text-white">Institutional Rules Database Is Ready</h3>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+          <h3 className="text-lg font-black text-foreground">Institutional Rules Database Is Ready</h3>
+          <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
             No constraints are currently loaded in the database table. Populate all 64 official VFSTR ACSE rules (HC-01 to HC-15, SC-01 to SC-12, Quotas, Cadres, and Building rules) with one click.
           </p>
           <div className="pt-2">
             <button
+              type="button"
               onClick={handleResetBaseline}
               disabled={loading}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md cursor-pointer transition-all"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary-hover text-primary-foreground rounded-xl text-xs sm:text-sm font-bold shadow-md cursor-pointer transition-colors active:scale-[0.98]"
             >
               <RotateCcw className="w-4 h-4" />
               Initialize 64 Institutional Rules
@@ -876,13 +949,14 @@ export default function ConstraintsManagementPage() {
           </div>
         </div>
       ) : filteredConstraints.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-10 text-center space-y-3 shadow-xs">
-          <Info className="w-9 h-9 text-slate-400 mx-auto" />
-          <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">No Matching Constraints</h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto">
+        <div className="bg-card border border-border rounded-2xl p-10 text-center space-y-3 shadow-xs">
+          <Info className="w-9 h-9 text-muted-foreground mx-auto" />
+          <h3 className="text-sm font-bold text-foreground">No Matching Constraints</h3>
+          <p className="text-xs text-muted-foreground max-w-sm mx-auto">
             No rules match your current search query or filter selection.
           </p>
           <button
+            type="button"
             onClick={() => {
               setSearchQuery('');
               setSelectedDomain('ALL');
@@ -890,7 +964,7 @@ export default function ConstraintsManagementPage() {
               setLockFilter('ALL');
               setStatusFilter('ALL');
             }}
-            className="text-xs text-blue-600 dark:text-blue-400 font-bold hover:underline"
+            className="text-xs text-primary font-bold hover:underline cursor-pointer"
           >
             Clear All Filters
           </button>
@@ -907,12 +981,14 @@ export default function ConstraintsManagementPage() {
             return (
               <div
                 key={group.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden transition-all"
+                className="bg-card border border-border rounded-2xl shadow-xs overflow-hidden transition-colors"
               >
                 {/* Domain Section Header */}
-                <div
+                <button
+                  type="button"
+                  aria-expanded={!isCollapsed}
                   onClick={() => toggleSectionCollapse(group.id)}
-                  className={`px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${theme.headerBg} hover:bg-slate-100/60 dark:hover:bg-slate-800/60`}
+                  className={`w-full text-left px-4 py-3 border-b border-border flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${theme.headerBg} hover:bg-muted/60`}
                 >
                   <div className="flex items-center gap-3">
                     <div
@@ -923,33 +999,30 @@ export default function ConstraintsManagementPage() {
 
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-sm font-black text-slate-900 dark:text-white">
+                        <h2 className="text-sm font-black text-foreground">
                           {group.label}
                         </h2>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${theme.badgeBg} ${theme.badgeText} ${theme.badgeBorder}`}
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border tabular-nums ${theme.badgeBg} ${theme.badgeText} ${theme.badgeBorder}`}
                         >
                           {group.activeCount}/{group.totalInDomain} Active in Solver
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                      <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">
                         {group.description}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border tabular-nums">
                       {group.items.length} Rules
                     </span>
-                    <button
-                      type="button"
-                      className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
+                    <span className="p-1 rounded-lg text-muted-foreground">
                       {isCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
-                    </button>
+                    </span>
                   </div>
-                </div>
+                </button>
 
                 {/* Domain Rule Items List */}
                 {!isCollapsed && (
@@ -973,14 +1046,18 @@ export default function ConstraintsManagementPage() {
                             <div className="flex items-start gap-3 min-w-0 flex-1">
                               {/* Active Switch */}
                               <button
+                                type="button"
+                                role="switch"
+                                aria-checked={item.is_active}
+                                aria-label={`Toggle ${item.code} active status`}
                                 onClick={() => handleToggleActive(item)}
-                                className={`relative inline-flex h-5 w-9 shrink-0 mt-0.5 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                className={`relative inline-flex h-5 w-9 shrink-0 mt-0.5 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                                   item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                                 }`}
                                 title={item.is_active ? 'Active in solver. Click to disable.' : 'Disabled in solver. Click to enable.'}
                               >
                                 <span
-                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs ring-0 transition duration-200 ease-in-out ${
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs ring-0 transition-transform duration-200 ease-in-out ${
                                     item.is_active ? 'translate-x-4' : 'translate-x-0'
                                   }`}
                                 />
@@ -988,11 +1065,13 @@ export default function ConstraintsManagementPage() {
 
                               {/* Lock Indicator */}
                               <button
+                                type="button"
+                                aria-label={item.is_locked ? `Unlock ${item.code}` : `Lock ${item.code}`}
                                 onClick={() => handleToggleLock(item)}
-                                className={`p-1 mt-0.5 rounded-lg border text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                                className={`p-1 mt-0.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer shrink-0 ${
                                   item.is_locked
                                     ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
-                                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                                    : 'bg-muted border-border text-muted-foreground hover:text-foreground'
                                 }`}
                                 title={item.is_locked ? 'Institutional governance lock. Click to unlock.' : 'Unlocked rule. Click to lock.'}
                               >
@@ -1104,6 +1183,7 @@ export default function ConstraintsManagementPage() {
                                   <div className="inline-flex items-center gap-2">
                                     <input
                                       type="range"
+                                      aria-label={`Penalty weight for ${item.code}`}
                                       min="0"
                                       max="100"
                                       step="5"
@@ -1113,7 +1193,7 @@ export default function ConstraintsManagementPage() {
                                       className="w-20 sm:w-24 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600 dark:accent-indigo-400 disabled:opacity-40"
                                       title={`Penalty weight: ${item.weight}. Drag to adjust.`}
                                     />
-                                    <span className="font-mono text-xs font-bold px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-900/50 min-w-7 text-center">
+                                    <span className="font-mono tabular-nums text-xs font-bold px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-900/50 min-w-7 text-center">
                                       {item.weight}
                                     </span>
                                   </div>
@@ -1123,8 +1203,10 @@ export default function ConstraintsManagementPage() {
                               {/* Action Buttons */}
                               <div className="flex items-center gap-1">
                                 <button
+                                  type="button"
+                                  aria-label={`Edit ${item.code}`}
                                   onClick={() => handleOpenEditModal(item)}
-                                  className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors cursor-pointer"
+                                  className="p-1.5 bg-muted hover:bg-muted/80 text-foreground rounded-lg transition-colors cursor-pointer"
                                   title="Edit rule details"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
@@ -1132,6 +1214,8 @@ export default function ConstraintsManagementPage() {
 
                                 {item.is_custom && (
                                   <button
+                                    type="button"
+                                    aria-label={`Delete custom rule ${item.code}`}
                                     onClick={() => handleDeleteCustom(item)}
                                     className="p-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 rounded-lg transition-colors cursor-pointer"
                                     title="Delete custom rule"
@@ -1155,11 +1239,11 @@ export default function ConstraintsManagementPage() {
         /* ==============================================================
            2. COMPACT MATRIX TABLE VIEW (Spreadsheet Density)
            ============================================================== */
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+        <div className="bg-card border border-border rounded-2xl shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold uppercase text-[10px] tracking-wider select-none">
+                <tr className="border-b border-border bg-muted/60 text-muted-foreground font-bold uppercase text-[10px] tracking-wider select-none">
                   <th className="py-2.5 px-3">Status</th>
                   <th
                     onClick={() => toggleSort('CODE')}
@@ -1253,14 +1337,18 @@ export default function ConstraintsManagementPage() {
                       {/* Active Status Toggle */}
                       <td className="py-2 px-3 align-middle whitespace-nowrap">
                         <button
+                          type="button"
+                          role="switch"
+                          aria-checked={item.is_active}
+                          aria-label={`Toggle ${item.code} active status`}
                           onClick={() => handleToggleActive(item)}
-                          className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                          className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                             item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                           }`}
                           title={item.is_active ? 'Active' : 'Disabled'}
                         >
                           <span
-                            className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs ring-0 transition duration-200 ease-in-out ${
+                            className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs ring-0 transition-transform duration-200 ease-in-out ${
                               item.is_active ? 'translate-x-3' : 'translate-x-0'
                             }`}
                           />
@@ -1404,7 +1492,7 @@ export default function ConstraintsManagementPage() {
             return (
               <div
                 key={item.code}
-                className={`bg-white dark:bg-slate-900 rounded-2xl border transition-all duration-200 flex flex-col justify-between p-4 shadow-2xs hover:shadow-xs relative overflow-hidden group ${
+                className={`bg-card rounded-2xl border transition-colors duration-200 flex flex-col justify-between p-4 shadow-2xs hover:shadow-xs relative overflow-hidden group ${
                   !item.is_active
                     ? 'border-slate-200 dark:border-slate-800 opacity-60'
                     : isHard
@@ -1519,18 +1607,22 @@ export default function ConstraintsManagementPage() {
                   <div className="flex items-center justify-between pt-1">
                     <div className="flex items-center gap-2">
                       <button
+                        type="button"
+                        role="switch"
+                        aria-checked={item.is_active}
+                        aria-label={`Toggle ${item.code} active status`}
                         onClick={() => handleToggleActive(item)}
-                        className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                           item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                         }`}
                       >
                         <span
-                          className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs ring-0 transition duration-200 ease-in-out ${
+                          className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs ring-0 transition-transform duration-200 ease-in-out ${
                             item.is_active ? 'translate-x-3' : 'translate-x-0'
                           }`}
                         />
                       </button>
-                      <span className="text-[11px] font-bold text-slate-500">
+                      <span className="text-[11px] font-bold text-muted-foreground">
                         {item.is_active ? 'Active' : 'Disabled'}
                       </span>
                     </div>
@@ -1563,9 +1655,17 @@ export default function ConstraintsManagementPage() {
 
       {/* EDIT CONSTRAINT MODAL */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-xl w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-constraint-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            ref={editModalRef}
+            className="bg-card border border-border rounded-2xl p-5 max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-200"
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
                 <span
                   className={`font-mono text-xs font-bold px-2.5 py-1 rounded-xl border shadow-2xs ${
@@ -1577,13 +1677,15 @@ export default function ConstraintsManagementPage() {
                   {editingItem.code}
                 </span>
                 <div>
-                  <h3 className="font-black text-sm text-slate-900 dark:text-white">Edit Rule Specifications</h3>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Configure weights, parameter payloads, and active status</span>
+                  <h3 id="edit-constraint-title" className="font-black text-sm text-foreground">Edit Rule Specifications</h3>
+                  <span className="text-[11px] text-muted-foreground font-medium">Configure weights, parameter payloads, and active status</span>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Close edit rule modal"
                 onClick={() => setEditingItem(null)}
-                className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 cursor-pointer"
+                className="text-muted-foreground hover:text-foreground p-1 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1591,66 +1693,74 @@ export default function ConstraintsManagementPage() {
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Rule Name</label>
+                <label htmlFor="edit-rule-name" className="block font-bold text-foreground mb-1">Rule Name</label>
                 <input
+                  id="edit-rule-name"
                   type="text"
                   value={editingItem.name}
                   onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-bold"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description / Purpose</label>
+                <label htmlFor="edit-rule-desc" className="block font-bold text-foreground mb-1">Description / Purpose</label>
                 <textarea
+                  id="edit-rule-desc"
                   rows={2}
                   value={editingItem.description}
                   onChange={(e) => setEditingItem({ ...editingItem, description: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-medium"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Penalty Weight</label>
+                  <label htmlFor="edit-rule-weight" className="block font-bold text-foreground mb-1">
+                    Penalty Weight {editingItem.type === 'HARD' ? '(Fixed Strict)' : ''}
+                  </label>
                   <input
+                    id="edit-rule-weight"
                     type="number"
+                    disabled={editingItem.type === 'HARD'}
                     value={editingItem.weight}
                     onChange={(e) => setEditingItem({ ...editingItem, weight: parseInt(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-bold disabled:opacity-50"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Category Code</label>
+                  <label htmlFor="edit-rule-category" className="block font-bold text-foreground mb-1">Category Code</label>
                   <input
+                    id="edit-rule-category"
                     type="text"
                     value={editingItem.category}
                     onChange={(e) => setEditingItem({ ...editingItem, category: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-bold"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
+                <label htmlFor="edit-rule-params" className="block font-bold text-foreground mb-1 flex items-center justify-between">
                   <span>Parameters (JSON Format)</span>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">Valid JSON dictionary required</span>
+                  <span className="text-[10px] text-muted-foreground font-normal">Valid JSON dictionary required</span>
                 </label>
                 <textarea
+                  id="edit-rule-params"
                   rows={4}
                   value={editParamsText}
                   onChange={(e) => setEditParamsText(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-[11px]"
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-mono text-[11px]"
                 />
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
               <button
                 type="button"
                 onClick={() => setEditingItem(null)}
-                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+                className="px-3.5 py-1.5 bg-muted text-foreground font-bold rounded-xl text-xs hover:bg-muted/80 cursor-pointer"
               >
                 Cancel
               </button>
@@ -1658,7 +1768,7 @@ export default function ConstraintsManagementPage() {
                 type="button"
                 disabled={saving}
                 onClick={handleSaveModalEdit}
-                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+                className="px-4 py-1.5 bg-primary hover:bg-primary-hover text-primary-foreground font-bold rounded-xl text-xs shadow-xs cursor-pointer transition-colors active:scale-[0.98]"
               >
                 {saving ? 'Saving...' : 'Save Changes'}
               </button>
@@ -1669,32 +1779,42 @@ export default function ConstraintsManagementPage() {
 
       {/* UNLOCK CONFIRMATION MODAL */}
       {unlockConfirmItem && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unlock-constraint-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            ref={unlockModalRef}
+            className="bg-card border border-border rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200"
+          >
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200/80 dark:border-amber-900/60 rounded-xl flex items-center justify-center shrink-0">
                 <Lock className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-black text-sm text-slate-900 dark:text-white">Unlock Institutional Rule?</h3>
+                <h3 id="unlock-constraint-title" className="font-black text-sm text-foreground">Unlock Institutional Rule?</h3>
                 <span className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">{unlockConfirmItem.code}</span>
               </div>
             </div>
 
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            <p className="text-xs text-muted-foreground leading-relaxed">
               <strong>{getRuleMetadata(unlockConfirmItem.code).friendlyName}</strong> is currently protected as a locked institutional invariant. Unlocking allows modifying its penalty weight and active status in the solver.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
+                type="button"
                 onClick={() => setUnlockConfirmItem(null)}
-                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+                className="px-3.5 py-1.5 bg-muted text-foreground font-bold rounded-xl text-xs hover:bg-muted/80 cursor-pointer"
               >
                 Keep Locked
               </button>
               <button
+                type="button"
                 onClick={confirmUnlock}
-                className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+                className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer transition-colors"
               >
                 Confirm Unlock Override
               </button>
@@ -1705,33 +1825,43 @@ export default function ConstraintsManagementPage() {
 
       {/* RESET BASELINE CONFIRMATION MODAL */}
       {resetConfirmOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-baseline-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            ref={resetModalRef}
+            className="bg-card border border-border rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200"
+          >
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/80 dark:border-rose-900/60 rounded-xl flex items-center justify-center shrink-0">
                 <RotateCcw className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-black text-sm text-slate-900 dark:text-white">Reset to 64 Baseline Rules?</h3>
+                <h3 id="reset-baseline-title" className="font-black text-sm text-foreground">Reset to 64 Baseline Rules?</h3>
                 <span className="text-xs text-rose-500 font-bold">Synchronize with Official ACSE Specification</span>
               </div>
             </div>
 
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            <p className="text-xs text-muted-foreground leading-relaxed">
               This will reset all 64 institutional rules in PostgreSQL to their factory weights, categories, parameters, and lock states. Custom rules you created will remain untouched.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
+                type="button"
                 onClick={() => setResetConfirmOpen(false)}
-                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+                className="px-3.5 py-1.5 bg-muted text-foreground font-bold rounded-xl text-xs hover:bg-muted/80 cursor-pointer"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleResetBaseline}
                 disabled={loading}
-                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer transition-colors"
               >
                 {loading ? 'Resetting...' : 'Yes, Reset Baseline'}
               </button>
@@ -1742,22 +1872,29 @@ export default function ConstraintsManagementPage() {
 
       {/* ADD CUSTOM RULE MODAL */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-constraint-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <form
+            ref={addModalRef}
             onSubmit={handleCreateRule}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-xl w-full shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200"
+            className="bg-card border border-border rounded-2xl p-5 max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-3.5 animate-in fade-in zoom-in-95 duration-200"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
                 <div className="p-1.5 bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 rounded-lg">
                   <Plus className="w-4 h-4" />
                 </div>
-                <h3 className="font-black text-sm text-slate-900 dark:text-white">Add New Custom Constraint Rule</h3>
+                <h3 id="add-constraint-title" className="font-black text-sm text-foreground">Add New Custom Constraint Rule</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close add custom rule modal"
                 onClick={() => setShowAddModal(false)}
-                className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 cursor-pointer"
+                className="text-muted-foreground hover:text-foreground p-1 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1766,23 +1903,25 @@ export default function ConstraintsManagementPage() {
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Rule Code (e.g. CUSTOM-01)</label>
+                  <label htmlFor="new-rule-code" className="block font-bold text-foreground mb-1">Rule Code (e.g. CUSTOM-01)</label>
                   <input
+                    id="new-rule-code"
                     type="text"
                     required
                     placeholder="CUSTOM-01"
                     value={newRule.code}
                     onChange={(e) => setNewRule({ ...newRule, code: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background font-mono font-bold text-foreground"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Constraint Strictness</label>
+                  <label htmlFor="new-rule-type" className="block font-bold text-foreground mb-1">Constraint Strictness</label>
                   <select
+                    id="new-rule-type"
                     value={newRule.type}
                     onChange={(e) => setNewRule({ ...newRule, type: e.target.value as any })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white cursor-pointer"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground cursor-pointer"
                   >
                     <option value="SOFT">SOFT (Weighted Quality Goal)</option>
                     <option value="HARD">HARD (Zero-Tolerance Invariant)</option>
@@ -1791,24 +1930,26 @@ export default function ConstraintsManagementPage() {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Rule Name</label>
+                <label htmlFor="new-rule-name" className="block font-bold text-foreground mb-1">Rule Name</label>
                 <input
+                  id="new-rule-name"
                   type="text"
                   required
                   placeholder="e.g. Special Guest Lecture Friday Lock"
                   value={newRule.name}
                   onChange={(e) => setNewRule({ ...newRule, name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Category</label>
+                  <label htmlFor="new-rule-category" className="block font-bold text-foreground mb-1">Category</label>
                   <select
+                    id="new-rule-category"
                     value={newRule.category}
                     onChange={(e) => setNewRule({ ...newRule, category: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white cursor-pointer"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground cursor-pointer"
                   >
                     <option value="TEMPORAL_LOCK">Daily Grid &amp; Schedule Locks</option>
                     <option value="FACULTY_WORKLOAD">Faculty Workload Limits</option>
@@ -1820,50 +1961,54 @@ export default function ConstraintsManagementPage() {
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Weight Penalty</label>
+                  <label htmlFor="new-rule-weight" className="block font-bold text-foreground mb-1">Weight Penalty</label>
                   <input
+                    id="new-rule-weight"
                     type="number"
+                    disabled={newRule.type === 'HARD'}
                     value={newRule.weight}
                     onChange={(e) => setNewRule({ ...newRule, weight: parseInt(e.target.value) || 0, default_weight: parseInt(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground disabled:opacity-50"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Description / Purpose</label>
+                <label htmlFor="new-rule-desc" className="block font-bold text-foreground mb-1">Description / Purpose</label>
                 <textarea
+                  id="new-rule-desc"
                   rows={2}
                   placeholder="Explain what this rule does and why it is required..."
                   value={newRule.description}
                   onChange={(e) => setNewRule({ ...newRule, description: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-background text-foreground font-medium"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Parameters (JSON format)</label>
+                <label htmlFor="new-rule-params" className="block font-bold text-foreground mb-1">Parameters (JSON format)</label>
                 <textarea
+                  id="new-rule-params"
                   rows={3}
                   value={newRule.parameters_json}
                   onChange={(e) => setNewRule({ ...newRule, parameters_json: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-[11px] text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-background font-mono text-[11px] text-foreground"
                 />
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs hover:bg-slate-200 cursor-pointer"
+                className="px-3.5 py-1.5 bg-muted text-foreground font-bold rounded-xl text-xs hover:bg-muted/80 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer"
+                className="px-4 py-1.5 bg-primary hover:bg-primary-hover text-primary-foreground font-bold rounded-xl text-xs shadow-xs cursor-pointer transition-colors active:scale-[0.98]"
               >
                 {saving ? 'Creating...' : 'Register Rule in Database'}
               </button>
