@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from app.core.auth import (
     create_access_token,
     get_current_user,
+    issue_websocket_ticket,
     oauth2_scheme,
     require_roles,
     revoke_token,
@@ -146,6 +147,14 @@ async def logout(
     """Revoke the calling user's current session token."""
     await revoke_token(token)
     return {"status": "success", "detail": "Session token successfully revoked"}
+
+
+@router.post("/ws-ticket", response_model=Dict[str, Any])
+async def create_websocket_ticket(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Issue a 30-second single-use ticket for WebSocket authentication without putting JWTs in URLs."""
+    return await issue_websocket_ticket(current_user)
 
 
 @router.post("/revoke-user")

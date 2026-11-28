@@ -5,9 +5,10 @@ import asyncio
 from datetime import datetime, timezone
 import psutil  # type: ignore
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
+from app.core.auth import require_roles
 from app.core.database import ensure_websocket_auth, get_db
 from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 from app.core.redis_cache import RedisCacheManager
@@ -485,10 +486,26 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
 
 
 # ---------------------------------------------------------------------------
-# Application Logs Inspection Endpoints
+# Cutover & Staging Certification Audit Endpoint (Admin Only)
+# ---------------------------------------------------------------------------
+@router.get("/cutover-readiness", response_model=Dict[str, Any], tags=["Telemetry & Health"])
+async def get_cutover_readiness(
+    db: AsyncSession = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"])),
+):
+    """Run live read-only Phase 2 database, RLS, migration, security, and publication gates."""
+    from app.services.cutover_readiness_service import CutoverReadinessService
+
+    return await CutoverReadinessService.evaluate(db)
+
+
+# ---------------------------------------------------------------------------
+# Application Logs Inspection Endpoints (Admin Only)
 # ---------------------------------------------------------------------------
 @router.get("/logs", tags=["Telemetry & Health"])
-async def list_logs():
+async def list_logs(
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"])),
+):
     """List all available application log files and their metadata."""
     from app.core.logging_config import list_available_log_files, get_log_dir
     return {
@@ -499,7 +516,10 @@ async def list_logs():
 
 
 @router.get("/logs/latest", tags=["Telemetry & Health"])
-async def get_latest_logs(lines: int = 100):
+async def get_latest_logs(
+    lines: int = Query(100, ge=1, le=1000),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"])),
+):
     """Retrieve the most recent log lines from the latest backend log file."""
     from app.core.logging_config import read_recent_log_lines, get_latest_log_file
     latest_file = get_latest_log_file()
@@ -512,7 +532,11 @@ async def get_latest_logs(lines: int = 100):
 
 
 @router.get("/logs/view", tags=["Telemetry & Health"])
-async def view_specific_log(filename: str, lines: int = 200):
+async def view_specific_log(
+    filename: str,
+    lines: int = Query(200, ge=1, le=1000),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"])),
+):
     """View lines from a specific log file by filename."""
     from app.core.logging_config import read_recent_log_lines, get_log_dir
     log_dir = get_log_dir()

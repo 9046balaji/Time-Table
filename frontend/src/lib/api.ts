@@ -29,6 +29,7 @@ import {
   DragDropSwapRequest,
   ValidationMoveResult,
   TimetableVersionInfo,
+  CutoverReadinessReport,
   CohortGroupInfo,
   WizardDefaultsResponse,
   WorkingVersionSummary,
@@ -665,6 +666,7 @@ export const timetableApi = {
   },
 
   getTelemetryMetrics: () => api.get('/api/v1/telemetry/metrics'),
+  getCutoverReadiness: () => api.get<CutoverReadinessReport>('/api/v1/telemetry/cutover-readiness'),
   getSettings: () => api.get('/api/v1/configure/settings'),
   updateSettings: (data: unknown) => api.post('/api/v1/configure/settings', data),
   simulateScenario: (data: unknown) => api.post('/api/v1/scenario/simulate', data),

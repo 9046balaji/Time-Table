@@ -571,6 +571,25 @@ export type VersionPublicationStatus =
   | 'DRAFT'
   | 'EMPTY';
 
+export interface CutoverCheckItem {
+  id: string;
+  name: string;
+  status: 'PASS' | 'FAIL' | 'WARN';
+  blocking: boolean;
+  summary: string;
+  details?: Record<string, unknown>;
+}
+
+export interface CutoverReadinessReport {
+  overall_verdict: 'GO' | 'NO-GO';
+  passed_count: number;
+  failed_count: number;
+  warning_count: number;
+  total_checks: number;
+  checks: CutoverCheckItem[];
+  generated_at: string;
+}
+
 export interface TimetableVersionInfo {
   id: number;
   version_label: string;

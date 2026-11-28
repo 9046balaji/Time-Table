@@ -59,7 +59,7 @@ import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges'
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { getSavedState, saveState, getActiveVersion } from '@/lib/persistence';
 import { toast } from '@/hooks/useToast';
-import type { TimetableVersionInfo } from '@/lib/types';
+import type { CutoverReadinessReport, TimetableVersionInfo } from '@/lib/types';
 
 type SettingsTab = 'profile' | 'versions' | 'webhooks' | 'telemetry';
 type ArchivedVersionRecord = {
@@ -109,16 +109,19 @@ export default function SettingsPage() {
   }, [activeTab, connectTelemetry, disconnectTelemetry]);
 
   const [telemetry, setTelemetry] = useState<any>(null);
+  const [cutoverReadiness, setCutoverReadiness] = useState<CutoverReadinessReport | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
 
   const fetchTelemetry = async () => {
     setLoadingTelemetry(true);
     try {
-      const [res] = await Promise.all([
+      const [res, cutoverRes] = await Promise.all([
         timetableApi.getTelemetryMetrics(),
+        timetableApi.getCutoverReadiness().catch(() => ({ data: null })),
         fetchFallbackSnapshot(),
       ]);
       setTelemetry(res.data);
+      setCutoverReadiness(cutoverRes?.data ?? null);
     } catch {
       setTelemetry(null);
     } finally {
@@ -2026,6 +2029,51 @@ export default function SettingsPage() {
                   solverData={sol ?? null}
                   agentData={agt ?? null}
                 />
+                {cutoverReadiness && (
+                  <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-2xs space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className={`w-4 h-4 ${cutoverReadiness.overall_verdict === 'GO' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`} />
+                        <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                          Staging &amp; Production Cutover Readiness Gate
+                        </h3>
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-black tabular-nums border ${
+                          cutoverReadiness.overall_verdict === 'GO'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                            : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                        }`}
+                      >
+                        {cutoverReadiness.overall_verdict} ({cutoverReadiness.passed_count}/{cutoverReadiness.total_checks} Passed)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {cutoverReadiness.checks.map((chk) => (
+                        <div
+                          key={chk.id}
+                          className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-start justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-slate-900 dark:text-white">{chk.name}</p>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 text-pretty">{chk.summary}</p>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 border ${
+                              chk.status === 'PASS'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                : chk.status === 'WARN'
+                                  ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                  : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                            }`}
+                          >
+                            {chk.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             );
           })()}

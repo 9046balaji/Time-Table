@@ -325,6 +325,126 @@ async def get_current_user(
     return await validate_access_token(token, db)
 
 
+def _ws_ticket_key(ticket: str) -> str:
+    digest = hashlib.sha256(ticket.encode("utf-8")).hexdigest()
+    return f"auth:ws-ticket:v1:{digest}"
+
+
+async def issue_websocket_ticket(
+    current_user: Dict[str, Any],
+    *,
+    ttl_seconds: int = 30,
+) -> Dict[str, Any]:
+    """Issue a short-lived single-use opaque WebSocket ticket backed by Redis."""
+    import json
+
+    username = str(current_user.get("sub") or "").strip()
+    institution_id = current_user.get("institution_id")
+    role = str(current_user.get("role") or "")
+    if not username or type(institution_id) is not int or institution_id < 1 or not role:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A valid authenticated membership is required",
+        )
+    redis = _redis_client_or_unavailable()
+    ticket = secrets.token_urlsafe(32)
+    payload = {
+        "sub": username,
+        "institution_id": institution_id,
+        "role": role,
+        "dept_id": current_user.get("dept_id", 1),
+        "issued_at_ms": int(time.time() * 1000),
+    }
+    try:
+        await redis.set(_ws_ticket_key(ticket), json.dumps(payload), ex=max(5, min(120, ttl_seconds)))
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+    return {"ws_ticket": ticket, "expires_in_seconds": max(5, min(120, ttl_seconds))}
+
+
+async def consume_websocket_ticket(ticket: str, db) -> Dict[str, Any]:
+    """Atomically consume a single-use WebSocket ticket and re-verify active membership."""
+    import json
+
+    if not ticket or not ticket.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A valid WebSocket ticket is required",
+        )
+    redis = _redis_client_or_unavailable()
+    key = _ws_ticket_key(ticket.strip())
+    try:
+        getdel = getattr(redis, "getdel", None)
+        if callable(getdel):
+            raw_payload = await getdel(key)
+        else:
+            raw_payload = await redis.get(key)
+            if raw_payload is not None:
+                await redis.delete(key)
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+
+    if raw_payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="WebSocket ticket is invalid or expired",
+        )
+    try:
+        if isinstance(raw_payload, bytes):
+            raw_payload = raw_payload.decode("utf-8")
+        data = json.loads(raw_payload)
+        username = str(data["sub"])
+        institution_id = int(data["institution_id"])
+        role = str(data["role"])
+        issued_at_ms = int(data["issued_at_ms"])
+    except (TypeError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="WebSocket ticket payload is invalid",
+        ) from exc
+
+    _, user_key = _revocation_keys("", username, institution_id)
+    try:
+        user_revoked_at = await redis.get(user_key)
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+    if user_revoked_at is not None and issued_at_ms < int(user_revoked_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Security Error: User session has been revoked.",
+        )
+
+    await _ensure_active_membership(db, username, institution_id, role)
+    return {
+        "sub": username,
+        "institution_id": institution_id,
+        "role": role,
+        "dept_id": data.get("dept_id", 1),
+        "iat_ms": issued_at_ms,
+    }
+
+
+async def revalidate_identity_membership(user: Dict[str, Any], db) -> Dict[str, Any]:
+    """Re-verify user revocation state and active DB membership for an open session."""
+    username = str(user.get("sub") or "")
+    institution_id = int(user["institution_id"])
+    role = str(user["role"])
+    issued_at_ms = int(user.get("iat_ms") or 0)
+    redis = _redis_client_or_unavailable()
+    _, user_key = _revocation_keys("", username, institution_id)
+    try:
+        user_revoked_at = await redis.get(user_key)
+    except Exception as exc:
+        raise _session_store_unavailable(exc) from exc
+    if user_revoked_at is not None and issued_at_ms < int(user_revoked_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Security Error: Session token has been revoked.",
+        )
+    await _ensure_active_membership(db, username, institution_id, role)
+    return user
+
+
 def require_roles(allowed_roles: list[str]):
     """
     Enforce Granular Role-Based Access Control (RBAC) on API endpoints.

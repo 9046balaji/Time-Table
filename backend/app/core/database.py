@@ -7,6 +7,7 @@ from sqlalchemy.orm import declarative_base, Session as SyncSession
 from app.core.config import settings
 
 connect_args = {}
+is_pgbouncer = False
 if "asyncpg" in settings.DATABASE_URL:
     is_pgbouncer = (
         "6432" in settings.DATABASE_URL
@@ -33,7 +34,12 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict
 from fastapi import Depends, HTTPException, WebSocketException, status
 from starlette.requests import HTTPConnection
-from app.core.auth import get_current_user, validate_access_token
+from app.core.auth import (
+    consume_websocket_ticket,
+    get_current_user,
+    revalidate_identity_membership,
+    validate_access_token,
+)
 from app.core.auth_database import get_auth_db
 from app.core.tenant_context import (
     current_institution_id,
@@ -326,10 +332,28 @@ async def get_webhook_db():
 
 
 async def authenticated_connection_user(connection: HTTPConnection, auth_db=None) -> Dict[str, Any]:
-    """Validate a bearer token and current membership on HTTP or WebSocket."""
+    """Validate a bearer token, WebSocket subprotocol, or single-use ws_ticket."""
     authorization = connection.headers.get("authorization", "")
     token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
     if connection.scope.get("type") == "websocket":
+        existing_ticket_identity = getattr(getattr(connection, "state", None), "_ws_ticket_identity", None)
+        if isinstance(existing_ticket_identity, dict):
+            if auth_db is not None:
+                return await revalidate_identity_membership(existing_ticket_identity, auth_db)
+            async with AsyncSessionLocal() as session:
+                return await revalidate_identity_membership(existing_ticket_identity, session)
+
+        query_params = getattr(connection, "query_params", {}) or {}
+        ws_ticket = query_params.get("ws_ticket")
+        if isinstance(ws_ticket, str) and ws_ticket.strip():
+            if auth_db is not None:
+                user = await consume_websocket_ticket(ws_ticket.strip(), auth_db)
+            else:
+                async with AsyncSessionLocal() as session:
+                    user = await consume_websocket_ticket(ws_ticket.strip(), session)
+            connection.state._ws_ticket_identity = user
+            return user
+
         protocols = [
             value.strip()
             for value in (connection.headers.get("sec-websocket-protocol") or "").split(",")
