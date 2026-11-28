@@ -427,7 +427,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
               <button
                 key={i}
                 onClick={() => setQuery(term)}
-                className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-400 shrink-0 cursor-pointer"
+                className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-400 shrink-0 cursor-pointer"
               >
                 {term}
               </button>

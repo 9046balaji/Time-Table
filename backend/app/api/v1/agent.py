@@ -366,9 +366,11 @@ async def publish_agent_schedule(
     from app.models.agent import AgentSession
     from sqlalchemy import select as _select
 
-    session = (await db.execute(
-        _select(AgentSession).where(AgentSession.id == session_id)
-    )).scalar_one_or_none()
+    sess_stmt = _select(AgentSession).where(AgentSession.id == session_id)
+    inst_id = (getattr(db, "info", {}) or {}).get("institution_id")
+    if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1:
+        sess_stmt = sess_stmt.where(AgentSession.institution_id == inst_id)
+    session = (await db.execute(sess_stmt)).scalar_one_or_none()
     if session is None:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
@@ -532,7 +534,12 @@ async def stream_agent_events(websocket: WebSocket, session_id: int):
         return
     from app.models.agent import AgentSession
     async with tenant_session(current_user["institution_id"]) as db:
-        row = await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))
+        row = await db.execute(
+            select(AgentSession.id).where(
+                AgentSession.id == session_id,
+                AgentSession.institution_id == current_user["institution_id"],
+            )
+        )
         if row.scalar_one_or_none() is None:
             await websocket.close(code=4404)
             return
@@ -875,14 +882,14 @@ async def request_substitute_whatsapp(
     """Dispatches interactive WhatsApp substitute request via NotificationGatewayPort (ADR-0005)."""
     entry_id = payload.get("entry_id")
     session_id = payload.get("session_id")
-    if not entry_id or not session_id:
-        raise HTTPException(status_code=400, detail="entry_id and session_id are required")
+    if not entry_id:
+        raise HTTPException(status_code=400, detail="entry_id is required")
 
     from app.services.substitute_dispatcher import SubstituteDispatcher
     try:
         return await SubstituteDispatcher.request_substitute_via_whatsapp(
             db=db,
-            session_id=int(session_id),
+            session_id=int(session_id) if session_id else None,
             entry_id=int(entry_id),
             substitute_faculty_id=int(payload["substitute_faculty_id"]) if payload.get("substitute_faculty_id") else None,
             phone_number=payload.get("phone_number") or payload.get("phone"),
@@ -1967,7 +1974,11 @@ async def audit_studio_protected_periods(
 ):
     from app.models.timetable import TimetableVersion
     from app.services.timetable_service import TimetableService
-    if not await db.get(TimetableVersion, version_id):
+    inst_id = (getattr(db, "info", {}) or {}).get("institution_id")
+    v_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
+    if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1:
+        v_stmt = v_stmt.where(TimetableVersion.institution_id == inst_id)
+    if not (await db.execute(v_stmt)).scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Timetable version not found")
     snapshot = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
     findings = []

@@ -231,7 +231,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
   const selectedAbsencePeriod = absenceScope === 'PERIOD' ? period : undefined;
   const impactedSlots = useMemo(() => (facultySchedule?.slots || []).filter(slot => slot.day === absenceDay && (selectedAbsencePeriod === undefined || slot.period === selectedAbsencePeriod)), [facultySchedule, absenceDay, selectedAbsencePeriod]);
   useEffect(() => {
-    setCandidatesData(null); setSelectedSlotId(null);
+    setCandidatesData(null); setSelectedSlotId(null); setCandidatePage(1);
     if (impactedSlots[0]) { setSelectedSlotId(impactedSlots[0].entry_id); setDay(impactedSlots[0].day); setPeriod(impactedSlots[0].period); setSubject(impactedSlots[0].subject); }
   }, [impactedSlots]);
 
@@ -269,6 +269,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
     setLoading(true);
     setError(null);
     setDispatchSuccess(null);
+    setCandidatePage(1);
     try {
       const res = await authenticatedFetch(`${apiBase}/api/v1/agent/substitute/find-candidates`, {
         method: 'POST',
@@ -325,13 +326,22 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       setDispatchSuccess(result.dispatch_record?.status?.includes('SIMULATED') ? `Simulation recorded for ${substituteName}; no live delivery confirmed.` : `Request sent to ${substituteName}; awaiting response.`);
 
       const now = new Date().toLocaleTimeString();
+      const recStatus = String(result.dispatch_record?.status || '');
+      const mappedStatus: WhatsAppLogEvent['status'] =
+        recStatus === 'DISPATCHED_WAHA' || recStatus.includes('SENT')
+          ? 'SENT'
+          : recStatus.includes('SIMULATED')
+            ? 'SIMULATED'
+            : recStatus.includes('QUEUE') || recStatus.includes('PENDING')
+              ? 'QUEUED'
+              : 'FAILED';
       const newLog: WhatsAppLogEvent = {
         id: result.dispatch_record?.message_id || `wa_${Date.now()}`,
         token: result.token,
         timestamp: now,
         faculty_name: substituteName,
         phone: result.phone || result.phone_number || `Faculty #${substituteId}`,
-        status: result.dispatch_record?.status === 'DISPATCHED_WAHA' ? 'SENT' : 'FAILED',
+        status: mappedStatus,
         payload: result.dispatch_record?.payload || `VFSTR Emergency Substitution: Dear ${substituteName}, please cover ${subject} on ${day} Period ${period}. Verification Token: ${result.token}. Reply 1 to Confirm or 2 to Decline.`,
       };
       setWhatsappLogs((prev) => [newLog, ...prev]);
@@ -451,14 +461,14 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
       </button>
       {/* Error & Success Alerts */}
       {error && (
-        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm border border-red-200 dark:border-red-800 flex items-center gap-2">
+        <div role="alert" className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm border border-red-200 dark:border-red-800 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           {error}
         </div>
       )}
 
       {dispatchSuccess && (
-        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-sm border border-emerald-200 dark:border-emerald-800 flex items-center gap-2">
+        <div role="status" aria-live="polite" className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-sm border border-emerald-200 dark:border-emerald-800 flex items-center gap-2">
           <CheckCircle className="w-4 h-4 shrink-0" />
           {dispatchSuccess}
         </div>
@@ -485,7 +495,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           )}
 
           {/* Candidate Search, Filter & Sort Toolbar */}
-          <div className="bg-slate-50 dark:bg-slate-850 p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="bg-slate-50 dark:bg-slate-900/80 p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 Qualified substitutes ({filteredCandidates.length}) · {candidatesData.recommendation_tier === 'EXACT' ? 'Same subject first' : 'Related subject fallback'}
@@ -574,7 +584,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
 
           {/* Candidate Cards Grid */}
           {paginatedCandidates.length === 0 ? (
-            <div className="p-8 text-center bg-white dark:bg-slate-850 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 text-xs">
+            <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 text-xs">
               No substitute candidates match your search or filter criteria.
             </div>
           ) : (
@@ -582,10 +592,10 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
               {paginatedCandidates.map((c: any) => (
                 <div
                   key={c.id}
-                  className={`p-4 rounded-xl border transition-all ${
+                  className={`p-4 rounded-xl border transition-colors ${
                     c.is_eligible
                       ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xs hover:border-blue-400'
-                      : 'border-slate-200 dark:border-slate-800 opacity-60 bg-slate-50 dark:bg-slate-850'
+                      : 'border-slate-200 dark:border-slate-800 opacity-60 bg-slate-50 dark:bg-slate-900/60'
                   }`}
                 >
                   <div className="flex justify-between items-start mb-2">

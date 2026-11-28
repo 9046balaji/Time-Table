@@ -30,7 +30,7 @@ export function StudioOperations({ versionId }: { versionId?: number }) {
   useEffect(() => {
     void timetableApi
       .getVersions()
-      .then((r) => setVersions(r.data))
+      .then((r) => setVersions(Array.isArray(r.data) ? r.data : []))
       .catch(() => setVersions([]));
   }, []);
 

@@ -352,8 +352,13 @@ class SubstituteDispatcher:
                     norm_subj = str(e.get("subjectCode") or e.get("subject") or "")
                     break
 
+        from app.core.tenant_context import current_institution_id
+        target_inst = db.info.get("institution_id") or current_institution_id()
+        if type(target_inst) is not int or target_inst < 1:
+            raise ValueError("Substitute matching requires an authenticated institution context")
+
         # Canonical titles and aliases reconcile code/title requests and mixed lab labels.
-        subjects = (await db.execute(select(Subject))).scalars().all()
+        subjects = (await db.execute(select(Subject).where(Subject.institution_id == target_inst))).scalars().all()
         aliases: Dict[str, str] = {}
         for sub in subjects:
             title_aliases = getattr(sub, "title_aliases", None)
@@ -366,7 +371,7 @@ class SubstituteDispatcher:
         for key, taught in faculty_taught_subjects.items():
             faculty_taught_subjects[key] = {aliases.get(normalize_subject(t), t) for t in taught}
         faculty_by_id = {int(f["id"]): f for f in all_faculty}
-        curriculum = (await db.execute(select(SectionSubject))).scalars().all()
+        curriculum = (await db.execute(select(SectionSubject).where(SectionSubject.institution_id == target_inst))).scalars().all()
         titles = {s.id: str(s.full_name) for s in subjects}
         for row in curriculum:
             co_ids = getattr(row, "lab_co_faculty_ids", None)
@@ -404,10 +409,6 @@ class SubstituteDispatcher:
         target_entry_ids = {e.get("id") for e in all_entries if
             str(e.get("day", "")).upper()[:3] == str(norm_day)[:3] and int(e.get("period", 0)) == target_period
             and any(faculty_identity_key(f) == f_key for f in (e.get("faculty") if isinstance(e.get("faculty"), list) else str(e.get("faculty") or "").split(",")))}
-        from app.core.tenant_context import current_institution_id
-        target_inst = current_institution_id()
-        if type(target_inst) is not int or target_inst < 1:
-            raise ValueError("Substitute matching requires an authenticated institution context")
         rejected_ids = {r.get("substitute_faculty_id") for r in SubstituteDispatcher._pending_requests.values()
                         if r.get("institution_id") == target_inst
                         and r.get("entry_id") in target_entry_ids and r.get("status") == "REJECTED"
@@ -683,15 +684,19 @@ class SubstituteDispatcher:
 
         # 7. Persist Agent Event & Decision
         # Ensure session exists to avoid FK constraint failure
-        sess_check = (await db.execute(select(AgentSession.id).where(AgentSession.id == session_id))).scalar_one_or_none()
+        sess_check = (await db.execute(select(AgentSession.id).where(
+            AgentSession.institution_id == institution_id,
+            AgentSession.id == session_id,
+        ))).scalar_one_or_none()
         if not sess_check:
-            fallback_sess = AgentSession(goal="Substitute Faculty Dispatch", status="active")
+            fallback_sess = AgentSession(institution_id=institution_id, goal="Substitute Faculty Dispatch", status="active")
             db.add(fallback_sess)
             await db.flush()
             session_id = fallback_sess.id
 
         summary = f"Substitute Dispatch: Assigned {substitute.name} in place of {old_text} for Entry #{entry_id} ({reason})."
         event = AgentEvent(
+            institution_id=institution_id,
             session_id=session_id,
             event_type="SUBSTITUTE_DISPATCHED",
             source="substitute_dispatcher",
@@ -708,6 +713,7 @@ class SubstituteDispatcher:
         db.add(event)
 
         decision = AgentDecision(
+            institution_id=institution_id,
             session_id=session_id,
             decision_type="SUBSTITUTE_DISPATCH",
             reason_code="FACULTY_UNAVAILABLE",
@@ -733,7 +739,7 @@ class SubstituteDispatcher:
         if commit:
             await db.commit()
             try:
-                await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
+                await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id, institution_id=institution_id)
             except Exception:
                 cache_warnings.append("Substitution committed; cache invalidation failed and needs retry.")
 
@@ -862,7 +868,10 @@ class SubstituteDispatcher:
             raise ValueError("Selected faculty is not eligible in the best available subject competency tier")
 
         # Fetch substitute entity
-        sub_res = await db.execute(select(Faculty).where(Faculty.id == substitute_faculty_id))
+        sub_res = await db.execute(select(Faculty).where(
+            Faculty.institution_id == institution_id,
+            Faculty.id == substitute_faculty_id,
+        ))
         substitute = sub_res.scalar_one_or_none()
         if not substitute:
             raise ValueError(f"Substitute faculty ID {substitute_faculty_id} not found")
@@ -1463,7 +1472,10 @@ class SubstituteDispatcher:
             # Automatic cascading to next ranked candidate
             next_cand = candidate_queue[0]
             remaining_queue = candidate_queue[1:]
-            exec_res = await db.execute(select(Faculty).where(Faculty.id == int(next_cand["id"])))
+            exec_res = await db.execute(select(Faculty).where(
+                Faculty.institution_id == target_institution_id,
+                Faculty.id == int(next_cand["id"]),
+            ))
             next_member = exec_res.scalar_one_or_none() if hasattr(exec_res, "scalar_one_or_none") else None
             import inspect
             if inspect.isawaitable(next_member):

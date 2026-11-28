@@ -230,7 +230,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
           return (
             <div
               key={sc.id}
-              className={`p-2.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850/60 flex flex-col justify-between gap-2 transition-all hover:border-slate-300 dark:hover:border-slate-700 ${
+              className={`p-2.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/60 flex flex-col justify-between gap-2 transition-colors hover:border-slate-300 dark:hover:border-slate-700 ${
                 loading && !isThisLoading ? 'opacity-50 pointer-events-none' : ''
               }`}
             >

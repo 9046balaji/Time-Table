@@ -12,6 +12,23 @@ from app.models.timetable import TimetableEntry, TimetableVersion
 
 class AgentService:
     @staticmethod
+    def _tenant_id(db: AsyncSession) -> Optional[int]:
+        info = getattr(db, "info", {})
+        inst_id = info.get("institution_id") if isinstance(info, dict) else None
+        if inst_id is None:
+            from app.core.tenant_context import current_institution_id
+            inst_id = current_institution_id()
+        return inst_id if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1 else None
+
+    @classmethod
+    def _session_stmt(cls, db: AsyncSession, session_id: int):
+        stmt = select(AgentSession).where(AgentSession.id == session_id)
+        inst_id = cls._tenant_id(db)
+        if inst_id is not None:
+            stmt = stmt.where(AgentSession.institution_id == inst_id)
+        return stmt
+
+    @staticmethod
     def _serialize_datetime(value: Optional[datetime]) -> Optional[str]:
         if value is None:
             return None
@@ -218,16 +235,17 @@ class AgentService:
     @staticmethod
     async def get_session(db: AsyncSession, session_id: int) -> Dict[str, Any]:
         await ensure_database()
-        result = await db.execute(
-            select(AgentSession).where(AgentSession.id == session_id)
-        )
+        result = await db.execute(AgentService._session_stmt(db, session_id))
         session = result.scalar_one_or_none()
         if session is None:
             raise ValueError(f"Session {session_id} not found")
 
         event_result = await db.execute(
             select(AgentEvent)
-            .where(AgentEvent.session_id == session_id)
+            .where(
+                AgentEvent.session_id == session_id,
+                AgentEvent.institution_id == session.institution_id,
+            )
             .order_by(AgentEvent.created_at.asc())
         )
         events = event_result.scalars().all()
@@ -244,7 +262,7 @@ class AgentService:
         affected_sections: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         await ensure_database()
-        result = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        result = await db.execute(AgentService._session_stmt(db, session_id))
         session = result.scalar_one_or_none()
         if session is None:
             raise ValueError(f"Session {session_id} not found")
@@ -256,6 +274,7 @@ class AgentService:
         )
 
         event = AgentEvent(
+            institution_id=session.institution_id,
             session_id=session.id,
             event_type="ROOM_UNAVAILABLE",
             source="simulation",
@@ -308,7 +327,7 @@ class AgentService:
         reason: Optional[str] = None,
     ) -> Dict[str, Any]:
         await ensure_database()
-        result = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        result = await db.execute(AgentService._session_stmt(db, session_id))
         session = result.scalar_one_or_none()
         if session is None:
             raise ValueError(f"Session {session_id} not found")
@@ -345,6 +364,7 @@ class AgentService:
 
         # Log decision record
         decision_rec = AgentDecision(
+            institution_id=session.institution_id,
             session_id=session.id,
             decision_type="LOCAL_REPAIR_PROPOSAL",
             reason_code="ROOM_OUTAGE",
@@ -356,6 +376,7 @@ class AgentService:
         db.add(decision_rec)
 
         event = AgentEvent(
+            institution_id=session.institution_id,
             session_id=session.id,
             event_type="REPAIR_SUGGESTED",
             source="agent",
@@ -373,6 +394,7 @@ class AgentService:
         app_req = None
         if computed_risk in ["medium", "high"]:
             app_req = ApprovalRequest(
+                institution_id=session.institution_id,
                 session_id=session.id,
                 risk_level=computed_risk,
                 status="pending_approval",
@@ -421,7 +443,7 @@ class AgentService:
         rationale: Optional[str] = None,
     ) -> Dict[str, Any]:
         await ensure_database()
-        result = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        result = await db.execute(AgentService._session_stmt(db, session_id))
         session = result.scalar_one_or_none()
         if session is None:
             raise ValueError(f"Session {session_id} not found")
@@ -528,6 +550,7 @@ class AgentService:
             severity = "high"
 
         event = AgentEvent(
+            institution_id=session.institution_id,
             session_id=session.id,
             event_type="REPAIR_DECISION",
             source="human",
@@ -572,7 +595,7 @@ class AgentService:
     async def discard_repair(db: AsyncSession, session_id: int) -> Dict[str, Any]:
         """Discard an uncommitted repair preview without changing timetable rows."""
         await ensure_database()
-        result = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        result = await db.execute(AgentService._session_stmt(db, session_id))
         session = result.scalar_one_or_none()
         if session is None:
             raise ValueError(f"Session {session_id} not found")
@@ -604,6 +627,7 @@ class AgentService:
             approval.responded_at = datetime.now()
 
         event = AgentEvent(
+            institution_id=session.institution_id,
             session_id=session.id,
             event_type="REPAIR_PREVIEW_DISCARDED",
             source="human",
@@ -631,7 +655,7 @@ class AgentService:
         check_type: Optional[str] = None,
     ) -> Dict[str, Any]:
         await ensure_database()
-        result = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        result = await db.execute(AgentService._session_stmt(db, session_id))
         session = result.scalar_one_or_none()
         if session is None:
             raise ValueError(f"Session {session_id} not found")
@@ -650,6 +674,7 @@ class AgentService:
         }
 
         event = AgentEvent(
+            institution_id=session.institution_id,
             session_id=session.id,
             event_type="REPAIR_VALIDATION",
             source="validator",
@@ -692,7 +717,7 @@ class AgentService:
     @staticmethod
     async def observe_state(db: AsyncSession, session_id: int) -> Dict[str, Any]:
         await ensure_database()
-        res = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+        res = await db.execute(AgentService._session_stmt(db, session_id))
         session = res.scalar_one_or_none()
         if session is None:
             raise ValueError(f"Session {session_id} not found")
@@ -708,13 +733,21 @@ class AgentService:
         # synthetic schedule as a rollback snapshot would later target rows and
         # sections that do not exist in the selected source version.
         version_id = tt_data.get("version_id")
-        source_version = await db.get(TimetableVersion, version_id) if version_id is not None else None
+        source_version = (
+            await db.execute(
+                select(TimetableVersion).where(
+                    TimetableVersion.id == version_id,
+                    TimetableVersion.institution_id == session.institution_id,
+                )
+            )
+        ).scalar_one_or_none() if version_id is not None else None
         persisted_count = 0
         if source_version is not None:
             persisted_count = (
                 await db.execute(
                     select(func.count(TimetableEntry.id)).where(
-                        TimetableEntry.timetable_version_id == source_version.id
+                        TimetableEntry.timetable_version_id == source_version.id,
+                        TimetableEntry.institution_id == session.institution_id,
                     )
                 )
             ).scalar_one()
@@ -746,6 +779,7 @@ class AgentService:
         await db.commit()
 
         event = AgentEvent(
+            institution_id=session.institution_id,
             session_id=session.id,
             event_type="STATE_OBSERVED",
             source="agent",
@@ -772,9 +806,13 @@ class AgentService:
     async def rollback(db: AsyncSession, session_id: int) -> Dict[str, Any]:
         await ensure_database()
         from app.services.tool_registry import ToolRegistry
+        session = (await db.execute(AgentService._session_stmt(db, session_id))).scalar_one_or_none()
+        if session is None:
+            raise ValueError(f"Session {session_id} not found")
         result = await ToolRegistry.rollback_schedule(db, session_id)
 
         event = AgentEvent(
+            institution_id=session.institution_id,
             session_id=session_id,
             event_type="SCHEDULE_ROLLED_BACK",
             source="agent",
@@ -807,6 +845,7 @@ class AgentService:
             recovered_ids.append(s.id)
 
             ev = AgentEvent(
+                institution_id=s.institution_id,
                 session_id=s.id,
                 event_type="SESSION_TIMEOUT_RECOVERY",
                 source="system",

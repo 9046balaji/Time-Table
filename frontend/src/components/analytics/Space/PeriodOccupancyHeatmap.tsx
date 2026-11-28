@@ -113,7 +113,7 @@ export function PeriodOccupancyHeatmap({
 
       {/* Drilldown Drawer for Selected Slot */}
       {selectedSlot && (
-        <div className="mt-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-xs animate-in fade-in duration-150">
+        <div className="mt-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-xs animate-in fade-in duration-150">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300">
               <Building className="w-4 h-4" />

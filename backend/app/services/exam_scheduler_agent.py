@@ -2,12 +2,21 @@ import time
 from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.tenant_context import current_institution_id
 from app.models.subject import Subject
 from app.models.agent import AgentSession, AgentEvent, AgentDecision
 from app.models.section_subject import SectionSubject
 from app.services.tool_registry import ToolRegistry
 from backend.solver.constraints import ExamRules
 from app.services.exam_planner import plan_exams, audit_exams, validate_options
+
+
+def _exam_tenant_id(db: Optional[AsyncSession]) -> Optional[int]:
+    info = getattr(db, "info", {}) if db is not None else {}
+    inst_id = info.get("institution_id") if isinstance(info, dict) else None
+    if inst_id is None:
+        inst_id = current_institution_id()
+    return inst_id if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1 else None
 
 
 class ExamSchedulerAgent:
@@ -34,16 +43,20 @@ class ExamSchedulerAgent:
                       invigilator_duties_summary=result.get("invigilator_duty_summary", {}))
         result["sections_without_matching_papers"] = [s["name"] for s in sections if s["name"] not in by_section]
         if session_id:
-            session = await db.get(AgentSession, session_id)
+            inst_id = _exam_tenant_id(db)
+            sess_stmt = select(AgentSession).where(AgentSession.id == session_id)
+            if inst_id is not None:
+                sess_stmt = sess_stmt.where(AgentSession.institution_id == inst_id)
+            session = (await db.execute(sess_stmt)).scalar_one_or_none()
             if session:
                 summary = f"Exam planning {result['status']}: {result['total_exams_scheduled']} of {result['requested_papers']} papers allocated."
                 session.summary = summary
                 session.context = {**(session.context or {}), "exam_schedule": {"exam_type": exam_type,
                     "start_date": start_date, "num_days": num_days, "total_exams": result["total_exams_scheduled"],
                     "hard_violations": result["hard_violations"], "status": result["status"]}}
-                db.add(AgentEvent(session_id=session_id, event_type="EXAM_SCHEDULE_GENERATED", source="exam_scheduler_agent",
+                db.add(AgentEvent(institution_id=session.institution_id, session_id=session_id, event_type="EXAM_SCHEDULE_GENERATED", source="exam_scheduler_agent",
                     severity="low" if result["status"] == "COMPLETED" else "high", summary=summary, payload=options))
-                db.add(AgentDecision(session_id=session_id, decision_type="EXAM_SCHEDULE_OPTIMIZED", reason_code="EXAM_PERIOD_SCHEDULING",
+                db.add(AgentDecision(institution_id=session.institution_id, session_id=session_id, decision_type="EXAM_SCHEDULE_OPTIMIZED", reason_code="EXAM_PERIOD_SCHEDULING",
                     selected_option=f"schedule_{exam_type}", risk_level="low" if result["status"] == "COMPLETED" else "high",
                     rationale=summary, payload={"total_exams": result["total_exams_scheduled"]}))
                 await db.commit()
@@ -61,8 +74,19 @@ class ExamSchedulerAgent:
         section_map = {s["id"]: s for s in sections}
         faculty = await ToolRegistry.get_faculty(db)
         faculty_names = {f["id"]: f["name"] for f in faculty}
-        rows = (await db.execute(select(SectionSubject, Subject).join(Subject, Subject.id == SectionSubject.subject_id)
-                               .where(SectionSubject.section_id.in_(section_map)).order_by(Subject.code))).all()
+        inst_id = _exam_tenant_id(db)
+        rows_stmt = (
+            select(SectionSubject, Subject)
+            .join(Subject, Subject.id == SectionSubject.subject_id)
+            .where(SectionSubject.section_id.in_(section_map))
+            .order_by(Subject.code)
+        )
+        if inst_id is not None:
+            rows_stmt = rows_stmt.where(
+                SectionSubject.institution_id == inst_id,
+                Subject.institution_id == inst_id,
+            )
+        rows = (await db.execute(rows_stmt)).all()
         by_section = {}
         excluded = ExamRules.NON_ASSESSMENT_TYPES
         for curriculum, subject in rows:
@@ -131,7 +155,10 @@ class ExamSchedulerAgent:
         all_subjects_objs = []
         if db is not None:
             try:
+                inst_id = _exam_tenant_id(db)
                 subj_stmt = select(Subject).order_by(Subject.code)
+                if inst_id is not None:
+                    subj_stmt = subj_stmt.where(Subject.institution_id == inst_id)
                 all_subjects_objs = (await db.execute(subj_stmt)).scalars().all()
             except Exception:
                 all_subjects_objs = []
@@ -195,7 +222,7 @@ class ExamSchedulerAgent:
                 "id": f["id"],
                 "name": f["name"],
                 "designation": f.get("designation") or "Assistant Professor",
-                "department": f.get("department") or "ACSE"
+                "department": f.get("department") or ""
             }
             for f in all_faculty
             if f.get("name") and len(str(f["name"]).strip()) > 3

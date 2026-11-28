@@ -1023,14 +1023,14 @@ export function MultiAgentSynthesisWorkspace({
 
         {/* Agent Detail Drawer (Opens when an agent card is clicked) */}
         {activeAgentInfo && (
-          <div className="mt-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 animate-in fade-in-50 duration-200 space-y-2">
+          <div className="mt-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-in fade-in-50 duration-200 space-y-2">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-700/80 pb-2">
               <div className="flex items-center gap-2">
                 <activeAgentInfo.icon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <h4 className="font-bold text-xs text-slate-900 dark:text-white">
                   {activeAgentInfo.name} &bull; Detailed Verdict
                 </h4>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-750 text-slate-700 dark:text-slate-300">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                   Rule {activeAgentInfo.ruleCode}
                 </span>
               </div>
