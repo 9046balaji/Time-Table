@@ -134,10 +134,11 @@ async def export_all_rooms_pdf(version_id: int = Query(5), db: AsyncSession = De
 @router.api_route("/pdf/room/{room_code}", methods=["GET", "POST", "HEAD"])
 async def export_single_room_pdf(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_pdf(db, room_code=room_code, version_id=version_id)
+    safe_room = _safe_filename_part(room_code)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{room_code}_Schedule.pdf"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{safe_room}_Schedule.pdf"}
     )
 
 
@@ -154,10 +155,11 @@ async def export_all_rooms_excel(version_id: int = Query(5), db: AsyncSession = 
 @router.api_route("/excel/room/{room_code}", methods=["GET", "POST", "HEAD"])
 async def export_single_room_excel(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_excel(db, room_code=room_code, version_id=version_id)
+    safe_room = _safe_filename_part(room_code)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{room_code}_Schedule.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{safe_room}_Schedule.xlsx"}
     )
 
 
@@ -201,10 +203,11 @@ async def export_single_section_pdf(
     db: AsyncSession = Depends(get_db)
 ):
     pdf_bytes = await ExportService.generate_single_section_pdf(db, section_id=section_identifier, version_id=version_id)
+    safe_sec = _safe_filename_part(section_identifier)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_{section_identifier}_Timetable.pdf"}
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_{safe_sec}_Timetable.pdf"}
     )
 
 
@@ -249,6 +252,38 @@ async def export_json_timetable(version_id: int = Query(5), db: AsyncSession = D
     """Export complete raw JSON structure of timetable entries for API integrations."""
     from app.services.timetable_service import TimetableService
     return await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+
+
+@router.get("/csv")
+async def export_csv_timetable(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+    """Export flat RFC-4180 CSV of all scheduled timetable entries for spreadsheets and BI tools."""
+    import csv
+    from app.services.timetable_service import TimetableService
+    data = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
+    entries = data.get("entries", []) if isinstance(data, dict) else []
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Day", "Period", "Section", "Subject Code", "Subject Name", "Type", "Room", "Faculty", "Session ID"])
+    for e in entries:
+        fac_val = e.get("faculty") or e.get("faculty_name") or ""
+        if isinstance(fac_val, list):
+            fac_val = "; ".join(str(x) for x in fac_val if x)
+        writer.writerow([
+            e.get("day", ""),
+            e.get("period", ""),
+            e.get("section") or e.get("sectionName") or "",
+            e.get("subject_code") or e.get("subject") or "",
+            e.get("subject_name") or e.get("subjectName") or "",
+            e.get("subject_type") or e.get("type") or "",
+            e.get("room") or e.get("room_code") or e.get("roomCode") or "",
+            fac_val,
+            e.get("session_id") or e.get("id") or "",
+        ])
+    return StreamingResponse(
+        io.BytesIO(buf.getvalue().encode("utf-8")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Master_Timetable.csv"},
+    )
 
 
 @router.get("/room-utilization")

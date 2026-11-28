@@ -11,6 +11,24 @@ from parser.normalizer import get_subject_full_name
 
 class ExportService:
     @staticmethod
+    def _tenant_id(db: Any) -> Optional[int]:
+        if db is None:
+            return None
+        info = getattr(db, "info", {})
+        inst_id = info.get("institution_id") if isinstance(info, dict) else None
+        if inst_id is None:
+            from app.core.tenant_context import current_institution_id
+            inst_id = current_institution_id()
+        return inst_id if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1 else None
+
+    @classmethod
+    def _scope_tenant(cls, stmt: Any, model: Any, db: Any) -> Any:
+        inst_id = cls._tenant_id(db)
+        if inst_id is not None and hasattr(model, "institution_id"):
+            return stmt.where(model.institution_id == inst_id)
+        return stmt
+
+    @staticmethod
     async def generate_excel_export(db: Any = None, version_id: int = 5) -> bytes:
         """Generate Excel workbook asynchronously for active timetable across all sections."""
         from parser.excel_exporter import ExcelTimetableExporter
@@ -25,7 +43,13 @@ class ExportService:
         if db is not None:
             try:
                 # Query all active sections
-                sec_res = await db.execute(select(Section).where(Section.is_active == True).order_by(Section.id))
+                sec_res = await db.execute(
+                    ExportService._scope_tenant(
+                        select(Section).where(Section.is_active == True).order_by(Section.id),
+                        Section,
+                        db,
+                    )
+                )
                 sections_db = sec_res.scalars().all()
                 has_real_db_names = sections_db and not any(s.name.startswith("Section ") for s in sections_db)
 
@@ -205,7 +229,13 @@ class ExportService:
                 try:
                     from sqlalchemy import select
                     from app.models.section import Section
-                    sec_q = await db.execute(select(Section).where(Section.id == int(resolved_target)))
+                    sec_q = await db.execute(
+                        ExportService._scope_tenant(
+                            select(Section).where(Section.id == int(resolved_target)),
+                            Section,
+                            db,
+                        )
+                    )
                     sec_obj = sec_q.scalar_one_or_none()
                     if sec_obj:
                         resolved_target = sec_obj.name
@@ -463,7 +493,11 @@ class ExportService:
             try:
                 from sqlalchemy import select
                 from app.models.faculty import Faculty
-                fac_rows = (await db.execute(select(Faculty).order_by(Faculty.name))).scalars().all()
+                fac_rows = (
+                    await db.execute(
+                        ExportService._scope_tenant(select(Faculty).order_by(Faculty.name), Faculty, db)
+                    )
+                ).scalars().all()
                 seen_names = set()
                 for f in fac_rows:
                     fname = str(f.name or "").strip()
@@ -670,7 +704,13 @@ class ExportService:
             try:
                 from sqlalchemy import select
                 from app.models.section import Section
-                sec_q = await db.execute(select(Section).where(Section.id == int(resolved_target)))
+                sec_q = await db.execute(
+                    ExportService._scope_tenant(
+                        select(Section).where(Section.id == int(resolved_target)),
+                        Section,
+                        db,
+                    )
+                )
                 sec_obj = sec_q.scalar_one_or_none()
                 if sec_obj:
                     resolved_target = sec_obj.name
@@ -945,7 +985,11 @@ class ExportService:
             try:
                 from sqlalchemy import select
                 from app.models.faculty import Faculty
-                fac_rows = (await db.execute(select(Faculty).order_by(Faculty.name))).scalars().all()
+                fac_rows = (
+                    await db.execute(
+                        ExportService._scope_tenant(select(Faculty).order_by(Faculty.name), Faculty, db)
+                    )
+                ).scalars().all()
                 seen = set()
                 for f in fac_rows:
                     fname = str(f.name or "").strip()
@@ -1085,7 +1129,13 @@ class ExportService:
             try:
                 from sqlalchemy import select
                 from app.models.room import Room
-                res = await db.execute(select(Room).where(Room.is_available == True).order_by(Room.code))
+                res = await db.execute(
+                    ExportService._scope_tenant(
+                        select(Room).where(Room.is_available == True).order_by(Room.code),
+                        Room,
+                        db,
+                    )
+                )
                 db_rooms = res.scalars().all()
                 if db_rooms:
                     return [{"code": r.code, "room_type": r.room_type, "capacity": r.capacity} for r in db_rooms]

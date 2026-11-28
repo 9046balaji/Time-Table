@@ -32,8 +32,8 @@ import {
   Zap,
   Code2
 } from 'lucide-react';
-import { timetableApi, getApiBaseUrl } from '@/lib/api';
-import { Faculty, Section, Room } from '@/lib/types';
+import { timetableApi, analyticsApi, getApiBaseUrl } from '@/lib/api';
+import { Faculty, Section, Room, MasterImportEntity } from '@/lib/types';
 
 export default function ExportPage() {
   // Global & Operation State
@@ -98,6 +98,20 @@ export default function ExportPage() {
 
   const [downloadingIcal, setDownloadingIcal] = useState(false);
   const [downloadingJson, setDownloadingJson] = useState(false);
+  const [downloadingCsv, setDownloadingCsv] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [downloadingMasterDataJson, setDownloadingMasterDataJson] = useState(false);
+  const [downloadingAnalyticsJson, setDownloadingAnalyticsJson] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState<MasterImportEntity | null>(null);
+
+  useEffect(() => {
+    if (!activeCalendarModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveCalendarModal(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeCalendarModal]);
 
   // Initialize Data
   useEffect(() => {
@@ -581,6 +595,72 @@ export default function ExportPage() {
     }
   };
 
+  const handleExportCsv = async () => {
+    setDownloadingCsv(true);
+    try {
+      const res = await timetableApi.exportCsv(selectedVersionId);
+      downloadBlobFile(res.data, `VFSTR_V${selectedVersionId}_Master_Timetable.csv`, 'text/csv;charset=utf-8');
+      setSyncResult({ status: 'SUCCESS', message: `Downloaded Master Timetable CSV for Version V${selectedVersionId}.`, synced_at: new Date().toLocaleTimeString() });
+    } catch {
+      setSyncResult({ status: 'ERROR', message: 'Failed to export Master Timetable CSV.', synced_at: new Date().toLocaleTimeString() });
+    } finally {
+      setDownloadingCsv(false);
+    }
+  };
+
+  const handleExportSectionsZip = async () => {
+    setDownloadingZip(true);
+    try {
+      const res = await timetableApi.exportSectionsZip(selectedVersionId);
+      downloadBlobFile(res.data, `VFSTR_V${selectedVersionId}_Sections_Bundle.zip`, 'application/zip');
+      setSyncResult({ status: 'SUCCESS', message: `Downloaded Sections ZIP bundle for Version V${selectedVersionId}.`, synced_at: new Date().toLocaleTimeString() });
+    } catch {
+      setSyncResult({ status: 'ERROR', message: 'Failed to export Sections ZIP bundle.', synced_at: new Date().toLocaleTimeString() });
+    } finally {
+      setDownloadingZip(false);
+    }
+  };
+
+  const handleExportMasterDataSnapshot = async () => {
+    setDownloadingMasterDataJson(true);
+    try {
+      const res = await timetableApi.exportMasterData();
+      downloadBlobFile(res.data, 'vfstr-master-data-snapshot.json', 'application/json');
+      setSyncResult({ status: 'SUCCESS', message: 'Downloaded full Master Data JSON backup.', synced_at: new Date().toLocaleTimeString() });
+    } catch {
+      setSyncResult({ status: 'ERROR', message: 'Failed to export Master Data JSON backup.', synced_at: new Date().toLocaleTimeString() });
+    } finally {
+      setDownloadingMasterDataJson(false);
+    }
+  };
+
+  const handleExportAnalyticsJson = async () => {
+    setDownloadingAnalyticsJson(true);
+    try {
+      const res = await analyticsApi.getFull(selectedVersionId, true);
+      const jsonStr = JSON.stringify(res.data, null, 2);
+      downloadBlobFile(jsonStr, `VFSTR_V${selectedVersionId}_Analytics_Report.json`, 'application/json');
+      setSyncResult({ status: 'SUCCESS', message: `Downloaded Analytics Intelligence JSON for Version V${selectedVersionId}.`, synced_at: new Date().toLocaleTimeString() });
+    } catch {
+      setSyncResult({ status: 'ERROR', message: 'Failed to export Analytics Intelligence JSON.', synced_at: new Date().toLocaleTimeString() });
+    } finally {
+      setDownloadingAnalyticsJson(false);
+    }
+  };
+
+  const handleDownloadCsvTemplate = async (entity: MasterImportEntity) => {
+    setDownloadingTemplate(entity);
+    try {
+      const res = await timetableApi.downloadCSVTemplate(entity);
+      downloadBlobFile(res.data, `${entity}-template.csv`, 'text/csv;charset=utf-8');
+      setSyncResult({ status: 'SUCCESS', message: `Downloaded ${entity} CSV import template.`, synced_at: new Date().toLocaleTimeString() });
+    } catch {
+      setSyncResult({ status: 'ERROR', message: `Failed to download ${entity} CSV template.`, synced_at: new Date().toLocaleTimeString() });
+    } finally {
+      setDownloadingTemplate(null);
+    }
+  };
+
   return (
     <div className="space-y-4 w-full max-w-full pb-10">
       {/* 1. TOP HEADER */}
@@ -610,6 +690,7 @@ export default function ExportPage() {
             <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Version:</span>
             <select
+              aria-label="Select Timetable Version"
               value={selectedVersionId ?? ''}
               onChange={(e) => {
                 const vid = Number(e.target.value);
@@ -637,7 +718,10 @@ export default function ExportPage() {
 
       {/* Sync Alert Banner */}
       {syncResult && (
-        <div className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between shadow-xs animate-in fade-in ${
+        <div
+          role={syncResult.status === 'ERROR' ? 'alert' : 'status'}
+          aria-live="polite"
+          className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between shadow-xs animate-in fade-in ${
           syncResult.status === 'ERROR'
             ? 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800 text-red-800 dark:text-red-300'
             : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
@@ -664,25 +748,27 @@ export default function ExportPage() {
       )}
 
 
-      {/* 3. CATEGORY NAVIGATION TABS — 'ALL' MOVED TO FIRST! */}
+      {/* 3. CATEGORY NAVIGATION TABS */}
       <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div role="tablist" aria-label="Export categories" className="flex items-center gap-1.5 shrink-0">
           {[
             { key: 'all', label: 'All Downloads', count: 'Full', icon: Layers },
-            { key: 'sections', label: 'Sections', count: '44', icon: LayoutGrid },
+            { key: 'sections', label: 'Sections', count: sectionList.length ? String(sectionList.length) : '—', icon: LayoutGrid },
             { key: 'years', label: 'Years & Streams', count: '3 Yrs', icon: GraduationCap },
-            { key: 'faculty', label: 'Faculty', count: '80+', icon: UserCheck },
-            { key: 'rooms', label: 'Rooms & Labs', count: '35', icon: DoorOpen },
+            { key: 'faculty', label: 'Faculty', count: facultyList.length ? String(facultyList.length) : '—', icon: UserCheck },
+            { key: 'rooms', label: 'Rooms & Labs', count: roomList.length ? String(roomList.length) : '—', icon: DoorOpen },
             { key: 'calendar', label: 'Calendar Sync', count: 'Live', icon: Calendar },
-            { key: 'developer', label: 'JSON Data', count: 'API', icon: Code2 },
+            { key: 'developer', label: 'CSV, Data & API', count: 'CSV/JSON', icon: Code2 },
           ].map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.key;
             return (
               <button
                 key={tab.key}
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => handleTabChange(tab.key)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   isActive
                     ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/60'
@@ -690,7 +776,7 @@ export default function ExportPage() {
               >
                 <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-500'}`} />
                 <span>{tab.label}</span>
-                <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold ${
+                <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold tabular-nums ${
                   isActive ? 'bg-white/20 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}>
                   {tab.count}
@@ -1579,29 +1665,135 @@ export default function ExportPage() {
         </div>
       )}
 
-      {/* --- SECTION 6: RAW JSON DATA --- */}
+      {/* --- SECTION 6: CSV, DATA SNAPSHOTS & API EXPORTS --- */}
       {(activeTab === 'developer' || activeTab === 'all') && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Code2 className="w-4 h-4 text-slate-600 dark:text-slate-400" />
-              <h4 className="font-bold text-xs text-slate-900 dark:text-white">Raw JSON Data (For ERP &amp; Integrations)</h4>
-              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                GET /api/v1/export/json
-              </span>
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Master Timetable CSV */}
+            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <FileSpreadsheet className="w-4 h-4 text-primary" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-foreground">Master Timetable CSV</h4>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Flat RFC-4180 CSV of every scheduled slot in Version V{selectedVersionId} for spreadsheets &amp; BI.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={downloadingCsv}
+                className="inline-flex items-center gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {downloadingCsv ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                Download CSV
+              </button>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Download the complete JSON data of Version V{selectedVersionId} for integration with university ERP, mobile applications, or attendance systems.
-            </p>
+
+            {/* Sections ZIP Bundle */}
+            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <Layers className="w-4 h-4 text-primary" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-foreground">Sections PDF ZIP Archive</h4>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Compressed ZIP bundle of all section notice-board timetables for Version V{selectedVersionId}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportSectionsZip}
+                disabled={downloadingZip}
+                className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {downloadingZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                Download ZIP
+              </button>
+            </div>
+
+            {/* Raw Timetable JSON */}
+            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <Code2 className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-foreground">Raw Timetable JSON (ERP / API)</h4>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Complete JSON payload of Version V{selectedVersionId} for ERP, mobile, or attendance integrations.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                disabled={downloadingJson}
+                className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {downloadingJson ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                Timetable JSON
+              </button>
+            </div>
+
+            {/* Master Data & Analytics Snapshots */}
+            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <BookOpen className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-foreground">Master Data &amp; Analytics Snapshots</h4>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Consolidated JSON backups from Master Configure &amp; Analytics Intelligence.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportMasterDataSnapshot}
+                  disabled={downloadingMasterDataJson}
+                  className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                >
+                  {downloadingMasterDataJson ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  Master Data JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportAnalyticsJson}
+                  disabled={downloadingAnalyticsJson}
+                  className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                >
+                  {downloadingAnalyticsJson ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  Analytics JSON
+                </button>
+              </div>
+            </div>
           </div>
-          <button
-            onClick={handleExportJson}
-            disabled={downloadingJson}
-            className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold px-3 py-1.5 rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-          >
-            {downloadingJson ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            Download JSON (.json)
-          </button>
+
+          {/* Master Data CSV Import Templates */}
+          <div className="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h4 className="font-bold text-xs text-foreground">Master Data CSV Import Templates</h4>
+                <p className="text-[11px] text-muted-foreground">
+                  Download official CSV column templates for bulk-importing master records in Configure.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(['faculty', 'rooms', 'subjects', 'sections', 'assignments'] as MasterImportEntity[]).map((entity) => (
+                <button
+                  key={entity}
+                  type="button"
+                  onClick={() => handleDownloadCsvTemplate(entity)}
+                  disabled={downloadingTemplate !== null}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-muted/50 hover:bg-muted text-foreground text-xs font-semibold capitalize transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                >
+                  {downloadingTemplate === entity ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5 text-primary" />}
+                  {entity}.csv
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 

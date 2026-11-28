@@ -629,6 +629,14 @@ export const timetableApi = {
     const vid = resolveVid(versionId);
     return api.get(`/api/v1/export/json${vid ? `?version_id=${vid}` : ''}`);
   },
+  exportCsv: (versionId?: number | string) => {
+    const vid = resolveVid(versionId);
+    return api.get(`/api/v1/export/csv${vid ? `?version_id=${vid}` : ''}`, { responseType: 'blob' });
+  },
+  exportSectionsZip: (versionId?: number | string) => {
+    const vid = resolveVid(versionId);
+    return api.post(`/api/v1/export/zip/sections${vid ? `?version_id=${vid}` : ''}`, {}, { responseType: 'blob' });
+  },
   exportRoomUtilization: (versionId?: number | string) => {
     const vid = resolveVid(versionId);
     return api.get(`/api/v1/export/room-utilization${vid ? `?version_id=${vid}` : ''}`, { responseType: 'blob' });
