@@ -198,6 +198,26 @@ class RedisCacheManager:
         cls._in_mem_set(scoped_key, serialized, ttl_seconds)
 
     @classmethod
+    async def delete_json(
+        cls,
+        key: str,
+        institution_id: Optional[int] = None,
+    ) -> None:
+        """Delete a tenant-partitioned JSON key from Redis and in-memory fallback."""
+        scoped_key = cls._generic_tenant_key(key, institution_id=institution_id)
+        if scoped_key is None:
+            return
+        cls._in_memory_cache.pop(scoped_key, None)
+        cls._in_memory_expires.pop(scoped_key, None)
+        client = cls.get_client()
+        if client is not None:
+            try:
+                await asyncio.wait_for(client.delete(scoped_key), timeout=1.0)
+            except Exception as e:
+                logger.debug(f"Redis delete_json failed for {scoped_key}: {e}")
+                cls._last_error_time = time.time()
+
+    @classmethod
     async def get_version_timetable(
         cls,
         version_id: int,

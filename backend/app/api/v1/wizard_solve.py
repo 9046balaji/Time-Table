@@ -555,6 +555,7 @@ async def _determine_version_publication_status(
     is_validated: bool = True,
     unscheduled_periods: int = 0,
     institution_id: Optional[int] = None,
+    is_provisional: bool = False,
 ) -> Tuple[bool, bool]:
     """
     Determines whether a generated timetable version qualifies to be published as 'is_current = True'.
@@ -564,15 +565,16 @@ async def _determine_version_publication_status(
        and must NEVER demote existing timetables.
     2. A solve with missing/unscheduled curriculum contact periods (unscheduled_periods > 0) is INCOMPLETE
        and must NEVER be marked current (is_current = False).
-    3. A partial solve (< total active sections) must NEVER be marked current (is_current = False)
+    3. A provisional / room-pending solve (is_provisional=True) must NEVER be marked current.
+    4. A partial solve (< total active sections) must NEVER be marked current (is_current = False)
        and must NEVER demote existing timetables.
-    4. A complete solve (scheduled_section_count >= total active sections) can only become current
-       if publish_if_complete is explicitly True AND is_validated is True AND unscheduled_periods == 0.
+    5. A complete solve (scheduled_section_count >= total active sections) can only become current
+       if publish_if_complete is explicitly True AND is_validated is True AND unscheduled_periods == 0 AND not is_provisional.
     
     Returns:
         (is_current: bool, should_demote_existing: bool)
     """
-    if not is_validated or unscheduled_periods > 0:
+    if is_provisional or not is_validated or unscheduled_periods > 0:
         return False, False
 
     inst_id = institution_id or (getattr(db_session, "info", {}) or {}).get("institution_id") or current_institution_id()
@@ -3199,7 +3201,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             scheduled_section_count=total_secs_count,
                             publish_if_complete=(False if room_pending_mode else getattr(req, "publish_if_complete", False)),
                             is_validated=is_validated,
-                            unscheduled_periods=result.get("unscheduled_demand", 0)
+                            unscheduled_periods=result.get("unscheduled_demand", 0),
+                            is_provisional=room_pending_mode,
                         )
                         if room_pending_mode:
                             is_current_val = False

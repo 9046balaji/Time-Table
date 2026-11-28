@@ -332,7 +332,9 @@ class CurriculumDemandLedger:
             sub_code = str(ss.get("subject_code") or ss.get("subjectCode") or "")
             sub_name = str(ss.get("subject_name") or ss.get("subjectName") or sub_code)
             sub_id = ss.get("subject_id") or sub_code
-            sub_type = str(ss.get("subject_type") or ss.get("type") or "L").upper()
+            explicit_component = str(ss.get("component") or ss.get("activity_type") or "").strip().upper()
+            raw_sub_type = str(ss.get("subject_type") or ss.get("type") or "L").strip().upper()
+            sub_type = explicit_component if explicit_component in ("L", "T", "P", "IDP", "LIB", "SL_EL") else raw_sub_type
 
             raw_needed = int(next(
                 (ss[key] for key in ("slots_needed", "total_slots_needed", "required_slots", "weekly_hours")
@@ -347,13 +349,18 @@ class CurriculumDemandLedger:
                 or "SL_EL" in sub_code
                 or (sub_type == "SL" and y_lvl == 4)
             )
-            is_lib = sub_type in ("LIB", "LIBRARY") or "LIBRARY" in sub_code.upper()
+            is_lib = ConstraintRules.is_library_subject(sub_code, sub_type, sub_name)
             is_idp = (
                 sub_type == "IDP"
                 or "IDP" in sub_code.upper()
                 or "INTERDISCIPLINARY" in sub_name.upper()
             )
-            is_lab = sub_type in ("P", "LAB") or ConstraintRules.is_lab_subject(sub_code, sub_type)
+            # Only treat the item as a lab when component/type is P/LAB or when no
+            # explicit L/T component overrides a subject whose DB catalog slot_type is P.
+            is_lab = (
+                sub_type in ("P", "LAB")
+                or (explicit_component not in ("L", "T") and ConstraintRules.is_lab_subject(sub_code, sub_type))
+            )
 
             # Persisted curriculum rows use both LIB and LIBRARY for the same
             # non-teaching modality. The solver's CourseModality uses LIB, so

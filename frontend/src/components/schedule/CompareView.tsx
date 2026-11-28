@@ -16,6 +16,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
+import { formatVersionStatusTag } from '@/lib/versionSort';
 
 export interface ComparisonInsights {
   sharedFaculty: string[];
@@ -192,7 +193,7 @@ export function CompareView({
               >
                 {versions.map((v) => (
                   <option key={v.id} value={v.id} className="bg-background text-foreground">
-                    V-{v.version_label} ({v.hard_violations_count} Clashes)
+                    V-{v.version_label} ({v.hard_violations_count} Clashes{formatVersionStatusTag(v)})
                   </option>
                 ))}
               </select>

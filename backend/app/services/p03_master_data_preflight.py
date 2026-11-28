@@ -425,6 +425,7 @@ def diagnose_missing_faculty_references(
     *,
     faculty_by_id: dict[int, Any],
     subjects_by_id: dict[int, Any],
+    multi_faculty_assignments: Iterable[Any] = (),
 ) -> dict[str, Any]:
     """Explain what the current records can and cannot say about blank faculty.
 
@@ -444,6 +445,7 @@ def diagnose_missing_faculty_references(
     section_source_periods: dict[int, Counter[str]] = defaultdict(Counter)
     section_source_assignment_count: Counter[int] = Counter()
     section_source_invalid_count: Counter[int] = Counter()
+    stale_zero_demand_faculty_links: list[dict[str, Any]] = []
 
     for assignment in assignments:
         subject_id = getattr(assignment, "subject_id", None)
@@ -471,17 +473,53 @@ def diagnose_missing_faculty_references(
                 periods = 0
             faculty_id = getattr(assignment, faculty_field, None)
             if type(faculty_id) is int and faculty_id in faculty_by_id:
-                candidates_by_subject_component[(subject_id, component)].add(faculty_id)
-                candidates_by_subject[subject_id].add(faculty_id)
-                selected_year_linked_load[faculty_id] += periods
+                if periods > 0:
+                    candidates_by_subject_component[(subject_id, component)].add(faculty_id)
+                    candidates_by_subject[subject_id].add(faculty_id)
+                    selected_year_linked_load[faculty_id] += periods
+                else:
+                    stale_zero_demand_faculty_links.append({
+                        "section_id": section_id,
+                        "subject_id": subject_id,
+                        "component": component,
+                        "faculty_id": faculty_id,
+                        "role": "LEAD",
+                    })
             if component == "P":
                 cofaculty_ids = getattr(assignment, "lab_co_faculty_ids", None) or []
                 if isinstance(cofaculty_ids, list):
                     for cofaculty_id in cofaculty_ids:
                         if type(cofaculty_id) is int and cofaculty_id in faculty_by_id:
-                            candidates_by_subject_component[(subject_id, component)].add(cofaculty_id)
-                            candidates_by_subject[subject_id].add(cofaculty_id)
-                            selected_year_linked_load[cofaculty_id] += periods
+                            if periods > 0:
+                                candidates_by_subject_component[(subject_id, component)].add(cofaculty_id)
+                                candidates_by_subject[subject_id].add(cofaculty_id)
+                                selected_year_linked_load[cofaculty_id] += periods
+                            else:
+                                stale_zero_demand_faculty_links.append({
+                                    "section_id": section_id,
+                                    "subject_id": subject_id,
+                                    "component": component,
+                                    "faculty_id": cofaculty_id,
+                                    "role": "CO_FACULTY",
+                                })
+
+    for mfa in multi_faculty_assignments:
+        subject_id = getattr(mfa, "subject_id", None)
+        if type(subject_id) is not int:
+            continue
+        component = str(getattr(mfa, "component", "P") or "P").strip().upper()
+        if component not in component_fields:
+            component = "P"
+        mfa_facs: list[int] = []
+        primary_fid = getattr(mfa, "primary_faculty_id", None)
+        if type(primary_fid) is int and primary_fid in faculty_by_id:
+            mfa_facs.append(primary_fid)
+        for co_fid in (getattr(mfa, "co_faculty_ids", None) or []):
+            if type(co_fid) is int and co_fid in faculty_by_id and co_fid not in mfa_facs:
+                mfa_facs.append(co_fid)
+        for fid in mfa_facs:
+            candidates_by_subject_component[(subject_id, component)].add(fid)
+            candidates_by_subject[subject_id].add(fid)
 
     diagnostics: list[dict[str, Any]] = []
     for row in curriculum_rows:
@@ -672,6 +710,8 @@ def diagnose_missing_faculty_references(
         "availability_recorded_candidate_count": availability_recorded_candidate_count,
         "availability_unknown_candidate_count": len(candidate_ids) - availability_recorded_candidate_count,
         "availability_complete": bool(candidate_ids) and availability_recorded_candidate_count == len(candidate_ids),
+        "stale_zero_demand_links_count": len(stale_zero_demand_faculty_links),
+        "stale_zero_demand_faculty_links": stale_zero_demand_faculty_links,
         "conclusion": "Blank faculty references are not assigned a single cause; eligibility and cause require owner-approved qualification, availability, cap/relief and schedule inputs.",
         "items": diagnostics,
     }
@@ -703,6 +743,7 @@ async def compare_snapshot_with_database(
     from app.models.academic_year import AcademicYear
     from app.models.combined_cohort import CombinedCohort
     from app.models.faculty import Faculty
+    from app.models.multi_faculty_assignment import MultiFacultyAssignment
     from app.models.room import Room
     from app.models.section import Section
     from app.models.section_subject import SectionSubject
@@ -737,6 +778,10 @@ async def compare_snapshot_with_database(
     assignments = list((await db.execute(select(SectionSubject).where(
         SectionSubject.institution_id == institution_id,
         SectionSubject.section_id.in_(section_ids) if section_ids else SectionSubject.id == -1,
+    ))).scalars().all())
+    multi_faculty_assignments = list((await db.execute(select(MultiFacultyAssignment).where(
+        MultiFacultyAssignment.institution_id == institution_id,
+        MultiFacultyAssignment.section_id.in_(section_ids) if section_ids else MultiFacultyAssignment.id == -1,
     ))).scalars().all())
     cohort_codes = sorted({str(row.get("code", "")).strip() for row in cohort_rows if row.get("code")})
     cohorts = list((await db.execute(select(CombinedCohort).where(
@@ -930,12 +975,32 @@ async def compare_snapshot_with_database(
         })
 
     base_report = audit_master_data(curriculum_rows, cohort_rows)
-    base_report["faculty_assignment_diagnostics"] = diagnose_missing_faculty_references(
+    faculty_diag = diagnose_missing_faculty_references(
         curriculum_rows,
         assignments,
         faculty_by_id=faculty_by_id,
         subjects_by_id=subjects_by_id,
+        multi_faculty_assignments=multi_faculty_assignments,
     )
+    base_report["faculty_assignment_diagnostics"] = faculty_diag
+    strength_values = [getattr(sec, "strength", None) for sec in sections]
+    uniform_60_count = sum(1 for val in strength_values if val == 60)
+    avail_recorded_count = sum(1 for fac in faculty if getattr(fac, "availability", None))
+    base_report["master_data_quality_warnings"] = {
+        "sections_uniform_strength_warning": {
+            "total_sections": len(sections),
+            "uniform_60_count": uniform_60_count,
+            "is_uniform_default_60": bool(sections) and uniform_60_count == len(sections),
+        },
+        "faculty_availability_coverage": {
+            "total_faculty": len(faculty),
+            "recorded_count": avail_recorded_count,
+            "blank_count": len(faculty) - avail_recorded_count,
+            "all_blank": bool(faculty) and avail_recorded_count == 0,
+        },
+        "zero_demand_stale_faculty_links_count": faculty_diag.get("stale_zero_demand_links_count", 0),
+        "multi_faculty_assignments_count": len(multi_faculty_assignments),
+    }
     base_report["database_reconciliation"] = {
         "institution_id": institution_id,
         "academic_year_id": academic_year_id,

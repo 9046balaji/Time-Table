@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { formatVersionStatusTag } from '@/lib/versionSort';
 import {
   Building2,
   Search,
@@ -460,7 +461,7 @@ export function VenueInspectorView({
                 >
                   {versions.map((v) => (
                     <option key={v.id} value={v.id} className="bg-background text-foreground">
-                      V-{v.version_label} ({v.hard_violations_count} Clashes)
+                      V-{v.version_label} ({v.hard_violations_count} Clashes{formatVersionStatusTag(v)})
                     </option>
                   ))}
                 </select>

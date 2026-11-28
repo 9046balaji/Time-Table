@@ -199,6 +199,7 @@ export default function SettingsPage() {
   const [confirmInput, setConfirmInput] = useState('');
   const [deletingVersions, setDeletingVersions] = useState(false);
   const [restoringId, setRestoringId] = useState<number | null>(null);
+  const [publishingId, setPublishingId] = useState<number | null>(null);
   const [creatingDummies, setCreatingDummies] = useState(false);
 
   const fetchVersions = async () => {
@@ -305,6 +306,21 @@ export default function SettingsPage() {
       fetchArchivedVersions();
     } catch (err: any) {
       toast.error('Batch Restore Failed', `Failed to batch restore: ${err?.response?.data?.detail || err?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handlePublishVersion = async (versionId: number, label: string) => {
+    setPublishingId(versionId);
+    try {
+      await timetableApi.publishVersion(versionId);
+      toast.success('Version Published', `Version '${label}' is now the active timetable.`);
+      fetchVersions();
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail;
+      const msg = typeof detail === 'string' ? detail : err?.message || 'Unknown error';
+      toast.error('Publish Blocked', msg);
+    } finally {
+      setPublishingId(null);
     }
   };
 
@@ -1002,6 +1018,26 @@ export default function SettingsPage() {
                               <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
                                 ID #{ver.id}
                               </span>
+                              {ver.publication_status && ver.publication_status !== 'PUBLISHED_COMPLETE' && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold text-[11px] border ${
+                                    ver.publication_status === 'CLASS_COMPLETE_ROOM_PENDING' || ver.publication_status === 'SCOPED_PARTIAL'
+                                      ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                      : ver.publication_status === 'COMPLETE_READY'
+                                        ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                  }`}
+                                  title={(ver.publish_block_reasons || []).join(' ') || ver.publication_status}
+                                >
+                                  {ver.publication_status === 'CLASS_COMPLETE_ROOM_PENDING'
+                                    ? 'Room-Pending'
+                                    : ver.publication_status === 'SCOPED_PARTIAL'
+                                      ? `Partial (${ver.sections_covered ?? 0}/${ver.total_active_sections ?? 0})`
+                                      : ver.publication_status === 'COMPLETE_READY'
+                                        ? 'Ready to Publish'
+                                        : ver.publication_status}
+                                </span>
+                              )}
                               {ver.source && (
                                 <span className="px-2 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-mono text-[11px] uppercase border border-indigo-100 dark:border-indigo-900">
                                   {ver.source}
@@ -1009,24 +1045,45 @@ export default function SettingsPage() {
                               )}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 tabular-nums">
                               <span><strong>Slots:</strong> {ver.slots_count || 0} scheduled</span>
+                              {typeof ver.sections_covered === 'number' && (ver.total_active_sections ?? 0) > 0 && (
+                                <span><strong>Sections:</strong> {ver.sections_covered}/{ver.total_active_sections}</span>
+                              )}
                               <span><strong>Created:</strong> {ver.created_at_ist || ver.effective_date || 'N/A'}</span>
                               {ver.notes && <span className="truncate max-w-md"><strong>Notes:</strong> {ver.notes}</span>}
                             </div>
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={isProtected}
-                          onClick={() => handleOpenDeleteModal([ver])}
-                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 font-bold text-xs border border-red-200 dark:border-red-800 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
-                          title={isProtected ? 'Active version cannot be deleted' : 'Archive / Delete this version'}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {!isProtected && (
+                            <button
+                              type="button"
+                              disabled={!ver.can_publish || publishingId === ver.id}
+                              onClick={() => handlePublishVersion(ver.id, ver.version_label || `Version #${ver.id}`)}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-bold text-xs border border-emerald-200 dark:border-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+                              title={
+                                ver.can_publish
+                                  ? 'Promote this complete, verified version to Active'
+                                  : (ver.publish_block_reasons?.[0] || 'Version cannot be published')
+                              }
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{publishingId === ver.id ? 'Publishing...' : 'Publish'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isProtected}
+                            onClick={() => handleOpenDeleteModal([ver])}
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 font-bold text-xs border border-red-200 dark:border-red-800 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
+                            title={isProtected ? 'Active version cannot be deleted' : 'Archive / Delete this version'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

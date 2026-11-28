@@ -475,28 +475,129 @@ class VersionLifecycleService:
         return created
 
     @staticmethod
+    def classify_version_state(
+        *,
+        slots_count: int,
+        sections_covered: int,
+        total_active_sections: int,
+        hard_violations_count: int = 0,
+        is_current: bool = False,
+        source: Optional[str] = None,
+        notes: Optional[str] = None,
+        period_config_snapshot: Optional[Dict[str, Any]] = None,
+        constraint_config_snapshot: Optional[Dict[str, Any]] = None,
+        session_contract_snapshot: Optional[Dict[str, Any]] = None,
+        blank_rooms_count: int = 0,
+        blank_faculty_count: int = 0,
+    ) -> Dict[str, Any]:
+        """Classify version lifecycle state, provenance, and publish eligibility cleanly."""
+        has_period_snapshot = bool(period_config_snapshot)
+        has_constraint_snapshot = bool(constraint_config_snapshot)
+        has_session_contract_snapshot = bool(session_contract_snapshot)
+
+        notes_upper = str(notes or "").upper()
+        source_upper = str(source or "").upper()
+        snap_dict = constraint_config_snapshot if isinstance(constraint_config_snapshot, dict) else {}
+        is_provisional_flag = bool(
+            snap_dict.get("provisional_class_coverage") is True
+            or snap_dict.get("acceptance_profile") in {"CLASS_COMPLETE_ROOM_PENDING", "PROVISIONAL_CLASS_COVERAGE_ONLY"}
+        )
+        is_room_pending = bool(
+            is_provisional_flag
+            or source_upper == "CLASS_ONLY"
+            or "CLASS_COMPLETE_ROOM_PENDING" in notes_upper
+            or "ROOM-PENDING" in notes_upper
+            or blank_rooms_count > 0
+        )
+        has_all_sections = total_active_sections > 0 and sections_covered >= total_active_sections
+
+        if is_provisional_flag or is_room_pending:
+            snapshot_provenance = "PROVISIONAL_ROOMLESS"
+        elif has_period_snapshot and has_constraint_snapshot:
+            snapshot_provenance = "SNAPSHOTTED"
+        elif has_period_snapshot or has_constraint_snapshot or has_session_contract_snapshot:
+            snapshot_provenance = "PARTIAL_SNAPSHOT"
+        else:
+            snapshot_provenance = "LEGACY_NO_SNAPSHOT"
+
+        block_reasons: List[str] = []
+        if slots_count <= 0:
+            block_reasons.append("Version has 0 scheduled slots.")
+        if is_room_pending:
+            if blank_rooms_count > 0:
+                block_reasons.append(f"Contains {blank_rooms_count} physical slot(s) missing room assignments.")
+            else:
+                block_reasons.append("Provisional room-pending schedule cannot be published as active.")
+        if total_active_sections <= 0:
+            block_reasons.append("No active sections exist in this institution to verify full coverage.")
+        elif sections_covered < total_active_sections:
+            block_reasons.append(
+                f"Partial section coverage ({sections_covered}/{total_active_sections} active sections)."
+            )
+        if (hard_violations_count or 0) > 0:
+            block_reasons.append(f"Contains {hard_violations_count} hard constraint violation(s).")
+        if not (has_period_snapshot and has_constraint_snapshot):
+            block_reasons.append("Missing immutable period and constraint configuration snapshots.")
+
+        if slots_count <= 0:
+            publication_status = "EMPTY"
+        elif is_room_pending:
+            publication_status = "CLASS_COMPLETE_ROOM_PENDING" if has_all_sections else "DRAFT"
+        elif total_active_sections > 0 and sections_covered < total_active_sections:
+            publication_status = "SCOPED_PARTIAL"
+        elif (hard_violations_count or 0) > 0:
+            publication_status = "DRAFT"
+        elif is_current:
+            publication_status = "PUBLISHED_COMPLETE"
+        elif has_period_snapshot and has_constraint_snapshot:
+            publication_status = "COMPLETE_READY"
+        else:
+            publication_status = "LEGACY_UNSNAPSHOTTED"
+
+        return {
+            "publication_status": publication_status,
+            "sections_covered": sections_covered,
+            "total_active_sections": total_active_sections,
+            "blank_rooms_count": blank_rooms_count,
+            "blank_faculty_count": blank_faculty_count,
+            "has_period_snapshot": has_period_snapshot,
+            "has_constraint_snapshot": has_constraint_snapshot,
+            "has_session_contract_snapshot": has_session_contract_snapshot,
+            "snapshot_provenance": snapshot_provenance,
+            "is_room_pending": is_room_pending,
+            "can_publish": len(block_reasons) == 0,
+            "publish_block_reasons": block_reasons,
+        }
+
+    @staticmethod
     async def publish_version(
         db: AsyncSession,
         version_id: int,
         period_config_snapshot: Optional[Dict[str, Any]] = None,
         constraint_config_snapshot: Optional[Dict[str, Any]] = None,
         enforce_section_coverage: bool = True,
-        enforce_snapshots: bool = True
+        enforce_snapshots: bool = True,
+        enforce_room_completeness: bool = False,
     ) -> Dict[str, Any]:
         """
         Formally publishes a timetable version to make it active (is_current = True).
         
         Guarantees:
-        1. Version must exist.
-        2. If enforce_section_coverage=True: checks that every active section in the institution
+        1. Version must exist (and belong to active tenant if tenant-scoped).
+        2. Room-pending / provisional class-only schedules are never promoted to active.
+        3. If enforce_section_coverage=True: checks that every active section in the institution
            has at least one scheduled entry in this version.
-        3. If enforce_snapshots=True: mandates that both period_config_snapshot and
+        4. If enforce_snapshots=True: mandates that both period_config_snapshot and
            constraint_config_snapshot are populated.
-        4. Atomically resets previous active versions to is_current=False and sets target version to is_current=True.
-        5. Flushes and clears Redis cache.
+        5. Atomically resets previous active versions to is_current=False and sets target version to is_current=True.
+        6. Flushes and clears Redis cache.
         """
-        # 1. Fetch version
-        ver_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
+        # 1. Fetch version (tenant-scoped when active)
+        ver_stmt = VersionLifecycleService._scope_tenant(
+            select(TimetableVersion).where(TimetableVersion.id == version_id),
+            TimetableVersion,
+            db,
+        )
         ver_res = await db.execute(ver_stmt)
         version = ver_res.scalar_one_or_none()
         if not version:
@@ -509,6 +610,21 @@ class VersionLifecycleService:
             raise HTTPException(
                 status_code=400,
                 detail="SNAPSHOT_REQUIRED: Published timetable versions must possess immutable period and constraint configuration snapshots."
+            )
+
+        # 2b. Reject explicitly provisional / room-pending class-only schedules
+        c_snap_dict = c_snap if isinstance(c_snap, dict) else {}
+        notes_upper = str(version.notes or "").upper()
+        source_upper = str(version.source or "").upper()
+        if (
+            c_snap_dict.get("provisional_class_coverage") is True
+            or c_snap_dict.get("acceptance_profile") in {"CLASS_COMPLETE_ROOM_PENDING", "PROVISIONAL_CLASS_COVERAGE_ONLY"}
+            or source_upper == "CLASS_ONLY"
+            or "CLASS_COMPLETE_ROOM_PENDING" in notes_upper
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="ROOM_PENDING_VERSION_CANNOT_PUBLISH: Provisional class-coverage or room-pending versions cannot be promoted to the active campus timetable."
             )
 
         # 3. Check section coverage (strictly scoped to version's institution)
@@ -535,13 +651,39 @@ class VersionLifecycleService:
                     detail=f"INSUFFICIENT_COVERAGE: Cannot publish timetable version covering only {sched_secs_count}/{total_active_secs} active sections."
                 )
 
-        # 3b. Verify zero hard conflicts on actual DB entries before publishing
+        # 3b. Verify entries, room completeness (when enforced), and zero hard conflicts before publishing
         db_entry_count = (await db.execute(
             select(func.count(TimetableEntry.id)).where(
                 TimetableEntry.timetable_version_id == version_id,
                 TimetableEntry.institution_id == version.institution_id,
             )
         )).scalar() or 0
+        if enforce_room_completeness and db_entry_count <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail="EMPTY_VERSION_CANNOT_PUBLISH: Cannot publish a timetable version with 0 scheduled slots.",
+            )
+        if enforce_room_completeness and db_entry_count > 0:
+            from sqlalchemy import or_
+            exempt_types = ("LIB", "LIBRARY", "BREAK", "LUNCH", "SL_EL", "CRT", "SL", "COUNSELLING", "MENTORING")
+            raw_room_upper = func.upper(func.coalesce(TimetableEntry.raw_room_text, ""))
+            blank_room_entries = (await db.execute(
+                select(func.count(TimetableEntry.id)).where(
+                    TimetableEntry.timetable_version_id == version_id,
+                    TimetableEntry.institution_id == version.institution_id,
+                    or_(
+                        TimetableEntry.room_id.is_(None),
+                        raw_room_upper.like("ROOM-PENDING%"),
+                        raw_room_upper.contains("__CLASS_ONLY__"),
+                    ),
+                    ~func.upper(func.coalesce(TimetableEntry.entry_type, "L")).in_(exempt_types),
+                )
+            )).scalar() or 0
+            if blank_room_entries > 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"ROOM_PENDING_VERSION_CANNOT_PUBLISH: Cannot publish version with {blank_room_entries} slot(s) missing physical room assignments.",
+                )
         if db_entry_count > 0:
             from app.services.timetable_service import TimetableService
             from solver.conflict_checker import ConflictChecker

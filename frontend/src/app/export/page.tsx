@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
-import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
+import { sortVersionsByOrder, pickDefaultVersion, formatVersionStatusTag } from '@/lib/versionSort';
 import {
   Download,
   FileSpreadsheet,
@@ -701,7 +701,7 @@ export default function ExportPage() {
             >
               {versions.map(v => (
                 <option key={v.id} value={v.id} className="text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-800">
-                  Version {v.version_label} ({v.effective_date})
+                  Version {v.version_label} ({v.effective_date}{formatVersionStatusTag(v)})
                 </option>
               ))}
             </select>

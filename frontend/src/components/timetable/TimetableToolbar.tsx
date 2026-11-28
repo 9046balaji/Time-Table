@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { formatIndian12Hour } from '@/lib/dateUtils';
 import { saveActiveVersion } from '@/lib/persistence';
+import { formatVersionStatusTag } from '@/lib/versionSort';
 
 interface TimetableToolbarProps {
   activeFilter: string;
@@ -135,7 +136,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                   const isActive = Boolean(v.is_current || v.is_active);
                   return (
                     <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                      V-{v.version_label}{isActive ? ' ★' : ''} ({v.hard_violations_count ?? 0} Clashes){timeStr}
+                      V-{v.version_label}{isActive ? ' ★' : ''} ({v.hard_violations_count ?? 0} Clashes{formatVersionStatusTag(v)}){timeStr}
                     </option>
                   );
                 })}

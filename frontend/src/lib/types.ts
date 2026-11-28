@@ -562,12 +562,22 @@ export function isSolveJobSnapshot(value: unknown): value is SolveJobSnapshot {
     && typeof record.event_sequence === "number";
 }
 
+export type VersionPublicationStatus =
+  | 'PUBLISHED_COMPLETE'
+  | 'COMPLETE_READY'
+  | 'CLASS_COMPLETE_ROOM_PENDING'
+  | 'SCOPED_PARTIAL'
+  | 'LEGACY_UNSNAPSHOTTED'
+  | 'DRAFT'
+  | 'EMPTY';
+
 export interface TimetableVersionInfo {
   id: number;
   version_label: string;
   effective_date?: string;
   hard_violations_count?: number;
   notes?: string;
+  source?: string;
   created_at?: string;
   created_at_ist?: string;
   updated_at_ist?: string;
@@ -575,6 +585,18 @@ export interface TimetableVersionInfo {
   is_active?: boolean;
   slots_count?: number;
   entries_count?: number;
+  publication_status?: VersionPublicationStatus;
+  sections_covered?: number;
+  total_active_sections?: number;
+  blank_rooms_count?: number;
+  blank_faculty_count?: number;
+  has_period_snapshot?: boolean;
+  has_constraint_snapshot?: boolean;
+  has_session_contract_snapshot?: boolean;
+  snapshot_provenance?: string;
+  is_room_pending?: boolean;
+  can_publish?: boolean;
+  publish_block_reasons?: string[];
 }
 
 export interface CohortGroupInfo {

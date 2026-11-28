@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { getSavedState, saveState, getActiveVersion, saveActiveVersion } from '@/lib/persistence';
-import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
+import { sortVersionsByOrder, pickDefaultVersion, formatVersionStatusTag } from '@/lib/versionSort';
 import { Faculty, Room, Subject, Section, TimetableVersionInfo } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
 import { VenueMasterProfile } from '@/components/rooms/VenueMasterProfile';
@@ -249,7 +249,7 @@ export default function ConfigurePage() {
                     const dateStr = v.created_at_ist || '';
                     return (
                       <option key={v.id} value={v.id} className="bg-card text-foreground">
-                        {v.version_label || `Version ${v.id}`}{isActive ? ' ★ (Active)' : ''}
+                        {v.version_label || `Version ${v.id}`}{isActive ? ' ★ (Active)' : ''}{formatVersionStatusTag(v)}
                         {dateStr ? ` • ${dateStr}` : ''} — {v.slots_count || 0} slots
                       </option>
                     );

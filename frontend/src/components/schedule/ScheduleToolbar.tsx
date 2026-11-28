@@ -66,6 +66,29 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
     : selectedVersionId
       ? `V#${selectedVersionId}`
       : 'Loading…';
+  const pubStatus = activeVersion?.publication_status;
+  const pubBadge =
+    pubStatus === 'CLASS_COMPLETE_ROOM_PENDING'
+      ? {
+          text: 'Room-Pending Draft',
+          cls: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+        }
+      : pubStatus === 'SCOPED_PARTIAL'
+        ? {
+            text: `Partial (${activeVersion?.sections_covered ?? 0}/${activeVersion?.total_active_sections ?? 0})`,
+            cls: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+          }
+        : pubStatus === 'PUBLISHED_COMPLETE'
+          ? {
+              text: 'Published Active',
+              cls: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800',
+            }
+          : pubStatus === 'LEGACY_UNSNAPSHOTTED'
+            ? {
+                text: 'Legacy',
+                cls: 'bg-muted text-muted-foreground border-border',
+              }
+            : null;
 
   const modes = [
     {
@@ -123,6 +146,14 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
                 <Sparkles className="w-3 h-3 text-primary" />
                 {versionLabel}
               </span>
+              {pubBadge && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${pubBadge.cls}`}
+                  title={activeVersion?.publish_block_reasons?.join(' ') || pubBadge.text}
+                >
+                  {pubBadge.text}
+                </span>
+              )}
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums border ${
                   clashCount > 0

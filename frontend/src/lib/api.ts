@@ -403,6 +403,12 @@ export const timetableApi = {
   exportMasterData: () => api.get<Blob>('/api/v1/configure/export-data', { responseType: 'blob' }),
 
   getVersions: () => api.get<TimetableVersionInfo[]>('/api/v1/timetable/versions?nocache=1'),
+  publishVersion: (versionId: number | string) => {
+    invalidateApiCache('/api/v1/timetable');
+    invalidateApiCache('/api/v1/validate');
+    invalidateApiCache('/api/v1/analytics');
+    return api.post(`/api/v1/timetable/versions/${versionId}/publish`);
+  },
   getTimetable: (versionId?: number | string, sectionName?: string) => {
     const vid = resolveVid(versionId);
     return cachedGet<any>(`/api/v1/timetable${vid ? `/version/${vid}` : ''}`, { section_name: sectionName }, 15000);

@@ -139,10 +139,18 @@ async def list_timetable_versions(
         except Exception:
             pass
 
-    from sqlalchemy import select, func
+    from sqlalchemy import select, func, or_, exists, cast, String
+    from app.models.section import Section
     from app.models.timetable import TimetableVersion, TimetableEntry
+    from app.models.timetable_entry_faculty import TimetableEntryFaculty
+    from app.services.version_lifecycle_service import VersionLifecycleService
+
     stmt = (
-        select(TimetableVersion, func.count(TimetableEntry.id).label("cnt"))
+        select(
+            TimetableVersion,
+            func.count(TimetableEntry.id).label("cnt"),
+            func.count(func.distinct(TimetableEntry.section_id)).label("sec_cnt"),
+        )
         .outerjoin(TimetableEntry, TimetableVersion.id == TimetableEntry.timetable_version_id)
     )
     if type(tenant_id) is int and tenant_id >= 1:
@@ -153,9 +161,74 @@ async def list_timetable_versions(
     if not versions_with_counts:
         return []
 
+    version_ids = [v.id for v, _cnt, _sec_cnt in versions_with_counts]
+    exempt_room_types = ("LIB", "LIBRARY", "BREAK", "LUNCH", "SL_EL", "CRT", "SL", "COUNSELLING", "MENTORING")
+    raw_room_upper = func.upper(func.coalesce(TimetableEntry.raw_room_text, ""))
+    blank_room_stmt = (
+        select(TimetableEntry.timetable_version_id, func.count(TimetableEntry.id))
+        .where(
+            TimetableEntry.timetable_version_id.in_(version_ids),
+            or_(
+                TimetableEntry.room_id.is_(None),
+                raw_room_upper.like("ROOM-PENDING%"),
+                raw_room_upper.contains("__CLASS_ONLY__"),
+            ),
+            ~func.upper(func.coalesce(TimetableEntry.entry_type, "L")).in_(exempt_room_types),
+        )
+        .group_by(TimetableEntry.timetable_version_id)
+    )
+    blank_rooms_map = {
+        vid: int(cnt or 0)
+        for vid, cnt in (await db.execute(blank_room_stmt)).all()
+    }
+
+    has_entry_faculty = exists().where(TimetableEntryFaculty.timetable_entry_id == TimetableEntry.id)
+    fac_json_text = func.replace(func.coalesce(cast(TimetableEntry.faculty_ids, String), ""), " ", "")
+    blank_fac_stmt = (
+        select(TimetableEntry.timetable_version_id, func.count(TimetableEntry.id))
+        .where(
+            TimetableEntry.timetable_version_id.in_(version_ids),
+            or_(
+                TimetableEntry.faculty_ids.is_(None),
+                fac_json_text.in_(("", "[]", "null")),
+            ),
+            ~has_entry_faculty,
+            ~func.upper(func.coalesce(TimetableEntry.entry_type, "L")).in_(exempt_room_types),
+        )
+        .group_by(TimetableEntry.timetable_version_id)
+    )
+    blank_fac_map = {
+        vid: int(cnt or 0)
+        for vid, cnt in (await db.execute(blank_fac_stmt)).all()
+    }
+
+    sec_total_stmt = select(Section.institution_id, func.count(Section.id)).where(Section.is_active == True)
+    if type(tenant_id) is int and tenant_id >= 1:
+        sec_total_stmt = sec_total_stmt.where(Section.institution_id == tenant_id)
+    sec_total_by_inst = {
+        inst_id: int(cnt or 0)
+        for inst_id, cnt in (await db.execute(sec_total_stmt.group_by(Section.institution_id))).all()
+    }
+
     from app.core.datetime_utils import format_indian_12h
-    result = [
-        {
+    result = []
+    for v, cnt, sec_cnt in versions_with_counts:
+        total_active_sections = sec_total_by_inst.get(v.institution_id, 0)
+        classification = VersionLifecycleService.classify_version_state(
+            slots_count=int(cnt or 0),
+            sections_covered=int(sec_cnt or 0),
+            total_active_sections=total_active_sections,
+            hard_violations_count=getattr(v, "hard_violations_count", 0) or 0,
+            is_current=bool(v.is_current),
+            source=getattr(v, "source", None),
+            notes=getattr(v, "notes", None),
+            period_config_snapshot=getattr(v, "period_config_snapshot", None),
+            constraint_config_snapshot=getattr(v, "constraint_config_snapshot", None),
+            session_contract_snapshot=getattr(v, "session_contract_snapshot", None),
+            blank_rooms_count=blank_rooms_map.get(v.id, 0),
+            blank_faculty_count=blank_fac_map.get(v.id, 0),
+        )
+        result.append({
             "id": v.id,
             "version_label": v.version_label or f"Version #{v.id}",
             "effective_date": _safe_format_date(v.valid_from or getattr(v, "created_at", None)),
@@ -163,17 +236,35 @@ async def list_timetable_versions(
             "updated_at_ist": format_indian_12h(getattr(v, "updated_at", None)),
             "is_active": v.is_current,
             "is_current": bool(v.is_current),
+            "source": getattr(v, "source", None),
             "hard_violations_count": getattr(v, "hard_violations_count", 0) or 0,
             "notes": f"{v.notes or ''} ({cnt} slots)".strip(),
-            "slots_count": cnt
-        }
-        for v, cnt in versions_with_counts
-    ]
+            "slots_count": cnt,
+            **classification,
+        })
     try:
         await RedisCacheManager.set_json(cache_key, result, ttl_seconds=5)
     except Exception:
         pass
     return result
+
+
+@router.post("/versions/{version_id}/publish")
+async def publish_timetable_version(
+    version_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "TIMETABLE_COMMITTEE"])),
+):
+    """Promote a complete, snapshotted, room-assigned timetable version to active."""
+    from app.services.version_lifecycle_service import VersionLifecycleService
+
+    return await VersionLifecycleService.publish_version(
+        db=db,
+        version_id=version_id,
+        enforce_section_coverage=True,
+        enforce_snapshots=True,
+        enforce_room_completeness=True,
+    )
 
 
 @router.get("/versions/archived")

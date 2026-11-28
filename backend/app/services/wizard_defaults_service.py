@@ -90,6 +90,8 @@ class WizardDefaultsService:
             # 4. Dynamically generate Section-Specific Curricula from section_subjects
             curricula_query = text("""
                 SELECT 
+                    ss.section_id,
+                    ss.subject_id,
                     s.name as section_name,
                     s.year_level,
                     sub.code as subject_code,
@@ -115,6 +117,28 @@ class WizardDefaultsService:
             """)
             c_rows = (await session.execute(curricula_query, {"inst_id": inst_id})).fetchall()
 
+            mfa_by_key: Dict[tuple[int, int, str], List[int]] = defaultdict(list)
+            try:
+                mfa_rows = (await session.execute(text("""
+                    SELECT section_id, subject_id, COALESCE(UPPER(component), 'P') AS component,
+                           primary_faculty_id, co_faculty_ids
+                    FROM multi_faculty_assignments
+                    WHERE institution_id = :inst_id
+                """), {"inst_id": inst_id})).fetchall()
+                for mrow in mfa_rows:
+                    mkey = (int(mrow.section_id), int(mrow.subject_id), str(mrow.component or "P").strip().upper())
+                    mco = mrow.co_faculty_ids or []
+                    if isinstance(mco, str):
+                        mco = json.loads(mco)
+                    for cid in mco:
+                        if isinstance(cid, int) and cid not in mfa_by_key[mkey]:
+                            mfa_by_key[mkey].append(cid)
+                    if isinstance(mrow.primary_faculty_id, int) and mrow.primary_faculty_id not in mfa_by_key[mkey]:
+                        mfa_by_key[mkey].insert(0, mrow.primary_faculty_id)
+            except Exception:
+                # Backward-compatible fallback if multi_faculty_assignments is absent in slim test schemas
+                pass
+
             section_curricula: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
             section_core_counts: Dict[str, int] = {}
             sec_core_sets: Dict[str, set] = defaultdict(set)
@@ -130,10 +154,23 @@ class WizardDefaultsService:
                 lead_fac = str(r.lecture_faculty_name).strip() if r.lecture_faculty_name else ""
                 tutorial_fac = str(r.tutorial_faculty_name).strip() if r.tutorial_faculty_name else ""
                 lab_fac = str(r.lab_faculty_name).strip() if r.lab_faculty_name else ""
-                co_ids = r.lab_co_faculty_ids or []
-                if isinstance(co_ids, str):
-                    co_ids = json.loads(co_ids)
+                co_ids = list(r.lab_co_faculty_ids or [])
+                if isinstance(r.lab_co_faculty_ids, str):
+                    co_ids = list(json.loads(r.lab_co_faculty_ids))
+                for cid in mfa_by_key.get((int(r.section_id), int(r.subject_id), "P"), []):
+                    if cid not in co_ids:
+                        co_ids.append(cid)
                 co_faculty = [faculty_by_id[cid] for cid in co_ids if cid in faculty_by_id]
+                lec_co_faculty = [
+                    faculty_by_id[cid]
+                    for cid in mfa_by_key.get((int(r.section_id), int(r.subject_id), "L"), [])
+                    if cid in faculty_by_id and faculty_by_id[cid] != lead_fac
+                ]
+                tut_co_faculty = [
+                    faculty_by_id[cid]
+                    for cid in mfa_by_key.get((int(r.section_id), int(r.subject_id), "T"), [])
+                    if cid in faculty_by_id and faculty_by_id[cid] != tutorial_fac
+                ]
                 is_gpu = bool(r.gpu_required) or code in ("DL", "CV", "GENAI", "GEN AI")
                 override = int(r.lab_consecutive_override or 0)
 
@@ -155,7 +192,7 @@ class WizardDefaultsService:
                         "subject_name": name,
                         "subject_type": "IDP" if is_idp else "L",
                         "faculty_name": lead_fac,
-                        "co_faculty": [],
+                        "co_faculty": lec_co_faculty,
                         "weekly_hours": max(2, theory_hours) if is_idp else theory_hours,
                         "continuous_slots": 2 if is_idp else 1,
                         "requires_gpu": False
@@ -168,7 +205,7 @@ class WizardDefaultsService:
                         "subject_name": f"{name} Tutorial",
                         "subject_type": "T",
                         "faculty_name": tutorial_fac,
-                        "co_faculty": [],
+                        "co_faculty": tut_co_faculty,
                         "weekly_hours": tut,
                         "continuous_slots": 1,
                         "requires_gpu": False,

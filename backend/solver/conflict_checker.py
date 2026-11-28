@@ -355,6 +355,18 @@ class ConflictChecker:
                 return True
             return False
 
+        # Pre-scan valid slots so we know whether the input uses explicit per-period
+        # projected rows (e.g. both MON P3 and MON P4 for a span=2 practical) or an
+        # unexpanded multi-period session row carrying span_periods > 1.
+        explicit_period_coords: Set[Tuple[str, int, str, str]] = set()
+        for slot in slots:
+            day_norm, period, coordinate_errors = self._normalize_candidate_coordinates(slot)
+            if coordinate_errors or day_norm is None or period is None:
+                continue
+            sec_raw = str(self._get_attr(slot, "section", "") or self._get_attr(slot, "section_id", "") or "").strip().upper()
+            sub_raw = str(self._get_attr(slot, "subject_code", "") or self._get_attr(slot, "subject", "") or "")
+            explicit_period_coords.add((day_norm, period, sec_raw, ConstraintRules.normalize_string(sub_raw)))
+
         # Pre-indexed buckets for fast single-pass grouping
         room_map: Dict[Tuple[str, int, str], List[Any]] = {}
         faculty_map: Dict[Tuple[str, int, str], List[Any]] = {}
@@ -387,9 +399,42 @@ class ConflictChecker:
             position_valid_slots.append(slot)
 
             section = str(self._get_attr(slot, "section", "") or "")
+            norm_sec_key = str(section or self._get_attr(slot, "section_id", "") or "").strip().upper()
             subject_code = str(self._get_attr(slot, "subject_code", "") or self._get_attr(slot, "subject", "") or "")
             subject_type = str(self._get_attr(slot, "subject_type", "") or self._get_attr(slot, "type", "") or "").strip().upper()
             code_norm = ConstraintRules.normalize_string(subject_code)
+
+            raw_span = self._get_attr(slot, "span_periods", self._get_attr(slot, "spanPeriods", 1))
+            try:
+                span = max(1, min(4, int(raw_span))) if raw_span is not None and not isinstance(raw_span, bool) else 1
+            except (TypeError, ValueError):
+                span = 1
+
+            has_explicit_sibling_row = span > 1 and (
+                (day_norm, period + 1, norm_sec_key, code_norm) in explicit_period_coords
+                or (day_norm, period - 1, norm_sec_key, code_norm) in explicit_period_coords
+            )
+            occupied_periods = (
+                [period]
+                if span == 1 or has_explicit_sibling_row
+                else [p for p in range(period, min(8, period + span - 1) + 1)]
+            )
+
+            if not has_explicit_sibling_row and period + span - 1 > 8:
+                report.lab_continuity_clashes += 1
+                report.details.append(
+                    ClashDetail(
+                        clash_type="LAB_CONTINUITY",
+                        day=day_norm,
+                        period=period,
+                        key=code_norm,
+                        section_a=section,
+                        subject_a=subject_code,
+                        section_b="N/A",
+                        subject_b="N/A",
+                        message=f"[SPAN_BOUNDS_CLASH] {day_norm} P{period} span={span} overflows Period-8 for {section}",
+                    )
+                )
 
             # ---------------------------------------------------------
             # 0. Check Break / Lunch Conflicts (HC-07)
@@ -402,26 +447,27 @@ class ConflictChecker:
                     self._get_attr(slot, "subject_code", ""),
                     self._get_attr(slot, "subject", ""),
                 ]
-                is_break = any(
-                    ConstraintRules.is_break_slot(period, str(lbl))
-                    for lbl in candidate_labels
-                    if lbl
-                )
-                if is_break:
-                    report.break_clashes += 1
-                    report.details.append(
-                        ClashDetail(
-                            clash_type="BREAK",
-                            day=day_norm,
-                            period=period,
-                            key="BREAK_SLOT",
-                            section_a=section,
-                            subject_a=subject_code,
-                            section_b="N/A",
-                            subject_b="N/A",
-                            message=f"[BREAK_CLASH] {day_norm} Period-{period} → {section} scheduled during break/lunch",
-                        )
+                for occ_p in occupied_periods:
+                    is_break = any(
+                        ConstraintRules.is_break_slot(occ_p, str(lbl))
+                        for lbl in candidate_labels
+                        if lbl
                     )
+                    if is_break:
+                        report.break_clashes += 1
+                        report.details.append(
+                            ClashDetail(
+                                clash_type="BREAK",
+                                day=day_norm,
+                                period=occ_p,
+                                key="BREAK_SLOT",
+                                section_a=section,
+                                subject_a=subject_code,
+                                section_b="N/A",
+                                subject_b="N/A",
+                                message=f"[BREAK_CLASH] {day_norm} Period-{occ_p} → {section} scheduled during break/lunch",
+                            )
+                        )
 
             # ---------------------------------------------------------
             # Extended Rule Checking (HC-05, HC-06, HC-09, HC-10)
@@ -540,48 +586,50 @@ class ConflictChecker:
                         if hc09_scope == "section_enrollment"
                         else None
                     )
-                    if not ConstraintRules.check_minors_honors_slot_protection(
-                        day_norm,
-                        period,
-                        subject_code,
-                        section_name=section,
-                        scope_mode=hc09_scope,
-                        section_has_minors=section_has_minors,
-                    ):
-                        report.special_slot_clashes += 1
+                    for occ_p in occupied_periods:
+                        if not ConstraintRules.check_minors_honors_slot_protection(
+                            day_norm,
+                            occ_p,
+                            subject_code,
+                            section_name=section,
+                            scope_mode=hc09_scope,
+                            section_has_minors=section_has_minors,
+                        ):
+                            report.special_slot_clashes += 1
 
                 # HC-10 4th Year & Senior SL/EL block (Rule G9 & G8)
                 is_4th_yr = _year_from_section_id(section) == 4
-                if ConstraintRules.is_constraint_active("HC-10"):
-                    if not ConstraintRules.check_4th_year_slel_slot_protection(
-                        day_norm, period, subject_code, is_4th_year=is_4th_yr, section_name=section
+                for occ_p in occupied_periods:
+                    if ConstraintRules.is_constraint_active("HC-10"):
+                        if not ConstraintRules.check_4th_year_slel_slot_protection(
+                            day_norm, occ_p, subject_code, is_4th_year=is_4th_yr, section_name=section
+                        ):
+                            report.special_slot_clashes += 1
+                            report.hc10_protection_clashes += 1
+                            report.details.append(ClashDetail(
+                                clash_type="HC-10", day=day_norm, period=occ_p, key=section,
+                                section_a=section, subject_a=subject_code, section_b="N/A", subject_b="N/A",
+                                message=f"[HC-10] Protected SL/EL placement violation: {section} {subject_code} at {day_norm} P{occ_p}",
+                            ))
+
+                    # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned for Yr 1-3)
+                    if not ConstraintRules.check_oe_sl_not_first_period(
+                        occ_p, subject_code, subject_type, is_4th_year=is_4th_yr, section_name=section, day=day_norm
                     ):
                         report.special_slot_clashes += 1
-                        report.hc10_protection_clashes += 1
-                        report.details.append(ClashDetail(
-                            clash_type="HC-10", day=day_norm, period=period, key=section,
-                            section_a=section, subject_a=subject_code, section_b="N/A", subject_b="N/A",
-                            message=f"[HC-10] Protected SL/EL placement violation: {section} {subject_code} at {day_norm} P{period}",
-                        ))
-
-                # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned for Yr 1-3)
-                if not ConstraintRules.check_oe_sl_not_first_period(
-                    period, subject_code, subject_type, is_4th_year=is_4th_yr, section_name=section, day=day_norm
-                ):
-                    report.special_slot_clashes += 1
-                    report.details.append(
-                        ClashDetail(
-                            clash_type="OE_SL_FIRST_PERIOD",
-                            day=day_norm,
-                            period=period,
-                            key=code_norm,
-                            section_a=section,
-                            subject_a=subject_code,
-                            section_b="N/A",
-                            subject_b="N/A",
-                            message=f"[OE_SL_FIRST_PERIOD_CLASH] {subject_code} ({subject_type}) scheduled in Period 1 for {section}",
+                        report.details.append(
+                            ClashDetail(
+                                clash_type="OE_SL_FIRST_PERIOD",
+                                day=day_norm,
+                                period=occ_p,
+                                key=code_norm,
+                                section_a=section,
+                                subject_a=subject_code,
+                                section_b="N/A",
+                                subject_b="N/A",
+                                message=f"[OE_SL_FIRST_PERIOD_CLASH] {subject_code} ({subject_type}) scheduled in Period {occ_p} for {section}",
+                            )
                         )
-                    )
 
 
             # ---------------------------------------------------------
@@ -603,10 +651,11 @@ class ConflictChecker:
                 or room.startswith("ROOM-PENDING")
             )
             if room and not is_virtual:
-                room_key = (day_norm, period, room)
-                if room_key not in room_map:
-                    room_map[room_key] = []
-                room_map[room_key].append(slot)
+                for occ_p in occupied_periods:
+                    room_key = (day_norm, occ_p, room)
+                    if room_key not in room_map:
+                        room_map[room_key] = []
+                    room_map[room_key].append(slot)
 
 
             # ---------------------------------------------------------
@@ -642,21 +691,23 @@ class ConflictChecker:
                     fac_id = faculty_identity_key(fac)
                     if fac_id and fac_id not in seen_fac_ids:
                         seen_fac_ids.add(fac_id)
-                        fac_key = (day_norm, period, fac_id)
-                        if fac_key not in faculty_map:
-                            faculty_map[fac_key] = []
-                            faculty_display[fac_key] = str(fac).strip()
-                        faculty_map[fac_key].append(slot)
+                        for occ_p in occupied_periods:
+                            fac_key = (day_norm, occ_p, fac_id)
+                            if fac_key not in faculty_map:
+                                faculty_map[fac_key] = []
+                                faculty_display[fac_key] = str(fac).strip()
+                            faculty_map[fac_key].append(slot)
 
             # ---------------------------------------------------------
             # 3. Bucket Student Section Assignments (HC-03)
             # ---------------------------------------------------------
             norm_sec = str(section or self._get_attr(slot, "section_id", "") or "").strip().upper()
             if norm_sec:
-                sec_key = (day_norm, period, norm_sec)
-                if sec_key not in section_map:
-                    section_map[sec_key] = []
-                section_map[sec_key].append(slot)
+                for occ_p in occupied_periods:
+                    sec_key = (day_norm, occ_p, norm_sec)
+                    if sec_key not in section_map:
+                        section_map[sec_key] = []
+                    section_map[sec_key].append(slot)
 
         # =============================================================
         # Process Room Clashes (HC-01)
