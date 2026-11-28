@@ -66,3 +66,53 @@ async def test_saved_custom_rules_affect_generation(async_db_session, monkeypatc
         assert (await create("CAPACITY", "HARD", kind="minimum_room_capacity", minimum_capacity=100)).status_code == 201
         assert (await solve("MON"))["status"] == "INFEASIBLE"
 
+        # Resetting to baseline must restore all 64 baseline rules while preserving custom rules.
+        reset_res = await client.post("/constraints/reset/baseline")
+        assert reset_res.status_code == 200
+        rules_after_reset = reset_res.json()
+        baseline_codes = {r["code"] for r in rules_after_reset if not r["is_custom"]}
+        custom_codes = {r["code"] for r in rules_after_reset if r["is_custom"]}
+        assert len(baseline_codes) == 64
+        assert "CUSTOM-BAN" in custom_codes
+        assert "CUSTOM-CAPACITY" in custom_codes
+
+
+def test_custom_rule_audit_infers_section_year_and_list_faculty():
+    from backend.solver.custom_rules import compile_active_custom_rules
+    from backend.solver.custom_rule_audit import evaluate_custom_rules
+
+    compiled = compile_active_custom_rules([
+        {
+            "code": "CUSTOM-Y3FAC",
+            "is_active": True,
+            "is_custom": True,
+            "type": "HARD",
+            "weight": 10000,
+            "parameters": {
+                "kind": "ban_slot",
+                "faculty_name": "Dr. Rao",
+                "year_level": 3,
+                "day": "MON",
+                "period": 2,
+            },
+        }
+    ])
+    ev = evaluate_custom_rules(
+        [
+            {
+                "section": "III CSE-A",
+                "subject": "CS301",
+                "room": "NB-601",
+                "faculty": ["Dr. Rao", "Ms. Priya"],
+                "day": "MON",
+                "period": 2,
+                "span_periods": 1,
+            }
+        ],
+        compiled,
+    )
+    assert len(ev) == 1
+    assert ev[0]["status"] == "FAIL"
+    assert ev[0]["violations_count"] == 1
+
+

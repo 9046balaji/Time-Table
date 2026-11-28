@@ -30,6 +30,29 @@ def _integer(value):
     return None
 
 
+def _normalize_faculty_value(row) -> str:
+    raw = _field(row, "faculty", "facultyNames", "faculty_list", "faculty_name", "facultyName")
+    if isinstance(raw, (list, tuple, set)):
+        return ", ".join(str(item).strip() for item in raw if str(item).strip())
+    if raw is None:
+        return ""
+    return str(raw).strip()
+
+
+def _infer_year_from_section(section_name: str):
+    cleaned = section_name.strip().upper().replace("-", " ").replace("_", " ")
+    tokens = cleaned.split()
+    if "IV" in tokens or cleaned.startswith("IV") or cleaned.startswith("4"):
+        return 4
+    if "III" in tokens or cleaned.startswith("III") or cleaned.startswith("3"):
+        return 3
+    if "II" in tokens or cleaned.startswith("II") or cleaned.startswith("2"):
+        return 2
+    if "I" in tokens or cleaned.startswith("I ") or cleaned.startswith("1"):
+        return 1
+    return None
+
+
 def evaluate_custom_rules(slots, compiled_rules):
     """Evaluate all declared supported rules, retaining missing-data witnesses."""
     evidence = []
@@ -39,8 +62,10 @@ def evaluate_custom_rules(slots, compiled_rules):
             sec_val = str(_field(row, "section", "sectionName", "section_id") or "")
             room_val = str(_field(row, "room", "roomCode", "room_id") or "")
             sub_val = str(_field(row, "subject_code", "subjectCode", "subject") or "")
-            fac_val = str(_field(row, "faculty", "faculty_name", "facultyName") or "")
+            fac_val = _normalize_faculty_value(row)
             yr_val = _integer(_field(row, "year_level", "year"))
+            if yr_val is None and sec_val:
+                yr_val = _infer_year_from_section(sec_val)
             witness = {"entry_index": index, "section": sec_val, "room": room_val}
             if not rule_matches_target(
                 rule,

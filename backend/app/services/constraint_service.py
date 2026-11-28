@@ -888,7 +888,9 @@ class ConstraintService:
             if type(institution_id) is not int or institution_id < 1:
                 raise RuntimeError("Constraint seeding requires an authenticated institution context")
             has_tenant_column = await _constraint_table_has_tenant_column(db)
-            count_stmt = select(func.count(ConstraintDefinition.id))
+            count_stmt = select(func.count(ConstraintDefinition.id)).where(
+                ConstraintDefinition.is_custom.is_(False)
+            )
             if has_tenant_column:
                 count_stmt = count_stmt.where(ConstraintDefinition.institution_id == institution_id)
             result = await db.execute(count_stmt)
@@ -1331,9 +1333,9 @@ class ConstraintService:
         await ConstraintContextService.invalidate_cache_shared(institution_id)
 
     async def reset_to_baseline(self) -> List[ConstraintResponse]:
-        """Resets current tenant's constraints to baseline weights, active status, and default locks."""
+        """Resets current tenant's baseline constraints to default weights, active status, and locks, preserving custom rules."""
         institution_id, has_tenant_column = await self._tenant_filter()
-        del_stmt = delete(ConstraintDefinition)
+        del_stmt = delete(ConstraintDefinition).where(ConstraintDefinition.is_custom.is_(False))
         if has_tenant_column:
             del_stmt = del_stmt.where(ConstraintDefinition.institution_id == institution_id)
         await self.db.execute(del_stmt)

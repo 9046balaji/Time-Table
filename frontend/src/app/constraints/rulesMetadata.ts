@@ -331,15 +331,15 @@ export const RULE_METADATA_MAP: Record<string, RuleMetadata> = {
   'HC-09': {
     code: 'HC-09',
     friendlyName: 'Reserved Slots for Minors & Honors',
-    shortSummary: 'Universal elective periods locked to Thu P7-P8 and Mon P7-P8.',
+    shortSummary: 'Universal elective periods locked to Wed P7-P8 and Thu P7-P8.',
     plainDescription: 'Protects university-wide Minor and Honor elective slots so students from different branches can attend shared electives.',
     whyItMatters: 'Guarantees minor degree courses never clash with departmental core theory classes.',
     domainId: 'INVARIANTS',
     categoryLabel: 'Daily Grid & Breaks',
     tags: ['Minors / Honors', 'Cross-Branch'],
     formatParams: (p) => [
-      { label: 'Primary Slot', value: p.primary_slot ? `${p.primary_slot.day} P${p.primary_slot.periods?.join('-')}` : 'THU P7-P8' },
-      { label: 'Secondary Slot', value: p.secondary_slot ? `${p.secondary_slot.day} P${p.secondary_slot.periods?.join('-')}` : 'MON P7-P8' },
+      { label: 'Primary Slot', value: p.primary_slot ? `${p.primary_slot.day} P${p.primary_slot.periods?.join('-')}` : 'WED P7-P8' },
+      { label: 'Secondary Slot', value: p.secondary_slot ? `${p.secondary_slot.day} P${p.secondary_slot.periods?.join('-')}` : 'THU P7-P8' },
     ],
   },
   'HC-10': {
@@ -721,8 +721,8 @@ export const RULE_METADATA_MAP: Record<string, RuleMetadata> = {
   'GRID-11': {
     code: 'GRID-11',
     friendlyName: 'Period 7: Mid-Afternoon Slot (02:30 – 03:15 PM)',
-    shortSummary: '02:30–03:15 PM. Minors & Honors primary locked on Mon/Thu.',
-    plainDescription: 'Mid-afternoon period. Mon & Thu P7-P8 are reserved for university-wide Minor/Honor electives.',
+    shortSummary: '02:30–03:15 PM. Minors & Honors primary locked on Wed/Thu.',
+    plainDescription: 'Mid-afternoon period. Wed & Thu P7-P8 are reserved for university-wide Minor/Honor electives.',
     whyItMatters: 'Afternoon academic period.',
     domainId: 'TIME_GRID',
     categoryLabel: 'Daily Grid & Breaks',

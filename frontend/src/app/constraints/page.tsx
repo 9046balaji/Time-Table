@@ -81,6 +81,50 @@ function renderDomainIcon(iconName: string, className = 'w-4 h-4') {
   }
 }
 
+const NON_RELAXABLE_HARD_INVARIANTS = new Set(
+  Array.from({ length: 15 }, (_, idx) => `HC-${String(idx + 1).padStart(2, '0')}`)
+);
+
+function isNonRelaxableHardInvariant(item: Pick<ConstraintItem, 'code' | 'is_custom'>): boolean {
+  return !item.is_custom && NON_RELAXABLE_HARD_INVARIANTS.has(item.code.toUpperCase());
+}
+
+const CUSTOM_RULE_TEMPLATES: Record<
+  string,
+  { label: string; defaultType: 'HARD' | 'SOFT'; params: Record<string, unknown>; hint: string }
+> = {
+  ban_slot: {
+    label: 'Ban Time Slot (ban_slot)',
+    defaultType: 'HARD',
+    params: { kind: 'ban_slot', day: 'MON', period: 4 },
+    hint: 'Requires day (MON–SAT) and period (1–8). Optional filters: section, year_level, subject_code, faculty_name, room_code.',
+  },
+  prefer_slot: {
+    label: 'Prefer Time Slot (prefer_slot)',
+    defaultType: 'SOFT',
+    params: { kind: 'prefer_slot', day: 'TUE', period: 3 },
+    hint: 'Must be SOFT type. Requires day (MON–SAT) and period (1–8). Optional filters: section, year_level, subject_code, faculty_name, room_code.',
+  },
+  ban_faculty_slot: {
+    label: 'Ban Faculty Slot (ban_faculty_slot)',
+    defaultType: 'HARD',
+    params: { kind: 'ban_faculty_slot', faculty_name: 'Dr. Faculty Name', day: 'FRI', period: 6 },
+    hint: 'Requires faculty_name, day (MON–SAT), and period (1–8).',
+  },
+  require_room_type: {
+    label: 'Require Room Type (require_room_type)',
+    defaultType: 'HARD',
+    params: { kind: 'require_room_type', subject_code: 'CS301', room_type: 'computer_lab' },
+    hint: 'Requires subject_code and room_type (e.g. classroom, computer_lab, gpu_lab).',
+  },
+  minimum_room_capacity: {
+    label: 'Minimum Room Capacity (minimum_room_capacity)',
+    defaultType: 'HARD',
+    params: { kind: 'minimum_room_capacity', minimum_capacity: 60 },
+    hint: 'Requires positive integer minimum_capacity. Optional filters: section, year_level, subject_code.',
+  },
+};
+
 export interface ConstraintItem {
   id: number;
   code: string;
@@ -191,17 +235,18 @@ export default function ConstraintsManagementPage() {
   }, []);
 
   // Form State for Add New Custom Rule
+  const [newRuleKind, setNewRuleKind] = useState<string>('ban_slot');
   const [newRule, setNewRule] = useState({
     code: '',
     name: '',
-    type: 'SOFT' as 'HARD' | 'SOFT',
+    type: 'HARD' as 'HARD' | 'SOFT',
     category: 'TEMPORAL_LOCK',
-    default_weight: 50,
-    weight: 50,
+    default_weight: 10000,
+    weight: 10000,
     is_active: true,
     is_locked: false,
     description: '',
-    parameters_json: '{\n  "threshold": 1\n}',
+    parameters_json: JSON.stringify(CUSTOM_RULE_TEMPLATES.ban_slot.params, null, 2),
   });
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -370,6 +415,13 @@ export default function ConstraintsManagementPage() {
 
   // Toggle Active Status
   const handleToggleActive = async (item: ConstraintItem) => {
+    if (isNonRelaxableHardInvariant(item)) {
+      showToast(
+        `${item.code} is a mandatory institutional invariant (HC-01 to HC-15) and cannot be disabled.`,
+        'info'
+      );
+      return;
+    }
     if (item.is_locked) {
       setUnlockConfirmItem(item);
       return;
@@ -391,6 +443,13 @@ export default function ConstraintsManagementPage() {
 
   // Toggle Lock Status
   const handleToggleLock = async (item: ConstraintItem) => {
+    if (isNonRelaxableHardInvariant(item) && item.is_locked) {
+      showToast(
+        `${item.code} is an immutable institutional hard invariant (HC-01 to HC-15) and cannot be unlocked.`,
+        'info'
+      );
+      return;
+    }
     if (item.is_locked) {
       setUnlockConfirmItem(item);
       return;
@@ -521,17 +580,18 @@ export default function ConstraintsManagementPage() {
       });
       showToast(`Created custom rule ${newRule.code}.`);
       setShowAddModal(false);
+      setNewRuleKind('ban_slot');
       setNewRule({
         code: '',
         name: '',
-        type: 'SOFT',
+        type: 'HARD',
         category: 'TEMPORAL_LOCK',
-        default_weight: 50,
-        weight: 50,
+        default_weight: 10000,
+        weight: 10000,
         is_active: true,
         is_locked: false,
         description: '',
-        parameters_json: '{\n  "threshold": 1\n}',
+        parameters_json: JSON.stringify(CUSTOM_RULE_TEMPLATES.ban_slot.params, null, 2),
       });
       fetchConstraintsData();
     } catch (err: any) {
@@ -556,27 +616,29 @@ export default function ConstraintsManagementPage() {
   // Reset to Baseline
   const handleResetBaseline = async () => {
     try {
-      setLoading(true);
+      setSaving(true);
       await constraintsApi.resetBaseline();
       showToast('Successfully synchronized all 64 institutional rules in PostgreSQL.');
       setResetConfirmOpen(false);
       fetchConstraintsData();
     } catch (err: any) {
-      showToast('Failed to reset baseline rules', 'error');
+      showToast(err.response?.data?.detail || 'Failed to reset baseline rules', 'error');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
   // Export JSON Configuration
   const handleExportJson = () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(constraints, null, 2));
+    const blob = new Blob([JSON.stringify(constraints, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
+    downloadAnchor.setAttribute('href', url);
     downloadAnchor.setAttribute('download', `vfstr_constraints_config_${new Date().toISOString().split('T')[0]}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    URL.revokeObjectURL(url);
     showToast('Exported constraints configuration.');
   };
 
@@ -807,6 +869,7 @@ export default function ConstraintsManagementPage() {
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pt-0.5">
           <button
             type="button"
+            aria-pressed={selectedDomain === 'ALL'}
             onClick={() => setSelectedDomain('ALL')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
               selectedDomain === 'ALL'
@@ -837,6 +900,7 @@ export default function ConstraintsManagementPage() {
             return (
               <button
                 type="button"
+                aria-pressed={isSelected}
                 key={domain.id}
                 onClick={() => setSelectedDomain(domain.id)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
@@ -1051,10 +1115,18 @@ export default function ConstraintsManagementPage() {
                                 aria-checked={item.is_active}
                                 aria-label={`Toggle ${item.code} active status`}
                                 onClick={() => handleToggleActive(item)}
-                                className={`relative inline-flex h-5 w-9 shrink-0 mt-0.5 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                                className={`relative inline-flex h-5 w-9 shrink-0 mt-0.5 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                                  isNonRelaxableHardInvariant(item) ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'
+                                } ${
                                   item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                                 }`}
-                                title={item.is_active ? 'Active in solver. Click to disable.' : 'Disabled in solver. Click to enable.'}
+                                title={
+                                  isNonRelaxableHardInvariant(item)
+                                    ? 'Mandatory institutional invariant (always enforced).'
+                                    : item.is_active
+                                      ? 'Active in solver. Click to disable.'
+                                      : 'Disabled in solver. Click to enable.'
+                                }
                               >
                                 <span
                                   className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs ring-0 transition-transform duration-200 ease-in-out ${
@@ -1068,12 +1140,20 @@ export default function ConstraintsManagementPage() {
                                 type="button"
                                 aria-label={item.is_locked ? `Unlock ${item.code}` : `Lock ${item.code}`}
                                 onClick={() => handleToggleLock(item)}
-                                className={`p-1 mt-0.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                                className={`p-1 mt-0.5 rounded-lg border text-xs font-bold transition-colors shrink-0 ${
+                                  isNonRelaxableHardInvariant(item) && item.is_locked ? 'cursor-not-allowed' : 'cursor-pointer'
+                                } ${
                                   item.is_locked
                                     ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
                                     : 'bg-muted border-border text-muted-foreground hover:text-foreground'
                                 }`}
-                                title={item.is_locked ? 'Institutional governance lock. Click to unlock.' : 'Unlocked rule. Click to lock.'}
+                                title={
+                                  isNonRelaxableHardInvariant(item) && item.is_locked
+                                    ? 'Immutable institutional hard invariant (HC-01 to HC-15).'
+                                    : item.is_locked
+                                      ? 'Institutional governance lock. Click to unlock.'
+                                      : 'Unlocked rule. Click to lock.'
+                                }
                               >
                                 {item.is_locked ? (
                                   <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
@@ -1135,6 +1215,7 @@ export default function ConstraintsManagementPage() {
 
                                   {/* Real-World Impact Toggle */}
                                   <button
+                                    type="button"
                                     onClick={() => setExpandedDetailsCode(isDetailsExpanded ? null : item.code)}
                                     className="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline flex items-center gap-0.5 cursor-pointer ml-1"
                                     title="View real-world campus impact"
@@ -1246,74 +1327,94 @@ export default function ConstraintsManagementPage() {
                 <tr className="border-b border-border bg-muted/60 text-muted-foreground font-bold uppercase text-[10px] tracking-wider select-none">
                   <th className="py-2.5 px-3">Status</th>
                   <th
-                    onClick={() => toggleSort('CODE')}
-                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    title="Sort by Rule Code (HC/SC)"
+                    aria-sort={sortBy === 'CODE' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="py-0 px-0"
                   >
-                    <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('CODE')}
+                      className="w-full py-2.5 px-3 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors uppercase text-left"
+                      title="Sort by Rule Code (HC/SC)"
+                    >
                       <span>Code</span>
                       {sortBy === 'CODE' ? (
                         sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
                       ) : (
                         <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
                       )}
-                    </div>
+                    </button>
                   </th>
                   <th
-                    onClick={() => toggleSort('NAME')}
-                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    title="Sort by Rule Name"
+                    aria-sort={sortBy === 'NAME' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="py-0 px-0"
                   >
-                    <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('NAME')}
+                      className="w-full py-2.5 px-3 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors uppercase text-left"
+                      title="Sort by Rule Name"
+                    >
                       <span>Rule Name &amp; Real-World Meaning</span>
                       {sortBy === 'NAME' ? (
                         sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
                       ) : (
                         <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
                       )}
-                    </div>
+                    </button>
                   </th>
                   <th
-                    onClick={() => toggleSort('TYPE')}
-                    className="py-2.5 px-2.5 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    title="Sort by Strictness (Hard vs Soft)"
+                    aria-sort={sortBy === 'TYPE' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="py-0 px-0"
                   >
-                    <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('TYPE')}
+                      className="w-full py-2.5 px-2.5 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors uppercase text-left"
+                      title="Sort by Strictness (Hard vs Soft)"
+                    >
                       <span>Strictness</span>
                       {sortBy === 'TYPE' ? (
                         sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
                       ) : (
                         <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
                       )}
-                    </div>
+                    </button>
                   </th>
                   <th
-                    onClick={() => toggleSort('DOMAIN')}
-                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    title="Sort by Academic Domain"
+                    aria-sort={sortBy === 'DOMAIN' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="py-0 px-0"
                   >
-                    <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('DOMAIN')}
+                      className="w-full py-2.5 px-3 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors uppercase text-left"
+                      title="Sort by Academic Domain"
+                    >
                       <span>Domain</span>
                       {sortBy === 'DOMAIN' ? (
                         sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
                       ) : (
                         <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
                       )}
-                    </div>
+                    </button>
                   </th>
                   <th
-                    onClick={() => toggleSort('WEIGHT')}
-                    className="py-2.5 px-3 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    title="Sort by Weight / Priority"
+                    aria-sort={sortBy === 'WEIGHT' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="py-0 px-0 text-center"
                   >
-                    <div className="flex items-center justify-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('WEIGHT')}
+                      className="w-full py-2.5 px-3 flex items-center justify-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors uppercase"
+                      title="Sort by Weight / Priority"
+                    >
                       <span>Weight</span>
                       {sortBy === 'WEIGHT' ? (
                         sortOrder === 'asc' ? <ChevronUp className="w-3 h-3 text-blue-600" /> : <ChevronDown className="w-3 h-3 text-blue-600" />
                       ) : (
                         <ArrowUpDown className="w-3 h-3 opacity-30 hover:opacity-100" />
                       )}
-                    </div>
+                    </button>
                   </th>
                   <th className="py-2.5 px-2.5 text-center">Lock</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
@@ -1419,6 +1520,7 @@ export default function ConstraintsManagementPage() {
                           <div className="inline-flex items-center gap-1.5">
                             <input
                               type="range"
+                              aria-label={`Penalty weight for ${item.code}`}
                               min="0"
                               max="100"
                               step="5"
@@ -1437,13 +1539,23 @@ export default function ConstraintsManagementPage() {
                       {/* Lock */}
                       <td className="py-2 px-2.5 align-middle whitespace-nowrap text-center">
                         <button
+                          type="button"
+                          aria-label={item.is_locked ? `Unlock ${item.code}` : `Lock ${item.code}`}
                           onClick={() => handleToggleLock(item)}
-                          className={`p-1 rounded-lg border text-xs font-bold transition-all cursor-pointer inline-flex items-center ${
+                          className={`p-1 rounded-lg border text-xs font-bold transition-all inline-flex items-center ${
+                            isNonRelaxableHardInvariant(item) && item.is_locked ? 'cursor-not-allowed' : 'cursor-pointer'
+                          } ${
                             item.is_locked
                               ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
                               : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                           }`}
-                          title={item.is_locked ? 'Locked' : 'Unlocked'}
+                          title={
+                            isNonRelaxableHardInvariant(item) && item.is_locked
+                              ? 'Immutable institutional invariant'
+                              : item.is_locked
+                                ? 'Locked'
+                                : 'Unlocked'
+                          }
                         >
                           {item.is_locked ? <Lock className="w-3 h-3 text-amber-600 dark:text-amber-400" /> : <Unlock className="w-3 h-3" />}
                         </button>
@@ -1453,6 +1565,8 @@ export default function ConstraintsManagementPage() {
                       <td className="py-2 px-3 align-middle whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1">
                           <button
+                            type="button"
+                            aria-label={`Edit ${item.code}`}
                             onClick={() => handleOpenEditModal(item)}
                             className="p-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg cursor-pointer"
                             title="Edit"
@@ -1461,6 +1575,8 @@ export default function ConstraintsManagementPage() {
                           </button>
                           {item.is_custom && (
                             <button
+                              type="button"
+                              aria-label={`Delete custom rule ${item.code}`}
                               onClick={() => handleDeleteCustom(item)}
                               className="p-1 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 rounded-lg cursor-pointer"
                               title="Delete"
@@ -1540,8 +1656,12 @@ export default function ConstraintsManagementPage() {
 
                     {/* Lock */}
                     <button
+                      type="button"
+                      aria-label={item.is_locked ? `Unlock ${item.code}` : `Lock ${item.code}`}
                       onClick={() => handleToggleLock(item)}
-                      className={`p-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                      className={`p-1 rounded-lg border text-xs font-bold transition-all ${
+                        isNonRelaxableHardInvariant(item) && item.is_locked ? 'cursor-not-allowed' : 'cursor-pointer'
+                      } ${
                         item.is_locked
                           ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
                           : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -1589,6 +1709,7 @@ export default function ConstraintsManagementPage() {
                       <div className="flex items-center gap-1.5">
                         <input
                           type="range"
+                          aria-label={`Penalty weight for ${item.code}`}
                           min="0"
                           max="100"
                           step="5"
@@ -1612,7 +1733,9 @@ export default function ConstraintsManagementPage() {
                         aria-checked={item.is_active}
                         aria-label={`Toggle ${item.code} active status`}
                         onClick={() => handleToggleActive(item)}
-                        className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        className={`relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          isNonRelaxableHardInvariant(item) ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'
+                        } ${
                           item.is_active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                         }`}
                       >
@@ -1629,6 +1752,8 @@ export default function ConstraintsManagementPage() {
 
                     <div className="flex items-center gap-1">
                       <button
+                        type="button"
+                        aria-label={`Edit ${item.code}`}
                         onClick={() => handleOpenEditModal(item)}
                         className="p-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg cursor-pointer"
                         title="Edit"
@@ -1637,6 +1762,8 @@ export default function ConstraintsManagementPage() {
                       </button>
                       {item.is_custom && (
                         <button
+                          type="button"
+                          aria-label={`Delete custom rule ${item.code}`}
                           onClick={() => handleDeleteCustom(item)}
                           className="p-1 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 rounded-lg cursor-pointer"
                           title="Delete"
@@ -1741,10 +1868,53 @@ export default function ConstraintsManagementPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3 items-center pt-0.5">
+                {editingItem.is_custom && (
+                  <div>
+                    <label htmlFor="edit-rule-type" className="block font-bold text-foreground mb-1">Constraint Strictness</label>
+                    <select
+                      id="edit-rule-type"
+                      value={editingItem.type}
+                      onChange={(e) => {
+                        const nextType = e.target.value as 'HARD' | 'SOFT';
+                        setEditingItem({
+                          ...editingItem,
+                          type: nextType,
+                          weight: nextType === 'HARD' ? 10000 : Math.min(100, Math.max(5, editingItem.weight || 50)),
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground cursor-pointer"
+                    >
+                      <option value="HARD">HARD (Zero-Tolerance)</option>
+                      <option value="SOFT">SOFT (Weighted Goal)</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className={editingItem.is_custom ? 'pt-5' : 'col-span-2'}>
+                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={editingItem.is_active}
+                      disabled={isNonRelaxableHardInvariant(editingItem)}
+                      onChange={(e) => setEditingItem({ ...editingItem, is_active: e.target.checked })}
+                      className="h-4 w-4 rounded border-border accent-emerald-600 disabled:opacity-50"
+                    />
+                    <span className="font-bold text-foreground">
+                      Active in Solver {isNonRelaxableHardInvariant(editingItem) ? '(Mandatory Hard Invariant)' : ''}
+                    </span>
+                  </label>
+                </div>
+              </div>
+
               <div>
                 <label htmlFor="edit-rule-params" className="block font-bold text-foreground mb-1 flex items-center justify-between">
                   <span>Parameters (JSON Format)</span>
-                  <span className="text-[10px] text-muted-foreground font-normal">Valid JSON dictionary required</span>
+                  <span className="text-[10px] text-muted-foreground font-normal">
+                    {editingItem.is_custom
+                      ? 'Supported kinds: ban_slot, prefer_slot, ban_faculty_slot, require_room_type, minimum_room_capacity'
+                      : 'Valid JSON dictionary required'}
+                  </span>
                 </label>
                 <textarea
                   id="edit-rule-params"
@@ -1860,10 +2030,10 @@ export default function ConstraintsManagementPage() {
               <button
                 type="button"
                 onClick={handleResetBaseline}
-                disabled={loading}
-                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer transition-colors"
+                disabled={saving}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer transition-colors disabled:opacity-50"
               >
-                {loading ? 'Resetting...' : 'Yes, Reset Baseline'}
+                {saving ? 'Resetting...' : 'Yes, Reset Baseline'}
               </button>
             </div>
           </div>
@@ -1901,6 +2071,44 @@ export default function ConstraintsManagementPage() {
             </div>
 
             <div className="space-y-3 text-xs">
+              <div>
+                <label htmlFor="new-rule-template" className="block font-bold text-foreground mb-1">
+                  Execution Rule Template
+                </label>
+                <select
+                  id="new-rule-template"
+                  value={newRuleKind}
+                  onChange={(e) => {
+                    const kind = e.target.value;
+                    const tpl = CUSTOM_RULE_TEMPLATES[kind];
+                    setNewRuleKind(kind);
+                    if (tpl) {
+                      const nextType = tpl.defaultType;
+                      const nextWeight = nextType === 'HARD' ? 10000 : 50;
+                      setNewRule((prev) => ({
+                        ...prev,
+                        type: nextType,
+                        weight: nextWeight,
+                        default_weight: nextWeight,
+                        parameters_json: JSON.stringify(tpl.params, null, 2),
+                      }));
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground cursor-pointer"
+                >
+                  {Object.entries(CUSTOM_RULE_TEMPLATES).map(([kind, tpl]) => (
+                    <option key={kind} value={kind}>
+                      {tpl.label}
+                    </option>
+                  ))}
+                </select>
+                {CUSTOM_RULE_TEMPLATES[newRuleKind] && (
+                  <p className="mt-1 text-[10px] text-muted-foreground leading-snug">
+                    {CUSTOM_RULE_TEMPLATES[newRuleKind].hint}
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="new-rule-code" className="block font-bold text-foreground mb-1">Rule Code (e.g. CUSTOM-01)</label>
@@ -1920,7 +2128,15 @@ export default function ConstraintsManagementPage() {
                   <select
                     id="new-rule-type"
                     value={newRule.type}
-                    onChange={(e) => setNewRule({ ...newRule, type: e.target.value as any })}
+                    onChange={(e) => {
+                      const nextType = e.target.value as 'HARD' | 'SOFT';
+                      setNewRule({
+                        ...newRule,
+                        type: nextType,
+                        weight: nextType === 'HARD' ? 10000 : 50,
+                        default_weight: nextType === 'HARD' ? 10000 : 50,
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-background font-bold text-foreground cursor-pointer"
                   >
                     <option value="SOFT">SOFT (Weighted Quality Goal)</option>
