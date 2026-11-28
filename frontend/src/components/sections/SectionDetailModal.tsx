@@ -20,6 +20,8 @@ interface SectionDetailModalProps {
   activeVersionLabel?: string;
   sectionSchedule: any[];
   loadingSchedule: boolean;
+  scheduleError?: string | null;
+  onRetrySchedule?: () => void;
   currentModalIndex: number;
   totalSections: number;
   onPrevSection: () => void;
@@ -46,6 +48,8 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   activeVersionLabel,
   sectionSchedule,
   loadingSchedule,
+  scheduleError = null,
+  onRetrySchedule,
   currentModalIndex,
   totalSections,
   onPrevSection,
@@ -60,13 +64,31 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedSection), onClose);
   if (!selectedSection) return null;
 
-  const handleCopySchedule = () => {
+  const overlapCount = (() => {
+    const counts = new Map<string, number>();
+    for (const s of sectionSchedule) {
+      const startP = Number(s.period);
+      const span = Math.max(1, Number((s as any).span_periods || (s as any).duration_periods || (s as any).span || 1));
+      const dayKey = String(s.day || "").toUpperCase();
+      for (let off = 0; off < span; off += 1) {
+        const key = `${dayKey}-${startP + off}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    return Array.from(counts.values()).filter((c) => c > 1).length;
+  })();
+
+  const handleCopySchedule = async () => {
     const text = `VFSTR ACSE Cohort Timetable - Section ${selectedSection.name} (Year ${selectedSection.year_level}) [${activeVersionLabel || 'Active Schedule'}]\n` +
       `Total Scheduled Slots: ${sectionSchedule.length}/48\n` +
       sectionSchedule.map(s => `${s.day} P${s.period}: ${s.subject || s.course_code || 'Class'} (${s.room_code || s.roomCode || s.room || 'Venue'}) - ${Array.isArray(s.faculty) ? s.faculty.join(', ') : s.faculty || 'Faculty'}`).join('\n');
-    navigator.clipboard.writeText(text);
-    setCopiedSchedule(true);
-    setTimeout(() => setCopiedSchedule(false), 2000);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSchedule(true);
+      setTimeout(() => setCopiedSchedule(false), 2000);
+    } catch {
+      setCopiedSchedule(false);
+    }
   };
 
   const getScheduledSlot = (day: string, period: number) => {
@@ -186,15 +208,21 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
           </div>
           <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
             <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Solver HC-03 Status</span>
-            <p className="text-lg font-black text-emerald-500 flex items-center gap-1">
-              <CheckCircle2 className="w-4 h-4" /> Zero Clashes
+            <p className={`text-lg font-black flex items-center gap-1 ${
+              scheduleError ? 'text-slate-600 dark:text-slate-300' : overlapCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
+            }`}>
+              <CheckCircle2 className="w-4 h-4" />
+              {scheduleError ? 'Not evaluated' : overlapCount > 0 ? `${overlapCount} Overlap(s)` : 'Zero Clashes'}
             </p>
           </div>
         </div>
 
         {/* Internal Modal Navigation Tabs */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
+        <div role="tablist" aria-label="Section dossier sections" className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
           <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "schedule"}
             onClick={() => setModalTab("schedule")}
             className={`pb-3 transition-colors cursor-pointer ${
               modalTab === "schedule"
@@ -205,6 +233,9 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
             Weekly Cohort Timetable ({sectionSchedule.length} Slots)
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "quotas"}
             onClick={() => setModalTab("quotas")}
             className={`pb-3 transition-colors cursor-pointer ${
               modalTab === "quotas"
@@ -215,6 +246,9 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
             Production Quotas & Teaching Hours
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "compliance"}
             onClick={() => setModalTab("compliance")}
             className={`pb-3 transition-colors cursor-pointer ${
               modalTab === "compliance"
@@ -236,6 +270,24 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
               {loadingSchedule && <Loader2 className="w-4 h-4 text-amber-600 animate-spin" />}
             </div>
 
+            {scheduleError && (
+              <div role="alert" className="flex flex-col gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-red-900 dark:bg-red-950/40">
+                <div>
+                  <p className="text-xs font-bold text-red-800 dark:text-red-300">Schedule unavailable</p>
+                  <p className="mt-0.5 text-[11px] text-red-700 dark:text-red-400">{scheduleError}</p>
+                </div>
+                {onRetrySchedule && (
+                  <button
+                    type="button"
+                    onClick={onRetrySchedule}
+                    className="shrink-0 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-slate-900 dark:text-red-300"
+                  >
+                    Retry schedule
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
               {DAYS.map((day) => (
                 <div key={day} className="text-center">
@@ -245,26 +297,28 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                       const slot = getScheduledSlot(day, p);
                       if (slot) {
                         return (
-                          <div
+                          <button
                             key={p}
+                            type="button"
                             onClick={() => setSelectedSlotDetails({ day, period: p, ...slot })}
-                            className="w-full py-2 px-1 rounded-xl bg-gradient-to-b from-amber-600 to-orange-700 text-white text-[9px] font-extrabold shadow-sm hover:ring-2 hover:ring-amber-400 leading-tight truncate cursor-pointer transition-all"
+                            className="w-full py-2 px-1 rounded-xl bg-gradient-to-b from-amber-600 to-orange-700 text-white text-[9px] font-extrabold shadow-sm hover:ring-2 hover:ring-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 leading-tight truncate cursor-pointer transition-shadow block"
                           >
                             <span className="block font-black">{slot.subject || `P${p}`}</span>
                             <span className="block opacity-90 text-[8px] font-medium">{slot.room_code || slot.roomCode || slot.room || "Room"}</span>
                             <span className="block opacity-75 text-[7.5px] font-mono truncate">{Array.isArray(slot.faculty) ? slot.faculty[0] : slot.faculty || ""}</span>
-                          </div>
+                          </button>
                         );
                       }
 
                       return (
-                        <div
+                        <button
                           key={p}
+                          type="button"
                           onClick={() => setSelectedSlotDetails({ day, period: p, empty: true })}
-                          className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400 hover:border-amber-400 cursor-pointer transition-colors"
+                          className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400 hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 cursor-pointer transition-colors block"
                         >
                           P{p} Free
-                        </div>
+                        </button>
                       );
                     })}
                   </div>

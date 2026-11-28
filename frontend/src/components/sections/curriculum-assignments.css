@@ -93,3 +93,6 @@
   .ca-editor-foot > .it-actions .it-button { flex: 1; }
   .ca-lab-settings summary .it-badge { margin-left: 0; margin-top: .5rem; display: flex; width: fit-content; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .ca-workspace *, .ca-dialog * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

@@ -141,3 +141,6 @@
   .it-task-tabs svg { display: none; }
   .it-bulk-grid { grid-template-columns: minmax(0,1fr); } .it-upload { padding: 1rem; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .it-workspace *, .it-dialog * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

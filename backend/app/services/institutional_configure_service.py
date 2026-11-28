@@ -349,6 +349,8 @@ class InstitutionalConfigureService:
         row = await self._get(CombinedCohort, row_id, "Combined cohort")
         values = {key: value for key, value in row.__dict__.items() if not key.startswith("_")}
         patch = payload.model_dump(exclude_unset=True)
+        if "designated_room_id" in patch and patch["designated_room_id"] is None and "designated_room_code" not in patch:
+            values["designated_room_code"] = None
         if "designated_room_code" in patch and "designated_room_id" not in patch:
             values["designated_room_id"] = None
         if "primary_section_name" in patch and "primary_section_id" not in patch:
@@ -517,7 +519,9 @@ class InstitutionalConfigureService:
         return values
 
     async def create_time_slot(self, payload: TimeSlotCreate) -> TimeSlotResponse:
-        row = TimeSlot(**await self._validate_time_slot(payload.model_dump()))
+        values = await self._validate_time_slot(payload.model_dump())
+        values["institution_id"] = self._tenant_id()
+        row = TimeSlot(**values)
         self.db.add(row)
         await self._commit("time_slots")
         await self.db.refresh(row)

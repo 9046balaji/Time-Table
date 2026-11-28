@@ -42,13 +42,17 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
   const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedSubject), onClose);
   if (!selectedSubject) return null;
 
-  const handleCopySummary = () => {
+  const handleCopySummary = async () => {
     const text = `VFSTR ACSE Course Curriculum Specs - ${selectedSubject.code}: ${selectedSubject.full_name || (selectedSubject as any).name}\n` +
       `Lecture: ${selectedSubject.lecture_hours || 0}h | Tutorial: ${selectedSubject.tutorial_hours || 0}h | Practical: ${selectedSubject.lab_hours || 0}h\n` +
       `Slot Type: ${selectedSubject.slot_type} | Consecutive: ${selectedSubject.requires_consecutive || 2} periods | GPU: ${selectedSubject.gpu_required ? 'Yes' : 'No'}`;
-    navigator.clipboard.writeText(text);
-    setCopiedSummary(true);
-    setTimeout(() => setCopiedSummary(false), 2000);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      setCopiedSummary(false);
+    }
   };
 
 
@@ -169,8 +173,11 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
         </div>
 
         {/* Internal Modal Navigation Tabs */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
+        <div role="tablist" aria-label="Course dossier sections" className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
           <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "credits"}
             onClick={() => setModalTab("credits")}
             className={`pb-3 transition-colors cursor-pointer ${
               modalTab === "credits"
@@ -181,6 +188,9 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             Curriculum Structure & Credits
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "solver"}
             onClick={() => setModalTab("solver")}
             className={`pb-3 transition-colors cursor-pointer ${
               modalTab === "solver"
@@ -191,6 +201,9 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             Solver Rules & Consecutiveness (HC-08)
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "venues"}
             onClick={() => setModalTab("venues")}
             className={`pb-3 transition-colors cursor-pointer ${
               modalTab === "venues"

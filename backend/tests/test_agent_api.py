@@ -1,15 +1,36 @@
+from datetime import time
 import pytest
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy import func, select
 from main import app
 from app.core.database import async_session_factory
 from app.models.academic_year import AcademicYear
+from app.models.agent import AgentSession
+from app.models.branch import Branch
+from app.models.department import Department
+from app.models.faculty import Faculty
+from app.models.institution import Institution
+from app.models.room import Room
+from app.models.section import Section
+from app.models.subject import Subject
+from app.models.time_slot import TimeSlot
 from app.models.timetable import TimetableEntry, TimetableVersion
 
 
 async def _seed_source_timetable_version() -> int:
-    """Create a real tenant-owned version so repair approval exercises its source guard."""
+    """Create a real tenant-owned version with persisted entries so repair exercises its identity guard."""
     async with async_session_factory() as db:
+        inst = await db.get(Institution, 1)
+        if inst is None:
+            inst = Institution(id=1, short_name="VFSTR-T", name="Test Institution", domain="vfstr.test")
+            db.add(inst)
+            await db.flush()
+        dept = Department(institution_id=1, code="ACSE-T", name="ACSE Test Dept")
+        db.add(dept)
+        await db.flush()
+        branch = Branch(institution_id=1, dept_id=dept.id, code="AIML-T", name="AIML Test Branch")
+        db.add(branch)
+        await db.flush()
         year = AcademicYear(
             institution_id=1,
             year=2098,
@@ -19,6 +40,18 @@ async def _seed_source_timetable_version() -> int:
         )
         db.add(year)
         await db.flush()
+        room_outage = Room(institution_id=1, dept_id=dept.id, code="AFTF-12", room_type="gpu_lab", capacity=70, block="AF", gpu_capable=True, is_available=True)
+        room_alt = Room(institution_id=1, dept_id=dept.id, code="604", room_type="gpu_lab", capacity=70, block="NB", gpu_capable=True, is_available=True)
+        db.add_all([room_outage, room_alt])
+        await db.flush()
+        subj = Subject(institution_id=1, dept_id=dept.id, code="22CS301L", full_name="Test GPU Lab", lecture_hours=0, tutorial_hours=0, lab_hours=2, is_lab=True, gpu_required=True, slot_type="P")
+        fac = Faculty(institution_id=1, dept_id=dept.id, name="Dr. Test Faculty", employee_id="T-001", designation="Professor")
+        sec_a = Section(institution_id=1, branch_id=branch.id, academic_year_id=year.id, year_level=3, label="A", name="III AIML-A", strength=60, is_active=True)
+        sec_b = Section(institution_id=1, branch_id=branch.id, academic_year_id=year.id, year_level=3, label="B", name="III AIML-B", strength=60, is_active=True)
+        slot_1 = TimeSlot(institution_id=1, day="MON", period=1, slot_label="P1", start_time=time(8, 15), end_time=time(9, 5), is_blocked=False)
+        slot_2 = TimeSlot(institution_id=1, day="TUE", period=1, slot_label="P1", start_time=time(8, 15), end_time=time(9, 5), is_blocked=False)
+        db.add_all([subj, fac, sec_a, sec_b, slot_1, slot_2])
+        await db.flush()
         version = TimetableVersion(
             institution_id=1,
             academic_year_id=year.id,
@@ -27,6 +60,11 @@ async def _seed_source_timetable_version() -> int:
             source="MANUAL",
         )
         db.add(version)
+        await db.flush()
+        db.add_all([
+            TimetableEntry(institution_id=1, timetable_version_id=version.id, section_id=sec_a.id, subject_id=subj.id, room_id=room_outage.id, time_slot_id=slot_1.id, faculty_ids=[fac.id], entry_type="P"),
+            TimetableEntry(institution_id=1, timetable_version_id=version.id, section_id=sec_b.id, subject_id=subj.id, room_id=room_outage.id, time_slot_id=slot_2.id, faculty_ids=[fac.id], entry_type="P"),
+        ])
         await db.commit()
         return int(version.id)
 
@@ -89,6 +127,16 @@ async def test_create_agent_session_and_room_failure_event(monkeypatch):
             "_evaluate_multi_agent_entries",
             lambda _candidate: {"unanimous": True, "status": "APPROVED", "votes": []},
         )
+        async with async_session_factory() as db:
+            sess = await db.get(AgentSession, session_data["id"])
+            assert sess is not None
+            ctx = dict(sess.context or {})
+            corrupted = [dict(item) for item in (ctx.get("candidate_entries") or [])]
+            assert len(corrupted) == 2
+            corrupted[0].pop("id", None)
+            ctx["candidate_entries"] = corrupted
+            sess.context = ctx
+            await db.commit()
 
         decision_response = await client.post(
             f"/api/v1/agent/sessions/{session_data['id']}/repair-decision",
@@ -108,13 +156,21 @@ async def test_create_agent_session_and_room_failure_event(monkeypatch):
         assert decision["payload"]["apply_error"]
         assert "NOT applied" in decision["summary"]
         async with async_session_factory() as db:
-            persisted_count = await db.scalar(
-                select(func.count()).select_from(TimetableEntry).where(
-                    TimetableEntry.institution_id == 1,
-                    TimetableEntry.timetable_version_id == source_version_id,
+            persisted_entries = (
+                await db.execute(
+                    select(TimetableEntry).where(
+                        TimetableEntry.institution_id == 1,
+                        TimetableEntry.timetable_version_id == source_version_id,
+                    )
                 )
-            )
-        assert persisted_count == 0
+            ).scalars().all()
+            outage_room = (
+                await db.execute(
+                    select(Room).where(Room.institution_id == 1, Room.code == "AFTF-12")
+                )
+            ).scalar_one()
+        assert len(persisted_entries) == 2
+        assert all(entry.room_id == outage_room.id for entry in persisted_entries)
 
         validation_response = await client.post(
             f"/api/v1/agent/sessions/{session_data['id']}/repair-validation",

@@ -12,7 +12,8 @@ import {
   CheckCircle2,
   Users,
   Sparkles,
-  Trash2
+  Trash2,
+  Loader2
 } from "lucide-react";
 import { AcademicYearMaster, BranchMaster, Room, Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
@@ -496,9 +497,9 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving || isDeleting || loadingReferences || branches.length === 0 || academicYears.length === 0}
-                className="px-6 py-2.5 bg-gradient-to-r from-amber-600 via-orange-600 to-rose-600 hover:from-amber-700 hover:via-orange-700 hover:to-rose-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-amber-500/25 hover:shadow-xl hover:shadow-amber-500/35 cursor-pointer transition-all inline-flex items-center gap-2  active:translate-y-0"
+                className="px-6 py-2.5 bg-gradient-to-r from-amber-600 via-orange-600 to-rose-600 hover:from-amber-700 hover:via-orange-700 hover:to-rose-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-amber-500/25 hover:shadow-xl hover:shadow-amber-500/35 cursor-pointer transition-colors inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Sparkles className="w-4 h-4" />
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving…" : editingSection ? "Update Section Cohort" : "Register Student Section"}</span>
               </button>
             </div>

@@ -10,6 +10,8 @@ import {
   LayoutGrid,
   List
 } from "lucide-react";
+import { confirmMasterDeletion } from "@/lib/master-delete-review";
+import { formatApiError } from "@/lib/api-errors";
 import { Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
 import { SectionDetailModal } from "./SectionDetailModal";
@@ -49,6 +51,9 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   const [selectedSection, setSelectedSection] = useState<Section | null>(null);
   const [sectionSchedule, setSectionSchedule] = useState<Record<string, unknown>[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleRequestNonce, setScheduleRequestNonce] = useState(0);
+  const [tableActionError, setTableActionError] = useState<string | null>(null);
 
   // Edit Modal State
   const [showEditModal, setShowEditModal] = useState(false);
@@ -56,22 +61,35 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 
   // Fetch section schedule when selectedSection or activeVersionId changes
   useEffect(() => {
+    let cancelled = false;
     if (selectedSection && (selectedSection.name || selectedSection.id)) {
       setLoadingSchedule(true);
+      setScheduleError(null);
       const secIdentifier = selectedSection.name || String(selectedSection.id);
       timetableApi.getSectionTimetable(secIdentifier, activeVersionId)
         .then((res) => {
+          if (cancelled) return;
           const raw: unknown = res.data;
           const envelope = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
           const items: unknown[] = Array.isArray(raw) ? raw : Array.isArray(envelope.entries) ? envelope.entries : Array.isArray(envelope.items) ? envelope.items : [];
           setSectionSchedule(items.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null));
         })
-        .catch(() => setSectionSchedule([]))
-        .finally(() => setLoadingSchedule(false));
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          setSectionSchedule([]);
+          setScheduleError(formatApiError(error, "Unable to load this section timetable right now."));
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingSchedule(false);
+        });
     } else {
       setSectionSchedule([]);
+      setScheduleError(null);
     }
-  }, [selectedSection, activeVersionId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSection, activeVersionId, scheduleRequestNonce]);
 
   // Filtered & Sorted Sections
   const getYearNum = (s: Section): number => {
@@ -218,8 +236,28 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
     }
   };
 
+  const handleDeleteTableSection = async (sec: Section) => {
+    if (!sec.id || !onDeleteSection) return;
+    setTableActionError(null);
+    try {
+      if (!await confirmMasterDeletion("sections", sec.id, `section ${sec.name}`)) return;
+      await onDeleteSection(sec.id);
+      if (selectedSection?.id === sec.id) {
+        setSelectedSection(null);
+      }
+    } catch (error: unknown) {
+      setTableActionError(formatApiError(error, `Unable to delete section ${sec.name}.`));
+    }
+  };
+
   return (
     <div className="space-y-3.5">
+      {tableActionError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          <span>{tableActionError}</span>
+          <button type="button" onClick={() => setTableActionError(null)} className="underline">Dismiss</button>
+        </div>
+      )}
       {/* HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
@@ -307,9 +345,12 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
+              type="button"
               onClick={() => setViewMode("grid")}
               title="Grid View"
-              className={`p-1 rounded-md transition-all ${
+              aria-label="Show sections as cards"
+              aria-pressed={viewMode === "grid"}
+              className={`p-1 rounded-md transition-colors cursor-pointer ${
                 viewMode === "grid"
                   ? "bg-white dark:bg-slate-900 text-amber-600 shadow-2xs font-bold"
                   : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
@@ -318,9 +359,12 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               <LayoutGrid className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={() => setViewMode("table")}
               title="Table View"
-              className={`p-1 rounded-md transition-all ${
+              aria-label="Show sections as a table"
+              aria-pressed={viewMode === "table"}
+              className={`p-1 rounded-md transition-colors cursor-pointer ${
                 viewMode === "table"
                   ? "bg-white dark:bg-slate-900 text-amber-600 shadow-2xs font-bold"
                   : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
@@ -458,8 +502,16 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                   return (
                   <tr
                     key={sec.id || sec.name}
+                    tabIndex={0}
+                    aria-label={`Open timetable details for section ${sec.name}`}
                     onClick={() => setSelectedSection(sec)}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setSelectedSection(sec);
+                      }
+                    }}
+                    className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500"
                   >
                     <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
                       <span className="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-800 font-bold">
@@ -489,8 +541,10 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                         </button>
                         {onDeleteSection && (
                           <button
-                            onClick={() => sec.id && onDeleteSection(sec.id)}
+                            type="button"
+                            onClick={() => void handleDeleteTableSection(sec)}
                             className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Delete section ${sec.name}`}
                             title="Delete Section"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -564,6 +618,8 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         activeVersionLabel={activeVersionLabel}
         sectionSchedule={sectionSchedule}
         loadingSchedule={loadingSchedule}
+        scheduleError={scheduleError}
+        onRetrySchedule={() => setScheduleRequestNonce((nonce) => nonce + 1)}
         currentModalIndex={currentModalIndex}
         totalSections={filteredSections.length}
         onPrevSection={handlePrevModalSection}

@@ -15,7 +15,10 @@ async def test_phase8_solver_policy_alignment_and_priority():
         {"id": "1", "section": "SEC-A", "day": "MON", "period": 1, "room": "601", "faculty": ["Dr. Reddy"], "subject": "DS"},
         {"id": "2", "section": "SEC-A", "day": "MON", "period": 2, "room": "601", "faculty": ["P. Girija"], "subject": "AI"}
     ]
-    rooms = [{"code": "601", "room_type": "classroom", "capacity": 60}]
+    rooms = [
+        {"code": "601", "room_type": "classroom", "capacity": 60},
+        {"code": "602", "room_type": "classroom", "capacity": 60},
+    ]
 
     from app.core.database import ensure_database, AsyncSessionLocal
     from app.models.agent import AgentSession

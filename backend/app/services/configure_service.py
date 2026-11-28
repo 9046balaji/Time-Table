@@ -686,6 +686,7 @@ class ConfigureService:
         return []
 
     async def _validated_section_anchor(self, changes: Dict[str, Any], current=None) -> Dict[str, Any]:
+        inst_id = self._tenant_id()
         if "anchor_room_id" in changes:
             room_id, code = changes["anchor_room_id"], changes.get("anchor_room_code")
         elif "anchor_room_code" in changes:
@@ -693,7 +694,15 @@ class ConfigureService:
         else:
             room_id = getattr(current, "anchor_room_id", None)
             code = getattr(current, "anchor_room_code", None)
-        room = await self.db.get(Room, room_id) if room_id is not None else await self.room_repo.get_by_code(code) if code else None
+        if room_id is not None:
+            room_stmt = select(Room).where(Room.id == room_id)
+            if inst_id is not None:
+                room_stmt = room_stmt.where(Room.institution_id == inst_id)
+            room = (await self.db.execute(room_stmt)).scalar_one_or_none()
+        elif code:
+            room = await self.room_repo.get_by_code(code)
+        else:
+            room = None
         if (room_id is not None or code) and room is None:
             raise ConflictException("Choose an anchor venue that exists in the venue master.")
         active = changes.get("is_active", getattr(current, "is_active", True))
@@ -746,9 +755,11 @@ class ConfigureService:
             elif _re.search(r"\b(?:I|1ST)\b", name_upper):
                 data["year_level"] = 1
 
-        if await self.db.get(Branch, data["branch_id"]) is None:
+        branch = await self.db.get(Branch, data["branch_id"])
+        if branch is None or (inst_id is not None and getattr(branch, "institution_id", inst_id) != inst_id):
             raise ResourceNotFoundException("Branch", data["branch_id"])
-        if await self.db.get(AcademicYear, data["academic_year_id"]) is None:
+        academic_year = await self.db.get(AcademicYear, data["academic_year_id"])
+        if academic_year is None or (inst_id is not None and getattr(academic_year, "institution_id", inst_id) != inst_id):
             raise ResourceNotFoundException("Academic year", data["academic_year_id"])
         dup_key_stmt = select(Section.id).where(
             Section.branch_id == data["branch_id"],
@@ -768,6 +779,7 @@ class ConfigureService:
         return SectionResponse.model_validate(created)
 
     async def update_section(self, section_id: int, payload: SectionUpdate) -> SectionResponse:
+        inst_id = self._tenant_id()
         current = await self.section_repo.get_by_id(section_id, lock_for_update=True)
         if not current:
             raise ResourceNotFoundException("Section", section_id)
@@ -777,24 +789,28 @@ class ConfigureService:
         year_level = changes.get("year_level", current.year_level)
         label = changes.get("label", current.label)
         name = changes.get("name", current.name)
-        if branch_id is not None and await self.db.get(Branch, branch_id) is None:
-            raise ResourceNotFoundException("Branch", branch_id)
-        if academic_year_id is not None and await self.db.get(AcademicYear, academic_year_id) is None:
-            raise ResourceNotFoundException("Academic year", academic_year_id)
-        duplicate_key = await self.db.execute(select(Section.id).where(
+        if branch_id is not None:
+            branch = await self.db.get(Branch, branch_id)
+            if branch is None or (inst_id is not None and getattr(branch, "institution_id", inst_id) != inst_id):
+                raise ResourceNotFoundException("Branch", branch_id)
+        if academic_year_id is not None:
+            academic_year = await self.db.get(AcademicYear, academic_year_id)
+            if academic_year is None or (inst_id is not None and getattr(academic_year, "institution_id", inst_id) != inst_id):
+                raise ResourceNotFoundException("Academic year", academic_year_id)
+        duplicate_key = await self.db.execute(self._scope_inst(select(Section.id).where(
             Section.branch_id == branch_id,
             Section.year_level == year_level,
             Section.label == label,
             Section.academic_year_id == academic_year_id,
             Section.id != section_id,
-        ))
+        ), Section))
         if duplicate_key.scalar_one_or_none() is not None:
             raise ConflictException("A section with the same branch, year, label, and academic period already exists.")
         if name and name.strip().lower() != current.name.strip().lower():
-            duplicate_name = await self.db.execute(select(Section.id).where(func.lower(Section.name) == name.strip().lower(), Section.id != section_id))
+            duplicate_name = await self.db.execute(self._scope_inst(select(Section.id).where(func.lower(Section.name) == name.strip().lower(), Section.id != section_id), Section))
             if duplicate_name.scalar_one_or_none() is not None:
                 raise ConflictException(f"Section name '{name}' already exists.")
-            cohorts = (await self.db.execute(select(CombinedCohort).order_by(CombinedCohort.id).with_for_update())).scalars().all()
+            cohorts = (await self.db.execute(self._scope_inst(select(CombinedCohort).order_by(CombinedCohort.id).with_for_update(), CombinedCohort))).scalars().all()
             for cohort in cohorts:
                 if cohort.primary_section_id == section_id or cohort.primary_section_name == current.name:
                     cohort.primary_section_name = name
@@ -1211,6 +1227,7 @@ class ConfigureService:
                     if payload.dept_id is not None and payload.dept_id not in department_ids:
                         raise ValueError(f"Department ID {payload.dept_id} does not exist.")
                     obj = Faculty(
+                        **({"institution_id": inst_id} if inst_id is not None else {}),
                         name=payload.name, employee_id=payload.employee_id, dept_id=payload.dept_id,
                         designation=payload.designation, cadre=payload.cadre, admin_role=payload.admin_role,
                         relief_hours=payload.relief_hours, phone=payload.phone, email=payload.email,
@@ -1232,12 +1249,16 @@ class ConfigureService:
                         "is_available": self._csv_bool(row.get("is_available"), True),
                         "aliases": aliases,
                     })
-                    if payload.code in existing_codes or payload.code in seen_codes:
+                    room_code_key = payload.code.strip().upper()
+                    if room_code_key in existing_codes or room_code_key in seen_codes:
                         raise ValueError(f"Room code '{payload.code}' already exists in the database or this file.")
                     if payload.dept_id is not None and payload.dept_id not in department_ids:
                         raise ValueError(f"Department ID {payload.dept_id} does not exist.")
-                    obj = Room(**payload.model_dump(exclude={"occupied_slots", "session_count", "utilization_pct"}))
-                    seen_codes.add(payload.code)
+                    room_data = payload.model_dump(exclude={"occupied_slots", "session_count", "utilization_pct"})
+                    if inst_id is not None:
+                        room_data["institution_id"] = inst_id
+                    obj = Room(**room_data)
+                    seen_codes.add(room_code_key)
                 elif entity == "subjects":
                     payload = SubjectCreate.model_validate({
                         "code": (row.get("code") or "").upper(),
@@ -1255,7 +1276,10 @@ class ConfigureService:
                         raise ValueError(f"Course code '{payload.code}' already exists in the database or this file.")
                     if payload.dept_id is not None and payload.dept_id not in department_ids:
                         raise ValueError(f"Department ID {payload.dept_id} does not exist.")
-                    obj = Subject(**payload.model_dump())
+                    subj_data = payload.model_dump()
+                    if inst_id is not None:
+                        subj_data["institution_id"] = inst_id
+                    obj = Subject(**subj_data)
                     seen_codes.add(payload.code.upper())
                 else:
                     payload = SectionCreate.model_validate({
@@ -1277,7 +1301,10 @@ class ConfigureService:
                         raise ValueError(f"Section name '{payload.name}' already exists.")
                     if key in existing_section_keys or key in seen_section_keys:
                         raise ValueError("Branch, year, label, and academic-period combination already exists.")
-                    obj = Section(**payload.model_dump(exclude={"scheduled_slots"}))
+                    sec_data = payload.model_dump(exclude={"scheduled_slots"})
+                    if inst_id is not None:
+                        sec_data["institution_id"] = inst_id
+                    obj = Section(**sec_data)
                     seen_section_keys.add(key)
                     seen_section_names.add(normalized_name)
                 objects.append(obj)
@@ -1303,20 +1330,21 @@ class ConfigureService:
         if not raw_rows:
             return [], [], 0, ["CSV contains a header but no data rows."]
 
-        section_statement = select(Section.id, Section.year_level).order_by(Section.id.asc())
+        inst_id = self._tenant_id()
+        section_statement = self._scope_inst(select(Section.id, Section.year_level).order_by(Section.id.asc()), Section)
         if for_commit:
             section_statement = section_statement.with_for_update()
         sections = (await self.db.execute(section_statement)).all()
         section_years = {int(section_id): int(year_level) for section_id, year_level in sections}
-        subject_ids = set((await self.db.execute(select(Subject.id))).scalars().all())
-        faculty_ids = set((await self.db.execute(select(Faculty.id))).scalars().all())
-        existing_rows = (await self.db.execute(select(
+        subject_ids = set((await self.db.execute(self._scope_inst(select(Subject.id), Subject))).scalars().all())
+        faculty_ids = set((await self.db.execute(self._scope_inst(select(Faculty.id), Faculty))).scalars().all())
+        existing_rows = (await self.db.execute(self._scope_inst(select(
             SectionSubject.section_id,
             SectionSubject.subject_id,
             SectionSubject.lecture_slots_needed,
             SectionSubject.tutorial_slots_needed,
             SectionSubject.lab_slots_needed,
-        ))).all()
+        ), SectionSubject))).all()
         existing_pairs = {(int(row[0]), int(row[1])) for row in existing_rows}
         used_by_section: Dict[int, int] = {}
         for section_id, _subject_id, lecture, tutorial, lab in existing_rows:
@@ -1367,9 +1395,10 @@ class ConfigureService:
                 cap = caps.get(section_years[payload.section_id], 48)
                 if used_by_section.get(payload.section_id, 0) + proposed > cap:
                     raise ValueError(f"Section ID {payload.section_id} would exceed its {cap}-slot weekly curriculum limit.")
-                obj = SectionSubject(
-                    **payload.model_dump(),
-                )
+                assign_data = payload.model_dump()
+                if inst_id is not None:
+                    assign_data["institution_id"] = inst_id
+                obj = SectionSubject(**assign_data)
                 objects.append(obj)
                 accepted_rows.append(row_index)
                 seen_pairs.add(pair)

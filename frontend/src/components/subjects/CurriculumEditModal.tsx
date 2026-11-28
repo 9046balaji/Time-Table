@@ -13,7 +13,8 @@ import {
   Check,
   SlidersHorizontal,
   Cpu,
-  Trash2
+  Trash2,
+  Loader2
 } from "lucide-react";
 import { Subject } from "@/lib/types";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
@@ -373,6 +374,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    aria-label="Decrease lecture hours"
                     onClick={() => setFormData({ ...formData, lecture_hours: Math.max(0, formData.lecture_hours - 1) })}
                     className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                   >
@@ -380,6 +382,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   </button>
                   <input
                     type="number"
+                    aria-label="Lecture hours per week"
                     min={0}
                     max={10}
                     value={formData.lecture_hours}
@@ -388,6 +391,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   />
                   <button
                     type="button"
+                    aria-label="Increase lecture hours"
                     onClick={() => setFormData({ ...formData, lecture_hours: Math.min(10, formData.lecture_hours + 1) })}
                     className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                   >
@@ -405,6 +409,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    aria-label="Decrease tutorial hours"
                     onClick={() => setFormData({ ...formData, tutorial_hours: Math.max(0, formData.tutorial_hours - 1) })}
                     className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                   >
@@ -412,6 +417,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   </button>
                   <input
                     type="number"
+                    aria-label="Tutorial hours per week"
                     min={0}
                     max={5}
                     value={formData.tutorial_hours}
@@ -420,6 +426,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   />
                   <button
                     type="button"
+                    aria-label="Increase tutorial hours"
                     onClick={() => setFormData({ ...formData, tutorial_hours: Math.min(5, formData.tutorial_hours + 1) })}
                     className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                   >
@@ -437,6 +444,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    aria-label="Decrease practical hours"
                     onClick={() => setFormData({ ...formData, lab_hours: Math.max(0, formData.lab_hours - 1) })}
                     className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                   >
@@ -444,6 +452,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   </button>
                   <input
                     type="number"
+                    aria-label="Practical hours per week"
                     min={0}
                     max={10}
                     value={formData.lab_hours}
@@ -452,6 +461,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   />
                   <button
                     type="button"
+                    aria-label="Increase practical hours"
                     onClick={() => setFormData({ ...formData, lab_hours: Math.min(10, formData.lab_hours + 1) })}
                     className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                   >
@@ -463,9 +473,12 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
           </div>
 
           {/* SECTION 4: GPU ACCELERATION TOGGLE CARD */}
-          <div 
+          <button
+            type="button"
+            role="switch"
+            aria-checked={formData.gpu_required}
             onClick={() => setFormData({ ...formData, gpu_required: !formData.gpu_required })}
-            className={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
+            className={`w-full text-left p-4 rounded-2xl border transition-colors cursor-pointer flex items-center justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
               formData.gpu_required
                 ? "bg-purple-50/90 dark:bg-purple-950/60 border-purple-400 dark:border-purple-600 ring-2 ring-purple-500/20"
                 : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
@@ -487,14 +500,14 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               </div>
             </div>
 
-            <div className={`w-11 h-6 rounded-full transition-colors relative flex items-center p-0.5 ${
+            <div className={`w-11 h-6 rounded-full transition-colors relative flex items-center p-0.5 shrink-0 ${
               formData.gpu_required ? "bg-purple-600" : "bg-slate-300 dark:bg-slate-700"
             }`}>
               <div className={`w-5 h-5 rounded-full bg-white shadow-md transform transition-transform ${
                 formData.gpu_required ? "translate-x-5" : "translate-x-0"
               }`} />
             </div>
-          </div>
+          </button>
 
           {/* MODAL FOOTER ACTIONS BAR */}
           {mutationError && (
@@ -529,9 +542,9 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving || isDeleting}
-                className="px-6 py-2.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:via-indigo-700 hover:to-blue-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-purple-500/25 hover:shadow-xl hover:shadow-purple-500/35 cursor-pointer transition-all inline-flex items-center gap-2  active:translate-y-0"
+                className="px-6 py-2.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:via-indigo-700 hover:to-blue-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-purple-500/25 hover:shadow-xl hover:shadow-purple-500/35 cursor-pointer transition-colors inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Sparkles className="w-4 h-4" />
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving…" : editingSubject ? "Update Course Specification" : "Register Master Course"}</span>
               </button>
             </div>

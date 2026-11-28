@@ -10,6 +10,8 @@ import {
   LayoutGrid,
   List
 } from "lucide-react";
+import { confirmMasterDeletion } from "@/lib/master-delete-review";
+import { formatApiError } from "@/lib/api-errors";
 import { Subject } from "@/lib/types";
 import { CurriculumDetailModal } from "./CurriculumDetailModal";
 import { CurriculumEditModal } from "./CurriculumEditModal";
@@ -50,6 +52,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   // Edit Modal State
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Partial<Subject> | null>(null);
+  const [tableActionError, setTableActionError] = useState<string | null>(null);
 
   // Filtered & Sorted Subjects
   const filteredSubjects = useMemo(() => {
@@ -173,8 +176,28 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
     }
   };
 
+  const handleDeleteTableSubject = async (sub: Subject) => {
+    if (!sub.id || !onDeleteSubject) return;
+    setTableActionError(null);
+    try {
+      if (!await confirmMasterDeletion("subjects", sub.id, `course ${sub.code}`)) return;
+      await onDeleteSubject(sub.id);
+      if (selectedSubject?.id === sub.id) {
+        setSelectedSubject(null);
+      }
+    } catch (error: unknown) {
+      setTableActionError(formatApiError(error, `Unable to delete course ${sub.code}.`));
+    }
+  };
+
   return (
     <div className="space-y-3.5">
+      {tableActionError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          <span>{tableActionError}</span>
+          <button type="button" onClick={() => setTableActionError(null)} className="underline">Dismiss</button>
+        </div>
+      )}
       {/* HEADER ACTION & SEARCH TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         <div className="relative w-full sm:w-72 shrink-0">
@@ -252,9 +275,12 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
 
           <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
+              type="button"
               onClick={() => setViewMode("grid")}
               title="Grid View"
-              className={`p-1 rounded-md transition-all ${
+              aria-label="Show courses as cards"
+              aria-pressed={viewMode === "grid"}
+              className={`p-1 rounded-md transition-colors cursor-pointer ${
                 viewMode === "grid"
                   ? "bg-white dark:bg-slate-900 text-purple-600 shadow-2xs font-bold"
                   : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
@@ -263,9 +289,12 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               <LayoutGrid className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={() => setViewMode("table")}
               title="Table View"
-              className={`p-1 rounded-md transition-all ${
+              aria-label="Show courses as a table"
+              aria-pressed={viewMode === "table"}
+              className={`p-1 rounded-md transition-colors cursor-pointer ${
                 viewMode === "table"
                   ? "bg-white dark:bg-slate-900 text-purple-600 shadow-2xs font-bold"
                   : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
@@ -365,8 +394,16 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                   return (
                     <tr
                       key={sub.id || sub.code}
+                      tabIndex={0}
+                      aria-label={`Inspect course ${sub.code}`}
                       onClick={() => setSelectedSubject(sub)}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedSubject(sub);
+                        }
+                      }}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500"
                     >
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
                         <span className="bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 px-2 py-1 rounded-lg border border-purple-200 dark:border-purple-800 font-mono">
@@ -411,8 +448,10 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                           </button>
                           {onDeleteSubject && (
                             <button
-                              onClick={() => sub.id && onDeleteSubject(sub.id)}
+                              type="button"
+                              onClick={() => void handleDeleteTableSubject(sub)}
                               className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                              aria-label={`Delete course ${sub.code}`}
                               title="Delete Course"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

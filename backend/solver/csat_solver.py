@@ -3636,6 +3636,38 @@ class CPSATSolver:
                         if assigned_room:
                             break
 
+                if not assigned_room:
+                    repair_stage = "UNREPAIRED"
+                    unrepaired_count += 1
+                    entry_copy["repair_stage"] = repair_stage
+                    repaired_entries.append(entry_copy)
+                    continue
+
+                rm_meta = room_meta_by_canon.get(assigned_room, {})
+                display_room = str((rm_meta.get("code") if rm_meta else None) or assigned_room)
+                entry_copy["room"] = display_room
+                entry_copy["room_code"] = display_room
+                entry_copy["roomCode"] = display_room
+                if rm_meta:
+                    if rm_meta.get("id") is not None:
+                        entry_copy["room_id"] = rm_meta["id"]
+                    if rm_meta.get("capacity") is not None:
+                        entry_copy["room_capacity"] = rm_meta["capacity"]
+                    if rm_meta.get("room_type") is not None:
+                        entry_copy["room_type"] = rm_meta["room_type"]
+                entry_copy["day"] = assigned_day
+                entry_copy["period"] = assigned_period
+                entry_copy["time_slot_id"] = f"{assigned_day}_{assigned_period}"
+                entry_copy["repair_stage"] = repair_stage
+                if clean_fac_target and clean_fac_target in re.sub(r'[^A-Z0-9]', '', fac_str):
+                    sub_tag = f"{fac_str} [Substitute]"
+                    entry_copy["faculty"] = [sub_tag]
+                    entry_copy["faculty_candidates"] = [sub_tag]
+                moved_entries.append(entry_copy)
+                displaced_sections.add(sec)
+
+            repaired_entries.append(entry_copy)
+
         # STAGE 4: Bounded CP-SAT MPR Cascade Repair if greedy Stage 1-3 left unrepaired entries
         if unrepaired_count > 0:
             unrepaired_indices = {
