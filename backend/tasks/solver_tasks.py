@@ -50,6 +50,18 @@ def _normalize_genetic_algorithm_result(raw_result: Any, expected_entries: int) 
     return result
 
 
+def _looks_dynamic_calendar(time_slots: Any) -> bool:
+    return isinstance(time_slots, list) and any(
+        isinstance(row, dict) and (
+            str(row.get("day") or "").strip().upper() in {"SUN", "SUNDAY"}
+            or (isinstance(row.get("period"), int) and not isinstance(row.get("period"), bool) and row["period"] > 8)
+            or row.get("shift_id") is not None
+            or row.get("interval_type") is not None
+        )
+        for row in time_slots
+    )
+
+
 def _calendar_candidate_errors(
     entries: Any,
     time_slots: Any,
@@ -68,15 +80,7 @@ def _calendar_candidate_errors(
     except ImportError:
         from solver.constraints import ConstraintRules
 
-    has_dynamic_metadata = isinstance(time_slots, list) and any(
-        isinstance(row, dict) and (
-            str(row.get("day") or "").strip().upper() in {"SUN", "SUNDAY"}
-            or (isinstance(row.get("period"), int) and not isinstance(row.get("period"), bool) and row["period"] > 8)
-            or row.get("shift_id") is not None
-            or row.get("interval_type") is not None
-        )
-        for row in time_slots
-    )
+    has_dynamic_metadata = _looks_dynamic_calendar(time_slots)
     use_dynamic = has_dynamic_metadata if allow_dynamic is None else allow_dynamic
 
     aliases = {
@@ -144,6 +148,17 @@ def _calendar_candidate_errors(
 
 def _ga_available_coordinates(time_slots: Any) -> list[tuple[str, int]]:
     """Return only tenant calendar coordinates the GA may assign to genes."""
+    if _looks_dynamic_calendar(time_slots):
+        try:
+            from backend.solver.dynamic_constraint_compiler import TimeGridTopology
+        except ImportError:
+            from solver.dynamic_constraint_compiler import TimeGridTopology
+        topo = TimeGridTopology.from_time_slots(time_slots or [])
+        return sorted(
+            (str(s["day"]), int(s["period"]))
+            for s in topo.usable_teaching_slots
+            if s.get("day") and isinstance(s.get("period"), int)
+        )
     try:
         from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
     except ImportError:
@@ -386,6 +401,8 @@ def run_solver_task(
         )
     else:
         cfg = SolverConfig.model_validate(config_dict)
+        if not cfg.allow_dynamic_calendar and _looks_dynamic_calendar(time_slots):
+            cfg = cfg.model_copy(update={"allow_dynamic_calendar": True})
         solver = CPSATSolver(cfg)
         result = solver.solve(
             sections=sections,
@@ -393,7 +410,12 @@ def run_solver_task(
             rooms=rooms,
             time_slots=time_slots,
             faculty_subject_map=faculty_map or {},
-            progress_callback=progress_callback
+            elective_baskets=ConstraintContextService.get_elective_baskets(),
+            room_profiles=ConstraintContextService.get_room_profiles(),
+            section_profiles=ConstraintContextService.get_section_profiles(),
+            subject_profiles=ConstraintContextService.get_subject_profiles(),
+            section_batches=ConstraintContextService.get_section_batches(),
+            progress_callback=progress_callback,
         )
 
     raw_solver_status = result.get("status")

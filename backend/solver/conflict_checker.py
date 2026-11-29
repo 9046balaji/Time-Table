@@ -580,13 +580,39 @@ class ConflictChecker:
                 if room_capacity is None or section_strength is None or not room_code:
                     report.capacity_unevaluated_items += 1
                 else:
+                    eff_strength = section_strength
+                    if subject_type == "P":
+                        try:
+                            from app.services.constraint_context_service import ConstraintContextService
+                            ctx_sub_profs = (context or {}).get("subject_profiles") or ConstraintContextService.get_subject_profiles()
+                            ctx_batches = (context or {}).get("section_batches") or ConstraintContextService.get_section_batches()
+                        except Exception:
+                            ctx_sub_profs = (context or {}).get("subject_profiles") or {}
+                            ctx_batches = (context or {}).get("section_batches") or {}
+                        raw_sub_id = self._get_attr(slot, "_raw_subject_id") or self._get_attr(slot, "subject_id")
+                        raw_sec_id = self._get_attr(slot, "section_id")
+                        sub_prof = None
+                        for sk in (raw_sub_id, str(raw_sub_id) if raw_sub_id is not None else None, code_norm):
+                            if sk is not None and sk in ctx_sub_profs:
+                                sub_prof = ctx_sub_profs[sk]
+                                break
+                        if isinstance(sub_prof, dict) and sub_prof.get("lab_batch_required"):
+                            sec_batch_list = None
+                            for seck in (raw_sec_id, str(raw_sec_id) if raw_sec_id is not None else None, norm_sec_key, section):
+                                if seck is not None and seck in ctx_batches:
+                                    sec_batch_list = ctx_batches[seck]
+                                    break
+                            if sec_batch_list:
+                                eff_strength = max(int(b.get("student_count") or 0) for b in sec_batch_list) or section_strength
+                            else:
+                                eff_strength = (section_strength + 1) // 2
                     report.capacity_evaluated_items += 1
-                    if not ConstraintRules.check_room_capacity_fit(room_capacity, section_strength):
+                    if not ConstraintRules.check_room_capacity_fit(room_capacity, eff_strength):
                         report.capacity_clashes += 1
                         report.details.append(ClashDetail(
                             clash_type="CAPACITY", day=day_norm, period=period, key=room_code,
                             section_a=section, subject_a=subject_code, section_b="", subject_b="",
-                            message=f"[CAPACITY] {section} has {section_strength} students but room {room_code} has {room_capacity} seats.",
+                            message=f"[CAPACITY] {section} has {eff_strength} students (effective) but room {room_code} has {room_capacity} seats.",
                         ))
             if check_extended_rules:
                 if ConstraintRules.is_constraint_active("HC-06"):

@@ -1825,7 +1825,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     # development fixtures; PostgreSQL generation must have a complete,
     # tenant-owned Institution + TimeSlot calendar.
     time_slots = []
+    blocked_calendar_intervals = []
     calendar_source_status = "unavailable"
+    use_dynamic_calendar_mode = False
+    dynamic_operating_days = None
+    dynamic_max_period = 8
     async with async_session_factory() as calendar_session:
         await _safe_set_tenant_session(calendar_session, active_inst_id)
         calendar_result = await calendar_session.execute(
@@ -1838,16 +1842,52 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             .order_by(TimeSlot.day, TimeSlot.period, TimeSlot.id)
         )
         persisted_slots = slot_result.scalars().all()
+        from app.models.institution_config import InstitutionPeriodConfig
+        pc_rows = (
+            await calendar_session.execute(
+                select(InstitutionPeriodConfig)
+                .where(InstitutionPeriodConfig.institution_id == active_inst_id)
+                .order_by(InstitutionPeriodConfig.day, InstitutionPeriodConfig.period, InstitutionPeriodConfig.id)
+            )
+        ).scalars().all()
         dialect_name = getattr(getattr(calendar_session.get_bind(), "dialect", None), "name", "")
         if institution_calendar is not None:
             calendar_source_status = "persisted_tenant_institution_and_time_slot_rows"
             from app.services.solver_calendar_inputs import (
+                ALL_WEEKDAYS,
                 InvalidSolverCalendar,
+                SOLVER_DAY_ORDER,
+                build_dynamic_timegrid_inputs,
                 build_solver_calendar_inputs,
                 normalize_working_days,
             )
             try:
-                calendar_inputs = build_solver_calendar_inputs(institution_calendar, persisted_slots)
+                raw_working_days = getattr(institution_calendar, "working_days", None)
+                inst_daily_periods = getattr(institution_calendar, "daily_periods", None)
+                if isinstance(raw_working_days, list) and raw_working_days:
+                    norm_days = [str(d).strip().upper()[:3] for d in raw_working_days]
+                else:
+                    norm_days = list(SOLVER_DAY_ORDER)
+                days_valid = all(d in ALL_WEEKDAYS for d in norm_days)
+                needs_dynamic = days_valid and (
+                    bool(pc_rows)
+                    or "SUN" in norm_days
+                    or len(norm_days) != 6
+                    or (inst_daily_periods is not None and int(inst_daily_periods) != 8)
+                )
+                if needs_dynamic:
+                    use_dynamic_calendar_mode = True
+                    calendar_inputs = build_dynamic_timegrid_inputs(
+                        institution_calendar,
+                        pc_rows if pc_rows else persisted_slots,
+                    )
+                    dynamic_operating_days = list(norm_days)
+                    dynamic_max_period = max(
+                        [int(s.get("period") or 0) for s in calendar_inputs.teaching_slots]
+                        or [int(inst_daily_periods or 8)]
+                    )
+                else:
+                    calendar_inputs = build_solver_calendar_inputs(institution_calendar, persisted_slots)
                 # NULL-period break/lunch rows are preserved and validated in
                 # the calendar contract, but cannot enter the legacy solver's
                 # period-indexed domain (it would coerce NULL to P1).
@@ -1864,10 +1904,12 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         (str(item["day"]).strip().upper()[:3], int(item["period"]))
                         for item in time_slots
                     }
-                    raw_working_days = getattr(institution_calendar, "working_days", None)
-                    persisted_days = set(normalize_working_days(raw_working_days)) if raw_working_days is not None else set()
+                    persisted_days = (
+                        set(dynamic_operating_days)
+                        if dynamic_operating_days is not None
+                        else (set(normalize_working_days(raw_working_days)) if raw_working_days is not None else set())
+                    )
                     approved_days = {str(day).strip().upper()[:3] for day in bell_policy.get("working_days", [])}
-                    inst_daily_periods = getattr(institution_calendar, "daily_periods", None)
                     if (approved_grid != persisted_grid or approved_days != persisted_days
                             or (inst_daily_periods is not None and int(inst_daily_periods) != int(bell_policy.get("daily_periods", -1)))):
                         raise HTTPException(
@@ -2264,6 +2306,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         inject_institutional_slots=False if provisional_class_coverage_mode else None,
         minors_honors_scope_mode=minors_honors_scope_mode,
         provisional_class_coverage=provisional_class_coverage_mode,
+        allow_dynamic_calendar=use_dynamic_calendar_mode,
     )
     # FIX (stop-start): Propagate total section count so per-stage configs can tune
     # num_search_workers (caps 16 → 4 for large runs) and disable log_search_progress
@@ -2662,7 +2705,12 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             # -------------------------------------------------------------
             # PHASE 2: PRE-COMMIT AUTHORITATIVE VALIDATION & MULTI-AGENT GATE
             # -------------------------------------------------------------
-            checker = ConflictChecker()
+            checker = ConflictChecker(
+                operating_days=dynamic_operating_days,
+                max_period=dynamic_max_period,
+                time_slots=(time_slots + blocked_calendar_intervals) if use_dynamic_calendar_mode else None,
+                allow_dynamic_calendar=use_dynamic_calendar_mode,
+            )
             combined_checker_context = {
                 "verified_solver_combined_groups": result.get("verified_solver_combined_groups", []),
                 "rooms_deferred": room_pending_mode,

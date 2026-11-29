@@ -132,8 +132,29 @@ class SolveService:
                         load_tenant_solver_calendar,
                     )
 
+                    from app.models.institution import Institution
+                    from app.models.institution_config import InstitutionPeriodConfig
+                    inst_row = (await session.execute(select(Institution).where(
+                        Institution.id == institution_id,
+                        Institution.is_active.is_(True),
+                    ))).scalar_one_or_none()
+                    pc_exists = (await session.execute(select(InstitutionPeriodConfig.id).where(
+                        InstitutionPeriodConfig.institution_id == institution_id
+                    ).limit(1))).scalar_one_or_none()
+                    use_dynamic_cal = bool(getattr(config, "allow_dynamic_calendar", False))
+                    if not use_dynamic_cal and inst_row is not None:
+                        w_days = [str(d).strip().upper()[:3] for d in (getattr(inst_row, "working_days", None) or [])]
+                        d_pers = int(getattr(inst_row, "daily_periods", 8) or 8)
+                        if pc_exists is not None or "SUN" in w_days or (w_days and len(w_days) != 6) or d_pers != 8:
+                            use_dynamic_cal = True
+                    if use_dynamic_cal:
+                        config = config.model_copy(update={"allow_dynamic_calendar": True})
                     try:
-                        time_slots = await load_tenant_solver_calendar(session, institution_id)
+                        time_slots = await load_tenant_solver_calendar(
+                            session,
+                            institution_id,
+                            allow_dynamic=use_dynamic_cal,
+                        )
                     except InvalidSolverCalendar:
                         # The old seed fallback is isolated to tenantless
                         # SQLite development/tests. A configured tenant with
@@ -370,6 +391,7 @@ class SolveService:
                     "[SolveService] Laya warm-start hint generation skipped: %s", _hint_exc
                 )
 
+            from app.services.constraint_context_service import ConstraintContextService
             solver = CPSATSolver(config)
             result = await asyncio.to_thread(
                 solver.solve,
@@ -378,6 +400,11 @@ class SolveService:
                 rooms=rooms_to_solve,
                 time_slots=time_slots,
                 faculty_subject_map=faculty_map,
+                elective_baskets=ConstraintContextService.get_elective_baskets(),
+                room_profiles=ConstraintContextService.get_room_profiles(),
+                section_profiles=ConstraintContextService.get_section_profiles(),
+                subject_profiles=ConstraintContextService.get_subject_profiles(),
+                section_batches=ConstraintContextService.get_section_batches(),
                 progress_callback=progress_cb,
                 warm_start_hints=warm_start_hints,
             )

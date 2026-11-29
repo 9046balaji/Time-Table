@@ -3,7 +3,7 @@ import os
 import re
 import openpyxl  # type: ignore
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from .excel_parser import (
     ROUNDTRIP_METADATA_HEADERS,
@@ -51,8 +51,180 @@ class ExcelTimetableExporter:
     TIME_SLOT_SUBHEADERS  = ["Day/Hour", "8:15-9:05", "9:05-9:55", "09:55-10:10", "10:10-11:00", "11:00-11:50", "11:50-12:40", "12:40-13:40", "13:40-14:30", "14:30-15:20", "15:20-16:05"]
     DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
 
-    def _write_section_block(self, ws: Any, start_row: int, sec_name: str, slots: List[Dict[str, Any]]) -> int:
+    def __init__(
+        self,
+        operating_days: Optional[List[str]] = None,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        title_banner: Optional[str] = None,
+    ) -> None:
+        self.custom_operating_days = (
+            [str(d).strip().upper()[:3] for d in operating_days if str(d).strip()]
+            if operating_days
+            else None
+        )
+        self.custom_time_slots = list(time_slots) if time_slots else None
+        self.title_banner = title_banner
+
+    @staticmethod
+    def _time_str(val: Any) -> str:
+        if val is None:
+            return ""
+        if hasattr(val, "strftime"):
+            return val.strftime("%H:%M")
+        txt = str(val).strip()
+        if len(txt) >= 5 and ":" in txt:
+            return txt[:5]
+        return txt
+
+    @staticmethod
+    def _time_minutes(val: Any) -> Optional[int]:
+        txt = ExcelTimetableExporter._time_str(val)
+        if ":" not in txt:
+            return None
+        try:
+            hh, mm = txt.split(":", 1)
+            return int(hh) * 60 + int(mm)
+        except Exception:
+            return None
+
+    def _resolve_grid_layout(
+        self,
+        timetable_data: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        tt = timetable_data or {}
+        days = (
+            [str(d).strip().upper()[:3] for d in tt["operating_days"] if str(d).strip()]
+            if tt.get("operating_days")
+            else list(self.custom_operating_days or self.DAYS)
+        )
+        ts_rows = tt.get("time_slots") or self.custom_time_slots
+
+        if not ts_rows:
+            # Exact VFSTR legacy 6x8 layout
+            return {
+                "days": days,
+                "period_headers": list(self.PERIOD_HEADERS),
+                "time_subheaders": list(self.TIME_SLOT_SUBHEADERS),
+                "period_mapping": [(1, 2), (2, 3), (3, 5), (4, 6), (5, 7), (6, 9), (7, 10), (8, 11)],
+                "break_cols": [(4, "BREAK"), (8, "LUNCH")],
+                "guard_after_periods": {2, 5, 8},
+                "total_cols": 11,
+                "is_custom": False,
+            }
+
+        # Derive dynamic teaching columns and break dividers from tenant time_slots
+        teaching_by_p: Dict[int, Dict[str, Any]] = {}
+        blocked_windows: List[Tuple[int, int, str, str]] = []
+        for row in ts_rows:
+            raw_p = row.get("period")
+            is_blk = bool(row.get("is_blocked", False))
+            label = str(row.get("slot_label") or row.get("slot_name") or "").strip()
+            s_min = self._time_minutes(row.get("start_time"))
+            e_min = self._time_minutes(row.get("end_time"))
+            time_rng = (
+                f"{self._time_str(row.get('start_time'))}-{self._time_str(row.get('end_time'))}"
+                if row.get("start_time") and row.get("end_time")
+                else ""
+            )
+            p_int = int(raw_p) if isinstance(raw_p, (int, float)) and not isinstance(raw_p, bool) else None
+            if is_blk or p_int is None or p_int <= 0 or any(k in label.upper() for k in ("BREAK", "LUNCH", "PRAYER", "MEAL")):
+                if s_min is not None and e_min is not None and e_min > s_min:
+                    short_lbl = label.upper()[:10] if label else "BREAK"
+                    blocked_windows.append((s_min, e_min, short_lbl, time_rng))
+            else:
+                if p_int not in teaching_by_p:
+                    teaching_by_p[p_int] = {
+                        "period": p_int,
+                        "s_min": s_min,
+                        "e_min": e_min,
+                        "time_rng": time_rng,
+                        "label": str(p_int),
+                    }
+
+        sorted_periods = sorted(teaching_by_p.keys())
+        if not sorted_periods:
+            return {
+                "days": days,
+                "period_headers": list(self.PERIOD_HEADERS),
+                "time_subheaders": list(self.TIME_SLOT_SUBHEADERS),
+                "period_mapping": [(1, 2), (2, 3), (3, 5), (4, 6), (5, 7), (6, 9), (7, 10), (8, 11)],
+                "break_cols": [(4, "BREAK"), (8, "LUNCH")],
+                "guard_after_periods": {2, 5, 8},
+                "total_cols": 11,
+                "is_custom": False,
+            }
+
+        period_headers = ["Period"]
+        time_subheaders = ["Day/Hour"]
+        period_mapping: List[Tuple[int, int]] = []
+        break_cols: List[Tuple[int, str]] = []
+        guard_after_periods: set[int] = {sorted_periods[-1]}
+
+        seen_breaks: set[Tuple[int, int]] = set()
+        col_cursor = 2
+        for idx_p, p_num in enumerate(sorted_periods):
+            info = teaching_by_p[p_num]
+            period_headers.append(info["label"])
+            time_subheaders.append(info["time_rng"] or f"P{p_num}")
+            period_mapping.append((p_num, col_cursor))
+            col_cursor += 1
+
+            if idx_p + 1 < len(sorted_periods):
+                nxt_p = sorted_periods[idx_p + 1]
+                nxt_info = teaching_by_p[nxt_p]
+                cur_e = info["e_min"]
+                nxt_s = nxt_info["s_min"]
+                matched_blk = None
+                if cur_e is not None and nxt_s is not None and nxt_s - cur_e >= 10:
+                    for b_s, b_e, b_lbl, b_rng in blocked_windows:
+                        if b_s >= cur_e - 1 and b_e <= nxt_s + 1:
+                            matched_blk = (b_s, b_e, b_lbl, b_rng)
+                            break
+                    if matched_blk is None and nxt_s - cur_e >= 25:
+                        matched_blk = (cur_e, nxt_s, "LUNCH", f"{cur_e // 60:02d}:{cur_e % 60:02d}-{nxt_s // 60:02d}:{nxt_s % 60:02d}")
+                    elif matched_blk is None and nxt_s - cur_e >= 12:
+                        matched_blk = (cur_e, nxt_s, "BREAK", f"{cur_e // 60:02d}:{cur_e % 60:02d}-{nxt_s // 60:02d}:{nxt_s % 60:02d}")
+                if matched_blk is not None:
+                    b_key = (matched_blk[0], matched_blk[1])
+                    if b_key not in seen_breaks:
+                        seen_breaks.add(b_key)
+                        period_headers.append(matched_blk[2])
+                        time_subheaders.append(matched_blk[3])
+                        break_cols.append((col_cursor, matched_blk[2]))
+                        guard_after_periods.add(p_num)
+                        col_cursor += 1
+
+        return {
+            "days": days,
+            "period_headers": period_headers,
+            "time_subheaders": time_subheaders,
+            "period_mapping": period_mapping,
+            "break_cols": break_cols,
+            "guard_after_periods": guard_after_periods,
+            "total_cols": len(period_headers),
+            "is_custom": True,
+        }
+
+    def _write_section_block(
+        self,
+        ws: Any,
+        start_row: int,
+        sec_name: str,
+        slots: List[Dict[str, Any]],
+        layout: Optional[Dict[str, Any]] = None,
+    ) -> int:
         """Render complete weekly section timetable block at start_row and return next start row after 3 blank spacers."""
+        from openpyxl.utils import get_column_letter
+
+        lay = layout or self._resolve_grid_layout()
+        days = lay["days"]
+        period_headers = lay["period_headers"]
+        time_subheaders = lay["time_subheaders"]
+        period_mapping = lay["period_mapping"]
+        break_cols = lay["break_cols"]
+        guard_after_periods = lay["guard_after_periods"]
+        total_cols = int(lay["total_cols"])
+
         header_font = Font(name="Calibri", size=10, bold=True, color="000000")
         header_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
         banner_font = Font(name="Calibri", size=11, bold=True, color="000000")
@@ -70,14 +242,18 @@ class ExcelTimetableExporter:
         )
         center_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-        # Row start_row: Academic year
-        ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=11)
-        ws.cell(row=start_row, column=1, value="Academic year 2026- 27 (I Semester)").font = Font(name="Calibri", size=11, bold=True)
+        # Row start_row: Academic year / Institution title
+        ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=total_cols)
+        ws.cell(
+            row=start_row,
+            column=1,
+            value=self.title_banner or "Academic year 2026- 27 (I Semester)",
+        ).font = Font(name="Calibri", size=11, bold=True)
         ws.cell(row=start_row, column=1).alignment = center_align
 
         # Row start_row+2: Purple Section Name Banner
         banner_row = start_row + 2
-        ws.merge_cells(start_row=banner_row, start_column=1, end_row=banner_row, end_column=11)
+        ws.merge_cells(start_row=banner_row, start_column=1, end_row=banner_row, end_column=total_cols)
         b_cell = ws.cell(row=banner_row, column=1, value=sec_name)
         b_cell.font = banner_font
         b_cell.fill = banner_fill
@@ -85,7 +261,7 @@ class ExcelTimetableExporter:
 
         # Row start_row+3: Period Headers
         p_header_row = start_row + 3
-        for col_idx, text in enumerate(self.PERIOD_HEADERS, start=1):
+        for col_idx, text in enumerate(period_headers, start=1):
             cell = ws.cell(row=p_header_row, column=col_idx, value=text)
             cell.font = header_font
             cell.fill = header_fill
@@ -94,30 +270,25 @@ class ExcelTimetableExporter:
 
         # Row start_row+4: Time Subheaders
         t_header_row = start_row + 4
-        for col_idx, text in enumerate(self.TIME_SLOT_SUBHEADERS, start=1):
+        for col_idx, text in enumerate(time_subheaders, start=1):
             cell = ws.cell(row=t_header_row, column=col_idx, value=text)
             cell.font = header_font
             cell.border = thin_border
             cell.alignment = center_align
 
         grid_start_row = start_row + 5
-        grid_end_row = start_row + 10
+        grid_end_row = grid_start_row + max(1, len(days)) - 1
 
-        # Merged BREAK Column (Col D / Col 4)
-        ws.merge_cells(start_row=grid_start_row, start_column=4, end_row=grid_end_row, end_column=4)
-        break_cell = ws.cell(row=grid_start_row, column=4, value="B\nR\nE\nA\nK")
-        break_cell.font = Font(name="Calibri", size=10, bold=True)
-        break_cell.alignment = center_align
-        for r in range(grid_start_row, grid_end_row + 1):
-            ws.cell(row=r, column=4).border = thin_border
-
-        # Merged LUNCH Column (Col H / Col 8)
-        ws.merge_cells(start_row=grid_start_row, start_column=8, end_row=grid_end_row, end_column=8)
-        lunch_cell = ws.cell(row=grid_start_row, column=8, value="L\nU\nN\nC\nH")
-        lunch_cell.font = Font(name="Calibri", size=10, bold=True)
-        lunch_cell.alignment = center_align
-        for r in range(grid_start_row, grid_end_row + 1):
-            ws.cell(row=r, column=8).border = thin_border
+        # Merged Break / Lunch / Prayer Columns
+        for blk_col_idx, blk_label in break_cols:
+            vertical_lbl = "\n".join(list(blk_label.strip() or "BREAK"))
+            if grid_end_row >= grid_start_row:
+                ws.merge_cells(start_row=grid_start_row, start_column=blk_col_idx, end_row=grid_end_row, end_column=blk_col_idx)
+            blk_cell = ws.cell(row=grid_start_row, column=blk_col_idx, value=vertical_lbl)
+            blk_cell.font = Font(name="Calibri", size=10, bold=True)
+            blk_cell.alignment = center_align
+            for r in range(grid_start_row, grid_end_row + 1):
+                ws.cell(row=r, column=blk_col_idx).border = thin_border
 
         faculty_lecture_map: Dict[str, str] = {}
         faculty_lab_map: Dict[str, str] = {}
@@ -136,29 +307,24 @@ class ExcelTimetableExporter:
             if (day_s, p) in span_continuations:
                 continue
             span = int(s.get("spanPeriods") or s.get("span_periods") or s.get("continuous_slots") or 1)
-            if span > 1 and p not in (2, 5, 8):
+            if span > 1 and p not in guard_after_periods:
                 for offset in range(1, min(span, 2)):
                     span_continuations.add((day_s, p + offset))
-
-        period_col_map = {1: 2, 2: 3, 3: 5, 4: 6, 5: 7, 6: 9, 7: 10, 8: 11}
 
         # Track merged cells to avoid overwriting continuation cells
         merged_cell_coords = set()
 
-        # Rows grid_start_row..grid_end_row: Days MON..SAT
-        for d_off, day in enumerate(self.DAYS):
+        # Rows grid_start_row..grid_end_row: Dynamic working days
+        for d_off, day in enumerate(days):
             r_num = grid_start_row + d_off
             ws.cell(row=r_num, column=1, value=day).font = bold_font
             ws.cell(row=r_num, column=1).alignment = center_align
             ws.cell(row=r_num, column=1).border = thin_border
 
-            # First pass: set borders and alignments for all period columns
-            for col_i in range(1, 12):
+            # First pass: set borders and alignments for all columns
+            for col_i in range(1, total_cols + 1):
                 ws.cell(row=r_num, column=col_i).border = thin_border
                 ws.cell(row=r_num, column=col_i).alignment = center_align
-
-
-            period_mapping = [(1, 2), (2, 3), (3, 5), (4, 6), (5, 7), (6, 9), (7, 10), (8, 11)]
 
             p_idx = 0
             while p_idx < len(period_mapping):
@@ -195,7 +361,7 @@ class ExcelTimetableExporter:
                     )
                     explicit_span = int(m.get("span_periods") or m.get("spanPeriods") or 1)
                     span = 1
-                    if explicit_span > 1 and p_num not in (2, 5, 8):
+                    if explicit_span > 1 and p_num not in guard_after_periods:
                         # A per-period row can carry the size of its parent
                         # session. Never merge over a different occupied cell.
                         following = [s for s in slots if
@@ -215,11 +381,12 @@ class ExcelTimetableExporter:
                             not following and m.get("representation") == "CANONICAL_SESSION"
                         ):
                             span = min(explicit_span, 2)
-                    elif is_lab_session and p_num not in (2, 5, 8):
+                    elif is_lab_session and p_num not in guard_after_periods:
                         for test_offset in (1, 2):
                             if p_idx + test_offset < len(period_mapping):
                                 chk_p, _ = period_mapping[p_idx + test_offset]
-                                if chk_p in (3, 6) and test_offset > 0:
+                                prev_p, _ = period_mapping[p_idx + test_offset - 1]
+                                if prev_p in guard_after_periods:
                                     break
                                 chk_matching = [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name) and s.get("day") == day and s.get("period") == chk_p]
                                 if chk_matching:
@@ -300,20 +467,21 @@ class ExcelTimetableExporter:
                 p_idx += 1
 
 
-        # 2-Column Faculty Allocation Legend Table (Matching Baseline Excel Format)
+        # 2-Column Faculty Allocation Legend Table
         start_leg_row = grid_end_row + 2
         lec_items = list(faculty_lecture_map.items())
         lab_items = list(faculty_lab_map.items())
         max_leg_rows = max(len(lec_items), len(lab_items))
         last_leg_row = start_leg_row
+        mid_col = max(2, total_cols // 2)
 
         if max_leg_rows > 0:
             for offset in range(max_leg_rows):
                 s_idx = start_leg_row + offset
                 last_leg_row = s_idx
 
-                # Left Column (A..E): Lecture Faculty
-                ws.merge_cells(start_row=s_idx, start_column=1, end_row=s_idx, end_column=5)
+                # Left Column: Lecture Faculty
+                ws.merge_cells(start_row=s_idx, start_column=1, end_row=s_idx, end_column=mid_col)
                 if offset < len(lec_items):
                     subj_title, fac_name = lec_items[offset]
                     fac_display = fac_name if fac_name else "Department Instructor"
@@ -321,30 +489,30 @@ class ExcelTimetableExporter:
                 else:
                     lec_text = ""
                 ws.cell(row=s_idx, column=1, value=lec_text).font = cell_font
-                for c in range(1, 6):
+                for c in range(1, mid_col + 1):
                     ws.cell(row=s_idx, column=c).border = thin_border
 
-                # Right Column (F..K): Practical/Tutorial Instructors
-                ws.merge_cells(start_row=s_idx, start_column=6, end_row=s_idx, end_column=11)
-                if offset < len(lab_items):
-                    subj_title, fac_name = lab_items[offset]
-                    fac_display = fac_name if fac_name else "Lab Instructor Team"
-                    lab_text = f"{subj_title}: {fac_display}"
-                else:
-                    lab_text = ""
-                ws.cell(row=s_idx, column=6, value=lab_text).font = cell_font
-                for c in range(6, 12):
-                    ws.cell(row=s_idx, column=c).border = thin_border
+                # Right Column: Practical/Tutorial Instructors
+                if mid_col + 1 <= total_cols:
+                    if total_cols > mid_col + 1:
+                        ws.merge_cells(start_row=s_idx, start_column=mid_col + 1, end_row=s_idx, end_column=total_cols)
+                    if offset < len(lab_items):
+                        subj_title, fac_name = lab_items[offset]
+                        fac_display = fac_name if fac_name else "Lab Instructor Team"
+                        lab_text = f"{subj_title}: {fac_display}"
+                    else:
+                        lab_text = ""
+                    ws.cell(row=s_idx, column=mid_col + 1, value=lab_text).font = cell_font
+                    for c in range(mid_col + 1, total_cols + 1):
+                        ws.cell(row=s_idx, column=c).border = thin_border
         else:
             last_leg_row = start_leg_row
             ws.cell(row=last_leg_row, column=1, value="All section slots assigned to department instructors.").font = cell_font
 
-
         ws.column_dimensions['A'].width = 12
-        for c in ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']:
-            ws.column_dimensions[c].width = 15
+        for c_idx in range(2, total_cols + 1):
+            ws.column_dimensions[get_column_letter(c_idx)].width = 15
 
-        # Return next start row after 3 blank spacer rows (Matching Screenshot 2026-07-23 213129.png)
         return last_leg_row + 4
 
     @staticmethod
@@ -430,15 +598,16 @@ class ExcelTimetableExporter:
             unique_sec_names = list(dict.fromkeys([s.get("section") for s in slots if s.get("section")]))
             sections = [{"name": sname} for sname in unique_sec_names]
 
+        lay = self._resolve_grid_layout(timetable_data)
 
-        # 1. Master Department Sheet (All 44 Sections Stacked Vertically with Spacers)
+        # 1. Master Department Sheet (All Sections Stacked Vertically with Spacers)
         ws_master = wb.create_sheet(title="Master Department View")
         curr_row = 2
         for sec in sections:
             sec_name = sec.get("name") or sec.get("id") or "Section"
-            curr_row = self._write_section_block(ws_master, curr_row, sec_name, slots)
+            curr_row = self._write_section_block(ws_master, curr_row, sec_name, slots, layout=lay)
 
-        # 2. Year & Branch Cohort Master Sheets (Stacked per Cohort / Year)
+        # 2. Year & Branch Cohort Master Sheets (VFSTR-specific cohorts only when matching)
         cohort_master_tabs = [
             ("2nd Year AIML Master", ["II AIML-A", "II AIML-B", "II AIML-C", "II AIML-D", "II AIML-E", "II AIML-F", "II AIML-G", "II AIML-H", "II AIML-I", "II AIML-J", "II AIML-K", "II AIML-L"]),
             ("3rd Year AIML Master", ["III AIML-A", "III AIML-B", "III AIML-C", "III AIML-D", "III AIML-E", "III AIML-F", "III AIML-G"]),
@@ -446,19 +615,22 @@ class ExcelTimetableExporter:
             ("CS & DS Master", ["II CS-A", "II CS-B", "III CS", "IV CS", "II DS-A", "II DS-B", "III DS-A", "III DS-B", "IV DS"]),
             ("CSBS & IOT Master", ["II CSBS", "III CSBS", "IV - CSBS", "II IOT", "III IOT"]),
         ]
+        sec_name_set = {str(sec.get("name") or sec.get("id") or "") for sec in sections}
+        all_vfstr_cohort_secs = {n for _, lst in cohort_master_tabs for n in lst}
+        include_vfstr_cohorts = (not sec_name_set and not lay.get("is_custom")) or bool(sec_name_set & all_vfstr_cohort_secs)
+        if include_vfstr_cohorts:
+            for tab_title, cohort_sec_list in cohort_master_tabs:
+                ws_c = wb.create_sheet(title=self._sanitize_sheet_title(tab_title, wb.sheetnames))
+                c_row = 2
+                for sec_name in cohort_sec_list:
+                    c_row = self._write_section_block(ws_c, c_row, sec_name, slots, layout=lay)
 
-        for tab_title, cohort_sec_list in cohort_master_tabs:
-            ws_c = wb.create_sheet(title=self._sanitize_sheet_title(tab_title, wb.sheetnames))
-            c_row = 2
-            for sec_name in cohort_sec_list:
-                c_row = self._write_section_block(ws_c, c_row, sec_name, slots)
-
-        # 3. Individual Section Worksheets (44 Tabs)
+        # 3. Individual Section Worksheets
         for sec in sections:
             sec_name = sec.get("name") or sec.get("id") or "Section"
             sheet_title = self._sanitize_sheet_title(sec_name, wb.sheetnames)
             ws = wb.create_sheet(title=sheet_title)
-            self._write_section_block(ws, 2, sec_name, slots)
+            self._write_section_block(ws, 2, sec_name, slots, layout=lay)
 
         self._write_roundtrip_metadata(wb, slots)
 

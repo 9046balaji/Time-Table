@@ -28,17 +28,70 @@ class ExportService:
             return stmt.where(model.institution_id == inst_id)
         return stmt
 
+    @classmethod
+    async def _load_tenant_calendar_layout(cls, db: Any) -> Dict[str, Any]:
+        """Load tenant operating_days, slot rows, and banner cleanly for dynamic exports."""
+        inst_id = cls._tenant_id(db)
+        if db is None or inst_id is None:
+            return {"institution_id": None, "operating_days": None, "time_slots": None, "title_banner": None}
+        try:
+            from sqlalchemy import select
+            from app.models.institution import Institution
+            from app.models.institution_config import InstitutionPeriodConfig
+            from app.models.time_slot import TimeSlot
+
+            inst = (await db.execute(select(Institution).where(Institution.id == inst_id))).scalar_one_or_none()
+            pc_rows = (
+                await db.execute(
+                    select(InstitutionPeriodConfig)
+                    .where(InstitutionPeriodConfig.institution_id == inst_id)
+                    .order_by(InstitutionPeriodConfig.day, InstitutionPeriodConfig.period)
+                )
+            ).scalars().all()
+            ts_rows = (
+                await db.execute(
+                    select(TimeSlot)
+                    .where(TimeSlot.institution_id == inst_id)
+                    .order_by(TimeSlot.day, TimeSlot.period, TimeSlot.start_time)
+                )
+            ).scalars().all()
+            source_rows = pc_rows if pc_rows else ts_rows
+            slot_dicts = [
+                {
+                    "day": str(r.day),
+                    "period": int(r.period) if getattr(r, "period", None) is not None else None,
+                    "start_time": r.start_time.strftime("%H:%M") if getattr(r, "start_time", None) else None,
+                    "end_time": r.end_time.strftime("%H:%M") if getattr(r, "end_time", None) else None,
+                    "is_blocked": bool(getattr(r, "is_blocked", False)),
+                    "slot_label": getattr(r, "slot_label", None) or "",
+                }
+                for r in source_rows
+            ]
+            op_days = list(getattr(inst, "working_days", None) or []) if inst else None
+            banner = f"{inst.name} Timetable" if inst and inst_id != 1 else None
+            return {
+                "institution_id": inst_id,
+                "operating_days": op_days or None,
+                "time_slots": slot_dicts or None,
+                "title_banner": banner,
+            }
+        except Exception:
+            return {"institution_id": inst_id, "operating_days": None, "time_slots": None, "title_banner": None}
+
     @staticmethod
     async def generate_excel_export(db: Any = None, version_id: int = 5) -> bytes:
         """Generate Excel workbook asynchronously for active timetable across all sections."""
         from parser.excel_exporter import ExcelTimetableExporter
         from sqlalchemy import select
         from app.models.section import Section
-        from app.models.timetable import TimetableEntry
-        from app.models.time_slot import TimeSlot
-        from app.models.room import Room
 
-        timetable_data = {}
+        timetable_data: Dict[str, Any] = {}
+        inst_id = ExportService._tenant_id(db)
+        layout_meta = await ExportService._load_tenant_calendar_layout(db)
+        if layout_meta.get("operating_days"):
+            timetable_data["operating_days"] = layout_meta["operating_days"]
+        if layout_meta.get("time_slots"):
+            timetable_data["time_slots"] = layout_meta["time_slots"]
 
         if db is not None:
             try:
@@ -51,9 +104,9 @@ class ExportService:
                     )
                 )
                 sections_db = sec_res.scalars().all()
-                has_real_db_names = sections_db and not any(s.name.startswith("Section ") for s in sections_db)
+                has_real_db_names = bool(sections_db) and not any(s.name.startswith("Section ") for s in sections_db)
 
-                if has_real_db_names:
+                if has_real_db_names or (inst_id is not None and inst_id != 1):
                     timetable_data["sections"] = [{"name": s.name} for s in sections_db]
                 else:
                     v_label = "V7"
@@ -86,7 +139,11 @@ class ExportService:
             except Exception as ex:
                 print(f"[ExportService DB Query Error] {ex}")
 
-        exporter = ExcelTimetableExporter()
+        exporter = ExcelTimetableExporter(
+            operating_days=layout_meta.get("operating_days"),
+            time_slots=layout_meta.get("time_slots"),
+            title_banner=layout_meta.get("title_banner"),
+        )
         return exporter.export_timetable(timetable_data)
 
     @staticmethod
@@ -735,7 +792,9 @@ class ExportService:
                     "faculty": fac_str
                 })
 
-        if not slots:
+        inst_id = ExportService._tenant_id(db)
+        layout_meta = await ExportService._load_tenant_calendar_layout(db)
+        if not slots and (inst_id is None or inst_id == 1):
             from parser.excel_parser import ExcelTimetableParser, resolve_version_path
             v_label = "V7"
             parsed = ExcelTimetableParser().parse_file(resolve_version_path(v_label))
@@ -752,12 +811,17 @@ class ExportService:
                 if s.section.upper() == resolved_target.upper() or resolved_target.upper() in s.section.upper()
             ]
 
-        exporter = ExcelTimetableExporter()
+        exporter = ExcelTimetableExporter(
+            operating_days=layout_meta.get("operating_days"),
+            time_slots=layout_meta.get("time_slots"),
+            title_banner=layout_meta.get("title_banner"),
+        )
         wb = openpyxl.Workbook()
         ws = wb.active
         assert ws is not None
         ws.title = exporter._sanitize_sheet_title(resolved_target)
-        exporter._write_section_block(ws, 2, resolved_target, slots)
+        lay = exporter._resolve_grid_layout()
+        exporter._write_section_block(ws, 2, resolved_target, slots, layout=lay)
 
         buf = io.BytesIO()
         wb.save(buf)
